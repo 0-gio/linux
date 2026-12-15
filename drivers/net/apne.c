@@ -127,9 +127,6 @@ struct net_device * __init apne_probe(int unit)
 #endif
 	int err;
 
-	if (!MACH_IS_AMIGA)
-		return ERR_PTR(-ENODEV);
-
 	if (apne_owned)
 		return ERR_PTR(-ENODEV);
 
@@ -151,6 +148,7 @@ struct net_device * __init apne_probe(int unit)
 		sprintf(dev->name, "eth%d", unit);
 		netdev_boot_setup_check(dev);
 	}
+	SET_MODULE_OWNER(dev);
 
 	/* disable pcmcia irq for readtuple */
 	pcmcia_disable_irq();
@@ -207,7 +205,6 @@ static int __init apne_probe1(struct net_device *dev, int ioaddr)
     int neX000, ctron;
 #endif
     static unsigned version_printed;
-    DECLARE_MAC_BUF(mac);
 
     if (ei_debug  &&  version_printed++ == 0)
 	printk(version);
@@ -250,7 +247,7 @@ static int __init apne_probe1(struct net_device *dev, int ioaddr)
 	    {0x00,	NE_EN0_RSARHI},
 	    {E8390_RREAD+E8390_START, NE_CMD},
 	};
-	for (i = 0; i < ARRAY_SIZE(program_seq); i++) {
+	for (i = 0; i < sizeof(program_seq)/sizeof(program_seq[0]); i++) {
 	    outb(program_seq[i].value, ioaddr + program_seq[i].offset);
 	}
 
@@ -314,18 +311,17 @@ static int __init apne_probe1(struct net_device *dev, int ioaddr)
 #endif
 
     dev->base_addr = ioaddr;
-    dev->irq = IRQ_AMIGA_PORTS;
 
     /* Install the Interrupt handler */
-    i = request_irq(dev->irq, apne_interrupt, IRQF_SHARED, DRV_NAME, dev);
+    i = request_irq(IRQ_AMIGA_PORTS, apne_interrupt, IRQF_SHARED, DRV_NAME, dev);
     if (i) return i;
 
-    for(i = 0; i < ETHER_ADDR_LEN; i++)
+    for(i = 0; i < ETHER_ADDR_LEN; i++) {
+	printk(" %2.2x", SA_prom[i]);
 	dev->dev_addr[i] = SA_prom[i];
+    }
 
-    printk(" %s\n", print_mac(mac, dev->dev_addr));
-
-    printk("%s: %s found.\n", dev->name, name);
+    printk("\n%s: %s found.\n", dev->name, name);
 
     ei_status.name = name;
     ei_status.tx_start_page = start_page;
@@ -572,7 +568,7 @@ static irqreturn_t apne_interrupt(int irq, void *dev_id)
 #ifdef MODULE
 static struct net_device *apne_dev;
 
-static int __init apne_module_init(void)
+int init_module(void)
 {
 	apne_dev = apne_probe(-1);
 	if (IS_ERR(apne_dev))
@@ -580,7 +576,7 @@ static int __init apne_module_init(void)
 	return 0;
 }
 
-static void __exit apne_module_exit(void)
+void cleanup_module(void)
 {
 	unregister_netdev(apne_dev);
 
@@ -594,8 +590,7 @@ static void __exit apne_module_exit(void)
 
 	free_netdev(apne_dev);
 }
-module_init(apne_module_init);
-module_exit(apne_module_exit);
+
 #endif
 
 static int init_pcmcia(void)

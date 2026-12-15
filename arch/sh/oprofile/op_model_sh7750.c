@@ -16,6 +16,7 @@
 #include <linux/errno.h>
 #include <linux/interrupt.h>
 #include <linux/fs.h>
+#include <linux/notifier.h>
 #include <asm/uaccess.h>
 #include <asm/io.h>
 
@@ -42,6 +43,8 @@
  * SH7750/SH7750S have 2 perf counters
  */
 #define NR_CNTRS	2
+
+extern const char *get_cpu_subtype(void);
 
 struct op_counter_config {
 	unsigned long enabled;
@@ -108,11 +111,16 @@ static struct op_counter_config ctr[NR_CNTRS];
  * behavior.
  */
 
-static int sh7750_timer_notify(struct pt_regs *regs)
+static int sh7750_timer_notify(struct notifier_block *self,
+			       unsigned long val, void *regs)
 {
-	oprofile_add_sample(regs, 0);
+	oprofile_add_sample((struct pt_regs *)regs, 0);
 	return 0;
 }
+
+static struct notifier_block sh7750_timer_notifier = {
+	.notifier_call		= sh7750_timer_notify,
+};
 
 static u64 sh7750_read_counter(int counter)
 {
@@ -134,7 +142,7 @@ static u64 sh7750_read_counter(int counter)
  */
 static inline int to_counter(struct file *file)
 {
-	const unsigned char *name = file->f_path.dentry->d_parent->d_name.name;
+	const unsigned char *name = file->f_dentry->d_parent->d_name.name;
 
 	return (int)simple_strtol(name, NULL, 10);
 }
@@ -179,7 +187,7 @@ static ssize_t sh7750_write_count(struct file *file, const char __user *buf,
 	return count;
 }
 
-static const struct file_operations count_fops = {
+static struct file_operations count_fops = {
 	.read		= sh7750_read_count,
 	.write		= sh7750_write_count,
 };
@@ -232,7 +240,7 @@ static int sh7750_perf_counter_start(void)
 		ctrl_outw(pmcr | PMCR_ENABLE, PMCR2);
 	}
 
-	return register_timer_hook(sh7750_timer_notify);
+	return register_profile_notifier(&sh7750_timer_notifier);
 }
 
 static void sh7750_perf_counter_stop(void)
@@ -240,7 +248,7 @@ static void sh7750_perf_counter_stop(void)
 	ctrl_outw(ctrl_inw(PMCR1) & ~PMCR_PMEN, PMCR1);
 	ctrl_outw(ctrl_inw(PMCR2) & ~PMCR_PMEN, PMCR2);
 
-	unregister_timer_hook(sh7750_timer_notify);
+	unregister_profile_notifier(&sh7750_timer_notifier);
 }
 
 static struct oprofile_operations sh7750_perf_counter_ops = {
@@ -249,15 +257,16 @@ static struct oprofile_operations sh7750_perf_counter_ops = {
 	.stop		= sh7750_perf_counter_stop,
 };
 
-int __init oprofile_arch_init(struct oprofile_operations *ops)
+int __init oprofile_arch_init(struct oprofile_operations **ops)
 {
-	if (!(current_cpu_data.flags & CPU_HAS_PERF_COUNTER))
+	if (!(cpu_data->flags & CPU_HAS_PERF_COUNTER))
 		return -ENODEV;
 
-	ops = &sh7750_perf_counter_ops;
-	ops->cpu_type = "sh/sh7750";
+	sh7750_perf_counter_ops.cpu_type = (char *)get_cpu_subtype();
+	*ops = &sh7750_perf_counter_ops;
 
-	printk(KERN_INFO "oprofile: using SH-4 performance monitoring.\n");
+	printk(KERN_INFO "oprofile: using SH-4 (%s) performance monitoring.\n",
+	       sh7750_perf_counter_ops.cpu_type);
 
 	/* Clear the counters */
 	ctrl_outw(ctrl_inw(PMCR1) | PMCR_PMCLR, PMCR1);
@@ -269,3 +278,4 @@ int __init oprofile_arch_init(struct oprofile_operations *ops)
 void oprofile_arch_exit(void)
 {
 }
+

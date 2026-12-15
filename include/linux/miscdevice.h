@@ -12,7 +12,6 @@
 #define APOLLO_MOUSE_MINOR 7
 #define PC110PAD_MINOR 9
 /*#define ADB_MOUSE_MINOR 10	FIXME OBSOLETE */
-#define FACTORY_RESET_MINOR	129	/* Factory reset minor */
 #define WATCHDOG_MINOR		130	/* Watchdog timer     */
 #define TEMP_MINOR		131	/* Temperature Sensor */
 #define RTC_MINOR 135
@@ -30,21 +29,21 @@
 
 #define TUN_MINOR	     200
 #define	HPET_MINOR	     228
-#define KVM_MINOR            232
 
 struct device;
+struct class_device;
 
 struct miscdevice  {
 	int minor;
 	const char *name;
 	const struct file_operations *fops;
 	struct list_head list;
-	struct device *parent;
-	struct device *this_device;
+	struct device *dev;
+	struct class_device *class;
 };
 
 extern int misc_register(struct miscdevice * misc);
-extern int misc_deregister(struct miscdevice *misc);
+extern int misc_deregister(struct miscdevice * misc);
 
 #define MODULE_ALIAS_MISCDEV(minor)				\
 	MODULE_ALIAS("char-major-" __stringify(MISC_MAJOR)	\

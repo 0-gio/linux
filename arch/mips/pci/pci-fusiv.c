@@ -18,23 +18,25 @@
 #include <linux/delay.h>
 #include <asm/bootinfo.h>
 
+#ifdef CONFIG_FUSIV_VX160
+#include <asm/mach-adi_fusiv/adi6843.h>
+#include <asm/mach-adi_fusiv/fusivpci.h>
+#endif
+
 #ifdef CONFIG_FUSIV_VX180
-#include <ikan6850.h>
-#include <fusivpci.h>
+#include <asm/mach-ikan_mips/ikan6850.h>
+#include <asm/mach-ikan_mips/fusivpci.h>
 #ifdef CONFIG_ATM
 #ifndef CONFIG_FUSIV_KERNEL_VX180_AVDSL_MODULE
 #define VX180A
 #endif
 #endif
-/* for all TARGETS other than Vx180 & its derivatives */
-#else
-#include <adi6843.h>
-#include <fusivpci.h>
 #endif
 
 #define PCI_ACCESS_READ  0
 #define PCI_ACCESS_WRITE 1
 #define PCI_MAX_SLOTS 	4
+
 
 extern int board_memsize;
 static spinlock_t fusiv_pci_lock;
@@ -231,9 +233,7 @@ static int fusiv_pcibios_write(struct pci_bus *bus, unsigned int devfn,
 
 	if (fusiv_pcibios_config_access
 	    (PCI_ACCESS_WRITE, bus, devfn, where, &data))
-        {
-	     return -1;
-        }
+		return -1;
 
 	return PCIBIOS_SUCCESSFUL;
 }
@@ -368,7 +368,14 @@ int __init fusiv_pci_setup(void)
 	  PCI_ID = (PCI_OUR_DEV_ID << 16) | PCI_OUR_VENDOR_ID;
 	  PCI_REV = (PCI_OUR_CLASS << 8) | PCI_OUR_REV;
 	  PCI_SVID = (PCI_OUR_SS_DEV_ID << 16) | PCI_OUR_SS_VENDOR_ID;
+	  /*== AVM/SKI 20081029 ==
+	   * Enable HW support for endianess swap.
+	   * */
+#if 1
+	  PCI_CONTROL =  PCI_EN | INTA_EN|INB_ADDR_TR_EN;
+#else
 	  PCI_CONTROL =  PCI_EN | INTA_EN|INB_ADDR_TR_EN |OUTB_END_EN;			//Leo, this and this only
+#endif
 
 
 	  PCI_MBAR_CONF = 0x11;				// standard 
@@ -448,12 +455,41 @@ int __init fusiv_pci_setup(void)
 
 	  mdelay (20);
 
+#define VX180_GPIO_MEMORY_BASE             (0x19000000)
+#define VX180_GPIO_DIR_NEW_BASE            KSEG1ADDR(0x40024 + VX180_GPIO_MEMORY_BASE)
+#define VX180_GPIO_FLAG_NEW_BASE           KSEG1ADDR(0x40028 + VX180_GPIO_MEMORY_BASE)
+#define VX180_GPIO_INTREN_NEW_BASE         KSEG1ADDR(0x4002C + VX180_GPIO_MEMORY_BASE)
+#define VX180_GPIO_POLAR_NEW_BASE          KSEG1ADDR(0x40034 + VX180_GPIO_MEMORY_BASE)
+#define VX180_GPIO_EDGE_NEW_BASE           KSEG1ADDR(0x40038 + VX180_GPIO_MEMORY_BASE)
+#define VX180_GPIO_BOTH_NEW_BASE           KSEG1ADDR(0x4003C + VX180_GPIO_MEMORY_BASE)
+
+
+    *(unsigned short *)VX180_GPIO_INTREN_NEW_BASE = 1;  /*--- mask pci_clkrun interrupt ---*/
+    *(unsigned short *)VX180_GPIO_DIR_NEW_BASE    = 1;  /*--- pci_clkrun as output ---*/
+    /*--- *(unsigned short *)VX180_GPIO_DIR_NEW_BASE    = 0; ---*/  /*--- pci_clkrun as input ---*/
+    *(unsigned short *)VX180_GPIO_POLAR_NEW_BASE  = 1;  /*--- active low ---*/
+    *(unsigned short *)VX180_GPIO_EDGE_NEW_BASE   = 0;  /*--- level ---*/
+    *(unsigned short *)VX180_GPIO_BOTH_NEW_BASE   = 0;  /*--- no both, no flanke ---*/
+
+    ((unsigned short *)VX180_GPIO_FLAG_NEW_BASE)[0] = 1 | 2;  /*--- clear clk run pin (leave clkmux 1) ---*/
+    /*--- ((unsigned short *)VX180_GPIO_FLAG_NEW_BASE)[1] = 1 | 2; ---*/  /*--- set clk run pin (leave clkmux 1) ---*/
+
+
+
+
 	register_pci_controller(&fusiv_pci_controller);
+
+	/* == AVM/SKI 20091112 WLAN Performance == 
+	 * Arbiter prioritisation change to improve WLAN performance.
+	 * Suggested and tested by Ikanos.
+	 */
+	*(volatile unsigned int *)0xb9250080 = (*(volatile unsigned int *)0xb9250080 & ~0x0000c000) | 0x00000c0;
+
         return 0;
 }
 
 
-int __init pcibios_map_irq(const struct pci_dev *dev, u8 slot, u8 pin)
+int __init pcibios_map_irq(struct pci_dev *dev, u8 slot, u8 pin)
 {
     PCI_CONTROL |= INTA_EN ;
 

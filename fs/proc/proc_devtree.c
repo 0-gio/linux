@@ -4,7 +4,6 @@
  * Copyright 1997 Paul Mackerras
  */
 #include <linux/errno.h>
-#include <linux/init.h>
 #include <linux/time.h>
 #include <linux/proc_fs.h>
 #include <linux/stat.h>
@@ -39,7 +38,7 @@ static int property_read_proc(char *page, char **start, off_t off,
 		n = count;
 	else
 		*eof = 1;
-	memcpy(page, (char *)pp->value + off, n);
+	memcpy(page, pp->value + off, n);
 	*start = page;
 	return n;
 }
@@ -215,7 +214,7 @@ void proc_device_tree_add_node(struct device_node *np,
 /*
  * Called on initialization to set up the /proc/device-tree subtree
  */
-void __init proc_device_tree_init(void)
+void proc_device_tree_init(void)
 {
 	struct device_node *root;
 	if ( !have_of )

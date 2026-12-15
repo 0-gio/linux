@@ -15,14 +15,14 @@
  *  by Durgesh Pattamatta <pattamattad@sharpsec.com>
  * Modified for AMD Alchemy Au1xxx
  *  by Matt Porter <mporter@kernel.crashing.org>
- * Modified for IKANOS's IKF68XX
+ * Modified for IKANOS's IKF68XX 
  *  by Vivek Dharmadhikari<vivek.dharmadhikari@analog.com>
  *
  * This file is licenced under the GPL.
  */
 
 #include <linux/platform_device.h>
-#include <asm/ikf68xx_usb.h>
+#include <asm/mach-ikan_mips/ikf68xx_usb.h>
 
 #define USBH_ENABLE_BE (1<<0)
 #define USBH_ENABLE_C  (1<<1)
@@ -53,7 +53,7 @@ static void ikf68xx_start_ohci_hc(struct platform_device *dev)
 		/* == AVM/WK 20081215 ==
 		 * This register address is reserved on VX180.
 		 */
-#if 0
+#if 0 
         /* program DDR register */
         *((int *)0xb9180020) = 0x00100060;
         udelay(1000);
@@ -80,7 +80,7 @@ static void ikf68xx_start_ohci_hc(struct platform_device *dev)
         udelay(1000);
 
         *clock_gate_control_reg |= (1 << 13);
-
+       
 	printk(KERN_DEBUG __FILE__
 	": Clock to USB host has been enabled \n");
 
@@ -131,7 +131,7 @@ int usb_hcd_ikf68xx_ohci_probe (const struct hc_driver *driver,
 
 	printk(KERN_DEBUG __FILE__": Probing USB OHCI  \n");
 
-
+        
         /* offset 1 contains IRQ info */
 	if(dev->resource[1].flags != IORESOURCE_IRQ) {
 		pr_debug ("resource[1] is not IORESOURCE_IRQ");
@@ -265,19 +265,24 @@ static const struct hc_driver ohci_ikf68xx_hc_driver = {
 
 /*-------------------------------------------------------------------------*/
 
-static int ohci_hcd_ikf68xx_drv_probe(struct platform_device *pdev)
+static int ohci_hcd_ikf68xx_drv_probe(struct device *dev)
 {
+	struct platform_device *pdev = to_platform_device(dev);
+	int ret;
+
 	pr_debug ("In ohci_hcd_ikf68xx_drv_probe");
 
 	if (usb_disabled())
 		return -ENODEV;
 
-	return usb_hcd_ikf68xx_ohci_probe(&ohci_ikf68xx_hc_driver, pdev);
+	ret = usb_hcd_ikf68xx_ohci_probe(&ohci_ikf68xx_hc_driver, pdev);
+	return ret;
 }
 
-static int ohci_hcd_ikf68xx_drv_remove(struct platform_device *pdev)
+static int ohci_hcd_ikf68xx_drv_remove(struct device *dev)
 {
-	struct usb_hcd *hcd = platform_get_drvdata(pdev);
+	struct platform_device *pdev = to_platform_device(dev);
+	struct usb_hcd *hcd = dev_get_drvdata(dev);
 
 	pr_debug ("In ohci_hcd_ikf68xx_drv_remove");
 	usb_hcd_ikf68xx_remove(hcd, pdev);
@@ -300,14 +305,28 @@ static int ohci_hcd_ikf68xx_drv_resume(struct device *dev)
 }
 */
 
-MODULE_ALIAS("ikf68xx-ohci-hcd");
-static struct platform_driver ohci_hcd_ikf68xx_driver = {
+static struct device_driver ohci_hcd_ikf68xx_driver = {
+	.name		= "ikf68xx-ohci-hcd",
+	.bus		= &platform_bus_type,
 	.probe		= ohci_hcd_ikf68xx_drv_probe,
 	.remove		= ohci_hcd_ikf68xx_drv_remove,
-	/*.suspend	= ehci_hcd_ikf68xx_drv_suspend, */
-	/*.resume	= ehci_hcd_ikf68xx_drv_resume, */
-	.driver = {
-		.name		= "ikf68xx-ohci-hcd",
-		.bus		= &platform_bus_type,
-	}
+	/*.suspend	= ohci_hcd_ikf68xx_drv_suspend, */
+	/*.resume	= ohci_hcd_ikf68xx_drv_resume, */
 };
+
+static int __init ohci_hcd_ikf68xx_init (void)
+{
+	pr_debug (DRIVER_INFO " (IKF68XX OHCI)\n");
+	pr_debug ("block sizes: ed %d td %d\n",
+		sizeof (struct ed), sizeof (struct td));
+
+	return driver_register(&ohci_hcd_ikf68xx_driver);
+}
+
+static void __exit ohci_hcd_ikf68xx_cleanup (void)
+{
+	driver_unregister(&ohci_hcd_ikf68xx_driver);
+}
+
+module_init (ohci_hcd_ikf68xx_init);
+module_exit (ohci_hcd_ikf68xx_cleanup);

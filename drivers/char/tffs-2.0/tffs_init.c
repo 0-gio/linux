@@ -17,7 +17,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
@@ -27,9 +26,8 @@
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
+#include <asm/semaphore.h>
 #include <asm/errno.h>
-#include <linux/semaphore.h>
-#include <linux/device.h>
 #include <linux/wait.h>
 #include <linux/cdev.h>
 #include <linux/fs.h>
@@ -39,10 +37,8 @@
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
- 
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-#define TFFS_UDEV
-#endif/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
+#include <asm/mach_avm.h>
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -51,8 +47,7 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-
-int tffs_mtd[2];
+int tffs_mtd[2] = { CONFIG_TFFS_MTD_DEVICE_0, CONFIG_TFFS_MTD_DEVICE_1 };
 MODULE_PARM_DESC (tffs_mtd, "MTD device used for tiny flash file system with double buffering");
 MODULE_DESCRIPTION("TFFS 'tiny flash file system with double buffering' driver version 2.2");
 MODULE_SUPPORTED_DEVICE("MTD[0..n]");
@@ -63,6 +58,16 @@ MODULE_VERSION(TFFS_VERSION);
 #ifdef CONFIG_PROC_FS
 static struct proc_dir_entry *tffs_proc;
 #endif /*--- #ifdef CONFIG_PROC_FS ---*/
+
+#ifdef TFFS_BLOCK_MTD
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct _tffs_bdev tffs_bdev = {
+    use_bdev: 0,
+    filep:    NULL,
+    size:     -1,
+};
+#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -173,10 +178,6 @@ static void __init tffs_init_cleanup(void) {
         kobject_put(&tffs.cdev_ticfg->kobj);
         cdev_del(tffs.cdev_ticfg);
     }
-#if defined(TFFS_UDEV)
-    device_destroy(tffs.osclass, 1);
-    class_destroy(tffs.osclass);
-#endif/*--- #if defined(TFFS_UDEV) ---*/
     if(tffs.cdev) {
         kobject_put(&tffs.cdev->kobj);
         cdev_del(tffs.cdev);
@@ -190,14 +191,10 @@ int __init tffs_init(void) {
     int reason;
 
     DBG((KERN_INFO "[tffs] alloc_chrdev_region() param=mtd%u\n", tffs_mtd[0]));
-    DBG((KERN_INFO "[tffs] CONFIG_TFFS_MTD_DEVICE_0=%u CONFIG_TFFS_MTD_DEVICE_1=%u\n", tffs_mtd[0], tffs_mtd[1]));
-    tffs.device = MKDEV(0, 0);
-	/*
-	 *  Hier muss alloc_chrdev_region genutzt werden, da sonst
-	 *  die Devices sich nicht oeffnen lassen, calle
-	 */
-    /*--- reason = register_chrdev_region(tffs.device, 1, "tffs"); --- */
-    reason = alloc_chrdev_region(&tffs.device, 0, 1, "tffs");
+    DBG((KERN_INFO "[tffs] CONFIG_TFFS_MTD_DEVICE_0=%u CONFIG_TFFS_MTD_DEVICE_1=%u\n", CONFIG_TFFS_MTD_DEVICE_0, CONFIG_TFFS_MTD_DEVICE_1));
+    tffs.device = MKDEV(TFFS_MAJOR, 0);
+    reason = register_chrdev_region(tffs.device, 1, "tffs");
+    /*--- reason = alloc_chrdev_region(&tffs.device, 0, 1, "tffs"); ---*/
     if(reason) {
         /*--- DBG((KERN_ERR "[tffs] alloc_chrdev_region failed: reason %d!\n", reason)); ---*/
         DBG((KERN_ERR "[tffs] register_chrdev_region failed: reason %d!\n", reason));
@@ -223,18 +220,23 @@ int __init tffs_init(void) {
         return -ERESTARTSYS;
     }
 
-#if defined(TFFS_UDEV)
-    /*--- Geraetedatei anlegen: ---*/
-    tffs.osclass = class_create(THIS_MODULE, MODULE_NAME);
-    device_create(tffs.osclass, NULL, 1, NULL, "%s%d", "tffs", 0);
-#endif/*--- #if defined(TFFS_UDEV) ---*/
-
-    if(TFFS_Init(tffs_mtd[0], tffs_mtd[1])) {
-        tffs_cleanup();
-        tffs_init_cleanup();
-        DBG((KERN_ERR "[tffs] TFFS_Init failed!\n"));
-        return -ERESTARTSYS;
-    }
+#ifdef TFFS_BLOCK_MTD
+    if(tffs_bdev.use_bdev) {
+printk(KERN_ERR "[%s] 1\n", __FUNCTION__);
+        if(TFFS_Init(0, 1)) {
+            tffs_cleanup();
+            tffs_init_cleanup();
+            DBG((KERN_ERR "[tffs] TFFS_Init_bdev failed!\n"));
+            return -ERESTARTSYS;
+        }
+    } else 
+#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
+        if(TFFS_Init(tffs_mtd[0], tffs_mtd[1])) {
+            tffs_cleanup();
+            tffs_init_cleanup();
+            DBG((KERN_ERR "[tffs] TFFS_Init failed!\n"));
+            return -ERESTARTSYS;
+        }
 
     sema_init(&tffs_sema, 1);
     sema_init(&tffs_event_sema, 0);
@@ -319,4 +321,32 @@ static void tffs_cleanup(void) {
 
 module_exit(tffs_cleanup);
 
+#ifdef TFFS_BLOCK_MTD
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int __init tffs_setup_partition(char *p) {
+    // Erwarteter String: "/dev/sda1,0x10000"
+    //
+    printk("[%s] str=\"%s\"\n", __FUNCTION__, p);
+    if(p) {
+        char *pp = strchr(p, ',');
+        if(pp) {
+            pp++;
+            tffs_bdev.size = (unsigned int)simple_strtoul(pp, NULL, 16);
+            memcpy(tffs_bdev.path, p, pp-p);
+            tffs_bdev.path[pp-p] = '\0';
+        }
+    }
 
+    //---------
+    // Pruefungen
+    if(!tffs_bdev.size) {
+        DBG((KERN_ERR "[%s] failed to open blockdevice! Invalid size of: %u | Setup string: %s\n", __FUNCTION__, (unsigned int)tffs_bdev.size, p));
+        return -1;
+    }
+
+    tffs_bdev.use_bdev = 1;
+    return 0;
+}
+__setup("tffs_partition=", tffs_setup_partition);
+#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/

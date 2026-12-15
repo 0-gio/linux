@@ -1,4 +1,4 @@
-#include "../../x86/include/asm/unistd_32.h"
+#include <asm-i386/unistd.h>
 
 unsigned ia32_dir_class[] = {
 #include <asm-generic/audit_dir_write.h>
@@ -17,11 +17,6 @@ unsigned ia32_write_class[] = {
 
 unsigned ia32_read_class[] = {
 #include <asm-generic/audit_read.h>
-~0U
-};
-
-unsigned ia32_signal_class[] = {
-#include <asm-generic/audit_signal.h>
 ~0U
 };
 

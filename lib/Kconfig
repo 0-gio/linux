@@ -4,15 +4,6 @@
 
 menu "Library routines"
 
-config BITREVERSE
-	tristate
-
-config GENERIC_FIND_FIRST_BIT
-	bool
-
-config GENERIC_FIND_NEXT_BIT
-	bool
-
 config CRC_CCITT
 	tristate "CRC-CCITT functions"
 	help
@@ -29,38 +20,14 @@ config CRC16
 	  the kernel tree does. Such modules that use library CRC16
 	  functions require M here.
 
-config CRC_T10DIF
-	tristate "CRC calculation for the T10 Data Integrity Field"
-	help
-	  This option is only needed if a module that's not in the
-	  kernel tree needs to calculate CRC checks for use with the
-	  SCSI data integrity subsystem.
-
-config CRC_ITU_T
-	tristate "CRC ITU-T V.41 functions"
-	help
-	  This option is provided for the case where no in-kernel-tree
-	  modules require CRC ITU-T V.41 functions, but a module built outside
-	  the kernel tree does. Such modules that use library CRC ITU-T V.41
-	  functions require M here.
-
 config CRC32
 	tristate "CRC32 functions"
 	default y
-	select BITREVERSE
 	help
 	  This option is provided for the case where no in-kernel-tree
 	  modules require CRC32 functions, but a module built outside the
 	  kernel tree does. Such modules that use library CRC32 functions
 	  require M here.
-
-config CRC7
-	tristate "CRC7 functions"
-	help
-	  This option is provided for the case where no in-kernel-tree
-	  modules require CRC7 functions, but a module built outside
-	  the kernel tree does. Such modules that use library CRC7
-	  functions require M here.
 
 config LIBCRC32C
 	tristate "CRC32c (Castagnoli, et al) Cyclic Redundancy-Check"
@@ -83,12 +50,6 @@ config ZLIB_INFLATE
 	tristate
 
 config ZLIB_DEFLATE
-	tristate
-
-config LZO_COMPRESS
-	tristate
-
-config LZO_DECOMPRESS
 	tristate
 
 #
@@ -134,27 +95,6 @@ config TEXTSEARCH_FSM
 # plist support is select#ed if needed
 #
 config PLIST
-	boolean
-
-config HAS_IOMEM
-	boolean
-	depends on !NO_IOMEM
-	default y
-
-config HAS_IOPORT
-	boolean
-	depends on HAS_IOMEM && !NO_IOPORT
-	default y
-
-config HAS_DMA
-	boolean
-	depends on !NO_DMA
-	default y
-
-config CHECK_SIGNATURE
-	bool
-
-config HAVE_LMB
 	boolean
 
 endmenu

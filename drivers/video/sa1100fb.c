@@ -167,7 +167,6 @@
 #include <linux/string.h>
 #include <linux/interrupt.h>
 #include <linux/slab.h>
-#include <linux/mm.h>
 #include <linux/fb.h>
 #include <linux/delay.h>
 #include <linux/init.h>
@@ -175,13 +174,13 @@
 #include <linux/cpufreq.h>
 #include <linux/platform_device.h>
 #include <linux/dma-mapping.h>
-#include <linux/mutex.h>
 
-#include <mach/hardware.h>
+#include <asm/hardware.h>
 #include <asm/io.h>
 #include <asm/mach-types.h>
-#include <mach/assabet.h>
-#include <mach/shannon.h>
+#include <asm/uaccess.h>
+#include <asm/arch/assabet.h>
+#include <asm/arch/shannon.h>
 
 /*
  * debugging?
@@ -1109,7 +1108,7 @@ static void set_ctrlr_state(struct sa1100fb_info *fbi, u_int state)
 {
 	u_int old_state;
 
-	mutex_lock(&fbi->ctrlr_lock);
+	down(&fbi->ctrlr_sem);
 
 	old_state = fbi->state;
 
@@ -1194,16 +1193,16 @@ static void set_ctrlr_state(struct sa1100fb_info *fbi, u_int state)
 		}
 		break;
 	}
-	mutex_unlock(&fbi->ctrlr_lock);
+	up(&fbi->ctrlr_sem);
 }
 
 /*
  * Our LCD controller task (which is called when we blank or unblank)
  * via keventd.
  */
-static void sa1100fb_task(struct work_struct *w)
+static void sa1100fb_task(void *dummy)
 {
-	struct sa1100fb_info *fbi = container_of(w, struct sa1100fb_info, task);
+	struct sa1100fb_info *fbi = dummy;
 	u_int state = xchg(&fbi->task_state, -1);
 
 	set_ctrlr_state(fbi, state);
@@ -1445,8 +1444,8 @@ static struct sa1100fb_info * __init sa1100fb_init_fbinfo(struct device *dev)
 					  fbi->max_bpp / 8;
 
 	init_waitqueue_head(&fbi->ctrlr_wait);
-	INIT_WORK(&fbi->task, sa1100fb_task);
-	mutex_init(&fbi->ctrlr_lock);
+	INIT_WORK(&fbi->task, sa1100fb_task, fbi);
+	init_MUTEX(&fbi->ctrlr_sem);
 
 	return fbi;
 }

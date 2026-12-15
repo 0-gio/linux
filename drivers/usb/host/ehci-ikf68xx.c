@@ -21,7 +21,7 @@
  */
 
 #include <linux/platform_device.h>
-#include <asm/ikf68xx_usb.h>
+#include <asm/mach-ikan_mips/ikf68xx_usb.h>
 
 #define USBH_ENABLE_BE (1<<0)
 #define USBH_ENABLE_C  (1<<1)
@@ -81,7 +81,7 @@ static void ikf68xx_start_ehci_hc(struct platform_device *dev)
         udelay(1000);
 
         *clock_gate_control_reg |= (1 << 13);
-
+       
 	pr_debug(__FILE__ ": Clock to USB host has been enabled \n");
 
         /*=================================

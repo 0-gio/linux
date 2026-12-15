@@ -3,12 +3,8 @@
 
 #include <linux/list.h>
 #include <linux/backing-dev.h>
-#include <linux/wait.h>
-
-#include <asm/atomic.h>
 
 struct nfs_iostats;
-struct nlm_host;
 
 /*
  * The nfs_client identifies our client state to the server.
@@ -18,29 +14,28 @@ struct nfs_client {
 	int			cl_cons_state;	/* current construction state (-ve: init error) */
 #define NFS_CS_READY		0		/* ready to be used */
 #define NFS_CS_INITING		1		/* busy initialising */
+	int			cl_nfsversion;	/* NFS protocol version */
 	unsigned long		cl_res_state;	/* NFS resources state */
+#define NFS_CS_RPCIOD		0		/* - rpciod started */
 #define NFS_CS_CALLBACK		1		/* - callback started */
 #define NFS_CS_IDMAP		2		/* - idmap started */
 #define NFS_CS_RENEWD		3		/* - renewd started */
-	struct sockaddr_storage	cl_addr;	/* server identifier */
-	size_t			cl_addrlen;
+	struct sockaddr_in	cl_addr;	/* server identifier */
 	char *			cl_hostname;	/* hostname of server */
 	struct list_head	cl_share_link;	/* link in global client list */
 	struct list_head	cl_superblocks;	/* List of nfs_server structs */
 
 	struct rpc_clnt *	cl_rpcclient;
 	const struct nfs_rpc_ops *rpc_ops;	/* NFS protocol vector */
-	int			cl_proto;	/* Network transport protocol */
-
-	struct rpc_cred		*cl_machine_cred;
+	unsigned long		retrans_timeo;	/* retransmit timeout */
+	unsigned int		retrans_count;	/* number of retransmit tries */
 
 #ifdef CONFIG_NFS_V4
 	u64			cl_clientid;	/* constant */
 	nfs4_verifier		cl_confirm;
 	unsigned long		cl_state;
 
-	struct rb_root		cl_openowner_id;
-	struct rb_root		cl_lockowner_id;
+	u32			cl_lockowner_id;
 
 	/*
 	 * The following rwsem ensures exclusive access to the server
@@ -49,12 +44,14 @@ struct nfs_client {
 	struct rw_semaphore	cl_sem;
 
 	struct list_head	cl_delegations;
-	struct rb_root		cl_state_owners;
+	struct list_head	cl_state_owners;
+	struct list_head	cl_unused;
+	int			cl_nunused;
 	spinlock_t		cl_lock;
 
 	unsigned long		cl_lease_time;
 	unsigned long		cl_last_renewal;
-	struct delayed_work	cl_renewd;
+	struct work_struct	cl_renewd;
 
 	struct rpc_wait_queue	cl_rpcwaitq;
 
@@ -67,7 +64,7 @@ struct nfs_client {
 	/* Our own IP address, as a null-terminated string.
 	 * This is used to generate the clientid, and the callback address.
 	 */
-	char			cl_ipaddr[48];
+	char			cl_ipaddr[16];
 	unsigned char		cl_id_uniquifier;
 #endif
 };
@@ -83,10 +80,8 @@ struct nfs_server {
 	struct list_head	master_link;	/* link in master servers list */
 	struct rpc_clnt *	client;		/* RPC client handle */
 	struct rpc_clnt *	client_acl;	/* ACL RPC client handle */
-	struct nlm_host		*nlm_host;	/* NLM client handle */
 	struct nfs_iostats *	io_stats;	/* I/O statistics */
 	struct backing_dev_info	backing_dev_info;
-	atomic_long_t		writeback;	/* number of writeback pages */
 	int			flags;		/* various flags */
 	unsigned int		caps;		/* server capabilities */
 	unsigned int		rsize;		/* read size */
@@ -95,7 +90,6 @@ struct nfs_server {
 	unsigned int		wpages;		/* write size (in pages) */
 	unsigned int		wtmult;		/* server disk block size */
 	unsigned int		dtsize;		/* readdir size */
-	unsigned short		port;		/* "port=" setting */
 	unsigned int		bsize;		/* server block size */
 	unsigned int		acregmin;	/* attr cache timeouts */
 	unsigned int		acregmax;
@@ -117,15 +111,6 @@ struct nfs_server {
 						   filesystem */
 #endif
 	void (*destroy)(struct nfs_server *);
-
-	atomic_t active; /* Keep trace of any activity to this server */
-
-	/* mountd-related mount options */
-	struct sockaddr_storage	mountd_address;
-	size_t			mountd_addrlen;
-	u32			mountd_version;
-	unsigned short		mountd_port;
-	unsigned short		mountd_protocol;
 };
 
 /* Server capabilities */

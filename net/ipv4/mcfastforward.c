@@ -21,12 +21,6 @@
 
 /* #define MCFASTFORWARD_DEBUG */
 
-#ifndef MULTICAST
-#define MULTICAST(x)        (((x) & htonl(0xf0000000)) == htonl(0xe0000000))
-#endif
-#ifndef LOCAL_MCAST
-#define LOCAL_MCAST(x)      (((x) & htonl(0xFFFFFF00)) == htonl(0xE0000000))
-#endif
 #ifndef LOCALAREA_MCAST
 #define LOCALAREA_MCAST(x)  (((x) & htonl(0xFFFF0000)) == htonl(0xEFFF0000))
 #endif
@@ -202,7 +196,6 @@ void mcfw_netdriver_unregister(struct mcfw_netdriver *drv)
 /* -------- mcfw_portset ----------------------------------------------- */
 /* --------------------------------------------------------------------- */
 
-#ifdef MCFASTFORWARD_DEBUG
 static char *portset2str(mcfw_portset *p, char *buf, size_t size)
 {
    char *s = buf;
@@ -218,7 +211,6 @@ static char *portset2str(mcfw_portset *p, char *buf, size_t size)
    *s = 0;
    return buf;
 }
-#endif
 
 /* --------------------------------------------------------------------- */
 /* -------- struct mcfilter -------------------------------------------- */
@@ -478,9 +470,7 @@ static int mcgroupmember_change(struct mcgroup *grp,
 								u32 *slist)
 {
    struct mcgroupmember *p, **pp;
-#ifdef MCFASTFORWARD_DEBUG
    char buf[128];
-#endif
 
    for (pp = &grp->members; (p = *pp) != 0;  pp = &p->next) {
 	  if (p->drv == drv && memcmp(p->ethaddr, ethaddr, ETH_ALEN) == 0) {
@@ -727,9 +717,7 @@ static void calc_for_source(struct mcgroup *grp, struct mcsource *source)
 	  for (i=0; i < MAX_NETDRIVER; i++) {
 		 if (mcfwglob.drivers[i]) {
 			struct mcroute *route = &source->routes[i];
-#ifdef MCFASTFORWARD_DEBUG
 			char buf[64];
-#endif
 			int j;
 
 			if (route->n == 0)
@@ -814,6 +802,7 @@ static inline void mcsource_check_skb(struct mcsource *p, struct sk_buff *skb)
    struct iphdr *iph;
    struct rtphdr *rtph;
    struct timeval tv;
+   size_t iphlen;
    u32 msecs, gap = 0;
    u16 seq;
    unsigned off;
@@ -1409,7 +1398,6 @@ void mcfw_multicast_forward_free_id(int id)
 
 /* --------------------------------------------------------------------- */
 
-#ifdef MCFASTFORWARD_DEBUG
 static char *encapdesc2str(char *name, struct encapdesc *p,
                            char *buf, size_t size)
 {
@@ -1420,15 +1408,12 @@ static char *encapdesc2str(char *name, struct encapdesc *p,
 			           p->vlanid, p->pppoesid);
    return buf;
 }
-#endif
 /* --------------------------------------------------------------------- */
 
 int mcfw_multicast_forward_ethernet_del(int id, unsigned char mac[ETH_ALEN])
 {
    unsigned long flags;
-#ifdef MCFASTFORWARD_DEBUG
    char buf[128];
-#endif
 
    if (id >= 0 && id < MCFW_MAXSOURCE) {
       struct mcsourcedata *dp = &mcsourcedata[id];
@@ -1462,9 +1447,7 @@ int mcfw_multicast_forward_ethernet_add(int id,
 										void *iface)
 {
    unsigned long flags;
-#ifdef MCFASTFORWARD_DEBUG
    char buf[128];
-#endif
 
    if (id >= 0 && id < MCFW_MAXSOURCE) {
       struct mcsourcedata *dp = &mcsourcedata[id];

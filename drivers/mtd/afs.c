@@ -21,6 +21,8 @@
    This is access code for flashes using ARM's flash partitioning
    standards.
 
+   $Id: afs.c,v 1.15 2005/11/07 11:14:19 gleixner Exp $
+
 ======================================================================*/
 
 #include <linux/module.h>
@@ -205,10 +207,11 @@ static int parse_afs_partitions(struct mtd_info *mtd,
 	if (!sz)
 		return ret;
 
-	parts = kzalloc(sz, GFP_KERNEL);
+	parts = kmalloc(sz, GFP_KERNEL);
 	if (!parts)
 		return -ENOMEM;
 
+	memset(parts, 0, sz);
 	str = (char *)(parts + idx);
 
 	/*

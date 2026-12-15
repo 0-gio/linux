@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -59,6 +59,7 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpphy_if_g_free_rcb(cpphy_cppi_t *cppi) {
+#warning "TODO cpphy_if_g_free_rcb"
     cpphy_rcb_t *rcb;
 
     /* Free Rx data buffers attached to descriptors, if necessary */
@@ -79,7 +80,7 @@ void cpphy_if_g_free_rcb(cpphy_cppi_t *cppi) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpphy_if_g_data_to_phy_dma (cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
+void cpphy_if_g_data_to_phy_dma(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb) {
     cpmac_priv_t *cpmac_priv = cppi->cpmac_priv;
 
     /* TODO Support for both EMACs and priorities */
@@ -109,7 +110,7 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
     priority = skb->uniq_id >> 24;
     assert(priority < CPPHY_PRIO_QUEUES);
 
-    if(cppi->TxPrioQueues.q[priority].Free == 0) {
+    if(atomic_read(&cppi->TxPrioQueues.q[priority].Free) == 0) {
         DEB_INFOTRC("[%s] No priority queue (%u) entry free!\n", __FUNCTION__, priority);
         return CPMAC_ERR_NO_BUFFER;
     }
@@ -143,7 +144,6 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
     tcb->NextPacket         = NULL;
     tcb->NextDescr          = NULL;
     tcb->skb                = skb;
-    /* Cache write back happens directly before enqueueing the tcb to the DMA */
 
     /* Enqueue tcb to the corresponding priority queue */
     cpphy_if_tcb_enqueue(&cppi->TxPrioQueues.q[priority], tcb);
@@ -157,6 +157,7 @@ cpmac_err_t cpphy_if_g_data_to_phy(cpmac_phy_handle_t phy_handle, struct sk_buff
 /*----------------------------------------------------------------------------------*\
 \*----------------------------------------------------------------------------------*/
 void cpphy_if_g_isr_end(cpmac_phy_handle_t phy_handle) {
+#warning "cpphy_if_g_isr_end needs work."
     CPMAC_MAC_EOI_VECTOR(((cpphy_global_t *)phy_handle)->cpmac_priv->owner->base_addr) = 0;
 }
 
@@ -199,7 +200,7 @@ unsigned int cpphy_if_g_rx_int(cpphy_cppi_t *cppi) {
     cpphy_rcb_t *last_rcb;
 
     /* Handle teardown interrupt */
-    /* FIXME Rx teardown support missing */
+#   warning "Rx teardown support missing"
     /*--- if(cppi->RxTeardownPending) { ---*/
         /*--- if(cpphy_cppi_rx_teardown_int(cppi) == CPMAC_ERR_NOERR) { ---*/
             /*--- return CPMAC_ERR_NOERR; ---*/
@@ -224,11 +225,7 @@ unsigned int cpphy_if_g_rx_int(cpphy_cppi_t *cppi) {
             }
             /* TODO Check, why there were four bytes too many UR8? Tantos? */
             skb_trace(rcb->skb, 22);
-            if(rcb->skb) {
-                cpmac_if_data_from_phy(cppi->cpmac_priv, (struct sk_buff *) rcb->skb, rcb->Buffer.Bits.length - 4);
-            } else {
-                DEB_ERR("[%s] Received rcb %p with skb == NULL !\n", __FUNCTION__, rcb);
-            }
+            cpmac_if_data_from_phy(cppi->cpmac_priv, (struct sk_buff *) rcb->skb, rcb->Buffer.Bits.length - 4);
             last_rcb = rcb;
             rcb = (cpphy_rcb_t *) CPPHY_PHYS_TO_VIRT_NO_CACHE((unsigned int) rcb->NextPacket);
             cpphy_if_g_enqueue_rcb(cppi, last_rcb);
@@ -251,7 +248,7 @@ unsigned int cpphy_if_g_tx_int(cpphy_cppi_t *cppi) {
 
     /* Handle teardown interrupt */
     if(cppi->TxTeardownPending) {
-        /* Missing irq teardown */
+#warning "Missing irq teardown"
         /*--- if(cpphy_if_g_tx_teardown_int(cppi) == CPMAC_ERR_NOERR) { ---*/
             /*--- return CPMAC_ERR_NOERR; ---*/
         /*--- } ---*/

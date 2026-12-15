@@ -10,6 +10,14 @@ config ARCH_DAVINCI644x
 
 comment "DaVinci Board Type"
 
+config MACH_DAVINCI_8160_AVM
+	bool "AVM 8160"
+	default n
+	depends on ARCH_DAVINCI644x
+	help
+	  Configure this option to specify the whether the board used
+	  for development is a 8160
+
 config MACH_DAVINCI_EVM
 	bool "TI DaVinci EVM"
 	default y
@@ -17,6 +25,95 @@ config MACH_DAVINCI_EVM
 	help
 	  Configure this option to specify the whether the board used
 	  for development is a DaVinci EVM
+
+config MACH_DAVINCI_VLYNQ_AVM
+    bool "AVM VLYNQ for Davinci VF"
+    default n
+    depends on MACH_DAVINCI_EVM
+    help
+      Configure this option to activate the AVM driver implementation
+      for the VLYNQ Bus at the VideoFritz.
+
+config MACH_DAVINCI_VLYNQ_TI
+    bool "TI VLYNQ for Davinci VF"
+    default y
+    depends on MACH_DAVINCI_EVM
+    help
+      Configure this option to activate the TI driver implementation
+      for the VLYNQ bus at the VideoFritz.
+
+config DAVINCI_I2C_EXPANDER
+	bool "TI DaVinci I2C Expander"
+	default y
+	depends on I2C && ARCH_DAVINCI644x
+	help
+	  Configure this option to specify whether the board used
+	  has I2C exapnder with ATA, USB, CF.
+
+config DAVINCI_I2C_EXPANDER_ADDR
+	hex "TI DaVinci I2C Expander address"
+	default 0x3A
+	depends on I2C && ARCH_DAVINCI644x && DAVINCI_I2C_EXPANDER
+
+config DAVINCI_MCBSP
+	bool "DaVinci McBSP Driver"
+	depends on ARCH_DAVINCI
+	---help---
+	DaVinci McBSP driver.  Auto-enabled by DaVinci sound driver.
+
+comment "DaVinci Options"
+
+config DAVINCI_BLK_DEV_CF
+	bool "TI DaVinci CF Card Support"
+	default Y
+	depends on BLK_DEV_DAVINCI
+	help
+	  Configure this option to enable CF Card support.
+
+config DAVINCI_DRM_KUNDENVERSION
+    bool "Digital Rights Managment Kunden Firmware"
+    default n
+
+config DAVINCI_GPIO_SHIFT_REGISTER
+    bool "Shift register support for GPIO"
+	depends on ARCH_DAVINCI
+    default n
+
+config DAVINCI_GPIO_SHIFT_REGISTER_COUNT
+    int "Number os shift register for GPIO support"
+    depends on DAVINCI_GPIO_SHIFT_REGISTER
+    default 0
+
+config DAVINCI_GPIO_SHIFT_REGISTER_WIDTH
+    int "GPIO shift register width"
+    depends on DAVINCI_GPIO_SHIFT_REGISTER
+    default 8
+
+config GPIO_OUTPUT_SHIFT_REGISTER_DATA0_CLOCK,
+    int "GPIO used for shift register data 0 clock (LED)"
+    depends on DAVINCI_GPIO_SHIFT_REGISTER
+    default 37
+
+config GPIO_OUTPUT_SHIFT_REGISTER_DATA1_CLOCK,
+    int "GPIO used for shift register data 1 clock (powercontrol)"
+    depends on DAVINCI_GPIO_SHIFT_REGISTER
+    default 38
+
+config GPIO_OUTPUT_SHIFT_REGISTER_MASTER_RESET,
+    int "GPIO used for master reset"
+    depends on DAVINCI_GPIO_SHIFT_REGISTER
+    default -1
+
+config GPIO_OUTPUT_SHIFT_REGISTER_STORAGE_CLOCK,
+    int "GPIO used for shift register storage clock"
+    depends on DAVINCI_GPIO_SHIFT_REGISTER
+    default 39
+
+config GPIO_OUTPUT_SHIFT_REGISTER_DATA,
+    int "GPIO used for shift register data"
+    depends on DAVINCI_GPIO_SHIFT_REGISTER
+    default 40
+
 
 endmenu
 

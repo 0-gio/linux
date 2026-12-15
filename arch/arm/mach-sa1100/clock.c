@@ -9,17 +9,14 @@
 #include <linux/string.h>
 #include <linux/clk.h>
 #include <linux/spinlock.h>
-#include <linux/mutex.h>
 
-#include <mach/hardware.h>
+#include <asm/hardware.h>
+#include <asm/semaphore.h>
 
-/*
- * Very simple clock implementation - we only have one clock to
- * deal with at the moment, so we only match using the "name".
- */
 struct clk {
 	struct list_head	node;
 	unsigned long		rate;
+	struct module		*owner;
 	const char		*name;
 	unsigned int		enabled;
 	void			(*enable)(void);
@@ -27,21 +24,21 @@ struct clk {
 };
 
 static LIST_HEAD(clocks);
-static DEFINE_MUTEX(clocks_mutex);
+static DECLARE_MUTEX(clocks_sem);
 static DEFINE_SPINLOCK(clocks_lock);
 
 struct clk *clk_get(struct device *dev, const char *id)
 {
 	struct clk *p, *clk = ERR_PTR(-ENOENT);
 
-	mutex_lock(&clocks_mutex);
+	down(&clocks_sem);
 	list_for_each_entry(p, &clocks, node) {
-		if (strcmp(id, p->name) == 0) {
+		if (strcmp(id, p->name) == 0 && try_module_get(p->owner)) {
 			clk = p;
 			break;
 		}
 	}
-	mutex_unlock(&clocks_mutex);
+	up(&clocks_sem);
 
 	return clk;
 }
@@ -49,6 +46,7 @@ EXPORT_SYMBOL(clk_get);
 
 void clk_put(struct clk *clk)
 {
+	module_put(clk->owner);
 }
 EXPORT_SYMBOL(clk_put);
 
@@ -103,7 +101,7 @@ static void clk_gpio27_disable(void)
 }
 
 static struct clk clk_gpio27 = {
-	.name		= "SA1111_CLK",
+	.name		= "GPIO27_CLK",
 	.rate		= 3686400,
 	.enable		= clk_gpio27_enable,
 	.disable	= clk_gpio27_disable,
@@ -111,18 +109,18 @@ static struct clk clk_gpio27 = {
 
 int clk_register(struct clk *clk)
 {
-	mutex_lock(&clocks_mutex);
+	down(&clocks_sem);
 	list_add(&clk->node, &clocks);
-	mutex_unlock(&clocks_mutex);
+	up(&clocks_sem);
 	return 0;
 }
 EXPORT_SYMBOL(clk_register);
 
 void clk_unregister(struct clk *clk)
 {
-	mutex_lock(&clocks_mutex);
+	down(&clocks_sem);
 	list_del(&clk->node);
-	mutex_unlock(&clocks_mutex);
+	up(&clocks_sem);
 }
 EXPORT_SYMBOL(clk_unregister);
 

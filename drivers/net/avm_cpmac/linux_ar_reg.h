@@ -25,7 +25,8 @@
  * global Register 32bit
 \*------------------------------------------------------------------------------------------*/
 #define AR8216_GLOBAL_DEVICE_ID         0x00
-#define AR8216_DEVICE_ID                0x101
+#define AR8216_DEVICE_ID                0x0101
+#define AR8226_DEVICE_ID                0x0201
 #define AR8316_DEVICE_ID                0x1001
 
 #define AR8216_GLOBAL_INTERRUPT         0x10
@@ -120,7 +121,7 @@
 \*------------------------------------------------------------------------------------------*/
 #define AR8216_GLOBAL_AR_3              0x58
 #define AR_3_DES_PORT_SHIFT             0
-#define AR_3_DES_PORT_MASK              (((1<<6)-1)<< AR_3_DES_PORT_SHIFT)               
+#define AR_3_DES_PORT_MASK              (((1<<7)-1)<< AR_3_DES_PORT_SHIFT)               
 #define AR_3_DES_PORT_VALUE(value)      (((value)<< AR_3_DES_PORT_SHIFT) & _MASK)           
 
 #define AR_3_AT_PRIORITY_SHIFT          10
@@ -176,19 +177,17 @@
 
 /*--- PORT-STATUS ---*/
 #define AR8216_PORT_STATUS_OFFSET       0x00
-#define ATH_PORT_STATUS_SPEED_10M           (0 <<  0)
-#define ATH_PORT_STATUS_SPEED_100M          (1 <<  0)
-#define ATH_PORT_STATUS_SPEED_1000M         (2 <<  0)
-#define ATH_PORT_STATUS_TXMACEN             (1 <<  2)
-#define ATH_PORT_STATUS_RXMACEN             (1 <<  3)
-#define ATH_PORT_STATUS_TXFLOWEN            (1 <<  4)
-#define ATH_PORT_STATUS_RXFLOWEN            (1 <<  5)
-#define ATH_PORT_STATUS_FULLDUPLEX          (1 <<  6)
-#define ATH_PORT_STATUS_TX_HALF_FLOW_EN     (1 <<  7)
-#define ATH_PORT_STATUS_PHY_LINKUP          (1 <<  8)
-#define ATH_PORT_STATUS_LINKEN              (1 <<  9)
-#define ATH_PORT_STATUS_LINK_PAUSE          (1 << 10)
-#define ATH_PORT_STATUS_ASYNC_PAUSE         (1 << 11)
+#define ATH_PORT_STATUS_SPEED_10M           (0<<0)
+#define ATH_PORT_STATUS_SPEED_100M          (1<<0)
+#define ATH_PORT_STATUS_TXMACEN             (1<<2)
+#define ATH_PORT_STATUS_RXMACEN             (1<<3)
+#define ATH_PORT_STATUS_TXFLOWEN            (1<<4)
+#define ATH_PORT_STATUS_RXFLOWEN            (1<<5)
+#define ATH_PORT_STATUS_FULLDUPLEX          (1<<6)
+#define ATH_PORT_STATUS_PHY_LINKUP          (1<<8)
+#define ATH_PORT_STATUS_LINKEN              (1<<9)
+#define ATH_PORT_STATUS_LINK_PAUSE          (1<<10)
+#define ATH_PORT_STATUS_ASYNC_PAUSE         (1<<11)
 
 /*--- PORT-CONTROL ---*/
 #define AR8216_PORT_CONTROL_OFFSET      0x04
@@ -213,7 +212,7 @@
 #define ATH_PORT_VLAN_VID_MASK              (((1<<12)-1)<<ATH_PORT_VLAN_VID_SHIFT)               
 #define ATH_PORT_VLAN_VID_VALUE(value)      (((value)<<ATH_PORT_VLAN_VID_SHIFT)&ATH_PORT_VLAN_VID_MASK)           
 #define ATH_PORT_VLAN_VID_MEM_SHIFT         16
-#define ATH_PORT_VLAN_VID_MEM_MASK          (((1<<7)-1)<<ATH_PORT_VLAN_VID_MEM_SHIFT)               
+#define ATH_PORT_VLAN_VID_MEM_MASK          (((1<<10)-1)<<ATH_PORT_VLAN_VID_MEM_SHIFT)               
 #define ATH_PORT_VLAN_VID_MEM_VALUE(value)  (((value)<<ATH_PORT_VLAN_VID_MEM_SHIFT)&ATH_PORT_VLAN_VID_MEM_MASK)           
 #define ATH_PORT_VLAN_EG_PRIO_0             (1<<27)
 #define ATH_PORT_VLAN_ING_PRI_SHIFT         28
@@ -232,6 +231,50 @@
 /*--- PORT-PRIORITY ---*/
 #define AR8216_PORT_PRIORITY_OFFSET        0x10
 
+struct ar_port_status { 
+    enum _link_speed { 
+        link_speed_10M   = 0,
+        link_speed_100M  = 1,
+        link_speed_1000M = 2,
+        link_speed_error = 3
+    } link_speed : 2;
+    unsigned int txmac_enable : 1;
+    unsigned int rxmac_enable : 1;
+    unsigned int tx_flow_enable : 1;
+    unsigned int rx_flow_enable : 1;
+    unsigned int full_duplex : 1;
+    unsigned int reserved1 : 1;
+    unsigned int link_status : 1;
+    unsigned int link_mode_enable : 1;
+    unsigned int link_pause_enable : 1;
+    unsigned int link_async_pause_enable : 1;
+    unsigned int reserved2 : (31 - 11);
+};
+
+struct ar_port_control {
+    unsigned int port_state : 3;
+    unsigned int reserved1  : 1;
+    unsigned int learn_one_lock : 1;
+    unsigned int egress_VLAN_mode : 1;
+    unsigned int igmp_mld_enable : 1;
+    unsigned int mac_loop_back : 1;
+    unsigned int single_VLAN_enable : 1;
+    unsigned int learn_enable : 1;
+    unsigned int reserved2 : 1;
+    unsigned int egress_mirror_enable : 1;
+    unsigned int ingress_mirror_enable : 1;
+    unsigned int reserved : (31-18);
+};
+
+struct ar_port_VLAN {
+    unsigned int port_VID : 12;
+    unsigned int reserved1 : 4;
+    unsigned int port_VID_mem : (25 - 15);
+    unsigned int reserved2 : 1;
+    unsigned int ingress_port_prio : 2;
+    unsigned int _802_1Q_mode : 2;
+};
+
 enum _ar_rate_limit {
     ar_rate_limit_128kbits,
     ar_rate_limit_256kbits,
@@ -245,146 +288,28 @@ enum _ar_rate_limit {
     ar_rate_limit_64mbits
 };
 
-#if defined(__LITTLE_ENDIAN_BITFIELD)
-struct ar_port_status { 
-    enum _link_speed { 
-        link_speed_10M   = 0,
-        link_speed_100M  = 1,
-        link_speed_1000M = 2,
-        link_speed_error = 3
-    } link_speed                         : 2;
-    unsigned int txmac_enable            : 1;
-    unsigned int rxmac_enable            : 1;
-    unsigned int tx_flow_enable          : 1;
-    unsigned int rx_flow_enable          : 1;
-    unsigned int full_duplex             : 1;
-    unsigned int reserved1               : 1;
-    unsigned int link_status             : 1;
-    unsigned int link_mode_enable        : 1;
-    unsigned int link_pause_enable       : 1;
-    unsigned int link_async_pause_enable : 1;
-    unsigned int reserved2               : (31 - 11);
-};
-
-struct ar_port_control {
-    unsigned int port_state            : 3;
-    unsigned int reserved1             : 1;
-    unsigned int learn_one_lock        : 1;
-    unsigned int egress_VLAN_mode      : 1;
-    unsigned int igmp_mld_enable       : 1;
-    unsigned int mac_loop_back         : 1;
-    unsigned int single_VLAN_enable    : 1;
-    unsigned int learn_enable          : 1;
-    unsigned int reserved2             : 1;
-    unsigned int egress_mirror_enable  : 1;
-    unsigned int ingress_mirror_enable : 1;
-    unsigned int reserved              : (31-18);
-};
-
-struct ar_port_VLAN {
-    unsigned int port_VID          : 12;
-    unsigned int reserved1         : 4;
-    unsigned int port_VID_mem      : (25 - 15);
-    unsigned int reserved2         : 1;
-    unsigned int ingress_port_prio : 2;
-    unsigned int _802_1Q_mode      : 2;
-};
-
 struct ar_rate_limit {
-    unsigned int        reserved3                 : (31 - 25);
-    unsigned int        egress_rate_limit_enable  : 1;
-    unsigned int        ingress_rate_limit_enable : 1;
-    unsigned int        reserved2                 : (23 - 19);
-    enum _ar_rate_limit egree_rate                : 4;
-    unsigned int        reserved1                 : (15 - 4);
-    enum _ar_rate_limit ingree_rate               : 4;
+    enum _ar_rate_limit ingree_rate : 4;
+    unsigned int reserved1 : (15 - 4);
+    enum _ar_rate_limit egree_rate : 4;
+    unsigned int reserved2 : (23 - 19);
+    unsigned int ingress_rate_limit_enable : 1;
+    unsigned int egress_rate_limit_enable : 1;
+    unsigned int reserved3 : (31 - 25);
 };
 
 struct ar_priority_control {
     unsigned int port_pri_sel : 2;
-    unsigned int ip_pri_sel   : 2;
+    unsigned int ip_pri_sel : 2;
     unsigned int vlan_pri_sel : 2;
-    unsigned int da_pri_sel   : 2;
-    unsigned int reserved1    : (15 - 7);
-    unsigned int ip_pri_en    : 1;
-    unsigned int vlan_pri_en  : 1;
-    unsigned int da_pri_en    : 1;
-    unsigned int port_pri_en  : 1;
-    unsigned int reserved2    : (31 - 20);
+    unsigned int da_pri_sel : 2;
+    unsigned int reserved1 : (15 - 7);
+    unsigned int ip_pri_en : 1;
+    unsigned int vlan_pri_en : 1;
+    unsigned int da_pri_en : 1;
+    unsigned int port_pri_en : 1;
+    unsigned int reserved2 : (31 - 20);
 };
-
-#elif defined (__BIG_ENDIAN_BITFIELD)
-struct ar_port_status { 
-    unsigned int reserved2               : (31 - 11);
-    unsigned int link_async_pause_enable : 1;
-    unsigned int link_pause_enable       : 1;
-    unsigned int link_mode_enable        : 1;
-    unsigned int link_status             : 1;
-    unsigned int reserved1               : 1;
-    unsigned int full_duplex             : 1;
-    unsigned int rx_flow_enable          : 1;
-    unsigned int tx_flow_enable          : 1;
-    unsigned int rxmac_enable            : 1;
-    unsigned int txmac_enable            : 1;
-    enum _link_speed { 
-        link_speed_10M   = 0,
-        link_speed_100M  = 1,
-        link_speed_1000M = 2,
-        link_speed_error = 3
-    } link_speed : 2;
-};
-
-struct ar_port_control {
-    unsigned int reserved              : (31-18);
-    unsigned int ingress_mirror_enable : 1;
-    unsigned int egress_mirror_enable  : 1;
-    unsigned int reserved2             : 1;
-    unsigned int learn_enable          : 1;
-    unsigned int single_VLAN_enable    : 1;
-    unsigned int mac_loop_back         : 1;
-    unsigned int igmp_mld_enable       : 1;
-    unsigned int egress_VLAN_mode      : 1;
-    unsigned int learn_one_lock        : 1;
-    unsigned int reserved1             : 1;
-    unsigned int port_state            : 3;
-};
-
-struct ar_port_VLAN {
-    unsigned int _802_1Q_mode      : 2;
-    unsigned int ingress_port_prio : 2;
-    unsigned int reserved2         : 1;
-    unsigned int port_VID_mem      : (25 - 15);
-    unsigned int reserved1         : 4;
-    unsigned int port_VID          : 12;
-};
-
-struct ar_rate_limit {
-    enum _ar_rate_limit ingree_rate               : 4;
-    unsigned int        reserved1                 : (15 - 4);
-    enum _ar_rate_limit egree_rate                : 4;
-    unsigned int        reserved2                 : (23 - 19);
-    unsigned int        ingress_rate_limit_enable : 1;
-    unsigned int        egress_rate_limit_enable  : 1;
-    unsigned int        reserved3                 : (31 - 25);
-};
-
-struct ar_priority_control {
-    unsigned int reserved2    : (31 - 20);
-    unsigned int port_pri_en  : 1;
-    unsigned int da_pri_en    : 1;
-    unsigned int vlan_pri_en  : 1;
-    unsigned int ip_pri_en    : 1;
-    unsigned int reserved1    : (15 - 7);
-    unsigned int da_pri_sel   : 2;
-    unsigned int vlan_pri_sel : 2;
-    unsigned int ip_pri_sel   : 2;
-    unsigned int port_pri_sel : 2;
-};
-
-#else /* No endianess */
-#error	"Please fix <asm/byteorder.h>"
-#endif /* endianess */
-
 
 struct ar_struct {
     struct ar_port {  /* offsets 0x100, 0x200, 0x300 .... */
@@ -393,7 +318,7 @@ struct ar_struct {
         struct ar_port_VLAN port_VLAN;
         struct ar_rate_limit rate_limit;
         struct ar_priority_control priority_control;
-    } port[6];
+    } part[6];
 };
 
 
@@ -437,7 +362,6 @@ struct ar_struct {
 
 #define AR8216_MII_LINK_PARTNER         0x05
 #define AR8216_MII_AUTO_NEG_EXP         0x06
-#define AR8316_MII_1000BASET_CTRL       0x09
 #define AR8216_MII_FUNCTION_CTRL        0x10
 #define AR8216_MII_PHY_STATUS           0x11
 

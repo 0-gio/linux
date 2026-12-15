@@ -251,37 +251,25 @@ void hpfs_write_inode_nolock(struct inode *i)
 			de->file_size = 0;
 			hpfs_mark_4buffers_dirty(&qbh);
 			hpfs_brelse4(&qbh);
-		} else
-			hpfs_error(i->i_sb,
-				"directory %08lx doesn't have '.' entry",
-				(unsigned long)i->i_ino);
+		} else hpfs_error(i->i_sb, "directory %08x doesn't have '.' entry", i->i_ino);
 	}
 	mark_buffer_dirty(bh);
 	brelse(bh);
 }
 
-int hpfs_setattr(struct dentry *dentry, struct iattr *attr)
+int hpfs_notify_change(struct dentry *dentry, struct iattr *attr)
 {
 	struct inode *inode = dentry->d_inode;
-	int error = -EINVAL;
-
+	int error=0;
 	lock_kernel();
-	if (inode->i_ino == hpfs_sb(inode->i_sb)->sb_root)
-		goto out_unlock;
-	if ((attr->ia_valid & ATTR_SIZE) && attr->ia_size > inode->i_size)
-		goto out_unlock;
-
-	error = inode_change_ok(inode, attr);
-	if (error)
-		goto out_unlock;
-
-	error = inode_setattr(inode, attr);
-	if (error)
-		goto out_unlock;
-
-	hpfs_write_inode(inode);
-
- out_unlock:
+	if ( ((attr->ia_valid & ATTR_SIZE) && attr->ia_size > inode->i_size) ||
+	     (hpfs_sb(inode->i_sb)->sb_root == inode->i_ino) ) {
+		error = -EINVAL;
+	} else if ((error = inode_change_ok(inode, attr))) {
+	} else if ((error = inode_setattr(inode, attr))) {
+	} else {
+		hpfs_write_inode(inode);
+	}
 	unlock_kernel();
 	return error;
 }

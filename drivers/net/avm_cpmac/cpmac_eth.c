@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -16,6 +16,7 @@
 \*------------------------------------------------------------------------------------------*/
 
 #include <stdarg.h>
+#include <asm/mips-boards/prom.h>
 #include <linux/interrupt.h>
 #include <linux/timer.h>
 #include <linux/skbuff.h>
@@ -218,13 +219,11 @@ static int cpmaceth_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
     struct net_device_stats *stats = &devinfo->stats;
 
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
     if(dev->tx_queue_len) {
         cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(devinfo->real_dev);
-        if(cpmac_priv->cppi->TxPrioQueues.q[0].Free == 0)
+        if(atomic_read(&cpmac_priv->cppi->TxPrioQueues.q[0].Free) == 0)
             return NETDEV_TX_BUSY;
     }
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
 
     /* use queue 0 */
     skb->uniq_id &= 0xffffff;
@@ -241,10 +240,11 @@ static int cpmaceth_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
     stats->tx_packets++;
     stats->tx_bytes += skb->len;
-    /*--- DEB_TRC("[%s] %s (%u) %:24B ... \n", __FUNCTION__, skb->dev->name, skb->len, skb->data, skb->len); ---*/
     skb->dev = devinfo->real_dev;
     dev->trans_start = jiffies;
+    /*--- DEB_TRC("[cpmaceth_hard_start_xmit] (%u) %:24B ... \n", skb->len, skb->data, skb->len); ---*/
     return dev_queue_xmit(skb);
+    /*--- return NETDEV_TX_OK; ---*/
 }
 
 
@@ -254,22 +254,19 @@ static int cpmacwan_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
     struct net_device_stats *stats = &devinfo->stats;
 
-#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
     if(dev->tx_queue_len) {
         cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(devinfo->real_dev);
-        if(   (cpmac_priv->cppi->TxPrioQueues.q[1].Free == 0)
+        if(   (atomic_read(&cpmac_priv->cppi->TxPrioQueues.q[1].Free) == 0)
 #       if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
            || (CPMAC_TXPAUSE(devinfo->real_dev->base_addr))) {
 #       elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
            || (((cpmac_priv_t *) netdev_priv(devinfo->real_dev))->CPGMAC_F->TX_PAUSE)) {
 #       else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
-           ) {
 #       warning "Pause handling for unknown architecture?"
 #       endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
             return NETDEV_TX_BUSY;
         }
     }
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8) ---*/
 
     /* use queue 1 */
     skb->uniq_id &= 0xffffff;
@@ -284,10 +281,11 @@ static int cpmacwan_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     }
     stats->tx_packets++;
     stats->tx_bytes += skb->len;
-    /*--- DEB_TRC("[%s] (%u) %:24B ... \n", __FUNCTION__, skb->len, skb->data, skb->len); ---*/
     skb->dev = devinfo->real_dev;
     dev->trans_start = jiffies;
-    return dev_queue_xmit(skb);
+    /*--- DEB_TRC("[cpmacwan_hard_start_xmit] (%u) %:24B ... \n", skb->len, skb->data, skb->len); ---*/
+    dev_queue_xmit(skb);
+    return NETDEV_TX_OK;
 }
 
 
@@ -295,12 +293,14 @@ static int cpmacwan_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 \*------------------------------------------------------------------------------------------*/
 static int cpmaceth_open(struct net_device *dev) {
     struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
+    cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(devinfo->real_dev);
 
     if(!(devinfo->real_dev->flags & IFF_UP))
         return -ENETDOWN;
 
     DEB_INFO("cpmaceth_open(%s)\n", dev->name);
     netif_carrier_off(dev);
+    cpmac_priv->cppi->mdio->global_power = CPPHY_POWER_GLOBAL_ON;
     netif_start_queue(dev);
 
     return 0;
@@ -331,10 +331,18 @@ static int cpmaceth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) {
     ifrr.ifr_ifru = ifr->ifr_ifru;
 
     switch(cmd) {
-        default:
-            if(real_dev->do_ioctl && netif_device_present(real_dev))
-                err = real_dev->do_ioctl(real_dev, &ifrr, cmd);
-            break;
+    case SIOCGMIIPHY:
+    case SIOCGMIIREG:
+    case SIOCSMIIREG:
+    case AVM_CPMAC_IOCTL_SET_CONFIG_N:
+    case AVM_CPMAC_IOCTL_GET_CONFIG_N:
+        if(real_dev->do_ioctl && netif_device_present(real_dev))
+            err = real_dev->do_ioctl(real_dev, &ifrr, cmd);
+        break;
+
+    case SIOCETHTOOL:
+        err = dev_ethtool(&ifrr);
+        break;
     }
 
     if(!err) {
@@ -347,36 +355,35 @@ static int cpmaceth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void cpmacwan_set_wan_keep_tagging(struct net_device *dev __attribute__ ((unused)),
-                                   int enable __attribute__ ((unused))) {
-    DEB_INFO("[%s] Not used anymore!\n", __FUNCTION__);
+void cpmacwan_set_wan_keep_tagging(struct net_device *dev, int enable) {
+    DEB_INFO("[cpmacwan_set_wan_keep_tagging] Not used anymore!\n");
+    dev = dev;
+    enable = enable;
 }
 EXPORT_SYMBOL(cpmacwan_set_wan_keep_tagging);
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static struct net_device *cpmac_register_device(cpphy_mdio_t *mdio,
-                                                char *name,
+static struct net_device *cpmac_register_device(char *name,
+                                                struct net_device *real_dev,
                                                 unsigned short VID,
                                                 int is_wan)
 {
-    struct net_device *dev, *real_dev = mdio->cpmac_priv->owner;
+    struct net_device *dev;
 
     dev = alloc_netdev(sizeof(struct cpmac_devinfo), name, ether_setup);
     if(dev) {
         struct cpmac_devinfo *devinfo;
         int ret;
-        unsigned char len;
+        unsigned int len;
 
         devinfo = ((struct cpmac_devinfo *)(dev->priv));
         memset(devinfo, 0, sizeof(struct cpmac_devinfo));
         devinfo->pseudo_device = 1;
-        devinfo->mdio = mdio;
         devinfo->real_dev = real_dev;
         devinfo->VID = VID;
         devinfo->is_wan = is_wan;
-        DEB_INFOTRC("[%s] '%s' with VID %#x (%u)\n", __FUNCTION__, name, VID, VID);
 
         dev->flags = real_dev->flags;
         dev->flags &= ~(IFF_UP | IFF_RUNNING);
@@ -387,11 +394,6 @@ static struct net_device *cpmac_register_device(cpphy_mdio_t *mdio,
         memcpy(dev->broadcast, real_dev->broadcast, len);
         memcpy(dev->dev_addr, real_dev->dev_addr, len);
         dev->addr_len = len;
-        /* Change the standard MTU for the Magpie only */
-        if(!(strncmp(dev->name, "magpie", 6))) {
-            dev->mtu = 1950;
-            real_dev->mtu = 1950;
-        }
 
         dev->get_stats = cpmaceth_get_stats;
 
@@ -413,14 +415,33 @@ static struct net_device *cpmac_register_device(cpphy_mdio_t *mdio,
 
         ret = register_netdevice(dev);
         if(ret != 0) {
-            DEB_ERR("[%s] register_netdevice(%s) failed rc = %d\n", __FUNCTION__, dev->name, ret);
+            DEB_ERR("cpmac: register_netdev(%s) failed rc = %d\n", dev->name, ret);
             free_netdev(dev);
             dev = 0;
-        } else {
-            netif_carrier_off(dev);
         }
+        netif_carrier_off(dev);
     }
     return dev;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct net_device *cpmac_register_eth_device(char *name,
+                                             struct net_device *real_dev,
+                                             unsigned short VID)
+{
+    return cpmac_register_device(name, real_dev, VID, 0);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct net_device *cpmac_register_wan_device(char *name,
+                                             struct net_device *real_dev,
+                                             unsigned short VID)
+{
+    return cpmac_register_device(name, real_dev, VID, 1);
 }
 
 
@@ -435,34 +456,6 @@ void cpmac_unregister_device(struct net_device *dev) {
 \*------------------------------------------------------------------------------------------*/
 void cpmac_update_device(struct net_device *dev, unsigned short VID) {
     struct cpmac_devinfo *devinfo = ((struct cpmac_devinfo *)(dev->priv));
-
     devinfo->VID = VID;
-    DEB_INFOTRC("[%s] '%s' with VID %#x (%u)\n", __FUNCTION__, dev->name, VID, VID);
-}
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct net_device *find_or_register_device(cpphy_mdio_t *mdio,
-                                           char *name,
-                                           unsigned short VID) {
-    struct net_device *dev;
-    unsigned int i, is_wan = (strcmp(name, "wan") == 0) ? 1 : 0;
-    t_cpphy_switch_config *switch_config = &mdio->switch_config;
-
-    if(is_wan) {
-        mdio->switch_config.wanport_default_vid = VID;
-    }
-    for(i = 0; i < AVM_CPMAC_MAX_DEVS; i++) {
-        dev = switch_config->olddevs[i];
-        if(dev && strcmp(dev->name, name) == 0) {
-            DEB_INFOTRC("[%s] Update '%s' with VID %#x (%u)\n", __FUNCTION__, name, VID, VID);
-            cpmac_update_device(dev, VID);
-            switch_config->olddevs[i] = 0;
-            return dev;
-        }
-    }
-    DEB_INFOTRC("Device configuration: Connect outgoing '%s' with VID %#x (%u)\n", name, VID, VID);
-    return cpmac_register_device(mdio, name, VID, is_wan);
 }
 

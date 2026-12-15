@@ -1,5 +1,5 @@
 /*
- * mach-davinci/devices.c
+ * linux/arch/arm/mach-davinci/devices.c
  *
  * DaVinci platform device setup/initialization
  *
@@ -13,18 +13,18 @@
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/platform_device.h>
-#include <linux/dma-mapping.h>
-#include <linux/io.h>
 
+#include <asm/hardware.h>
+#include <asm/io.h>
+#include <asm/mach-types.h>
 #include <asm/mach/map.h>
 
-#include <mach/hardware.h>
-#include <mach/i2c.h>
+#if 	defined(CONFIG_I2C_DAVINCI) || defined(CONFIG_I2C_DAVINCI_MODULE)
 
 static struct resource i2c_resources[] = {
 	{
-		.start		= DAVINCI_I2C_BASE,
-		.end		= DAVINCI_I2C_BASE + 0x40,
+		.start		= IO_ADDRESS(DAVINCI_I2C_BASE),
+		.end		= IO_ADDRESS(DAVINCI_I2C_BASE) + 0x40,
 		.flags		= IORESOURCE_MEM,
 	},
 	{
@@ -40,9 +40,27 @@ static struct platform_device davinci_i2c_device = {
 	.resource	= i2c_resources,
 };
 
-void __init davinci_init_i2c(struct davinci_i2c_platform_data *pdata)
+static void davinci_init_i2c(void)
 {
-	davinci_i2c_device.dev.platform_data = pdata;
 	(void) platform_device_register(&davinci_i2c_device);
 }
+
+#else
+
+static void davinci_init_i2c(void) {}
+
+#endif
+
+/*-------------------------------------------------------------------------*/
+
+static int __init davinci_init_devices(void)
+{
+	/* please keep these calls, and their implementations above,
+	 * in alphabetical order so they're easier to sort through.
+	 */
+	davinci_init_i2c();
+
+	return 0;
+}
+arch_initcall(davinci_init_devices);
 

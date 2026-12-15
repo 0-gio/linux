@@ -2,7 +2,9 @@
 # Network configuration
 #
 
-menuconfig NET
+menu "Networking"
+
+config NET
 	bool "Networking support"
 	---help---
 	  Unless you really know what you are doing, you should say Y here.
@@ -20,41 +22,28 @@ menuconfig NET
 	  recommended to read the NET-HOWTO, available from
 	  <http://www.tldp.org/docs.html#howto>.
 
+# Make sure that all config symbols are dependent on NET
 if NET
 
 menu "Networking options"
 
-config NET_NS
-	bool "Network namespace support"
-	default n
-	depends on EXPERIMENTAL && !SYSFS && NAMESPACES
+config NETDEBUG
+	bool "Network packet debugging"
 	help
-	  Allow user space to create what appear to be multiple instances
-	  of the network stack.
-
-config DEV_REFCNT_DEBUG
-	bool "Device Reference Counter Debug"
-	default n
-	help
-	  Debug Messages when Reference Counters change
-
-config NET_DEBUG_SKBUFF_LEAK
-	bool "SKB leak debugging"
-	default n
-	help
-		"Track last user of the SKBs"
+	  You can say Y here if you want to get additional messages useful in
+	  debugging bad packets, but can overwhelm logs under denial of service
+	  attacks.
 
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
-source "net/iucv/Kconfig"
 
 config INET
 	bool "TCP/IP networking"
 	---help---
 	  These are the protocols used on the Internet and on most local
 	  Ethernets. It is highly recommended to say Y here (this will enlarge
-	  your kernel by about 400 KB), since some programs (e.g. the X window
+	  your kernel by about 144 KB), since some programs (e.g. the X window
 	  system) use TCP/IP even if your machine is not connected to any
 	  other computer. You will get the so-called loopback device which
 	  allows you to ping yourself (great fun, that!).
@@ -71,28 +60,9 @@ config INET
 
 	  Short answer: say Y.
 
-config IFX_ADDON
-	bool "IFX Networking enhancements"
-	depends on IFX && INET
-	help
-	  Enables all network related config options and features added by IFX.
-
-config IFX_UDP_REDIRECT
-	bool "IFX Kernel Packet Interface for UDP re-direction"
-	depends on IFX_ADDON
-	help
-	  You can say Y here if you want to use hooks from kernel for
-	  UDP re-direction
-
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
-source "net/netlabel/Kconfig"
-
-if LANTIQ
-#IFX plaform specific
-source "net/Kconfig.ifx"
-endif
 
 endif # if INET
 
@@ -104,7 +74,7 @@ config NETWORK_SECMARK
 	  If you are unsure how to answer this question, answer N.
 
 menuconfig NETFILTER
-	bool "Network packet filtering framework (Netfilter)"
+	bool "Network packet filtering (replaces ipchains)"
 	---help---
 	  Netfilter is a framework for filtering and mangling network packets
 	  that pass through your Linux box.
@@ -171,29 +141,9 @@ config NETFILTER_DEBUG
 	  You can say Y here if you want to get additional messages useful in
 	  debugging the netfilter code.
 
-config NETFILTER_ADVANCED
-	bool "Advanced netfilter configuration"
-	depends on NETFILTER
-	default y
-	help
-	  If you say Y here you can select between all the netfilter modules.
-	  If you say N the more ununsual ones will not be shown and the
-	  basic ones needed by most people will default to 'M'.
-
-	  If unsure, say Y.
-
-config IFX_NETFILTER_PROCFS
-	bool"IFX netfilter procfs configurability"
-	depends on NETFILTER && IFX_ADDON && SYSCTL 
-	help
-	  If chosen, several hooks will be added to procfs for
-	  selecting / deselecting netfilter chains at runtime.
-	  It is recommended to be always on.
-
 config BRIDGE_NETFILTER
 	bool "Bridged IP/ARP packets filtering"
 	depends on BRIDGE && NETFILTER && INET
-	depends on NETFILTER_ADVANCED
 	default y
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
@@ -216,9 +166,7 @@ source "net/dccp/Kconfig"
 source "net/sctp/Kconfig"
 source "net/tipc/Kconfig"
 source "net/atm/Kconfig"
-source "net/802/Kconfig"
 source "net/bridge/Kconfig"
-source "net/dsa/Kconfig"
 source "net/8021q/Kconfig"
 source "net/decnet/Kconfig"
 source "net/llc/Kconfig"
@@ -226,6 +174,33 @@ source "net/ipx/Kconfig"
 source "drivers/net/appletalk/Kconfig"
 source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
+
+config NET_DIVERT
+	bool "Frame Diverter (EXPERIMENTAL)"
+	depends on EXPERIMENTAL && BROKEN
+	---help---
+	  The Frame Diverter allows you to divert packets from the
+	  network, that are not aimed at the interface receiving it (in
+	  promisc. mode). Typically, a Linux box setup as an Ethernet bridge
+	  with the Frames Diverter on, can do some *really* transparent www
+	  caching using a Squid proxy for example.
+
+	  This is very useful when you don't want to change your router's
+	  config (or if you simply don't have access to it).
+
+	  The other possible usages of diverting Ethernet Frames are
+	  numberous:
+	  - reroute smtp traffic to another interface
+	  - traffic-shape certain network streams
+	  - transparently proxy smtp connections
+	  - etc...
+
+	  For more informations, please refer to:
+	  <http://diverter.sourceforge.net/>
+	  <http://perso.wanadoo.fr/magpie/EtherDivert.html>
+
+	  If unsure, say N.
+
 source "net/econet/Kconfig"
 source "net/wanrouter/Kconfig"
 source "net/sched/Kconfig"
@@ -267,34 +242,18 @@ endmenu
 endmenu
 
 source "net/ax25/Kconfig"
-source "net/can/Kconfig"
 source "net/irda/Kconfig"
 source "net/bluetooth/Kconfig"
-source "net/rxrpc/Kconfig"
-source "net/phonet/Kconfig"
+source "net/ieee80211/Kconfig"
+
+config WIRELESS_EXT
+	bool
+
+source "net/netlabel/Kconfig"
 
 config FIB_RULES
 	bool
 
-menuconfig WIRELESS
-	bool "Wireless"
-	depends on !S390
-	default y
-
-if WIRELESS
-
-source "net/wireless/Kconfig"
-source "net/mac80211/Kconfig"
-source "net/ieee80211/Kconfig"
-
-endif # WIRELESS
-
-source "net/rfkill/Kconfig"
-source "net/9p/Kconfig"
-
-if ARCH_PUMA5
-# TI Specific Networking Extensions
-source "net/ti.Kconfig"
-endif # if ARCH_PUMA5
-
 endif   # if NET
+endmenu # Networking
+

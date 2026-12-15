@@ -26,15 +26,28 @@ void corgi_ssp_set_machinfo(struct corgissp_machinfo *machinfo);
 
 
 /*
- * SharpSL/Corgi LCD Driver
+ * SharpSL Backlight
  */
-void corgi_lcdtg_suspend(void);
-void corgi_lcdtg_hw_init(int mode);
+void corgi_bl_set_intensity(int intensity);
+void spitz_bl_set_intensity(int intensity);
+void akita_bl_set_intensity(int intensity);
+
+
+/*
+ * SharpSL Touchscreen Driver
+ */
+unsigned long corgi_get_hsync_len(void);
+unsigned long spitz_get_hsync_len(void);
+void corgi_put_hsync(void);
+void spitz_put_hsync(void);
+void corgi_wait_hsync(void);
+void spitz_wait_hsync(void);
 
 
 /*
  * SharpSL Battery/PM Driver
  */
+
 #define READ_GPIO_BIT(x)    (GPLR(x) & GPIO_bit(x))
 
 /* MAX1111 Channel Definitions */

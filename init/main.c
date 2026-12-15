@@ -22,16 +22,14 @@
 #include <linux/init.h>
 #include <linux/smp_lock.h>
 #include <linux/initrd.h>
+#include <linux/hdreg.h>
 #include <linux/bootmem.h>
 #include <linux/tty.h>
 #include <linux/gfp.h>
 #include <linux/percpu.h>
 #include <linux/kmod.h>
-#include <linux/vmalloc.h>
 #include <linux/kernel_stat.h>
-#include <linux/start_kernel.h>
 #include <linux/security.h>
-#include <linux/smp.h>
 #include <linux/workqueue.h>
 #include <linux/profile.h>
 #include <linux/rcupdate.h>
@@ -40,10 +38,7 @@
 #include <linux/writeback.h>
 #include <linux/cpu.h>
 #include <linux/cpuset.h>
-#include <linux/cgroup.h>
 #include <linux/efi.h>
-#include <linux/tick.h>
-#include <linux/interrupt.h>
 #include <linux/taskstats_kern.h>
 #include <linux/delayacct.h>
 #include <linux/unistd.h>
@@ -52,23 +47,21 @@
 #include <linux/key.h>
 #include <linux/unwind.h>
 #include <linux/buffer_head.h>
-#include <linux/page_cgroup.h>
 #include <linux/debug_locks.h>
-#include <linux/debugobjects.h>
 #include <linux/lockdep.h>
-#include <linux/pid_namespace.h>
-#include <linux/device.h>
-#include <linux/kthread.h>
-#include <linux/sched.h>
-#include <linux/signal.h>
-#include <linux/idr.h>
-#include <linux/ftrace.h>
 
 #include <asm/io.h>
 #include <asm/bugs.h>
 #include <asm/setup.h>
 #include <asm/sections.h>
 #include <asm/cacheflush.h>
+
+#ifdef CONFIG_MIPS_UR8
+#include <asm-mips/mips-boards/ur8.h>
+#include <asm-mips/mach-ur8/hw_reset.h>
+#include <asm-mips/mach-ur8/hw_nwss.h>
+#include <asm-mips/mach_avm.h>
+#endif
 
 #ifdef CONFIG_X86_LOCAL_APIC
 #include <asm/smp.h>
@@ -77,21 +70,32 @@
 /*
  * This is one of the first .c files built. Error out early if we have compiler
  * trouble.
+ *
+ * Versions of gcc older than that listed below may actually compile and link
+ * okay, but the end product can have subtle run time bugs.  To avoid associated
+ * bogus bug reports, we flatly refuse to compile with a gcc that is known to be
+ * too old from the very beginning.
  */
-
-#if __GNUC__ == 4 && __GNUC_MINOR__ == 1 && __GNUC_PATCHLEVEL__ == 0
-#warning gcc-4.1.0 is known to miscompile the kernel.  A different compiler version is recommended.
+#if (__GNUC__ < 3) || (__GNUC__ == 3 && __GNUC_MINOR__ < 2)
+#error Sorry, your GCC is too old. It builds incorrect kernels.
 #endif
 
-static int kernel_init(void *);
+static int init(void *);
 
 extern void init_IRQ(void);
 extern void fork_init(unsigned long);
 extern void mca_init(void);
 extern void sbus_init(void);
+extern void sysctl_init(void);
+extern void signals_init(void);
+extern void pidhash_init(void);
+extern void pidmap_init(void);
 extern void prio_tree_init(void);
 extern void radix_tree_init(void);
 extern void free_initmem(void);
+extern void populate_rootfs(void);
+extern void driver_init(void);
+extern void prepare_namespace(void);
 #ifdef	CONFIG_ACPI
 extern void acpi_early_init(void);
 #else
@@ -104,9 +108,14 @@ static inline void mark_rodata_ro(void) { }
 #ifdef CONFIG_TC
 extern void tc_init(void);
 #endif
+extern void grsecurity_init(void);
 
 enum system_states system_state;
 EXPORT_SYMBOL(system_state);
+
+#ifdef CONFIG_AVM_LED
+extern int avm_led_load_config(void);
+#endif /*--- #ifdef CONFIG_AVM_LED ---*/
 
 /*
  * Boot command-line arguments
@@ -119,57 +128,14 @@ extern void time_init(void);
 void (*late_time_init)(void);
 extern void softirq_init(void);
 
-/* Untouched command line saved by arch-specific code. */
-char __initdata boot_command_line[COMMAND_LINE_SIZE];
-/* Untouched saved command line (eg. for /proc) */
-char *saved_command_line;
-/* Command line for parameter parsing */
-static char *static_command_line;
+/* Untouched command line (eg. for /proc) saved by arch-specific code. */
+char saved_command_line[COMMAND_LINE_SIZE];
 
 static char *execute_command;
 static char *ramdisk_execute_command;
 
-#ifdef CONFIG_SMP
 /* Setup configured maximum number of CPUs to activate */
-unsigned int __initdata setup_max_cpus = NR_CPUS;
-
-/*
- * Setup routine for controlling SMP activation
- *
- * Command-line option of "nosmp" or "maxcpus=0" will disable SMP
- * activation entirely (the MPS table probe still happens, though).
- *
- * Command-line option of "maxcpus=<NUM>", where <NUM> is an integer
- * greater than 0, limits the maximum number of CPUs activated in
- * SMP mode to <NUM>.
- */
-#ifndef CONFIG_X86_IO_APIC
-static inline void disable_ioapic_setup(void) {};
-#endif
-
-
-static int __init nosmp(char *str)
-{
-	setup_max_cpus = 0;
-	disable_ioapic_setup();
-	return 0;
-}
-
-early_param("nosmp", nosmp);
-
-static int __init maxcpus(char *str)
-{
-	get_option(&str, &setup_max_cpus);
-	if (setup_max_cpus == 0)
-		disable_ioapic_setup();
-
-	return 0;
-}
-
-early_param("maxcpus", maxcpus);
-#else
-#define setup_max_cpus NR_CPUS
-#endif
+static unsigned int max_cpus = NR_CPUS;
 
 /*
  * If set, this is an indication to the drivers that reset the underlying
@@ -183,6 +149,32 @@ early_param("maxcpus", maxcpus);
 unsigned int reset_devices;
 EXPORT_SYMBOL(reset_devices);
 
+/*
+ * Setup routine for controlling SMP activation
+ *
+ * Command-line option of "nosmp" or "maxcpus=0" will disable SMP
+ * activation entirely (the MPS table probe still happens, though).
+ *
+ * Command-line option of "maxcpus=<NUM>", where <NUM> is an integer
+ * greater than 0, limits the maximum number of CPUs activated in
+ * SMP mode to <NUM>.
+ */
+static int __init nosmp(char *str)
+{
+	max_cpus = 0;
+	return 1;
+}
+
+__setup("nosmp", nosmp);
+
+static int __init maxcpus(char *str)
+{
+	get_option(&str, &max_cpus);
+	return 1;
+}
+
+__setup("maxcpus=", maxcpus);
+
 static int __init set_reset_devices(char *str)
 {
 	reset_devices = 1;
@@ -190,6 +182,15 @@ static int __init set_reset_devices(char *str)
 }
 
 __setup("reset_devices", set_reset_devices);
+
+#ifdef CONFIG_PAX_SOFTMODE
+static int __init setup_pax_softmode(char *str)
+{
+	get_option(&str, &pax_softmode);
+	return 1;
+}
+__setup("pax_softmode=", setup_pax_softmode);
+#endif
 
 static char * argv_init[MAX_INIT_ARGS+2] = { "init", NULL, };
 char * envp_init[MAX_INIT_ENVS+2] = { "HOME=/", "TERM=linux", NULL, };
@@ -236,26 +237,30 @@ EXPORT_SYMBOL(loops_per_jiffy);
 
 static int __init debug_kernel(char *str)
 {
+	if (*str)
+		return 0;
 	console_loglevel = 10;
-	return 0;
+	return 1;
 }
 
 static int __init quiet_kernel(char *str)
 {
+	if (*str)
+		return 0;
 	console_loglevel = 4;
-	return 0;
+	return 1;
 }
 
-early_param("debug", debug_kernel);
-early_param("quiet", quiet_kernel);
+__setup("debug", debug_kernel);
+__setup("quiet", quiet_kernel);
 
 static int __init loglevel(char *str)
 {
 	get_option(&str, &console_loglevel);
-	return 0;
+	return 1;
 }
 
-early_param("loglevel", loglevel);
+__setup("loglevel=", loglevel);
 
 /*
  * Unknown boot options get handed to init, unless they look like
@@ -281,7 +286,7 @@ static int __init unknown_bootoption(char *param, char *val)
 		return 0;
 
 	/*
-	 * Preemptive maintenance for "why didn't my misspelled command
+	 * Preemptive maintenance for "why didn't my mispelled command
 	 * line work?"
 	 */
 	if (strchr(param, '.') && (!val || strchr(param, '.') < val)) {
@@ -317,10 +322,6 @@ static int __init unknown_bootoption(char *param, char *val)
 	}
 	return 0;
 }
-
-#ifdef CONFIG_DEBUG_PAGEALLOC
-int __read_mostly debug_pagealloc_enabled = 0;
-#endif
 
 static int __init init_setup(char *str)
 {
@@ -363,32 +364,11 @@ static void __init smp_init(void)
 #endif
 
 static inline void setup_per_cpu_areas(void) { }
-static inline void setup_nr_cpu_ids(void) { }
 static inline void smp_prepare_cpus(unsigned int maxcpus) { }
 
 #else
 
-#if NR_CPUS > BITS_PER_LONG
-cpumask_t cpu_mask_all __read_mostly = CPU_MASK_ALL;
-EXPORT_SYMBOL(cpu_mask_all);
-#endif
-
-/* Setup number of possible processor ids */
-int nr_cpu_ids __read_mostly = NR_CPUS;
-EXPORT_SYMBOL(nr_cpu_ids);
-
-/* An arch may set nr_cpu_ids earlier if needed, so this would be redundant */
-static void __init setup_nr_cpu_ids(void)
-{
-	int cpu, highest_cpu = 0;
-
-	for_each_possible_cpu(cpu)
-		highest_cpu = cpu;
-
-	nr_cpu_ids = highest_cpu + 1;
-}
-
-#ifndef CONFIG_HAVE_SETUP_PER_CPU_AREA
+#ifdef __GENERIC_PER_CPU
 unsigned long __per_cpu_offset[NR_CPUS] __read_mostly;
 
 EXPORT_SYMBOL(__per_cpu_offset);
@@ -400,8 +380,12 @@ static void __init setup_per_cpu_areas(void)
 	unsigned long nr_possible_cpus = num_possible_cpus();
 
 	/* Copy section for each CPU (we discard the original) */
-	size = ALIGN(PERCPU_ENOUGH_ROOM, PAGE_SIZE);
-	ptr = alloc_bootmem_pages(size * nr_possible_cpus);
+	size = ALIGN(__per_cpu_end - __per_cpu_start, SMP_CACHE_BYTES);
+#ifdef CONFIG_MODULES
+	if (size < PERCPU_ENOUGH_ROOM)
+		size = PERCPU_ENOUGH_ROOM;
+#endif
+	ptr = alloc_bootmem(size * nr_possible_cpus);
 
 	for_each_possible_cpu(i) {
 		__per_cpu_offset[i] = ptr - __per_cpu_start;
@@ -409,48 +393,32 @@ static void __init setup_per_cpu_areas(void)
 		ptr += size;
 	}
 }
-#endif /* CONFIG_HAVE_SETUP_PER_CPU_AREA */
+#endif /* !__GENERIC_PER_CPU */
 
 /* Called by boot processor to activate the rest. */
 static void __init smp_init(void)
 {
-	unsigned int cpu;
-
-	/*
-	 * Set up the current CPU as possible to migrate to.
-	 * The other ones will be done by cpu_up/cpu_down()
-	 */
-	cpu = smp_processor_id();
-	cpu_set(cpu, cpu_active_map);
+	unsigned int i;
 
 	/* FIXME: This should be done in userspace --RR */
-	for_each_present_cpu(cpu) {
-		if (num_online_cpus() >= setup_max_cpus)
+	for_each_present_cpu(i) {
+		if (num_online_cpus() >= max_cpus)
 			break;
-		if (!cpu_online(cpu))
-			cpu_up(cpu);
+		if (!cpu_online(i))
+			cpu_up(i);
 	}
 
 	/* Any cleanup work */
 	printk(KERN_INFO "Brought up %ld CPUs\n", (long)num_online_cpus());
-	smp_cpus_done(setup_max_cpus);
+	smp_cpus_done(max_cpus);
+#if 0
+	/* Get other processors into their bootup holding patterns. */
+
+	smp_commence();
+#endif
 }
 
 #endif
-
-/*
- * We need to store the untouched command line for future reference.
- * We also need to store the touched command line since the parameter
- * parsing is performed in place, and we should allow a component to
- * store reference of name/value for future reference.
- */
-static void __init setup_command_line(char *command_line)
-{
-	saved_command_line = alloc_bootmem(strlen (boot_command_line)+1);
-	static_command_line = alloc_bootmem(strlen (command_line)+1);
-	strcpy (saved_command_line, boot_command_line);
-	strcpy (static_command_line, command_line);
-}
 
 /*
  * We need to finalize in a non-__init function or else race conditions
@@ -461,29 +429,24 @@ static void __init setup_command_line(char *command_line)
  * gcc-3.4 accidentally inlines this function, so use noinline.
  */
 
-static void noinline __init_refok rest_init(void)
+static void noinline rest_init(void)
 	__releases(kernel_lock)
 {
-	int pid;
-
-	kernel_thread(kernel_init, NULL, CLONE_FS | CLONE_SIGHAND);
+	kernel_thread(init, NULL, CLONE_FS | CLONE_SIGHAND);
 	numa_default_policy();
-	pid = kernel_thread(kthreadd, NULL, CLONE_FS | CLONE_FILES);
-	kthreadd_task = find_task_by_pid_ns(pid, &init_pid_ns);
 	unlock_kernel();
 
 	/*
 	 * The boot idle thread must execute schedule()
-	 * at least once to get things moving:
+	 * at least one to get things moving:
 	 */
-	init_idle_bootup_task(current);
 	preempt_enable_no_resched();
 	schedule();
 	preempt_disable();
 
 	/* Call into cpu_idle with preempt disabled */
 	cpu_idle();
-}
+} 
 
 /* Check for early params. */
 static int __init do_early_param(char *param, char *val)
@@ -491,10 +454,7 @@ static int __init do_early_param(char *param, char *val)
 	struct obs_kernel_param *p;
 
 	for (p = __setup_start; p < __setup_end; p++) {
-		if ((p->early && strcmp(param, p->str) == 0) ||
-		    (strcmp(param, "console") == 0 &&
-		     strcmp(p->str, "earlycon") == 0)
-		) {
+		if (p->early && strcmp(param, p->str) == 0) {
 			if (p->setup_func(val) != 0)
 				printk(KERN_WARNING
 				       "Malformed early option '%s'\n", param);
@@ -514,7 +474,7 @@ void __init parse_early_param(void)
 		return;
 
 	/* All fall through to do_early_param. */
-	strlcpy(tmp_cmdline, boot_command_line, COMMAND_LINE_SIZE);
+	strlcpy(tmp_cmdline, saved_command_line, COMMAND_LINE_SIZE);
 	parse_args("early options", tmp_cmdline, NULL, 0, do_early_param);
 	done = 1;
 }
@@ -532,192 +492,23 @@ static void __init boot_cpu_init(void)
 	cpu_set(cpu, cpu_possible_map);
 }
 
-void __init __weak smp_setup_processor_id(void)
+void __init __attribute__((weak)) smp_setup_processor_id(void)
 {
 }
-
-void __init __weak thread_info_cache_init(void)
-{
-}
-
-#if defined(CONFIG_DEBUG_LL) && !defined(CONFIG_MIPS)
-
-union ___mmu_ttbcr {
-    struct __mmu_ttbcr {  /*--- Big Endian ---*/
-        unsigned int base : 32 - 6; /* 26 bit */
-        unsigned int pd1 : 1;
-        unsigned int pd0 : 1;
-        unsigned int sbz : 1;
-        unsigned int N : 3;
-    } Bits;
-    volatile unsigned int Register;
-};
-
-union ___mmu_ttb {
-    struct __mmu_ttb {  /*--- Big Endian ---*/
-        unsigned int raw_base : 32 - 7; /* 25 bit */
-        unsigned int dont_care : 4;
-        unsigned int P : 1;
-        unsigned int S : 1;
-        unsigned int C : 1;
-    } Bits;
-    volatile unsigned int Register;
-};
-
-union first_level_descr {
-    struct first_level_descr_v5 {
-        unsigned int section_base_addr : 12;
-        unsigned int ns : 1;
-        unsigned int sbz : 4;
-        unsigned int tex : 3;
-        unsigned int ap : 2;
-        unsigned int p : 1;
-        unsigned int domain : 4;
-        unsigned int xn : 1;
-        unsigned int c : 1;
-        unsigned int b : 1;
-        unsigned int b1: 1;
-        unsigned int b0: 1;
-    } v5_style;
-
-    struct first_level_descr_v6 {
-        unsigned int section_base_addr : 12;
-        unsigned int ns : 1;
-        unsigned int n0 : 1;
-        unsigned int ng : 1;
-        unsigned int s : 1;
-        unsigned int apx : 1;
-        unsigned int tex : 3;
-        unsigned int ap : 2;
-        unsigned int p : 1;
-        unsigned int domain : 4;
-        unsigned int xn : 1;
-        unsigned int c : 1;
-        unsigned int b : 1;
-        unsigned int b1: 1;
-        unsigned int b0: 1;
-    } v6_style;
-
-    struct second_level_ref {
-        unsigned int table_base_addr : 22;
-        unsigned int p : 1;
-        unsigned int domain : 4;
-        unsigned int sbz1 : 1;
-        unsigned int ns : 1;
-        unsigned int sbz0 : 1;
-        unsigned int b1 : 1;
-        unsigned int b0 :1;
-    } second_level;
-    volatile unsigned int Register;
-};
-
-
-union second_level_descr {
-    struct second_level_v6_64k {
-        unsigned int page_addr : 16;
-        unsigned int dont_care : 13;
-        unsigned int b : 1;
-        unsigned int b1: 1;
-        unsigned int b0: 1;
-    } v6_64k;
-    volatile unsigned int Register;
-};
-
-union ___mmu_ttbcr ll_debug_read_ttbcr(void){
-    union ___mmu_ttbcr mmu_state_reg;
-    unsigned int rn = 0;
-    /*mrc p15, 0, rn, c2, c0, 2 */
-    asm ("mrc p15, 0, %0, c2, c0, 2" : "=r" (rn));
-    mmu_state_reg.Register = rn;
-    printk("Status: base=0x%x, pd1=%x, pd0=%x, sbz=%x, N=0x%x \n",mmu_state_reg.Bits.base, mmu_state_reg.Bits.pd1, mmu_state_reg.Bits.pd0, mmu_state_reg.Bits.sbz, mmu_state_reg.Bits.N  );
-    return mmu_state_reg;
-}
-
-union ___mmu_ttb ll_debug_read_ttbr(unsigned int N){
-    unsigned int regnr = (N==0) ? 0 : 1 ; /* if N is zero, then TTBR0 is used */
-
-    unsigned int rn = 0;
-    union ___mmu_ttb ttb_reg;
-    if (regnr == 0 ){
-        /* mrc p15, 0, rn, c2, c0, 0 */
-        asm ("mrc p15, 0, %0, c2, c0, 0" : "=r" (rn));
-    } 
-    else { 
-        /* mrc p15, 0, rn, c2, c0, 1 */
-        asm ("mrc p15, 0, %0, c2, c0, 1" : "=r" (rn));
-    }
-    
-    /*--- printk("ttbr[%u]=0x%x \n",regnr, rn ); ---*/
-    ttb_reg.Register = rn;
-    
-    printk("Base-Reg[%u]: base=0x%x, P=%x, S=%x, C=%x \n", regnr, ttb_reg.Bits.raw_base, ttb_reg.Bits.P, ttb_reg.Bits.S, ttb_reg.Bits.C);
-    return ttb_reg;
-}
-
-unsigned int first_level_descr_addr(unsigned int virt_addr){
-    unsigned int result;
-    unsigned int first_level_table_index;
-    union ___mmu_ttbcr mmu_state_reg; 
-    unsigned int N;
-    union ___mmu_ttb mmu_ttb;
-    unsigned int trans_base; 
-    result = 0;
-    first_level_table_index = virt_addr;
-    mmu_state_reg = ll_debug_read_ttbcr();
-    N = mmu_state_reg.Bits.N;
-    mmu_ttb = ll_debug_read_ttbr(N);
-    trans_base = mmu_ttb.Bits.raw_base;
-
-    printk("\n----------------------\nVirtual 0x%x\n", virt_addr);
-    /*--- printk("Trans_base: 0x%x \n", trans_base); ---*/
-    trans_base = trans_base >> (7 - N);
-    /*--- printk("Trans_base(>>): 0x%x \n", trans_base); ---*/
-    trans_base = trans_base << (14 - N);
-    /*--- printk("Trans_base(<<): 0x%x \n", trans_base); ---*/
-    first_level_table_index = (first_level_table_index >> 20) << 2;
-    /*--- printk("masked flti: 0x%x \n",first_level_table_index); ---*/
-    result = trans_base | first_level_table_index;
-    return result;
-}
-
-void eval_first_level_descr(unsigned int descr_addr, unsigned int virt_addr){
-    union first_level_descr current_descr;
-    current_descr.Register = *((unsigned int*)descr_addr);
-    printk("1st-L-Descr(Addr: 0x%x): 0x%x \n   base=0x%x ns=%i, n0=%i, ng=%i, s=%i, apx=%i, tex=0x%x, ap=0x%x, p=%i, dom=0x%x, xn=%i, c=%i, b=%i, b1=%i, b0=%i \n",(unsigned int)descr_addr, current_descr.Register ,current_descr.v6_style.section_base_addr , current_descr.v6_style.ns, current_descr.v6_style.n0, current_descr.v6_style.ng, current_descr.v6_style.s, current_descr.v6_style.apx, current_descr.v6_style.tex, current_descr.v6_style.ap, current_descr.v6_style.p, current_descr.v6_style.domain, current_descr.v6_style.xn, current_descr.v6_style.c, current_descr.v6_style.b, current_descr.v6_style.b1, current_descr.v6_style.b0);
-    if ((current_descr.v6_style.b1 == 0) && (current_descr.v6_style.b0 ==0)) {
-        printk("Translation fault\n");
-    }
-    else if ((current_descr.v6_style.b1 == 0) && (current_descr.v6_style.b0 == 1)) {
-        unsigned int second_level_table_index = (((((1 << 8 )) - 1) << 12 ) & virt_addr ) >> 10;
-        unsigned int second_level_descr_addr = ((current_descr.second_level.table_base_addr) << 10) | second_level_table_index;
-        union second_level_descr sec_descr;
-        sec_descr.Register = *((unsigned int *)second_level_descr_addr);
-        printk("2nd-L-Descr(Addr: 0x%x): 0x%u, \n   b1=%u, b0=%u\n",second_level_descr_addr, sec_descr.Register, sec_descr.v6_64k.b1, sec_descr.v6_64k.b0  );
-    }
-    else if ((current_descr.v6_style.b1 == 1) && (current_descr.v6_style.b0 == 0)) {
-        unsigned int section_index = (((1 << 20 )) -1) & virt_addr;
-        unsigned int final_addr = (current_descr.v6_style.section_base_addr << 20 ) | section_index; 
-        printk("Final-Addr: 0x%x \n",final_addr );
-    }
-    else if ((current_descr.v6_style.b1 == 1) && (current_descr.v6_style.b0 == 1)) {
-        printk("Reserved -> results in Translation fault\n");
-    }
-    printk("----------------------\n");
-}
-
-void debug_mmu_virt_addr(unsigned int virt_addr){
-    unsigned int descr_addr = first_level_descr_addr(virt_addr);
-    eval_first_level_descr(descr_addr, virt_addr);
-}
-
-#endif
-
 
 asmlinkage void __init start_kernel(void)
 {
 	char * command_line;
 	extern struct kernel_param __start___param[], __stop___param[];
 
+#ifdef CONFIG_MIPS_UR8
+    /*--- union _hw_non_reset *RESET =  (union _hw_non_reset *)UR8_RESET_BASE; ---*/
+    /*--- RESET->Bits.nwss_unreset = 0; ---*/
+    struct ur8_queue_manager *NWSS = (struct ur8_queue_manager *) UR8_NWSS_QUEUE;
+
+    NWSS->soft_reset = 1;
+
+#endif
 	smp_setup_processor_id();
 
 	/*
@@ -726,8 +517,6 @@ asmlinkage void __init start_kernel(void)
 	 */
 	unwind_init();
 	lockdep_init();
-	debug_objects_early_init();
-	cgroup_init_early();
 
 	local_irq_disable();
 	early_boot_irqs_off();
@@ -738,17 +527,13 @@ asmlinkage void __init start_kernel(void)
  * enable them
  */
 	lock_kernel();
-	tick_init();
 	boot_cpu_init();
 	page_address_init();
 	printk(KERN_NOTICE);
 	printk(linux_banner);
 	setup_arch(&command_line);
-	mm_init_owner(&init_mm, &init_task);
-	setup_command_line(command_line);
 	unwind_setup();
 	setup_per_cpu_areas();
-	setup_nr_cpu_ids();
 	smp_prepare_boot_cpu();	/* arch-specific boot-cpu hooks */
 
 	/*
@@ -764,29 +549,12 @@ asmlinkage void __init start_kernel(void)
 	preempt_disable();
 	build_all_zonelists();
 	page_alloc_init();
-	printk(KERN_NOTICE "Kernel command line: %s\n", boot_command_line);
+	printk(KERN_NOTICE "Kernel command line: %s\n", saved_command_line);
 	parse_early_param();
-	parse_args("Booting kernel", static_command_line, __start___param,
+	parse_args("Booting kernel", command_line, __start___param,
 		   __stop___param - __start___param,
 		   &unknown_bootoption);
-	if (!irqs_disabled()) {
-		printk(KERN_WARNING "start_kernel(): bug: interrupts were "
-				"enabled *very* early, fixing it\n");
-		local_irq_disable();
-	}
-    
-    #ifdef CONFIG_DEBUG_LL
-    /*
-    unsigned int virt_addr;
-    for (virt_addr = 0x80000000; virt_addr < 0x80A00000; virt_addr += 0x100000){ 
-        unsigned int descr_addr = first_level_descr_addr(virt_addr);
-        eval_first_level_descr(descr_addr,virt_addr);
-    }
-    */
-
-    #endif
-    
-    sort_main_extable();
+	sort_main_extable();
 	trap_init();
 	rcu_init();
 	init_IRQ();
@@ -796,7 +564,6 @@ asmlinkage void __init start_kernel(void)
 	softirq_init();
 	timekeeping_init();
 	time_init();
-	sched_clock_init();
 	profile_init();
 	if (!irqs_disabled())
 		printk("start_kernel(): bug: interrupts were enabled early\n");
@@ -823,24 +590,16 @@ asmlinkage void __init start_kernel(void)
 
 #ifdef CONFIG_BLK_DEV_INITRD
 	if (initrd_start && !initrd_below_start_ok &&
-	    page_to_pfn(virt_to_page((void *)initrd_start)) < min_low_pfn) {
+			initrd_start < min_low_pfn << PAGE_SHIFT) {
 		printk(KERN_CRIT "initrd overwritten (0x%08lx < 0x%08lx) - "
-		    "disabling it.\n",
-		    page_to_pfn(virt_to_page((void *)initrd_start)),
-		    min_low_pfn);
+		    "disabling it.\n",initrd_start,min_low_pfn << PAGE_SHIFT);
 		initrd_start = 0;
 	}
 #endif
-	vmalloc_init();
 	vfs_caches_init_early();
 	cpuset_init_early();
-	page_cgroup_init();
 	mem_init();
-	enable_debug_pagealloc();
-	cpu_hotplug_init();
 	kmem_cache_init();
-	debug_objects_mem_init();
-	idr_init_cache();
 	setup_per_cpu_pageset();
 	numa_policy_init();
 	if (late_time_init)
@@ -854,10 +613,10 @@ asmlinkage void __init start_kernel(void)
 	if (efi_enabled)
 		efi_enter_virtual_mode();
 #endif
-	thread_info_cache_init();
 	fork_init(num_physpages);
 	proc_caches_init();
 	buffer_init();
+	unnamed_dev_init();
 	key_init();
 	security_init();
 	vfs_caches_init(num_physpages);
@@ -868,7 +627,6 @@ asmlinkage void __init start_kernel(void)
 #ifdef CONFIG_PROC_FS
 	proc_root_init();
 #endif
-	cgroup_init();
 	cpuset_init();
 	taskstats_init_early();
 	delayacct_init();
@@ -877,76 +635,62 @@ asmlinkage void __init start_kernel(void)
 
 	acpi_early_init(); /* before LAPIC and SMP init */
 
-	ftrace_init();
-
 	/* Do the rest non-__init'ed, we're now alive */
 	rest_init();
 }
 
-static int initcall_debug;
-core_param(initcall_debug, initcall_debug, bool, 0644);
+static int __initdata initcall_debug;
 
-int do_one_initcall(initcall_t fn)
+static int __init initcall_debug_setup(char *str)
 {
-	int count = preempt_count();
-	ktime_t delta;
-	char msgbuf[64];
-	struct boot_trace it;
-
-	if (initcall_debug) {
-		it.caller = task_pid_nr(current);
-		printk("calling  %pF @ %i\n", fn, it.caller);
-		it.calltime = ktime_get();
-	}
-
-	it.result = fn();
-
-#ifdef CONFIG_DEBUG_LL
-
-
-#endif
-
-	if (initcall_debug) {
-		it.rettime = ktime_get();
-		delta = ktime_sub(it.rettime, it.calltime);
-		it.duration = (unsigned long long) delta.tv64 >> 10;
-		printk("initcall %pF returned %d after %Ld usecs\n", fn,
-			it.result, it.duration);
-		trace_boot(&it, fn);
-	}
-
-	msgbuf[0] = 0;
-
-	if (it.result && it.result != -ENODEV && initcall_debug)
-		sprintf(msgbuf, "error code %d ", it.result);
-
-	if (preempt_count() != count) {
-		strlcat(msgbuf, "preemption imbalance ", sizeof(msgbuf));
-		preempt_count() = count;
-	}
-	if (irqs_disabled()) {
-		strlcat(msgbuf, "disabled interrupts ", sizeof(msgbuf));
-		local_irq_enable();
-	}
-	if (msgbuf[0]) {
-		printk("initcall %pF returned with %s\n", fn, msgbuf);
-	}
-
-	return it.result;
+	initcall_debug = 1;
+	return 1;
 }
+__setup("initcall_debug", initcall_debug_setup);
 
+struct task_struct *child_reaper = &init_task;
 
-extern initcall_t __initcall_start[], __initcall_end[], __early_initcall_end[];
+extern initcall_t __initcall_start[], __initcall_end[];
 
 static void __init do_initcalls(void)
 {
 	initcall_t *call;
-    initcall_debug = 0;
+	int count = preempt_count();
 
-	for (call = __early_initcall_end; call < __initcall_end; call++)
-		do_one_initcall(*call);
+	for (call = __initcall_start; call < __initcall_end; call++) {
+		char *msg = NULL;
+		char msgbuf[40];
+		int result;
 
-    /*--- printk("\ninitcalls passed\n"); ---*/
+		if (initcall_debug) {
+			printk("Calling initcall 0x%p", *call);
+			print_fn_descriptor_symbol(": %s()",
+					(unsigned long) *call);
+			printk("\n");
+		}
+
+		result = (*call)();
+
+		if (result && result != -ENODEV && initcall_debug) {
+			sprintf(msgbuf, "error code %d", result);
+			msg = msgbuf;
+		}
+		if (preempt_count() != count) {
+			msg = "preemption imbalance";
+			preempt_count() = count;
+		}
+		if (irqs_disabled()) {
+			msg = "disabled interrupts";
+			local_irq_enable();
+		}
+		if (msg) {
+			printk(KERN_WARNING "initcall at 0x%p", *call);
+			print_fn_descriptor_symbol(": %s()",
+					(unsigned long) *call);
+			printk(": returned with %s\n", msg);
+		}
+	}
+
 	/* Make sure there is no pending stuff from the initcall sequence */
 	flush_scheduled_work();
 }
@@ -960,20 +704,28 @@ static void __init do_initcalls(void)
  */
 static void __init do_basic_setup(void)
 {
-	rcu_init_sched(); /* needed by module_init stage. */
+	/* drivers will send hotplug events */
 	init_workqueues();
 	usermodehelper_init();
 	driver_init();
-	init_irq_proc();
+
+#ifdef CONFIG_SYSCTL
+	sysctl_init();
+#endif
+
 	do_initcalls();
 }
 
-static void __init do_pre_smp_initcalls(void)
+static void do_pre_smp_initcalls(void)
 {
-	initcall_t *call;
+	extern int spawn_ksoftirqd(void);
+#ifdef CONFIG_SMP
+	extern int migration_init(void);
 
-	for (call = __initcall_start; call < __early_initcall_end; call++)
-		do_one_initcall(*call);
+	migration_init();
+#endif
+	spawn_ksoftirqd();
+	spawn_softlockup_task();
 }
 
 static void run_init_process(char *init_filename)
@@ -982,67 +734,13 @@ static void run_init_process(char *init_filename)
 	kernel_execve(init_filename, argv_init, envp_init);
 }
 
-/* This is a non __init function. Force it to be noinline otherwise gcc
- * makes it inline to init() and it becomes part of init.text section
- */
-static int noinline init_post(void)
+static int init(void * unused)
 {
-	free_initmem();
-	unlock_kernel();
-	mark_rodata_ro();
-	system_state = SYSTEM_RUNNING;
-	numa_default_policy();
-
-	if (sys_open((const char __user *) "/dev/console", O_RDWR, 0) < 0)
-		printk(KERN_WARNING "Warning: unable to open an initial console.\n");
-
-	(void) sys_dup(0);
-	(void) sys_dup(0);
-
-	current->signal->flags |= SIGNAL_UNKILLABLE;
-
-	if (ramdisk_execute_command) {
-		run_init_process(ramdisk_execute_command);
-		printk(KERN_WARNING "Failed to execute %s\n",
-				ramdisk_execute_command);
-	}
-
-	/*
-	 * We try each of these until one succeeds.
-	 *
-	 * The Bourne shell can be used instead of init if we are
-	 * trying to recover a really broken machine.
-	 */
-    /*--- printk("__NR_clock_gettime=%d \n",__NR_clock_gettime); ---*/
-	if (execute_command) {
-		run_init_process(execute_command);
-		printk(KERN_WARNING "Failed to execute %s.  Attempting "
-					"defaults...\n", execute_command);
-	}
-    printk("trying /sbin/init\n");
-	run_init_process("/sbin/init");
-
-    printk("trying /etc/init\n");
-	run_init_process("/etc/init");
-    
-    printk("trying /bin/init\n");
-	run_init_process("/bin/init");
-    
-    printk("trying /bin/sh\n");
-	run_init_process("/bin/sh");
-
-	panic("No init found.  Try passing init= option to kernel.");
-}
-
-static int __init kernel_init(void * unused)
-{
-    printk("kernel_init: started\n");
 	lock_kernel();
-    printk("kernel_init: kernel locked\n");
 	/*
 	 * init can run on any cpu.
 	 */
-	set_cpus_allowed_ptr(current, CPU_MASK_ALL_PTR);
+	set_cpus_allowed(current, CPU_MASK_ALL);
 	/*
 	 * Tell the world that we're going to be the grim
 	 * reaper of innocent orphaned children.
@@ -1051,22 +749,26 @@ static int __init kernel_init(void * unused)
 	 * assumptions about where in the task array this
 	 * can be found.
 	 */
-	init_pid_ns.child_reaper = current;
+	child_reaper = current;
 
 	cad_pid = task_pid(current);
 
-	smp_prepare_cpus(setup_max_cpus);
+	smp_prepare_cpus(max_cpus);
 
 	do_pre_smp_initcalls();
-	start_boot_trace();
 
 	smp_init();
 	sched_init_smp();
 
 	cpuset_init_smp();
 
+	/*
+	 * Do this before initcalls, because some drivers want to access
+	 * firmware files.
+	 */
+	populate_rootfs();
+
 	do_basic_setup();
-    printk("kernel_init: basic setup done\n");
 
 	/*
 	 * check if there is an early userspace init.  If yes, let it do all
@@ -1081,13 +783,63 @@ static int __init kernel_init(void * unused)
 		prepare_namespace();
 	}
 
+	grsecurity_init();
+
 	/*
 	 * Ok, we have completed the initial bootup, and
 	 * we're essentially up and running. Get rid of the
 	 * initmem segments and start the user-mode stuff..
 	 */
-	stop_boot_trace();
-	init_post();
-    printk("kernel_init: ended\n");
-	return 0;
+	free_initmem();
+	unlock_kernel();
+	mark_rodata_ro();
+	system_state = SYSTEM_RUNNING;
+	numa_default_policy();
+
+	if (sys_open((const char __user *) "/dev/console", O_RDWR, 0) < 0)
+		printk(KERN_WARNING "Warning: unable to open an initial console.\n");
+
+#if defined(CONFIG_AVM_LED) && (defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8))
+    avm_led_load_config(); /* HACK! Find a better point to start it! */
+#endif /*--- #if defined(CONFIG_AVM_LED) && (defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)) ---*/
+
+	(void) sys_dup(0);
+	(void) sys_dup(0);
+
+	if (ramdisk_execute_command) {
+		run_init_process(ramdisk_execute_command);
+		printk(KERN_WARNING "Failed to execute %s\n",
+				ramdisk_execute_command);
+	}
+
+#if defined(CONFIG_MIPS_UR8)
+    {
+        int envs = 0;
+        while (envs < MAX_INIT_ARGS && envp_init[envs]) envs++;
+        if (envs < MAX_INIT_ARGS) {
+            static char reset_status[] = "reset_status=0";
+            reset_status[13] = avm_reset_status() + 0x30;
+            envp_init[envs] = reset_status;
+            envp_init[envs+1] = NULL;
+        }
+    }
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+
+	/*
+	 * We try each of these until one succeeds.
+	 *
+	 * The Bourne shell can be used instead of init if we are 
+	 * trying to recover a really broken machine.
+	 */
+	if (execute_command) {
+		run_init_process(execute_command);
+		printk(KERN_WARNING "Failed to execute %s.  Attempting "
+					"defaults...\n", execute_command);
+	}
+	run_init_process("/sbin/init");
+	run_init_process("/etc/init");
+	run_init_process("/bin/init");
+	run_init_process("/bin/sh");
+
+	panic("No init found.  Try passing init= option to kernel.");
 }

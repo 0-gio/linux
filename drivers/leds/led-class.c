@@ -2,7 +2,7 @@
  * LED Class Core
  *
  * Copyright (C) 2005 John Lenz <lenz@cs.wisc.edu>
- * Copyright (C) 2005-2007 Richard Purdie <rpurdie@openedhand.com>
+ * Copyright (C) 2005-2006 Richard Purdie <rpurdie@openedhand.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -24,27 +24,22 @@
 
 static struct class *leds_class;
 
-static void led_update_brightness(struct led_classdev *led_cdev)
+static ssize_t led_brightness_show(struct class_device *dev, char *buf)
 {
-	if (led_cdev->brightness_get)
-		led_cdev->brightness = led_cdev->brightness_get(led_cdev);
-}
-
-static ssize_t led_brightness_show(struct device *dev, 
-		struct device_attribute *attr, char *buf)
-{
-	struct led_classdev *led_cdev = dev_get_drvdata(dev);
+	struct led_classdev *led_cdev = class_get_devdata(dev);
+	ssize_t ret = 0;
 
 	/* no lock needed for this */
-	led_update_brightness(led_cdev);
+	sprintf(buf, "%u\n", led_cdev->brightness);
+	ret = strlen(buf) + 1;
 
-	return sprintf(buf, "%u\n", led_cdev->brightness);
+	return ret;
 }
 
-static ssize_t led_brightness_store(struct device *dev,
-		struct device_attribute *attr, const char *buf, size_t size)
+static ssize_t led_brightness_store(struct class_device *dev,
+				const char *buf, size_t size)
 {
-	struct led_classdev *led_cdev = dev_get_drvdata(dev);
+	struct led_classdev *led_cdev = class_get_devdata(dev);
 	ssize_t ret = -EINVAL;
 	char *after;
 	unsigned long state = simple_strtoul(buf, &after, 10);
@@ -55,18 +50,16 @@ static ssize_t led_brightness_store(struct device *dev,
 
 	if (count == size) {
 		ret = count;
-
-		if (state == LED_OFF)
-			led_trigger_remove(led_cdev);
 		led_set_brightness(led_cdev, state);
 	}
 
 	return ret;
 }
 
-static DEVICE_ATTR(brightness, 0644, led_brightness_show, led_brightness_store);
+static CLASS_DEVICE_ATTR(brightness, 0644, led_brightness_show,
+			led_brightness_store);
 #ifdef CONFIG_LEDS_TRIGGERS
-static DEVICE_ATTR(trigger, 0644, led_trigger_show, led_trigger_store);
+static CLASS_DEVICE_ATTR(trigger, 0644, led_trigger_show, led_trigger_store);
 #endif
 
 /**
@@ -100,28 +93,29 @@ int led_classdev_register(struct device *parent, struct led_classdev *led_cdev)
 {
 	int rc;
 
-	led_cdev->dev = device_create(leds_class, parent, 0, led_cdev,
-				      "%s", led_cdev->name);
-	if (IS_ERR(led_cdev->dev))
-		return PTR_ERR(led_cdev->dev);
+	led_cdev->class_dev = class_device_create(leds_class, NULL, 0,
+						parent, "%s", led_cdev->name);
+	if (unlikely(IS_ERR(led_cdev->class_dev)))
+		return PTR_ERR(led_cdev->class_dev);
+
+	class_set_devdata(led_cdev->class_dev, led_cdev);
 
 	/* register the attributes */
-	rc = device_create_file(led_cdev->dev, &dev_attr_brightness);
+	rc = class_device_create_file(led_cdev->class_dev,
+				      &class_device_attr_brightness);
 	if (rc)
 		goto err_out;
 
-#ifdef CONFIG_LEDS_TRIGGERS
-	init_rwsem(&led_cdev->trigger_lock);
-#endif
 	/* add to the list of leds */
-	down_write(&leds_list_lock);
+	write_lock(&leds_list_lock);
 	list_add_tail(&led_cdev->node, &leds_list);
-	up_write(&leds_list_lock);
-
-	led_update_brightness(led_cdev);
+	write_unlock(&leds_list_lock);
 
 #ifdef CONFIG_LEDS_TRIGGERS
-	rc = device_create_file(led_cdev->dev, &dev_attr_trigger);
+	rwlock_init(&led_cdev->trigger_lock);
+
+	rc = class_device_create_file(led_cdev->class_dev,
+				      &class_device_attr_trigger);
 	if (rc)
 		goto err_out_led_list;
 
@@ -129,17 +123,18 @@ int led_classdev_register(struct device *parent, struct led_classdev *led_cdev)
 #endif
 
 	printk(KERN_INFO "Registered led device: %s\n",
-			led_cdev->name);
+			led_cdev->class_dev->class_id);
 
 	return 0;
 
 #ifdef CONFIG_LEDS_TRIGGERS
 err_out_led_list:
-	device_remove_file(led_cdev->dev, &dev_attr_brightness);
+	class_device_remove_file(led_cdev->class_dev,
+				&class_device_attr_brightness);
 	list_del(&led_cdev->node);
 #endif
 err_out:
-	device_unregister(led_cdev->dev);
+	class_device_unregister(led_cdev->class_dev);
 	return rc;
 }
 EXPORT_SYMBOL_GPL(led_classdev_register);
@@ -152,20 +147,22 @@ EXPORT_SYMBOL_GPL(led_classdev_register);
  */
 void led_classdev_unregister(struct led_classdev *led_cdev)
 {
-	device_remove_file(led_cdev->dev, &dev_attr_brightness);
+	class_device_remove_file(led_cdev->class_dev,
+				&class_device_attr_brightness);
 #ifdef CONFIG_LEDS_TRIGGERS
-	device_remove_file(led_cdev->dev, &dev_attr_trigger);
-	down_write(&led_cdev->trigger_lock);
+	class_device_remove_file(led_cdev->class_dev,
+				&class_device_attr_trigger);
+	write_lock(&led_cdev->trigger_lock);
 	if (led_cdev->trigger)
 		led_trigger_set(led_cdev, NULL);
-	up_write(&led_cdev->trigger_lock);
+	write_unlock(&led_cdev->trigger_lock);
 #endif
 
-	device_unregister(led_cdev->dev);
+	class_device_unregister(led_cdev->class_dev);
 
-	down_write(&leds_list_lock);
+	write_lock(&leds_list_lock);
 	list_del(&led_cdev->node);
-	up_write(&leds_list_lock);
+	write_unlock(&leds_list_lock);
 }
 EXPORT_SYMBOL_GPL(led_classdev_unregister);
 

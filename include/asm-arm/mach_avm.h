@@ -27,7 +27,6 @@
 #define AVM_POWER_MAJOR         252
 #define AVM_VINAX_MAJOR		    253
 #define AVM_HSK_MAJOR		    254
-#define AVM_ATH_EEPROM              239
 
 /*------------------------------------------------------------------------------------------*\
  * zusaetzlich folgende:
@@ -470,51 +469,6 @@ int avm_urlader_env_defrag(void);
 
 #endif /*--- #ifdef CONFIG_ARCH_DAVINCI ---*/
 
-#ifdef CONFIG_ARCH_PUMA5
-/*--------------------------------------------------------------------------------*\
- * PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  PUMA  
-\*--------------------------------------------------------------------------------*/
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-enum _avm_clock_id {
-    avm_clock_id_non        = 0x00,
-    avm_clock_id_cpu        = 0x01,
-    avm_clock_id_system     = 0x02, /*--- DDR and fast-peripherals ---*/
-    avm_clock_id_usb        = 0x04,
-    avm_clock_id_docsis     = 0x08,
-    avm_clock_id_gmii       = 0x10,
-    avm_clock_id_vlynq      = 0x20, /*--- vlynq and slow peripherals ---*/
-    avm_clock_id_vbus       = 0x40, /*--- vlynq and slow peripherals ---*/
-    avm_clock_id_sflash     = 0x80,
-    avm_clock_id_tdm        = 0x100
-};
-
-extern unsigned int puma_get_clock(enum _avm_clock_id clock_id);
-extern unsigned int puma_set_clock(enum _avm_clock_id clock_id, unsigned int clk);
-
-#define avm_get_clock               puma_get_clock
-#define avm_set_clock               puma_set_clock
-
-#include <asm/arch/hw_gpio.h>
-#include <asm/arch/gpio.h>
-
-#define avm_gpio_init        puma_gpio_init
-#define avm_gpio_ctrl        puma_gpio_ctrl
-#define avm_gpio_out_bit     puma_gpio_out_bit
-#define avm_gpio_in_bit      puma_gpio_in_bit
-
-#endif/*--- #ifdef CONFIG_ARCH_PUMA5 ---*/
-
-#ifdef CONFIG_ARM
-
-char *avm_urlader_env_get_variable(int idx);
-char *avm_urlader_env_get_value_by_id(unsigned int id);
-char *avm_urlader_env_get_value(char *var);
-int avm_urlader_env_set_variable(char *var, char *val);
-int avm_urlader_env_unset_variable(char *var);
-int avm_urlader_env_defrag(void);
-
-#endif /*--- #ifdef CONFIG_ARM ---*/
 
 
 #endif /*--- #ifndef _mach_avm_h_ ---*/

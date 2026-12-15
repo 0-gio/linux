@@ -19,13 +19,12 @@
 #define SM_NOTIFY	6
 
 #define SM_MAXSTRLEN	1024
-#define SM_PRIV_SIZE	16
 
 /*
  * Arguments for all calls to statd
  */
 struct nsm_args {
-	__be32		addr;		/* remote address */
+	u32		addr;		/* remote address */
 	u32		prog;		/* RPC callback info */
 	u32		vers;
 	u32		proc;

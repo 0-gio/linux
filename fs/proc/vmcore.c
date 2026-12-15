@@ -10,6 +10,7 @@
 #include <linux/mm.h>
 #include <linux/proc_fs.h>
 #include <linux/user.h>
+#include <linux/a.out.h>
 #include <linux/elf.h>
 #include <linux/elfcore.h>
 #include <linux/highmem.h>
@@ -32,7 +33,10 @@ static size_t elfcorebuf_sz;
 /* Total size of vmcore file. */
 static u64 vmcore_size;
 
-static struct proc_dir_entry *proc_vmcore = NULL;
+/* Stores the physical address of elf header of crash image. */
+unsigned long long elfcorehdr_addr = ELFCORE_ADDR_MAX;
+
+struct proc_dir_entry *proc_vmcore = NULL;
 
 /* Reads a page from the oldmem device from given offset. */
 static ssize_t read_from_oldmem(char *buf, size_t count,
@@ -162,8 +166,14 @@ static ssize_t read_vmcore(struct file *file, char __user *buffer,
 	return acc;
 }
 
-static const struct file_operations proc_vmcore_operations = {
+static int open_vmcore(struct inode *inode, struct file *filp)
+{
+	return 0;
+}
+
+const struct file_operations proc_vmcore_operations = {
 	.read		= read_vmcore,
+	.open		= open_vmcore,
 };
 
 static struct vmcore* __init get_new_element(void)
@@ -504,7 +514,7 @@ static int __init parse_crash_elf64_headers(void)
 	/* Do some basic Verification. */
 	if (memcmp(ehdr.e_ident, ELFMAG, SELFMAG) != 0 ||
 		(ehdr.e_type != ET_CORE) ||
-		!vmcore_elf_check_arch(&ehdr) ||
+		!elf_check_arch(&ehdr) ||
 		ehdr.e_ident[EI_CLASS] != ELFCLASS64 ||
 		ehdr.e_ident[EI_VERSION] != EV_CURRENT ||
 		ehdr.e_version != EV_CURRENT ||
@@ -644,7 +654,7 @@ static int __init vmcore_init(void)
 	int rc = 0;
 
 	/* If elfcorehdr= has been passed in cmdline, then capture the dump.*/
-	if (!(is_vmcore_usable()))
+	if (!(elfcorehdr_addr < ELFCORE_ADDR_MAX))
 		return rc;
 	rc = parse_crash_elf_headers();
 	if (rc) {
@@ -652,7 +662,7 @@ static int __init vmcore_init(void)
 		return rc;
 	}
 
-	proc_vmcore = proc_create("vmcore", S_IRUSR, NULL, &proc_vmcore_operations);
+	/* Initialize /proc/vmcore size if proc is already up. */
 	if (proc_vmcore)
 		proc_vmcore->size = vmcore_size;
 	return 0;

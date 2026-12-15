@@ -1,9 +1,0 @@
-config MTD_IFX_NAND
-    tristate "IFX MTD NAND Flash Driver"
-	depends on MTD_NAND && (AMAZON_SE || DANUBE || AR9 || VR9)
-	default y
-		
-config MTD_IFX_NAND_FLASH_SIZE
-    int "Maximum size for IFX flash area (MB)"
-	depends on MTD_IFX_NAND && !(MTD_CMDLINE_PARTS) 
-	default "4"

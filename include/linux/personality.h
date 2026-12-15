@@ -105,12 +105,16 @@ struct exec_domain {
  */
 #define personality(pers)	(pers & PER_MASK)
 
+/*
+ * Personality of the currently running process.
+ */
+#define get_personality		(current->personality)
 
 /*
  * Change personality of the currently running process.
  */
 #define set_personality(pers) \
-	((current->personality == (pers)) ? 0 : __set_personality(pers))
+	((current->personality == pers) ? 0 : __set_personality(pers))
 
 #endif /* __KERNEL__ */
 

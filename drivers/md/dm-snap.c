@@ -17,11 +17,10 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
-#include <linux/log2.h>
-#include <linux/dm-kcopyd.h>
 
 #include "dm-snap.h"
 #include "dm-bio-list.h"
+#include "kcopyd.h"
 
 #define DM_MSG_PREFIX "snapshots"
 
@@ -36,20 +35,15 @@
 #define SNAPSHOT_COPY_PRIORITY 2
 
 /*
- * Reserve 1MB for each snapshot initially (with minimum of 1 page).
+ * Each snapshot reserves this many pages for io
  */
-#define SNAPSHOT_PAGES (((1UL << 20) >> PAGE_SHIFT) ? : 1)
+#define SNAPSHOT_PAGES 256
 
-/*
- * The size of the mempool used to track chunks in use.
- */
-#define MIN_IOS 256
+struct workqueue_struct *ksnapd;
+static void flush_queued_bios(void *data);
 
-static struct workqueue_struct *ksnapd;
-static void flush_queued_bios(struct work_struct *work);
-
-struct dm_snap_pending_exception {
-	struct dm_snap_exception e;
+struct pending_exception {
+	struct exception e;
 
 	/*
 	 * Origin buffers waiting for this to complete are held
@@ -69,7 +63,7 @@ struct dm_snap_pending_exception {
 	 * group of pending_exceptions.  It is always last to get freed.
 	 * These fields get set up when writing to the origin.
 	 */
-	struct dm_snap_pending_exception *primary_pe;
+	struct pending_exception *primary_pe;
 
 	/*
 	 * Number of pending_exceptions processing this chunk.
@@ -94,65 +88,9 @@ struct dm_snap_pending_exception {
  * Hash table mapping origin volumes to lists of snapshots and
  * a lock to protect it
  */
-static struct kmem_cache *exception_cache;
-static struct kmem_cache *pending_cache;
-
-struct dm_snap_tracked_chunk {
-	struct hlist_node node;
-	chunk_t chunk;
-};
-
-static struct kmem_cache *tracked_chunk_cache;
-
-static struct dm_snap_tracked_chunk *track_chunk(struct dm_snapshot *s,
-						 chunk_t chunk)
-{
-	struct dm_snap_tracked_chunk *c = mempool_alloc(s->tracked_chunk_pool,
-							GFP_NOIO);
-	unsigned long flags;
-
-	c->chunk = chunk;
-
-	spin_lock_irqsave(&s->tracked_chunk_lock, flags);
-	hlist_add_head(&c->node,
-		       &s->tracked_chunk_hash[DM_TRACKED_CHUNK_HASH(chunk)]);
-	spin_unlock_irqrestore(&s->tracked_chunk_lock, flags);
-
-	return c;
-}
-
-static void stop_tracking_chunk(struct dm_snapshot *s,
-				struct dm_snap_tracked_chunk *c)
-{
-	unsigned long flags;
-
-	spin_lock_irqsave(&s->tracked_chunk_lock, flags);
-	hlist_del(&c->node);
-	spin_unlock_irqrestore(&s->tracked_chunk_lock, flags);
-
-	mempool_free(c, s->tracked_chunk_pool);
-}
-
-static int __chunk_is_tracked(struct dm_snapshot *s, chunk_t chunk)
-{
-	struct dm_snap_tracked_chunk *c;
-	struct hlist_node *hn;
-	int found = 0;
-
-	spin_lock_irq(&s->tracked_chunk_lock);
-
-	hlist_for_each_entry(c, hn,
-	    &s->tracked_chunk_hash[DM_TRACKED_CHUNK_HASH(chunk)], node) {
-		if (c->chunk == chunk) {
-			found = 1;
-			break;
-		}
-	}
-
-	spin_unlock_irq(&s->tracked_chunk_lock);
-
-	return found;
-}
+static kmem_cache_t *exception_cache;
+static kmem_cache_t *pending_cache;
+static mempool_t *pending_pool;
 
 /*
  * One of these per registered origin, held in the snapshot_origins hash
@@ -199,7 +137,7 @@ static void exit_origin_hash(void)
 	kfree(_origins);
 }
 
-static unsigned origin_hash(struct block_device *bdev)
+static inline unsigned int origin_hash(struct block_device *bdev)
 {
 	return bdev->bd_dev & ORIGIN_MASK;
 }
@@ -229,21 +167,19 @@ static void __insert_origin(struct origin *o)
  */
 static int register_snapshot(struct dm_snapshot *snap)
 {
-	struct origin *o, *new_o;
+	struct origin *o;
 	struct block_device *bdev = snap->origin->bdev;
-
-	new_o = kmalloc(sizeof(*new_o), GFP_KERNEL);
-	if (!new_o)
-		return -ENOMEM;
 
 	down_write(&_origins_lock);
 	o = __lookup_origin(bdev);
 
-	if (o)
-		kfree(new_o);
-	else {
+	if (!o) {
 		/* New origin */
-		o = new_o;
+		o = kmalloc(sizeof(*o), GFP_KERNEL);
+		if (!o) {
+			up_write(&_origins_lock);
+			return -ENOMEM;
+		}
 
 		/* Initialise the struct */
 		INIT_LIST_HEAD(&o->snapshots);
@@ -276,15 +212,11 @@ static void unregister_snapshot(struct dm_snapshot *s)
 
 /*
  * Implementation of the exception hash tables.
- * The lowest hash_shift bits of the chunk number are ignored, allowing
- * some consecutive chunks to be grouped together.
  */
-static int init_exception_table(struct exception_table *et, uint32_t size,
-				unsigned hash_shift)
+static int init_exception_table(struct exception_table *et, uint32_t size)
 {
 	unsigned int i;
 
-	et->hash_shift = hash_shift;
 	et->hash_mask = size - 1;
 	et->table = dm_vcalloc(size, sizeof(struct list_head));
 	if (!et->table)
@@ -296,10 +228,10 @@ static int init_exception_table(struct exception_table *et, uint32_t size,
 	return 0;
 }
 
-static void exit_exception_table(struct exception_table *et, struct kmem_cache *mem)
+static void exit_exception_table(struct exception_table *et, kmem_cache_t *mem)
 {
 	struct list_head *slot;
-	struct dm_snap_exception *ex, *next;
+	struct exception *ex, *next;
 	int i, size;
 
 	size = et->hash_mask + 1;
@@ -313,19 +245,18 @@ static void exit_exception_table(struct exception_table *et, struct kmem_cache *
 	vfree(et->table);
 }
 
-static uint32_t exception_hash(struct exception_table *et, chunk_t chunk)
+static inline uint32_t exception_hash(struct exception_table *et, chunk_t chunk)
 {
-	return (chunk >> et->hash_shift) & et->hash_mask;
+	return chunk & et->hash_mask;
 }
 
-static void insert_exception(struct exception_table *eh,
-			     struct dm_snap_exception *e)
+static void insert_exception(struct exception_table *eh, struct exception *e)
 {
 	struct list_head *l = &eh->table[exception_hash(eh, e->old_chunk)];
 	list_add(&e->hash_list, l);
 }
 
-static void remove_exception(struct dm_snap_exception *e)
+static inline void remove_exception(struct exception *e)
 {
 	list_del(&e->hash_list);
 }
@@ -334,24 +265,23 @@ static void remove_exception(struct dm_snap_exception *e)
  * Return the exception data for a sector, or NULL if not
  * remapped.
  */
-static struct dm_snap_exception *lookup_exception(struct exception_table *et,
-						  chunk_t chunk)
+static struct exception *lookup_exception(struct exception_table *et,
+					  chunk_t chunk)
 {
 	struct list_head *slot;
-	struct dm_snap_exception *e;
+	struct exception *e;
 
 	slot = &et->table[exception_hash(et, chunk)];
 	list_for_each_entry (e, slot, hash_list)
-		if (chunk >= e->old_chunk &&
-		    chunk <= e->old_chunk + dm_consecutive_chunk_count(e))
+		if (e->old_chunk == chunk)
 			return e;
 
 	return NULL;
 }
 
-static struct dm_snap_exception *alloc_exception(void)
+static inline struct exception *alloc_exception(void)
 {
-	struct dm_snap_exception *e;
+	struct exception *e;
 
 	e = kmem_cache_alloc(exception_cache, GFP_NOIO);
 	if (!e)
@@ -360,89 +290,32 @@ static struct dm_snap_exception *alloc_exception(void)
 	return e;
 }
 
-static void free_exception(struct dm_snap_exception *e)
+static inline void free_exception(struct exception *e)
 {
 	kmem_cache_free(exception_cache, e);
 }
 
-static struct dm_snap_pending_exception *alloc_pending_exception(struct dm_snapshot *s)
+static inline struct pending_exception *alloc_pending_exception(void)
 {
-	struct dm_snap_pending_exception *pe = mempool_alloc(s->pending_pool,
-							     GFP_NOIO);
-
-	atomic_inc(&s->pending_exceptions_count);
-	pe->snap = s;
-
-	return pe;
+	return mempool_alloc(pending_pool, GFP_NOIO);
 }
 
-static void free_pending_exception(struct dm_snap_pending_exception *pe)
+static inline void free_pending_exception(struct pending_exception *pe)
 {
-	struct dm_snapshot *s = pe->snap;
-
-	mempool_free(pe, s->pending_pool);
-	smp_mb__before_atomic_dec();
-	atomic_dec(&s->pending_exceptions_count);
-}
-
-static void insert_completed_exception(struct dm_snapshot *s,
-				       struct dm_snap_exception *new_e)
-{
-	struct exception_table *eh = &s->complete;
-	struct list_head *l;
-	struct dm_snap_exception *e = NULL;
-
-	l = &eh->table[exception_hash(eh, new_e->old_chunk)];
-
-	/* Add immediately if this table doesn't support consecutive chunks */
-	if (!eh->hash_shift)
-		goto out;
-
-	/* List is ordered by old_chunk */
-	list_for_each_entry_reverse(e, l, hash_list) {
-		/* Insert after an existing chunk? */
-		if (new_e->old_chunk == (e->old_chunk +
-					 dm_consecutive_chunk_count(e) + 1) &&
-		    new_e->new_chunk == (dm_chunk_number(e->new_chunk) +
-					 dm_consecutive_chunk_count(e) + 1)) {
-			dm_consecutive_chunk_count_inc(e);
-			free_exception(new_e);
-			return;
-		}
-
-		/* Insert before an existing chunk? */
-		if (new_e->old_chunk == (e->old_chunk - 1) &&
-		    new_e->new_chunk == (dm_chunk_number(e->new_chunk) - 1)) {
-			dm_consecutive_chunk_count_inc(e);
-			e->old_chunk--;
-			e->new_chunk--;
-			free_exception(new_e);
-			return;
-		}
-
-		if (new_e->old_chunk > e->old_chunk)
-			break;
-	}
-
-out:
-	list_add(&new_e->hash_list, e ? &e->hash_list : l);
+	mempool_free(pe, pending_pool);
 }
 
 int dm_add_exception(struct dm_snapshot *s, chunk_t old, chunk_t new)
 {
-	struct dm_snap_exception *e;
+	struct exception *e;
 
 	e = alloc_exception();
 	if (!e)
 		return -ENOMEM;
 
 	e->old_chunk = old;
-
-	/* Consecutive_count is implicitly initialised to zero */
 	e->new_chunk = new;
-
-	insert_completed_exception(s, e);
-
+	insert_exception(&s->complete, e);
 	return 0;
 }
 
@@ -456,6 +329,16 @@ static int calc_max_buckets(void)
 	mem /= sizeof(struct list_head);
 
 	return mem;
+}
+
+/*
+ * Rounds a number down to a power of 2.
+ */
+static inline uint32_t round_down(uint32_t n)
+{
+	while (n & (n - 1))
+		n &= (n - 1);
+	return n;
 }
 
 /*
@@ -476,9 +359,9 @@ static int init_hash_tables(struct dm_snapshot *s)
 	hash_size = min(origin_dev_size, cow_dev_size) >> s->chunk_shift;
 	hash_size = min(hash_size, max_buckets);
 
-	hash_size = rounddown_pow_of_two(hash_size);
-	if (init_exception_table(&s->complete, hash_size,
-				 DM_CHUNK_CONSECUTIVE_BITS))
+	/* Round it down to a power of 2 */
+	hash_size = round_down(hash_size);
+	if (init_exception_table(&s->complete, hash_size))
 		return -ENOMEM;
 
 	/*
@@ -489,7 +372,7 @@ static int init_hash_tables(struct dm_snapshot *s)
 	if (hash_size < 64)
 		hash_size = 64;
 
-	if (init_exception_table(&s->pending, hash_size, 0)) {
+	if (init_exception_table(&s->pending, hash_size)) {
 		exit_exception_table(&s->complete, exception_cache);
 		return -ENOMEM;
 	}
@@ -501,7 +384,7 @@ static int init_hash_tables(struct dm_snapshot *s)
  * Round a number up to the nearest 'size' boundary.  size must
  * be a power of 2.
  */
-static ulong round_up(ulong n, ulong size)
+static inline ulong round_up(ulong n, ulong size)
 {
 	size--;
 	return (n + size) & ~size;
@@ -531,7 +414,7 @@ static int set_chunk_size(struct dm_snapshot *s, const char *chunk_size_arg,
 	chunk_size = round_up(chunk_size, PAGE_SIZE >> 9);
 
 	/* Check chunk_size is a power of 2 */
-	if (!is_power_of_2(chunk_size)) {
+	if (chunk_size & (chunk_size - 1)) {
 		*error = "Chunk size is not a power of 2";
 		return -EINVAL;
 	}
@@ -555,7 +438,6 @@ static int set_chunk_size(struct dm_snapshot *s, const char *chunk_size_arg,
 static int snapshot_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 {
 	struct dm_snapshot *s;
-	int i;
 	int r = -EINVAL;
 	char persistent;
 	char *origin_path;
@@ -607,10 +489,10 @@ static int snapshot_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 
 	s->valid = 1;
 	s->active = 0;
-	atomic_set(&s->pending_exceptions_count, 0);
+	s->last_percent = 0;
 	init_rwsem(&s->lock);
 	spin_lock_init(&s->pe_lock);
-	s->ti = ti;
+	s->table = ti->table;
 
 	/* Allocate hash table for COW data */
 	if (init_hash_tables(s)) {
@@ -632,50 +514,28 @@ static int snapshot_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 		goto bad4;
 	}
 
-	r = dm_kcopyd_client_create(SNAPSHOT_PAGES, &s->kcopyd_client);
+	r = kcopyd_client_create(SNAPSHOT_PAGES, &s->kcopyd_client);
 	if (r) {
 		ti->error = "Could not create kcopyd client";
 		goto bad5;
 	}
 
-	s->pending_pool = mempool_create_slab_pool(MIN_IOS, pending_cache);
-	if (!s->pending_pool) {
-		ti->error = "Could not allocate mempool for pending exceptions";
+	/* Metadata must only be loaded into one table at once */
+	r = s->store.read_metadata(&s->store);
+	if (r) {
+		ti->error = "Failed to read snapshot metadata";
 		goto bad6;
 	}
 
-	s->tracked_chunk_pool = mempool_create_slab_pool(MIN_IOS,
-							 tracked_chunk_cache);
-	if (!s->tracked_chunk_pool) {
-		ti->error = "Could not allocate tracked_chunk mempool for "
-			    "tracking reads";
-		goto bad_tracked_chunk_pool;
-	}
-
-	for (i = 0; i < DM_TRACKED_CHUNK_HASH_SIZE; i++)
-		INIT_HLIST_HEAD(&s->tracked_chunk_hash[i]);
-
-	spin_lock_init(&s->tracked_chunk_lock);
-
-	/* Metadata must only be loaded into one table at once */
-	r = s->store.read_metadata(&s->store);
-	if (r < 0) {
-		ti->error = "Failed to read snapshot metadata";
-		goto bad_load_and_register;
-	} else if (r > 0) {
-		s->valid = 0;
-		DMWARN("Snapshot is marked invalid.");
-	}
-
 	bio_list_init(&s->queued_bios);
-	INIT_WORK(&s->queued_bios_work, flush_queued_bios);
+	INIT_WORK(&s->queued_bios_work, flush_queued_bios, s);
 
 	/* Add snapshot to the list of snapshots for this origin */
 	/* Exceptions aren't triggered till snapshot_resume() is called */
 	if (register_snapshot(s)) {
 		r = -EINVAL;
 		ti->error = "Cannot register snapshot origin";
-		goto bad_load_and_register;
+		goto bad6;
 	}
 
 	ti->private = s;
@@ -683,14 +543,8 @@ static int snapshot_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 
 	return 0;
 
- bad_load_and_register:
-	mempool_destroy(s->tracked_chunk_pool);
-
- bad_tracked_chunk_pool:
-	mempool_destroy(s->pending_pool);
-
  bad6:
-	dm_kcopyd_client_destroy(s->kcopyd_client);
+	kcopyd_client_destroy(s->kcopyd_client);
 
  bad5:
 	s->store.destroy(&s->store);
@@ -710,23 +564,9 @@ static int snapshot_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 	return r;
 }
 
-static void __free_exceptions(struct dm_snapshot *s)
-{
-	dm_kcopyd_client_destroy(s->kcopyd_client);
-	s->kcopyd_client = NULL;
-
-	exit_exception_table(&s->pending, pending_cache);
-	exit_exception_table(&s->complete, exception_cache);
-
-	s->store.destroy(&s->store);
-}
-
 static void snapshot_dtr(struct dm_target *ti)
 {
-#ifdef CONFIG_DM_DEBUG
-	int i;
-#endif
-	struct dm_snapshot *s = ti->private;
+	struct dm_snapshot *s = (struct dm_snapshot *) ti->private;
 
 	flush_workqueue(ksnapd);
 
@@ -734,24 +574,13 @@ static void snapshot_dtr(struct dm_target *ti)
 	/* After this returns there can be no new kcopyd jobs. */
 	unregister_snapshot(s);
 
-	while (atomic_read(&s->pending_exceptions_count))
-		yield();
-	/*
-	 * Ensure instructions in mempool_destroy aren't reordered
-	 * before atomic_read.
-	 */
-	smp_mb();
+	kcopyd_client_destroy(s->kcopyd_client);
 
-#ifdef CONFIG_DM_DEBUG
-	for (i = 0; i < DM_TRACKED_CHUNK_HASH_SIZE; i++)
-		BUG_ON(!hlist_empty(&s->tracked_chunk_hash[i]));
-#endif
+	exit_exception_table(&s->pending, pending_cache);
+	exit_exception_table(&s->complete, exception_cache);
 
-	mempool_destroy(s->tracked_chunk_pool);
-
-	__free_exceptions(s);
-
-	mempool_destroy(s->pending_pool);
+	/* Deallocate memory used */
+	s->store.destroy(&s->store);
 
 	dm_put_device(ti, s->origin);
 	dm_put_device(ti, s->cow);
@@ -774,10 +603,9 @@ static void flush_bios(struct bio *bio)
 	}
 }
 
-static void flush_queued_bios(struct work_struct *work)
+static void flush_queued_bios(void *data)
 {
-	struct dm_snapshot *s =
-		container_of(work, struct dm_snapshot, queued_bios_work);
+	struct dm_snapshot *s = (struct dm_snapshot *) data;
 	struct bio *queued_bios;
 	unsigned long flags;
 
@@ -798,7 +626,7 @@ static void error_bios(struct bio *bio)
 	while (bio) {
 		n = bio->bi_next;
 		bio->bi_next = NULL;
-		bio_io_error(bio);
+		bio_io_error(bio, bio->bi_size);
 		bio = n;
 	}
 }
@@ -818,17 +646,17 @@ static void __invalidate_snapshot(struct dm_snapshot *s, int err)
 
 	s->valid = 0;
 
-	dm_table_event(s->ti->table);
+	dm_table_event(s->table);
 }
 
-static void get_pending_exception(struct dm_snap_pending_exception *pe)
+static void get_pending_exception(struct pending_exception *pe)
 {
 	atomic_inc(&pe->ref_count);
 }
 
-static struct bio *put_pending_exception(struct dm_snap_pending_exception *pe)
+static struct bio *put_pending_exception(struct pending_exception *pe)
 {
-	struct dm_snap_pending_exception *primary_pe;
+	struct pending_exception *primary_pe;
 	struct bio *origin_bios = NULL;
 
 	primary_pe = pe->primary_pe;
@@ -839,10 +667,8 @@ static struct bio *put_pending_exception(struct dm_snap_pending_exception *pe)
 	 * the bios for the original write to the origin.
 	 */
 	if (primary_pe &&
-	    atomic_dec_and_test(&primary_pe->ref_count)) {
+	    atomic_dec_and_test(&primary_pe->ref_count))
 		origin_bios = bio_list_get(&primary_pe->origin_bios);
-		free_pending_exception(primary_pe);
-	}
 
 	/*
 	 * Free the pe if it's not linked to an origin write or if
@@ -851,12 +677,18 @@ static struct bio *put_pending_exception(struct dm_snap_pending_exception *pe)
 	if (!primary_pe || primary_pe != pe)
 		free_pending_exception(pe);
 
+	/*
+	 * Free the primary pe if nothing references it.
+	 */
+	if (primary_pe && !atomic_read(&primary_pe->ref_count))
+		free_pending_exception(primary_pe);
+
 	return origin_bios;
 }
 
-static void pending_complete(struct dm_snap_pending_exception *pe, int success)
+static void pending_complete(struct pending_exception *pe, int success)
 {
-	struct dm_snap_exception *e;
+	struct exception *e;
 	struct dm_snapshot *s = pe->snap;
 	struct bio *origin_bios = NULL;
 	struct bio *snapshot_bios = NULL;
@@ -887,17 +719,10 @@ static void pending_complete(struct dm_snap_pending_exception *pe, int success)
 	}
 
 	/*
-	 * Check for conflicting reads. This is extremely improbable,
-	 * so yield() is sufficient and there is no need for a wait queue.
-	 */
-	while (__chunk_is_tracked(s, pe->e.old_chunk))
-		yield();
-
-	/*
 	 * Add a proper exception, and remove the
 	 * in-flight exception from the list.
 	 */
-	insert_completed_exception(s, e);
+	insert_exception(&s->complete, e);
 
  out:
 	remove_exception(&pe->e);
@@ -917,8 +742,7 @@ static void pending_complete(struct dm_snap_pending_exception *pe, int success)
 
 static void commit_callback(void *context, int success)
 {
-	struct dm_snap_pending_exception *pe = context;
-
+	struct pending_exception *pe = (struct pending_exception *) context;
 	pending_complete(pe, success);
 }
 
@@ -926,9 +750,9 @@ static void commit_callback(void *context, int success)
  * Called when the copy I/O has finished.  kcopyd actually runs
  * this code so don't block.
  */
-static void copy_callback(int read_err, unsigned long write_err, void *context)
+static void copy_callback(int read_err, unsigned int write_err, void *context)
 {
-	struct dm_snap_pending_exception *pe = context;
+	struct pending_exception *pe = (struct pending_exception *) context;
 	struct dm_snapshot *s = pe->snap;
 
 	if (read_err || write_err)
@@ -943,10 +767,10 @@ static void copy_callback(int read_err, unsigned long write_err, void *context)
 /*
  * Dispatches the copy operation to kcopyd.
  */
-static void start_copy(struct dm_snap_pending_exception *pe)
+static void start_copy(struct pending_exception *pe)
 {
 	struct dm_snapshot *s = pe->snap;
-	struct dm_io_region src, dest;
+	struct io_region src, dest;
 	struct block_device *bdev = s->origin->bdev;
 	sector_t dev_size;
 
@@ -961,7 +785,7 @@ static void start_copy(struct dm_snap_pending_exception *pe)
 	dest.count = src.count;
 
 	/* Hand over to kcopyd */
-	dm_kcopyd_copy(s->kcopyd_client,
+	kcopyd_copy(s->kcopyd_client,
 		    &src, 1, &dest, 0, copy_callback, pe);
 }
 
@@ -973,11 +797,11 @@ static void start_copy(struct dm_snap_pending_exception *pe)
  * NOTE: a write lock must be held on snap->lock before calling
  * this.
  */
-static struct dm_snap_pending_exception *
+static struct pending_exception *
 __find_pending_exception(struct dm_snapshot *s, struct bio *bio)
 {
-	struct dm_snap_exception *e;
-	struct dm_snap_pending_exception *pe;
+	struct exception *e;
+	struct pending_exception *pe;
 	chunk_t chunk = sector_to_chunk(s, bio->bi_sector);
 
 	/*
@@ -986,7 +810,7 @@ __find_pending_exception(struct dm_snapshot *s, struct bio *bio)
 	e = lookup_exception(&s->pending, chunk);
 	if (e) {
 		/* cast the exception to a pending exception */
-		pe = container_of(e, struct dm_snap_pending_exception, e);
+		pe = container_of(e, struct pending_exception, e);
 		goto out;
 	}
 
@@ -995,7 +819,7 @@ __find_pending_exception(struct dm_snapshot *s, struct bio *bio)
 	 * to hold the lock while we do this.
 	 */
 	up_write(&s->lock);
-	pe = alloc_pending_exception(s);
+	pe = alloc_pending_exception();
 	down_write(&s->lock);
 
 	if (!s->valid) {
@@ -1006,7 +830,7 @@ __find_pending_exception(struct dm_snapshot *s, struct bio *bio)
 	e = lookup_exception(&s->pending, chunk);
 	if (e) {
 		free_pending_exception(pe);
-		pe = container_of(e, struct dm_snap_pending_exception, e);
+		pe = container_of(e, struct pending_exception, e);
 		goto out;
 	}
 
@@ -1015,6 +839,7 @@ __find_pending_exception(struct dm_snapshot *s, struct bio *bio)
 	bio_list_init(&pe->snapshot_bios);
 	pe->primary_pe = NULL;
 	atomic_set(&pe->ref_count, 0);
+	pe->snap = s;
 	pe->started = 0;
 
 	if (s->store.prepare_exception(&s->store, &pe->e)) {
@@ -1029,23 +854,22 @@ __find_pending_exception(struct dm_snapshot *s, struct bio *bio)
 	return pe;
 }
 
-static void remap_exception(struct dm_snapshot *s, struct dm_snap_exception *e,
-			    struct bio *bio, chunk_t chunk)
+static inline void remap_exception(struct dm_snapshot *s, struct exception *e,
+				   struct bio *bio)
 {
 	bio->bi_bdev = s->cow->bdev;
-	bio->bi_sector = chunk_to_sector(s, dm_chunk_number(e->new_chunk) +
-			 (chunk - e->old_chunk)) +
-			 (bio->bi_sector & s->chunk_mask);
+	bio->bi_sector = chunk_to_sector(s, e->new_chunk) +
+		(bio->bi_sector & s->chunk_mask);
 }
 
 static int snapshot_map(struct dm_target *ti, struct bio *bio,
 			union map_info *map_context)
 {
-	struct dm_snap_exception *e;
-	struct dm_snapshot *s = ti->private;
-	int r = DM_MAPIO_REMAPPED;
+	struct exception *e;
+	struct dm_snapshot *s = (struct dm_snapshot *) ti->private;
+	int r = 1;
 	chunk_t chunk;
-	struct dm_snap_pending_exception *pe = NULL;
+	struct pending_exception *pe = NULL;
 
 	chunk = sector_to_chunk(s, bio->bi_sector);
 
@@ -1053,6 +877,9 @@ static int snapshot_map(struct dm_target *ti, struct bio *bio,
 	/* To get here the table must be live so s->active is always set. */
 	if (!s->valid)
 		return -EIO;
+
+	if (unlikely(bio_barrier(bio)))
+		return -EOPNOTSUPP;
 
 	/* FIXME: should only take write lock if we need
 	 * to copy an exception */
@@ -1066,7 +893,7 @@ static int snapshot_map(struct dm_target *ti, struct bio *bio,
 	/* If the block is already remapped - use that, else remap it */
 	e = lookup_exception(&s->complete, chunk);
 	if (e) {
-		remap_exception(s, e, bio, chunk);
+		remap_exception(s, e, bio);
 		goto out_unlock;
 	}
 
@@ -1083,10 +910,10 @@ static int snapshot_map(struct dm_target *ti, struct bio *bio,
 			goto out_unlock;
 		}
 
-		remap_exception(s, &pe->e, bio, chunk);
+		remap_exception(s, &pe->e, bio);
 		bio_list_add(&pe->snapshot_bios, bio);
 
-		r = DM_MAPIO_SUBMITTED;
+		r = 0;
 
 		if (!pe->started) {
 			/* this is protected by snap->lock */
@@ -1095,10 +922,14 @@ static int snapshot_map(struct dm_target *ti, struct bio *bio,
 			start_copy(pe);
 			goto out;
 		}
-	} else {
+	} else
+		/*
+		 * FIXME: this read path scares me because we
+		 * always use the origin when we have a pending
+		 * exception.  However I can't think of a
+		 * situation where this is wrong - ejt.
+		 */
 		bio->bi_bdev = s->origin->bdev;
-		map_context->ptr = track_chunk(s, chunk);
-	}
 
  out_unlock:
 	up_write(&s->lock);
@@ -1106,21 +937,9 @@ static int snapshot_map(struct dm_target *ti, struct bio *bio,
 	return r;
 }
 
-static int snapshot_end_io(struct dm_target *ti, struct bio *bio,
-			   int error, union map_info *map_context)
-{
-	struct dm_snapshot *s = ti->private;
-	struct dm_snap_tracked_chunk *c = map_context->ptr;
-
-	if (c)
-		stop_tracking_chunk(s, c);
-
-	return 0;
-}
-
 static void snapshot_resume(struct dm_target *ti)
 {
-	struct dm_snapshot *s = ti->private;
+	struct dm_snapshot *s = (struct dm_snapshot *) ti->private;
 
 	down_write(&s->lock);
 	s->active = 1;
@@ -1130,7 +949,7 @@ static void snapshot_resume(struct dm_target *ti)
 static int snapshot_status(struct dm_target *ti, status_type_t type,
 			   char *result, unsigned int maxlen)
 {
-	struct dm_snapshot *snap = ti->private;
+	struct dm_snapshot *snap = (struct dm_snapshot *) ti->private;
 
 	switch (type) {
 	case STATUSTYPE_INFO:
@@ -1172,10 +991,10 @@ static int snapshot_status(struct dm_target *ti, status_type_t type,
  *---------------------------------------------------------------*/
 static int __origin_write(struct list_head *snapshots, struct bio *bio)
 {
-	int r = DM_MAPIO_REMAPPED, first = 0;
+	int r = 1, first = 0;
 	struct dm_snapshot *snap;
-	struct dm_snap_exception *e;
-	struct dm_snap_pending_exception *pe, *next_pe, *primary_pe = NULL;
+	struct exception *e;
+	struct pending_exception *pe, *next_pe, *primary_pe = NULL;
 	chunk_t chunk;
 	LIST_HEAD(pe_queue);
 
@@ -1189,7 +1008,7 @@ static int __origin_write(struct list_head *snapshots, struct bio *bio)
 			goto next_snapshot;
 
 		/* Nothing to do if writing beyond end of snapshot */
-		if (bio->bi_sector >= dm_table_get_size(snap->ti->table))
+		if (bio->bi_sector >= dm_table_get_size(snap->table))
 			goto next_snapshot;
 
 		/*
@@ -1230,7 +1049,7 @@ static int __origin_write(struct list_head *snapshots, struct bio *bio)
 
 			bio_list_add(&primary_pe->origin_bios, bio);
 
-			r = DM_MAPIO_SUBMITTED;
+			r = 0;
 		}
 
 		if (!pe->primary_pe) {
@@ -1279,7 +1098,7 @@ static int __origin_write(struct list_head *snapshots, struct bio *bio)
 static int do_origin(struct dm_dev *origin, struct bio *bio)
 {
 	struct origin *o;
-	int r = DM_MAPIO_REMAPPED;
+	int r = 1;
 
 	down_read(&_origins_lock);
 	o = __lookup_origin(origin->bdev);
@@ -1322,18 +1141,21 @@ static int origin_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 
 static void origin_dtr(struct dm_target *ti)
 {
-	struct dm_dev *dev = ti->private;
+	struct dm_dev *dev = (struct dm_dev *) ti->private;
 	dm_put_device(ti, dev);
 }
 
 static int origin_map(struct dm_target *ti, struct bio *bio,
 		      union map_info *map_context)
 {
-	struct dm_dev *dev = ti->private;
+	struct dm_dev *dev = (struct dm_dev *) ti->private;
 	bio->bi_bdev = dev->bdev;
 
+	if (unlikely(bio_barrier(bio)))
+		return -EOPNOTSUPP;
+
 	/* Only tell snapshots if this is a write */
-	return (bio_rw(bio) == WRITE) ? do_origin(dev, bio) : DM_MAPIO_REMAPPED;
+	return (bio_rw(bio) == WRITE) ? do_origin(dev, bio) : 1;
 }
 
 #define min_not_zero(l, r) (l == 0) ? r : ((r == 0) ? l : min(l, r))
@@ -1344,7 +1166,7 @@ static int origin_map(struct dm_target *ti, struct bio *bio,
  */
 static void origin_resume(struct dm_target *ti)
 {
-	struct dm_dev *dev = ti->private;
+	struct dm_dev *dev = (struct dm_dev *) ti->private;
 	struct dm_snapshot *snap;
 	struct origin *o;
 	chunk_t chunk_size = 0;
@@ -1362,7 +1184,7 @@ static void origin_resume(struct dm_target *ti)
 static int origin_status(struct dm_target *ti, status_type_t type, char *result,
 			 unsigned int maxlen)
 {
-	struct dm_dev *dev = ti->private;
+	struct dm_dev *dev = (struct dm_dev *) ti->private;
 
 	switch (type) {
 	case STATUSTYPE_INFO:
@@ -1379,7 +1201,7 @@ static int origin_status(struct dm_target *ti, status_type_t type, char *result,
 
 static struct target_type origin_target = {
 	.name    = "snapshot-origin",
-	.version = {1, 6, 0},
+	.version = {1, 5, 0},
 	.module  = THIS_MODULE,
 	.ctr     = origin_ctr,
 	.dtr     = origin_dtr,
@@ -1390,12 +1212,11 @@ static struct target_type origin_target = {
 
 static struct target_type snapshot_target = {
 	.name    = "snapshot",
-	.version = {1, 6, 0},
+	.version = {1, 5, 0},
 	.module  = THIS_MODULE,
 	.ctr     = snapshot_ctr,
 	.dtr     = snapshot_dtr,
 	.map     = snapshot_map,
-	.end_io  = snapshot_end_io,
 	.resume  = snapshot_resume,
 	.status  = snapshot_status,
 };
@@ -1422,23 +1243,30 @@ static int __init dm_snapshot_init(void)
 		goto bad2;
 	}
 
-	exception_cache = KMEM_CACHE(dm_snap_exception, 0);
+	exception_cache = kmem_cache_create("dm-snapshot-ex",
+					    sizeof(struct exception),
+					    __alignof__(struct exception),
+					    0, NULL, NULL);
 	if (!exception_cache) {
 		DMERR("Couldn't create exception cache.");
 		r = -ENOMEM;
 		goto bad3;
 	}
 
-	pending_cache = KMEM_CACHE(dm_snap_pending_exception, 0);
+	pending_cache =
+	    kmem_cache_create("dm-snapshot-in",
+			      sizeof(struct pending_exception),
+			      __alignof__(struct pending_exception),
+			      0, NULL, NULL);
 	if (!pending_cache) {
 		DMERR("Couldn't create pending cache.");
 		r = -ENOMEM;
 		goto bad4;
 	}
 
-	tracked_chunk_cache = KMEM_CACHE(dm_snap_tracked_chunk, 0);
-	if (!tracked_chunk_cache) {
-		DMERR("Couldn't create cache to track chunks in use.");
+	pending_pool = mempool_create_slab_pool(128, pending_cache);
+	if (!pending_pool) {
+		DMERR("Couldn't create pending pool.");
 		r = -ENOMEM;
 		goto bad5;
 	}
@@ -1447,13 +1275,13 @@ static int __init dm_snapshot_init(void)
 	if (!ksnapd) {
 		DMERR("Failed to create ksnapd workqueue.");
 		r = -ENOMEM;
-		goto bad_pending_pool;
+		goto bad6;
 	}
 
 	return 0;
 
-      bad_pending_pool:
-	kmem_cache_destroy(tracked_chunk_cache);
+      bad6:
+	mempool_destroy(pending_pool);
       bad5:
 	kmem_cache_destroy(pending_cache);
       bad4:
@@ -1482,9 +1310,9 @@ static void __exit dm_snapshot_exit(void)
 		DMERR("origin unregister failed %d", r);
 
 	exit_origin_hash();
+	mempool_destroy(pending_pool);
 	kmem_cache_destroy(pending_cache);
 	kmem_cache_destroy(exception_cache);
-	kmem_cache_destroy(tracked_chunk_cache);
 }
 
 /* Module hooks */

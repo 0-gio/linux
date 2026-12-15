@@ -6,7 +6,7 @@
 
 #include <asm/rwsem-const.h>
 
-	.section	.sched.text, "ax"
+	.section	.sched.text
 
 	.globl		__down_read
 __down_read:

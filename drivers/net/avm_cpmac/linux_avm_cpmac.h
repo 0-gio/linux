@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -44,21 +44,24 @@
  * Comments: - Avoid assigning more than one source tag per port. Only the last one counts! *
  *           - Ports that should keep their tag should appear in at least one source_mask   *
  *           - On ADM6996FC port 5 is the second MII (e.g. VDSL)                            *
+ *                                                                                          *
+ * Known bugs: - VLAN-IDs should be between 0 and 15 (12 bit support is to be done)         *
 \*------------------------------------------------------------------------------------------*/
 
 #if !defined(AVM_CPMAC_H)
 #define AVM_CPMAC_H
 
-#if defined(__KERNEL__)
-#include <linux/skbuff.h>
-#endif /*--- #if defined(__KERNEL__) ---*/
+#define AVM_CPMAC_MAX_VLAN_GROUPS  16
+#define AVM_CPMAC_MAX_MAPPINGS     16
+#define AVM_CPMAC_MAX_PORTS        7
+#define AVM_CPMAC_MAX_DEVS         7
+#define AVM_CPMAC_MAX_DEVICE_NAME_LENGTH 6
+#define AVM_CPMAC_IOCTL_INFO       (SIOCDEVPRIVATE + 0)
+#define AVM_CPMAC_IOCTL_SET_CONFIG_N (SIOCDEVPRIVATE + 5)
+#define AVM_CPMAC_IOCTL_GET_CONFIG_N (SIOCDEVPRIVATE + 6)
 
-#define AVM_CPMAC_MAX_MAPPINGS     16u
-#define AVM_CPMAC_MAX_PORTS        7u
-#define AVM_CPMAC_MAX_DEVS         5u
-#define AVM_CPMAC_MAX_DEVICE_NAME_LENGTH 10u
 
-#define AVM_CPMAC_IOCTL_GENERIC    (SIOCDEVPRIVATE + 15)
+#define AVM_CPMAC_IOCTL_GENERIC    (SIOCDEVPRIVATE + 3)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -72,16 +75,16 @@ struct avm_switch_info {
  * CPMAC-Configuration                                                                      *
  *                                                                                          *
  * The following table lists the existing modi and their consequences for existing device   *
- * nodes on different FBoxes: (examples)                                                    *
+ * nodes on different FBoxes:                                                               *
  *                                                                                          *
- * Mode        7170             VDSL             ProfiVoIP       6360                       *
+ * Mode        7170             VDSL             ProfiVoIP                                  *
  *                                                                                          *
- * NORMAL      eth0             eth0, wan        eth0            eth0,magpie                *
- * ATA         eth0, wan        eth0, wan        eth0, wan       eth0,wan,magpie            *
- * SPLIT       eth0-eth3        eth0-eth3, wan   eth0-eth3       eth0-eth3,magpie           *
- * SPLIT_ATA   eth0-eth2, wan   eth0-eth2, wan   eth0-eth2, wan  eth0-eth2,wan,magpie       *
- * ALL_PORTS   eth0             eth0             eth0            eth0                       *
- * SPECIAL     ???              ???              ???             ???                        *
+ * NORMAL      eth0             eth0, wan        eth0                                       *
+ * ATA         eth0, wan        eth0, wan        eth0, wan                                  *
+ * SPLIT       eth0-eth3        eth0-eth3, wan   eth0-eth4                                  *
+ * SPLIT_ATA   eth0-eth2, wan   eth0-eth2, wan   eth0-eth3, wan                             *
+ * ALL_PORTS   eth0             eth0             eth0                                       *
+ * SPECIAL     ???              ???              ???                                        *
  *                                                                                          *
  * The ATA modi map the WAN port to an ethernet port. Therefor the connected target of the  *
  * wan device changes in the VDSL case in ATA mode.                                         *
@@ -112,8 +115,7 @@ enum avm_cpmac_switch_type_configurations {
     CPMAC_SWITCH_CONF_PROFIVOIP2   = 3,
     CPMAC_SWITCH_CONF_PROFIVOIP1   = 4,
     CPMAC_SWITCH_CONF_AR8216       = 5,
-    CPMAC_SWITCH_CONF_MAGPIE       = 6,
-    CPMAC_SWITCH_CONF_MAX_PRODUCTS = 7
+    CPMAC_SWITCH_CONF_MAX_PRODUCTS = 6
 };
 
 struct avm_cpmac_config_struct {
@@ -139,17 +141,13 @@ typedef struct {
 typedef struct {
   unsigned char number_of_devices;
   unsigned char wanport;
-  cpmac_device_struct device[AVM_CPMAC_MAX_DEVS];
+  cpmac_device_struct device[AVM_CPMAC_MAX_PORTS];
 } cpmac_switch_configuration_t;
 
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 enum cpmac_adm_phy_power_mode {
     ADM_PHY_POWER_OFF = 0,
     ADM_PHY_POWER_SAVE = 1,
-    ADM_PHY_POWER_ON = 2,
-    ADM_PHY_POWER_NUMBER_OF_MODES = 3
+    ADM_PHY_POWER_ON = 2
 };
 
 typedef struct {
@@ -175,28 +173,26 @@ typedef struct {
  *                                                                                          *
 \*------------------------------------------------------------------------------------------*/
 
-#define AVM_CPMAC_IOCTL_CONFIG_GET_INFO                 0x01u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_MODE          0x02u
-#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE          0x03u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_MODE_SPECIAL  0x04u
-#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE_CURRENT  0x05u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_REGISTER      0x06u
-#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER      0x07u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_PHY_POWER            0x08u
-#define AVM_CPMAC_IOCTL_CONFIG_GET_PHY_POWER            0x09u
-#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP 0x0au
-#define AVM_CPMAC_IOCTL_CONFIG_TESTCMD                  0x0bu
-#define AVM_CPMAC_IOCTL_CONFIG_GET_WAN_KEEPTAG          0x0cu
-#define AVM_CPMAC_IOCTL_CONFIG_GET_PORT_OUT_VID_MAP     0x0du
-#define AVM_CPMAC_IOCTL_CONFIG_SET_PHY_REGISTER         0x0eu
-#define AVM_CPMAC_IOCTL_CONFIG_GET_PHY_REGISTER         0x0fu
-#define AVM_CPMAC_IOCTL_CONFIG_GET_BYTES_IN_WAN         0x10u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_PPPOA                0x11u
-#define AVM_CPMAC_IOCTL_SUPPORT_DATA                    0x12u
-#define AVM_CPMAC_IOCTL_CONFIG_ADD_PORT_TO_WAN          0x13u
-#define AVM_CPMAC_IOCTL_CONFIG_PEEK                     0x14u
-#define AVM_CPMAC_IOCTL_CONFIG_POKE                     0x15u
-#define AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP              0x16u
+#define AVM_CPMAC_IOCTL_CONFIG_GET_INFO                 0x01
+#define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_MODE          0x02
+#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE          0x03
+#define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_MODE_SPECIAL  0x04
+#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_MODE_CURRENT  0x05
+#define AVM_CPMAC_IOCTL_CONFIG_SET_SWITCH_REGISTER      0x06
+#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER      0x07
+#define AVM_CPMAC_IOCTL_CONFIG_SET_PHY_POWER            0x08
+#define AVM_CPMAC_IOCTL_CONFIG_GET_PHY_POWER            0x09
+#define AVM_CPMAC_IOCTL_CONFIG_GET_SWITCH_REGISTER_DUMP 0x0a
+#define AVM_CPMAC_IOCTL_CONFIG_TESTCMD                  0x0b
+#define AVM_CPMAC_IOCTL_CONFIG_GET_WAN_KEEPTAG          0x0c
+#define AVM_CPMAC_IOCTL_CONFIG_GET_PORT_OUT_VID_MAP     0x0d
+#define AVM_CPMAC_IOCTL_CONFIG_SET_PHY_REGISTER         0x0e
+#define AVM_CPMAC_IOCTL_CONFIG_GET_PHY_REGISTER         0x0f
+#define AVM_CPMAC_IOCTL_CONFIG_GET_BYTES_IN_WAN         0x10
+#define AVM_CPMAC_IOCTL_CONFIG_SET_PPPOA                0x11
+#define AVM_CPMAC_IOCTL_SUPPORT_DATA                    0x12
+#define AVM_CPMAC_IOCTL_CONFIG_ADD_PORT_TO_WAN          0x13
+#define AVM_CPMAC_IOCTL_CONFIG_SET_WAN_DUP              0x16
 
 
 struct avm_cpmac_ioctl_struct {
@@ -219,11 +215,6 @@ struct avm_cpmac_ioctl_struct {
             unsigned char port;
             unsigned short vid;
         } config_port_vlan;                         /* ADD_PORT_TO_WAN */
-        struct {
-            void         *ptr;
-            unsigned int  size;
-            unsigned int  value;
-        } peek;                                     /* PEEK, POKE */
     } u;
 };
 
@@ -237,18 +228,6 @@ void cpmac_unregister_wan_receive(void);
 #define CPMACWAN_SET_WAN_KEEP_TAGGING_AVAILABLE
 void cpmacwan_set_wan_keep_tagging(struct net_device *dev, int enable);
 
-enum avm_cpmac_magpie_reset {
-    CPMAC_MAGPIE_RESET_ON = 0,
-    CPMAC_MAGPIE_RESET_OFF = 1,
-    CPMAC_MAGPIE_RESET_PULSE = 2
-};
-
-void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value);
-void cpmac_magpie_mdio_write(unsigned short regadr,
-                             unsigned short phyadr,
-                             unsigned short data);
-unsigned int cpmac_magpie_mdio_read(unsigned short regadr,
-                                    unsigned short phyadr);
 #endif /*--- #if defined(__KERNEL__) ---*/
 
 #endif /*--- #if !defined(AVM_CPMAC_H) ---*/

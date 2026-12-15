@@ -6,7 +6,7 @@
  *****************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2008, Intel Corp.
+ * Copyright (C) 2000 - 2006, R. Byron Moore
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -73,9 +73,9 @@ acpi_name acpi_ns_find_parent_name(struct acpi_namespace_node *node_to_search);
  ******************************************************************************/
 
 void
-acpi_ns_report_error(const char *module_name,
+acpi_ns_report_error(char *module_name,
 		     u32 line_number,
-		     const char *internal_name, acpi_status lookup_status)
+		     char *internal_name, acpi_status lookup_status)
 {
 	acpi_status status;
 	u32 bad_name;
@@ -130,11 +130,11 @@ acpi_ns_report_error(const char *module_name,
  ******************************************************************************/
 
 void
-acpi_ns_report_method_error(const char *module_name,
+acpi_ns_report_method_error(char *module_name,
 			    u32 line_number,
-			    const char *message,
+			    char *message,
 			    struct acpi_namespace_node *prefix_node,
-			    const char *path, acpi_status method_status)
+			    char *path, acpi_status method_status)
 {
 	acpi_status status;
 	struct acpi_namespace_node *node = prefix_node;
@@ -167,8 +167,7 @@ acpi_ns_report_method_error(const char *module_name,
  ******************************************************************************/
 
 void
-acpi_ns_print_node_pathname(struct acpi_namespace_node *node,
-			    const char *message)
+acpi_ns_print_node_pathname(struct acpi_namespace_node *node, char *message)
 {
 	struct acpi_buffer buffer;
 	acpi_status status;
@@ -297,7 +296,7 @@ u32 acpi_ns_local(acpi_object_type type)
 
 void acpi_ns_get_internal_name_length(struct acpi_namestring_info *info)
 {
-	const char *next_external_char;
+	char *next_external_char;
 	u32 i;
 
 	ACPI_FUNCTION_ENTRY();
@@ -314,15 +313,9 @@ void acpi_ns_get_internal_name_length(struct acpi_namestring_info *info)
 	 *
 	 * strlen() + 1 covers the first name_seg, which has no path separator
 	 */
-	if (acpi_ns_valid_root_prefix(*next_external_char)) {
+	if (acpi_ns_valid_root_prefix(next_external_char[0])) {
 		info->fully_qualified = TRUE;
 		next_external_char++;
-
-		/* Skip redundant root_prefix, like \\_SB.PCI0.SBRG.EC0 */
-
-		while (acpi_ns_valid_root_prefix(*next_external_char)) {
-			next_external_char++;
-		}
 	} else {
 		/*
 		 * Handle Carat prefixes
@@ -370,9 +363,9 @@ acpi_status acpi_ns_build_internal_name(struct acpi_namestring_info *info)
 {
 	u32 num_segments = info->num_segments;
 	char *internal_name = info->internal_name;
-	const char *external_name = info->next_external_char;
+	char *external_name = info->next_external_char;
 	char *result = NULL;
-	u32 i;
+	acpi_native_uint i;
 
 	ACPI_FUNCTION_TRACE(ns_build_internal_name);
 
@@ -407,11 +400,12 @@ acpi_status acpi_ns_build_internal_name(struct acpi_namestring_info *info)
 			result = &internal_name[i];
 		} else if (num_segments == 2) {
 			internal_name[i] = AML_DUAL_NAME_PREFIX;
-			result = &internal_name[(acpi_size) i + 1];
+			result = &internal_name[(acpi_native_uint) (i + 1)];
 		} else {
 			internal_name[i] = AML_MULTI_NAME_PREFIX_OP;
-			internal_name[(acpi_size) i + 1] = (char)num_segments;
-			result = &internal_name[(acpi_size) i + 2];
+			internal_name[(acpi_native_uint) (i + 1)] =
+			    (char)num_segments;
+			result = &internal_name[(acpi_native_uint) (i + 2)];
 		}
 	}
 
@@ -478,8 +472,7 @@ acpi_status acpi_ns_build_internal_name(struct acpi_namestring_info *info)
  *
  *******************************************************************************/
 
-acpi_status
-acpi_ns_internalize_name(const char *external_name, char **converted_name)
+acpi_status acpi_ns_internalize_name(char *external_name, char **converted_name)
 {
 	char *internal_name;
 	struct acpi_namestring_info info;
@@ -535,15 +528,15 @@ acpi_ns_internalize_name(const char *external_name, char **converted_name)
 
 acpi_status
 acpi_ns_externalize_name(u32 internal_name_length,
-			 const char *internal_name,
+			 char *internal_name,
 			 u32 * converted_name_length, char **converted_name)
 {
-	u32 names_index = 0;
-	u32 num_segments = 0;
-	u32 required_length;
-	u32 prefix_length = 0;
-	u32 i = 0;
-	u32 j = 0;
+	acpi_native_uint names_index = 0;
+	acpi_native_uint num_segments = 0;
+	acpi_native_uint required_length;
+	acpi_native_uint prefix_length = 0;
+	acpi_native_uint i = 0;
+	acpi_native_uint j = 0;
 
 	ACPI_FUNCTION_TRACE(ns_externalize_name);
 
@@ -589,8 +582,9 @@ acpi_ns_externalize_name(u32 internal_name_length,
 			/* <count> 4-byte names */
 
 			names_index = prefix_length + 2;
-			num_segments = (u8)
-			    internal_name[(acpi_size) prefix_length + 1];
+			num_segments = (acpi_native_uint) (u8)
+			    internal_name[(acpi_native_uint)
+					  (prefix_length + 1)];
 			break;
 
 		case AML_DUAL_NAME_PREFIX:
@@ -776,6 +770,13 @@ void acpi_ns_terminate(void)
 	}
 
 	ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Namespace freed\n"));
+
+	/*
+	 * 2) Now we can delete the ACPI tables
+	 */
+	acpi_tb_delete_all_tables();
+	ACPI_DEBUG_PRINT((ACPI_DB_INFO, "ACPI Tables freed\n"));
+
 	return_VOID;
 }
 
@@ -829,7 +830,7 @@ u32 acpi_ns_opens_scope(acpi_object_type type)
 
 acpi_status
 acpi_ns_get_node(struct acpi_namespace_node *prefix_node,
-		 const char *pathname,
+		 char *pathname,
 		 u32 flags, struct acpi_namespace_node **return_node)
 {
 	union acpi_generic_state scope_info;

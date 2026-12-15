@@ -19,7 +19,10 @@
 #ifndef _tffs_local_h_
 #define _tffs_local_h_
 
-#include <linux/zlib.h>
+#define TFFS_BLOCK_MTD
+#ifdef TFFS_BLOCK_MTD
+#include <linux/fs.h>
+#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -40,9 +43,7 @@ extern unsigned char *tffs_fs_key;
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#define MODULE_NAME             "tffs"
-#define MAX_ENV_ENTRY           256
-#define FLASH_ENV_ENTRY_SIZE    256
+#define MODULE_NAME     "tffs"
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -53,9 +54,6 @@ struct _tffs {
     dev_t                      device;
     struct cdev               *cdev;
     struct cdev               *cdev_ticfg;
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-    struct class *osclass;
-#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
     /*--- devfs_handle_t devfs_handle; ---*/ /* FIXME To be deleted */
     /*--- devfs_handle_t devfs_ticfg_handle; ---*/
 	/*--- devfs_handle_t devfs_dir_handle; ---*/
@@ -101,17 +99,7 @@ struct _tffs_open {
 #endif /*--- #if defined(CONFIG_TFFS_CRYPT) ---*/
 };
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-char *avm_urlader_env_get_value(char *var);
-int avm_urlader_env_unset_variable(char *var);
-int avm_urlader_env_set_variable(char *var, char *val);
-int avm_urlader_env_defrag(void);
-char *avm_urlader_env_get_value_by_id(unsigned int id);
-char *avm_urlader_env_get_variable(int idx);
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param, unsigned long argv);
 ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *offp);
 ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *offp);
@@ -132,5 +120,16 @@ int tffs_write_proc(struct file *file, const char *buffer, unsigned long count, 
 #ifdef CONFIG_SYSCTL
 int avm_urlader_env_init(void);
 #endif /* CONFIG_SYSCTL */
+
+#ifdef TFFS_BLOCK_MTD
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct _tffs_bdev {
+    uint8_t use_bdev;
+    size_t size;
+    char path[32];
+    struct file *filep;
+};
+#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
 #endif /*--- #ifndef _tffs_local_h_ ---*/

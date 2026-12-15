@@ -17,7 +17,6 @@
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
-#include <linux/seq_file.h>
 #include <linux/tty.h>
 #include <linux/console.h>
 #include <linux/linkage.h>
@@ -26,7 +25,6 @@
 #include <linux/genhd.h>
 #include <linux/rtc.h>
 #include <linux/interrupt.h>
-#include <linux/module.h>
 
 #include <asm/bootinfo.h>
 #include <asm/system.h>
@@ -43,6 +41,7 @@ extern t_bdid mvme_bdid;
 static MK48T08ptr_t volatile rtc = (MK48T08ptr_t)MVME_RTC_BASE;
 
 static void mvme16x_get_model(char *model);
+static int  mvme16x_get_hardware_list(char *buffer);
 extern void mvme16x_sched_init(irq_handler_t handler);
 extern unsigned long mvme16x_gettimeoffset (void);
 extern int mvme16x_hwclk (int, struct rtc_time *);
@@ -59,7 +58,6 @@ static irq_handler_t tick_handler;
 
 
 unsigned short mvme16x_config;
-EXPORT_SYMBOL(mvme16x_config);
 
 
 int mvme16x_parse_bootinfo(const struct bi_record *bi)
@@ -93,21 +91,26 @@ static void mvme16x_get_model(char *model)
 }
 
 
-static void mvme16x_get_hardware_list(struct seq_file *m)
+static int mvme16x_get_hardware_list(char *buffer)
 {
     p_bdid p = &mvme_bdid;
+    int len = 0;
 
     if (p->brdno == 0x0162 || p->brdno == 0x0172)
     {
 	unsigned char rev = *(unsigned char *)MVME162_VERSION_REG;
 
-	seq_printf (m, "VMEchip2        %spresent\n",
+	len += sprintf (buffer+len, "VMEchip2        %spresent\n",
 			rev & MVME16x_CONFIG_NO_VMECHIP2 ? "NOT " : "");
-	seq_printf (m, "SCSI interface  %spresent\n",
+	len += sprintf (buffer+len, "SCSI interface  %spresent\n",
 			rev & MVME16x_CONFIG_NO_SCSICHIP ? "NOT " : "");
-	seq_printf (m, "Ethernet i/f    %spresent\n",
+	len += sprintf (buffer+len, "Ethernet i/f    %spresent\n",
 			rev & MVME16x_CONFIG_NO_ETHERNET ? "NOT " : "");
     }
+    else
+	*buffer = '\0';
+
+    return (len);
 }
 
 /*
@@ -116,7 +119,7 @@ static void mvme16x_get_hardware_list(struct seq_file *m)
  * that the base vectors for the VMEChip2 and PCCChip2 are valid.
  */
 
-static void __init mvme16x_init_IRQ (void)
+static void mvme16x_init_IRQ (void)
 {
 	m68k_setup_user_interrupt(VEC_USER, 192, NULL);
 }

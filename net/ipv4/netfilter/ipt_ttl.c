@@ -1,4 +1,6 @@
-/* IP tables module for matching the value of the TTL
+/* IP tables module for matching the value of the TTL 
+ *
+ * ipt_ttl.c,v 1.5 2000/11/13 11:16:08 laforge Exp
  *
  * (C) 2000,2001 by Harald Welte <laforge@netfilter.org>
  *
@@ -7,57 +9,62 @@
  * published by the Free Software Foundation.
  */
 
-#include <linux/ip.h>
 #include <linux/module.h>
 #include <linux/skbuff.h>
 
 #include <linux/netfilter_ipv4/ipt_ttl.h>
-#include <linux/netfilter/x_tables.h>
+#include <linux/netfilter_ipv4/ip_tables.h>
 
 MODULE_AUTHOR("Harald Welte <laforge@netfilter.org>");
-MODULE_DESCRIPTION("Xtables: IPv4 TTL field match");
+MODULE_DESCRIPTION("IP tables TTL matching module");
 MODULE_LICENSE("GPL");
 
-static bool ttl_mt(const struct sk_buff *skb, const struct xt_match_param *par)
+static int match(const struct sk_buff *skb,
+		 const struct net_device *in, const struct net_device *out,
+		 const struct xt_match *match, const void *matchinfo,
+		 int offset, unsigned int protoff, int *hotdrop)
 {
-	const struct ipt_ttl_info *info = par->matchinfo;
-	const u8 ttl = ip_hdr(skb)->ttl;
+	const struct ipt_ttl_info *info = matchinfo;
 
 	switch (info->mode) {
 		case IPT_TTL_EQ:
-			return ttl == info->ttl;
+			return (skb->nh.iph->ttl == info->ttl);
+			break;
 		case IPT_TTL_NE:
-			return ttl != info->ttl;
+			return (!(skb->nh.iph->ttl == info->ttl));
+			break;
 		case IPT_TTL_LT:
-			return ttl < info->ttl;
+			return (skb->nh.iph->ttl < info->ttl);
+			break;
 		case IPT_TTL_GT:
-			return ttl > info->ttl;
+			return (skb->nh.iph->ttl > info->ttl);
+			break;
 		default:
-			printk(KERN_WARNING "ipt_ttl: unknown mode %d\n",
+			printk(KERN_WARNING "ipt_ttl: unknown mode %d\n", 
 				info->mode);
-			return false;
+			return 0;
 	}
 
-	return false;
+	return 0;
 }
 
-static struct xt_match ttl_mt_reg __read_mostly = {
+static struct ipt_match ttl_match = {
 	.name		= "ttl",
-	.family		= NFPROTO_IPV4,
-	.match		= ttl_mt,
+	.match		= match,
 	.matchsize	= sizeof(struct ipt_ttl_info),
 	.me		= THIS_MODULE,
 };
 
-static int __init ttl_mt_init(void)
+static int __init ipt_ttl_init(void)
 {
-	return xt_register_match(&ttl_mt_reg);
+	return ipt_register_match(&ttl_match);
 }
 
-static void __exit ttl_mt_exit(void)
+static void __exit ipt_ttl_fini(void)
 {
-	xt_unregister_match(&ttl_mt_reg);
+	ipt_unregister_match(&ttl_match);
+
 }
 
-module_init(ttl_mt_init);
-module_exit(ttl_mt_exit);
+module_init(ipt_ttl_init);
+module_exit(ipt_ttl_fini);

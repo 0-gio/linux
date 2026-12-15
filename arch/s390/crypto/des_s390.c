@@ -3,9 +3,9 @@
  *
  * s390 implementation of the DES Cipher Algorithm.
  *
- * Copyright IBM Corp. 2003,2007
- * Author(s): Thomas Spatzier
- *	      Jan Glauber (jan.glauber@de.ibm.com)
+ * Copyright (c) 2003 IBM Deutschland Entwicklung GmbH, IBM Corporation
+ * Author(s): Thomas Spatzier (tspat@de.ibm.com)
+ *
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -550,14 +550,14 @@ static struct crypto_alg cbc_des3_192_alg = {
 	}
 };
 
-static int des_s390_init(void)
+static int init(void)
 {
 	int ret = 0;
 
 	if (!crypt_s390_func_available(KM_DEA_ENCRYPT) ||
 	    !crypt_s390_func_available(KM_TDEA_128_ENCRYPT) ||
 	    !crypt_s390_func_available(KM_TDEA_192_ENCRYPT))
-		return -EOPNOTSUPP;
+		return -ENOSYS;
 
 	ret = crypto_register_alg(&des_alg);
 	if (ret)
@@ -612,7 +612,7 @@ des_err:
 	goto out;
 }
 
-static void __exit des_s390_fini(void)
+static void __exit fini(void)
 {
 	crypto_unregister_alg(&cbc_des3_192_alg);
 	crypto_unregister_alg(&ecb_des3_192_alg);
@@ -625,8 +625,8 @@ static void __exit des_s390_fini(void)
 	crypto_unregister_alg(&des_alg);
 }
 
-module_init(des_s390_init);
-module_exit(des_s390_fini);
+module_init(init);
+module_exit(fini);
 
 MODULE_ALIAS("des");
 MODULE_ALIAS("des3_ede");

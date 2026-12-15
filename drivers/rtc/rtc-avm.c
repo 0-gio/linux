@@ -18,7 +18,7 @@
 #include <linux/spinlock.h>
 
 /*--- #define RTC_AVM_DEBUG           1 ---*/
-/*--- #define RTC_AVM_DEVICE_COUNT    2 ---*/
+#define RTC_AVM_DEVICE_COUNT    2
 
 static struct platform_device *rtc_avm0 = NULL, *rtc_avm1 = NULL;
 
@@ -32,7 +32,6 @@ volatile unsigned long rtc_avm_time_msec = 0;
 volatile unsigned long long rtc_avm_flags = 0;
 volatile unsigned long avm_irq_rate = 0;
 spinlock_t avm_rtc_irq_lock;
-struct class *rtc_avm_osclass;
 
 struct timer_list avm_rtc_timer;
 unsigned int avm_rtc_timer_inuse = 0;
@@ -63,10 +62,17 @@ int avm_rtc_external_interrupt(void *handle, unsigned int interval, unsigned int
     static unsigned long last_timer_update = 0;
     unsigned long long local_rtc_avm_time;
 
+
     if(failed && ((unsigned int)jiffies < 5)) {
         failed = 0;
     }
-    rtc_avm_time_msec += (unsigned long long)(interval * (failed + 1));
+
+	/* 
+	 * im failed Fall muss das Intervall nicht angepasst werden, 
+	 * das wird bereits durch das aufrufende pcmlink_II erledigt 
+	 */
+    rtc_avm_time_msec += (unsigned long long)interval; 
+
     if(rtc_avm_time_msec > 1000) {
         rtc_avm_time_msec -= 1000;
         rtc_avm_time++;
@@ -80,7 +86,7 @@ int avm_rtc_external_interrupt(void *handle, unsigned int interval, unsigned int
 
     if(rtc_avm_flags & RTC_AVM_UIE) {  /*--- jede Sekunde ein Interrupt ---*/
         if(last_timer_update != rtc_avm_time) {
-            rtc_update_irq(rtc, 1, RTC_IRQF | RTC_UF);
+            rtc_update_irq(&(rtc->class_dev), 1, RTC_IRQF | RTC_UF);
             /*--- printk("|"); ---*/
         }
     }
@@ -95,7 +101,7 @@ int avm_rtc_external_interrupt(void *handle, unsigned int interval, unsigned int
                 while(local_rtc_avm_time >= last_local_rtc_avm_time + (unsigned long long)avm_irq_rate) {
                     last_local_rtc_avm_time += (unsigned long long)avm_irq_rate;
                     if(rtc_avm_flags & RTC_AVM_PIE) {  /*--- einstellbar periodisch interrupts ---*/
-                        rtc_update_irq(rtc, 1, RTC_IRQF | RTC_PF);
+                        rtc_update_irq(&(rtc->class_dev), 1, RTC_IRQF | RTC_PF);
                         /*--- printk("|"); ---*/
                     }
                 }
@@ -156,6 +162,9 @@ static int avm_rtc_read_time(struct device *dev, struct rtc_time *tm) {
 	unsigned long flags;
     time = rtc_avm_time;
 
+#ifdef RTC_AVM_DEBUG
+    printk(KERN_ERR "[avm-rtc]:[%s]\n", __FUNCTION__);
+#endif /*--- #ifdef RTC_AVM_DEBUG ---*/
 	rtc_time_to_tm((unsigned int)(time), tm);
 #ifdef RTC_AVM_DEBUG
     printk(KERN_ERR "[avm-rtc]: avm_rtc_read_time (%s) %02d:%02d:%02d:  %d.%d.%d\n",
@@ -347,13 +356,13 @@ static ssize_t avm_irq_store(struct device *dev, struct device_attribute *attr, 
 
 	retval = count;
 	if (strncmp(buf, "tick", 4) == 0)
-		rtc_update_irq(rtc, 1, RTC_PF | RTC_IRQF);
+		rtc_update_irq(&rtc->class_dev, 1, RTC_PF | RTC_IRQF);
 #ifdef AVM_RTC_ALARM
 	else if (strncmp(buf, "alarm", 5) == 0)
-		rtc_update_irq(rtc, 1, RTC_AF | RTC_IRQF);
+		rtc_update_irq(&rtc->class_dev, 1, RTC_AF | RTC_IRQF);
 #endif /*--- #ifdef AVM_RTC_ALARM ---*/
 	else if (strncmp(buf, "update", 6) == 0)
-		rtc_update_irq(rtc, 1, RTC_UF | RTC_IRQF);
+		rtc_update_irq(&rtc->class_dev, 1, RTC_UF | RTC_IRQF);
 	else
 		retval = -EINVAL;
 
@@ -443,13 +452,6 @@ static int __init avm_rtc_init(void)
 		goto exit_device_unregister;
 #endif /*--- #if RTC_AVM_DEVICE_COUNT > 1 ---*/
 
-    /*--- Geraetedatei anlegen: ---*/
-    rtc_avm_osclass = class_create(THIS_MODULE, "rtc-avm");
-    device_create(rtc_avm_osclass, NULL, rtc_avm0->dev.devt, NULL, "%s%d", "rtc-avm", 0);
-#if RTC_AVM_DEVICE_COUNT > 1
-    device_create(rtc_avm_osclass, NULL, rtc_avm1->dev.devt, NULL, "%s%d", "rtc-avm", 1);
-#endif /*--- #if RTC_AVM_DEVICE_COUNT > 1 ---*/
-
     avm_rtc_release_external_interrupt(NULL);
 
 	return 0;
@@ -477,10 +479,7 @@ static void __exit avm_rtc_exit(void)
 	platform_device_unregister(rtc_avm0);
 #if RTC_AVM_DEVICE_COUNT > 1
 	platform_device_unregister(rtc_avm1);
-    device_destroy(rtc_avm_osclass, rtc_avm1->dev.devt);
 #endif /*--- #if RTC_AVM_DEVICE_COUNT > 1 ---*/
-    device_destroy(rtc_avm_osclass, rtc_avm0->dev.devt);
-    class_destroy(rtc_avm_osclass);
 	platform_driver_unregister(&avm_drv);
 }
 

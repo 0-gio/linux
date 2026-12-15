@@ -38,31 +38,44 @@
 
 #include "common.h"
 #include "resources.h"
+#include "ipcommon.h"
 #include <net/atmclip.h>
-
 #include <netpro/apprehdr.h>
 
-#if defined(CONFIG_MACH_FUSIV)
+
+#if 0
+#define DPRINTK(format,args...) printk(format,##args)
+#else
+#define DPRINTK(format,args...)
+#endif
+
+//#ifdef CONFIG_MACH_ADI_FUSIV
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
 #define ADI_IPOA_MODULE 1
+//extern int AtmDeleteVCInfo(short vpi,int vci);
+//extern int AtmUpdateNewVCInfo(int encap, struct atm_vcc *atmvcc, int moduleId,char* ifname);
+//extern int AtmUpdateVCInterface(int vpi, int vci, char *name);
+//extern int AtmUpdateVCIPAddr(int vpi, int vci, char *name);
+//extern int updateEncapsulation(short vpi, int vci, int encap);
+
 extern int (*AtmUpdateNewVCInfo_ptr)(int encap, struct atm_vcc *atmvcc, int moduleId, char *ifname);
 extern int (*AtmDeleteVCInfo_ptr)(short vpi,int vci);
 int (*updateEncapsulation_ptr)(short vpi, int vci, int encap) = NULL;
 int (*AtmUpdateVCInterface_ptr)(int vpi, int vci, char *ifname) = NULL;
 int (*AtmUpdateVCIPAddr_ptr)(int vpi, int vci, unsigned long ipaddr) = NULL;
 #endif
-
 static struct net_device *clip_devs;
 static struct atm_vcc *atmarpd;
 static struct neigh_table clip_tbl;
 static struct timer_list idle_timer;
 
-static int to_atmarpd(enum atmarp_ctrl_type type, int itf, __be32 ip)
+static int to_atmarpd(enum atmarp_ctrl_type type, int itf, unsigned long ip)
 {
 	struct sock *sk;
 	struct atmarp_ctrl *ctrl;
 	struct sk_buff *skb;
 
-	pr_debug("to_atmarpd(%d)\n", type);
+	DPRINTK("to_atmarpd(%d)\n", type);
 	if (!atmarpd)
 		return -EUNATCH;
 	skb = alloc_skb(sizeof(struct atmarp_ctrl),GFP_ATOMIC);
@@ -82,7 +95,7 @@ static int to_atmarpd(enum atmarp_ctrl_type type, int itf, __be32 ip)
 
 static void link_vcc(struct clip_vcc *clip_vcc, struct atmarp_entry *entry)
 {
-	pr_debug("link_vcc %p to entry %p (neigh %p)\n", clip_vcc, entry,
+	DPRINTK("link_vcc %p to entry %p (neigh %p)\n", clip_vcc, entry,
 		entry->neigh);
 	clip_vcc->entry = entry;
 	clip_vcc->xoff = 0;	/* @@@ may overrun buffer by one packet */
@@ -137,7 +150,7 @@ static int neigh_check_cb(struct neighbour *n)
 		unsigned long exp = cv->last_use + cv->idle_timeout;
 
 		if (cv->idle_timeout && time_after(jiffies, exp)) {
-			pr_debug("releasing vcc %p->%p of entry %p\n",
+			DPRINTK("releasing vcc %p->%p of entry %p\n",
 				cv, cv->vcc, entry);
 			vcc_release_async(cv->vcc, -ETIMEDOUT);
 		}
@@ -149,7 +162,7 @@ static int neigh_check_cb(struct neighbour *n)
 	if (atomic_read(&n->refcnt) > 1) {
 		struct sk_buff *skb;
 
-		pr_debug("destruction postponed with ref %d\n",
+		DPRINTK("destruction postponed with ref %d\n",
 			atomic_read(&n->refcnt));
 
 		while ((skb = skb_dequeue(&n->arp_queue)) != NULL)
@@ -158,7 +171,7 @@ static int neigh_check_cb(struct neighbour *n)
 		return 0;
 	}
 
-	pr_debug("expired neigh %p\n", n);
+	DPRINTK("expired neigh %p\n", n);
 	return 1;
 }
 
@@ -174,14 +187,14 @@ static int clip_arp_rcv(struct sk_buff *skb)
 {
 	struct atm_vcc *vcc;
 
-	pr_debug("clip_arp_rcv\n");
+	DPRINTK("clip_arp_rcv\n");
 	vcc = ATM_SKB(skb)->vcc;
 	if (!vcc || !atm_charge(vcc, skb->truesize)) {
 		dev_kfree_skb_any(skb);
 		return 0;
 	}
-	pr_debug("pushing to %p\n", vcc);
-	pr_debug("using %p\n", CLIP_VCC(vcc)->old_push);
+	DPRINTK("pushing to %p\n", vcc);
+	DPRINTK("using %p\n", CLIP_VCC(vcc)->old_push);
 	CLIP_VCC(vcc)->old_push(vcc, skb);
 	return 0;
 }
@@ -199,17 +212,19 @@ static void clip_push(struct atm_vcc *vcc, struct sk_buff *skb)
 {
 	struct clip_vcc *clip_vcc = CLIP_VCC(vcc);
 
-	pr_debug("clip push\n");
+	DPRINTK("clip push\n");
 
-	if (!clip_vcc)
-		return;
+        if (!clip_vcc)
+            return;
+
 	if (!skb) {
-		pr_debug("removing VCC %p\n", clip_vcc);
+		DPRINTK("removing VCC %p\n", clip_vcc);
 		if (clip_vcc->entry)
 			unlink_clip_vcc(clip_vcc);
 		clip_vcc->old_push(vcc, NULL);	/* pass on the bad news */
 		kfree(clip_vcc);
-#if defined(CONFIG_MACH_FUSIV)
+
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
         if (AtmDeleteVCInfo_ptr != NULL)
                 (*AtmDeleteVCInfo_ptr)(vcc->vpi, vcc->vci);
         else
@@ -225,13 +240,13 @@ static void clip_push(struct atm_vcc *vcc, struct sk_buff *skb)
 		return;
 	}
 	ATM_SKB(skb)->vcc = vcc;
-	skb_reset_mac_header(skb);
+	skb->mac.raw = skb->data;
 	if (!clip_vcc->encap
 	    || skb->len < RFC1483LLC_LEN
 	    || memcmp(skb->data, llc_oui, sizeof (llc_oui)))
 		skb->protocol = htons(ETH_P_IP);
 	else {
-		skb->protocol = ((__be16 *) skb->data)[3];
+		skb->protocol = ((u16 *) skb->data)[3];
 		skb_pull(skb, RFC1483LLC_LEN);
 		if (skb->protocol == htons(ETH_P_ARP)) {
 			PRIV(skb->dev)->stats.rx_packets++;
@@ -259,7 +274,7 @@ static void clip_pop(struct atm_vcc *vcc, struct sk_buff *skb)
 	int old;
 	unsigned long flags;
 
-	pr_debug("clip_pop(vcc %p)\n", vcc);
+	DPRINTK("clip_pop(vcc %p)\n", vcc);
 	clip_vcc->old_pop(vcc, skb);
 	/* skb->dev == NULL in outbound ARP packets */
 	if (!dev)
@@ -273,9 +288,17 @@ static void clip_pop(struct atm_vcc *vcc, struct sk_buff *skb)
 	spin_unlock_irqrestore(&PRIV(dev)->xoff_lock, flags);
 }
 
+static void clip_neigh_destroy(struct neighbour *neigh)
+{
+	DPRINTK("clip_neigh_destroy (neigh %p)\n", neigh);
+	if (NEIGH2ENTRY(neigh)->vccs)
+		printk(KERN_CRIT "clip_neigh_destroy: vccs != NULL !!!\n");
+	NEIGH2ENTRY(neigh)->vccs = (void *) NEIGHBOR_DEAD;
+}
+
 static void clip_neigh_solicit(struct neighbour *neigh, struct sk_buff *skb)
 {
-	pr_debug("clip_neigh_solicit (neigh %p, skb %p)\n", neigh, skb);
+	DPRINTK("clip_neigh_solicit (neigh %p, skb %p)\n", neigh, skb);
 	to_atmarpd(act_need, PRIV(neigh->dev)->number, NEIGH2ENTRY(neigh)->ip);
 }
 
@@ -304,8 +327,8 @@ static int clip_constructor(struct neighbour *neigh)
 	struct in_device *in_dev;
 	struct neigh_parms *parms;
 
-	pr_debug("clip_constructor (neigh %p, entry %p)\n", neigh, entry);
-	neigh->type = inet_addr_type(&init_net, entry->ip);
+	DPRINTK("clip_constructor (neigh %p, entry %p)\n", neigh, entry);
+	neigh->type = inet_addr_type(entry->ip);
 	if (neigh->type != RTN_UNICAST)
 		return -EINVAL;
 
@@ -346,6 +369,7 @@ static struct neigh_table clip_tbl = {
 	/* parameters are copied from ARP ... */
 	.parms = {
 		.tbl 			= &clip_tbl,
+		.neigh_destructor	= clip_neigh_destroy,
 		.base_reachable_time 	= 30 * HZ,
 		.retrans_time 		= 1 * HZ,
 		.gc_staletime 		= 60 * HZ,
@@ -376,10 +400,10 @@ static struct neigh_table clip_tbl = {
 
 static int clip_encap(struct atm_vcc *vcc, int mode)
 {
-	int iRet=0;
+     int iRet=0;
 	CLIP_VCC(vcc)->encap = mode;
-	
-#if defined(CONFIG_MACH_FUSIV)
+//#ifdef CONFIG_MACH_ADI_FUSIV
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
         if(updateEncapsulation_ptr != NULL)
         {
                 iRet = (*updateEncapsulation_ptr)(vcc->vpi, vcc->vci, mode);
@@ -415,8 +439,7 @@ static int clip_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
       }
 #endif
-
-	pr_debug("clip_start_xmit (skb %p)\n", skb);
+	DPRINTK("clip_start_xmit (skb %p)\n", skb);
 	if (!skb->dst) {
 		printk(KERN_ERR "clip_start_xmit: skb->dst == NULL\n");
 		dev_kfree_skb(skb);
@@ -453,24 +476,23 @@ process_vcc:
 		}
 		return 0;
 	}
-	pr_debug("neigh %p, vccs %p\n", entry, entry->vccs);
+	DPRINTK("neigh %p, vccs %p\n", entry, entry->vccs);
 	ATM_SKB(skb)->vcc = vcc = entry->vccs->vcc;
-	pr_debug("using neighbour %p, vcc %p\n", skb->dst->neighbour, vcc);
+	DPRINTK("using neighbour %p, vcc %p\n", skb->dst->neighbour, vcc);
 	if (entry->vccs->encap) {
 		void *here;
 
 		here = skb_push(skb, RFC1483LLC_LEN);
 		memcpy(here, llc_oui, sizeof(llc_oui));
-		((__be16 *) here)[3] = skb->protocol;
+		((u16 *) here)[3] = skb->protocol;
 	}
-
-#if !defined(CONFIG_MACH_FUSIV)
-	atomic_add(skb->truesize, &sk_atm(vcc)->sk_wmem_alloc);
+//#ifndef CONFIG_MACH_ADI_FUSIV
+#if !defined(CONFIG_MACH_ADI_FUSIV) && !defined(CONFIG_MACH_IKAN_MIPS)
+        atomic_add(skb->truesize, &sk_atm(vcc)->sk_wmem_alloc);
 #endif
-
 	ATM_SKB(skb)->atm_options = vcc->atm_options;
 	entry->vccs->last_use = jiffies;
-	pr_debug("atm_skb(%p)->vcc(%p)->dev(%p)\n", skb, vcc, vcc->dev);
+	DPRINTK("atm_skb(%p)->vcc(%p)->dev(%p)\n", skb, vcc, vcc->dev);
 	old = xchg(&entry->vccs->xoff, 1);	/* assume XOFF ... */
 	if (old) {
 		printk(KERN_WARNING "clip_start_xmit: XOFF->XOFF transition\n");
@@ -496,6 +518,7 @@ process_vcc:
 	return 0;
 }
 
+
 static struct net_device_stats *clip_get_stats(struct net_device *dev)
 {
 	return &PRIV(dev)->stats;
@@ -504,16 +527,15 @@ static struct net_device_stats *clip_get_stats(struct net_device *dev)
 static int clip_mkip(struct atm_vcc *vcc, int timeout)
 {
 	struct clip_vcc *clip_vcc;
+	struct sk_buff_head copy;
 	struct sk_buff *skb;
-	struct sk_buff_head *rq;
-	unsigned long flags;
 
 	if (!vcc->push)
 		return -EBADFD;
 	clip_vcc = kmalloc(sizeof(struct clip_vcc), GFP_KERNEL);
 	if (!clip_vcc)
 		return -ENOMEM;
-	pr_debug("mkip clip_vcc %p vcc %p\n", clip_vcc, vcc);
+	DPRINTK("mkip clip_vcc %p vcc %p\n", clip_vcc, vcc);
 	clip_vcc->vcc = vcc;
 	vcc->user_back = clip_vcc;
 	set_bit(ATM_VF_IS_CLIP, &vcc->flags);
@@ -526,26 +548,10 @@ static int clip_mkip(struct atm_vcc *vcc, int timeout)
 	clip_vcc->old_pop = vcc->pop;
 	vcc->push = clip_push;
 	vcc->pop = clip_pop;
-
-	rq = &sk_atm(vcc)->sk_receive_queue;
-
-	spin_lock_irqsave(&rq->lock, flags);
-	if (skb_queue_empty(rq)) {
-		skb = NULL;
-	} else {
-		/* NULL terminate the list.  */
-		rq->prev->next = NULL;
-		skb = rq->next;
-	}
-	rq->prev = rq->next = (struct sk_buff *)rq;
-	rq->qlen = 0;
-	spin_unlock_irqrestore(&rq->lock, flags);
-
+	skb_queue_head_init(&copy);
+	skb_migrate(&sk_atm(vcc)->sk_receive_queue, &copy);
 	/* re-process everything received between connection setup and MKIP */
-	while (skb) {
-		struct sk_buff *next = skb->next;
-
-		skb->next = skb->prev = NULL;
+	while ((skb = skb_dequeue(&copy)) != NULL)
 		if (!clip_devs) {
 			atm_return(vcc, skb->truesize);
 			kfree_skb(skb);
@@ -558,10 +564,8 @@ static int clip_mkip(struct atm_vcc *vcc, int timeout)
 			PRIV(skb->dev)->stats.rx_bytes -= len;
 			kfree_skb(skb);
 		}
-
-		skb = next;
-	}
-#if defined(CONFIG_MACH_FUSIV)
+//#ifdef CONFIG_MACH_ADI_FUSIV
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
               if(AtmUpdateNewVCInfo_ptr != NULL)
               {
                 if( (*AtmUpdateNewVCInfo_ptr)(1, vcc, ADI_IPOA_MODULE, "none")<0)
@@ -573,7 +577,7 @@ static int clip_mkip(struct atm_vcc *vcc, int timeout)
 	return 0;
 }
 
-static int clip_setentry(struct atm_vcc *vcc, __be32 ip)
+static int clip_setentry(struct atm_vcc *vcc, u32 ip)
 {
 	struct neighbour *neigh;
 	struct atmarp_entry *entry;
@@ -592,11 +596,11 @@ static int clip_setentry(struct atm_vcc *vcc, __be32 ip)
 			printk(KERN_ERR "hiding hidden ATMARP entry\n");
 			return 0;
 		}
-		pr_debug("setentry: remove\n");
+		DPRINTK("setentry: remove\n");
 		unlink_clip_vcc(clip_vcc);
 		return 0;
 	}
-	error = ip_route_output_key(&init_net, &rt, &fl);
+	error = ip_route_output_key(&rt, &fl);
 	if (error)
 		return error;
 	neigh = __neigh_lookup(&clip_tbl, &ip, rt->u.dst.dev, 1);
@@ -606,17 +610,17 @@ static int clip_setentry(struct atm_vcc *vcc, __be32 ip)
 	entry = NEIGH2ENTRY(neigh);
 	if (entry != clip_vcc->entry) {
 		if (!clip_vcc->entry)
-			pr_debug("setentry: add\n");
+			DPRINTK("setentry: add\n");
 		else {
-			pr_debug("setentry: update\n");
+			DPRINTK("setentry: update\n");
 			unlink_clip_vcc(clip_vcc);
 		}
 		link_vcc(clip_vcc, entry);
 	}
 	error = neigh_update(neigh, llc_oui, NUD_PERMANENT,
 			     NEIGH_UPDATE_F_OVERRIDE | NEIGH_UPDATE_F_ADMIN);
-
-#if defined(CONFIG_MACH_FUSIV)
+//#ifdef CONFIG_MACH_ADI_FUSIV
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
         if(AtmUpdateVCInterface_ptr != NULL)
         {
                 (*AtmUpdateVCInterface_ptr)(vcc->vpi, vcc->vci, neigh->dev->name); //ADI
@@ -642,9 +646,12 @@ static void clip_setup(struct net_device *dev)
 	dev->get_stats = clip_get_stats;
 	dev->type = ARPHRD_ATM;
 	dev->hard_header_len = RFC1483LLC_LEN;
-#if !defined(CONFIG_MACH_FUSIV)
+//#ifndef CONFIG_MACH_ADI_FUSIV
+#if !defined(CONFIG_MACH_ADI_FUSIV) && !defined(CONFIG_MACH_IKAN_MIPS)
         dev->mtu = RFC1626_MTU;
-#else
+#endif
+//#ifdef CONFIG_MACH_ADI_FUSIV
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
         dev->mtu = 1500;
 #endif
 	dev->tx_queue_len = 100;	/* "normal" queue (packets) */
@@ -685,24 +692,24 @@ static int clip_create(int number)
 	}
 	clip_priv->next = clip_devs;
 	clip_devs = dev;
-	pr_debug("registered (net:%s)\n", dev->name);
+	DPRINTK("registered (net:%s)\n", dev->name);
 	return number;
 }
-
-#if defined(CONFIG_MACH_FUSIV)
+//#ifdef CONFIG_MACH_ADI_FUSIV
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
 
 int clip_delete(int number)
 {
         struct net_device *dev = NULL;
         struct net_device *prevdev = NULL;
 
-        pr_debug("clip_delete %d\n",number);
+        DPRINTK("clip_delete %d\n",number);
         if (number != -1) {
                 for (dev = clip_devs; dev; dev = PRIV(dev)->next)
                 {
                         if (PRIV(dev)->number == number)
                         {
-                                pr_debug("device found %p\r\n",dev);
+                                DPRINTK("device found %x\r\n",dev);
                                 break;
                         }
                         else
@@ -710,7 +717,7 @@ int clip_delete(int number)
                 }
         }
 
-        pr_debug(" dev %p predev %p \r\n", dev,prevdev);
+        DPRINTK(" dev %x predev %x \r\n", dev,prevdev);
         if(!dev) {
                 printk(" Device not found \r\n");
                 return -1;
@@ -731,7 +738,7 @@ int clip_delete(int number)
 
                 unregister_netdev(dev);
                 kfree(dev);
-                pr_debug("unregistered (net:%s)\n",dev->name);
+                DPRINTK("unregistered (net:%s)\n",dev->name);
                 return number;
         }
 }
@@ -741,9 +748,6 @@ static int clip_device_event(struct notifier_block *this, unsigned long event,
 			     void *arg)
 {
 	struct net_device *dev = arg;
-
-	if (!net_eq(dev_net(dev), &init_net))
-		return NOTIFY_DONE;
 
 	if (event == NETDEV_UNREGISTER) {
 		neigh_ifdown(&clip_tbl, dev);
@@ -756,16 +760,16 @@ static int clip_device_event(struct notifier_block *this, unsigned long event,
 
 	switch (event) {
 	case NETDEV_UP:
-		pr_debug("clip_device_event NETDEV_UP\n");
+		DPRINTK("clip_device_event NETDEV_UP\n");
 		to_atmarpd(act_up, PRIV(dev)->number, 0);
 		break;
 	case NETDEV_GOING_DOWN:
-		pr_debug("clip_device_event NETDEV_DOWN\n");
+		DPRINTK("clip_device_event NETDEV_DOWN\n");
 		to_atmarpd(act_down, PRIV(dev)->number, 0);
 		break;
 	case NETDEV_CHANGE:
 	case NETDEV_CHANGEMTU:
-		pr_debug("clip_device_event NETDEV_CHANGE*\n");
+		DPRINTK("clip_device_event NETDEV_CHANGE*\n");
 		to_atmarpd(act_change, PRIV(dev)->number, 0);
 		break;
 	}
@@ -778,6 +782,10 @@ static int clip_inet_event(struct notifier_block *this, unsigned long event,
 	struct in_device *in_dev;
 
 	in_dev = ((struct in_ifaddr *)ifa)->ifa_dev;
+	if (!in_dev || !in_dev->dev) {
+		printk(KERN_WARNING "clip_inet_event: no device\n");
+		return NOTIFY_DONE;
+	}
 	/*
 	 * Transitions are of the down-change-up type, so it's sufficient to
 	 * handle the change on up.
@@ -802,14 +810,14 @@ static struct notifier_block clip_inet_notifier = {
 
 static void atmarpd_close(struct atm_vcc *vcc)
 {
-	pr_debug("atmarpd_close\n");
+	DPRINTK("atmarpd_close\n");
 
 	rtnl_lock();
 	atmarpd = NULL;
 	skb_queue_purge(&sk_atm(vcc)->sk_receive_queue);
 	rtnl_unlock();
 
-	pr_debug("(done)\n");
+	DPRINTK("(done)\n");
 	module_put(THIS_MODULE);
 }
 
@@ -823,7 +831,7 @@ static struct atm_dev atmarpd_dev = {
 	.ops =			&atmarpd_dev_ops,
 	.type =			"arpd",
 	.number = 		999,
-	.lock =			__SPIN_LOCK_UNLOCKED(atmarpd_dev.lock)
+	.lock =			SPIN_LOCK_UNLOCKED
 };
 
 
@@ -845,11 +853,7 @@ static int atm_init_atmarp(struct atm_vcc *vcc)
 	vcc_insert_socket(sk_atm(vcc));
 	vcc->push = NULL;
 	vcc->pop = NULL; /* crash */
-#ifdef CONFIG_IFX_OAM
-	vcc->push_oam = ifx_push_oam;
-#else
-    vcc->push_oam = NULL; /* crash */
-#endif
+	vcc->push_oam = NULL; /* crash */
 	rtnl_unlock();
 	return 0;
 }
@@ -865,8 +869,9 @@ static int clip_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 	case ATMARP_MKIP:
 	case ATMARP_SETENTRY:
 	case ATMARP_ENCAP:
-#if defined(CONFIG_MACH_FUSIV)
-	case SIOCDLCLIP:
+//#ifdef CONFIG_MACH_ADI_FUSIV
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
+        case SIOCDLCLIP:
 #endif
 		if (!capable(CAP_NET_ADMIN))
 			return -EPERM;
@@ -890,15 +895,16 @@ static int clip_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
 		err = clip_mkip(vcc, arg);
 		break;
 	case ATMARP_SETENTRY:
-		err = clip_setentry(vcc, (__force __be32)arg);
+		err = clip_setentry(vcc, arg);
 		break;
 	case ATMARP_ENCAP:
 		err = clip_encap(vcc, arg);
 		break;
-#if defined(CONFIG_MACH_FUSIV)
-	case SIOCDLCLIP:
-		err = clip_delete(arg);
-		break;
+//#ifdef CONFIG_MACH_ADI_FUSIV
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
+               case SIOCDLCLIP:
+                        err = clip_delete(arg);
+                        break;
 #endif
 	}
 	return err;
@@ -1041,8 +1047,6 @@ static void *clip_seq_sub_iter(struct neigh_seq_state *_state,
 
 static void *clip_seq_start(struct seq_file *seq, loff_t * pos)
 {
-	struct clip_seq_state *state = seq->private;
-	state->ns.neigh_sub_iter = clip_seq_sub_iter;
 	return neigh_seq_start(seq, pos, &clip_tbl, NEIGH_SEQ_NEIGH_ONLY);
 }
 
@@ -1063,7 +1067,7 @@ static int clip_seq_show(struct seq_file *seq, void *v)
 	return 0;
 }
 
-static const struct seq_operations arp_seq_ops = {
+static struct seq_operations arp_seq_ops = {
 	.start	= clip_seq_start,
 	.next	= neigh_seq_next,
 	.stop	= neigh_seq_stop,
@@ -1072,20 +1076,39 @@ static const struct seq_operations arp_seq_ops = {
 
 static int arp_seq_open(struct inode *inode, struct file *file)
 {
-	return seq_open_net(inode, file, &arp_seq_ops,
-			    sizeof(struct clip_seq_state));
+	struct clip_seq_state *state;
+	struct seq_file *seq;
+	int rc = -EAGAIN;
+
+	state = kzalloc(sizeof(*state), GFP_KERNEL);
+	if (!state) {
+		rc = -ENOMEM;
+		goto out_kfree;
+	}
+	state->ns.neigh_sub_iter = clip_seq_sub_iter;
+
+	rc = seq_open(file, &arp_seq_ops);
+	if (rc)
+		goto out_kfree;
+
+	seq = file->private_data;
+	seq->private = state;
+out:
+	return rc;
+
+out_kfree:
+	kfree(state);
+	goto out;
 }
 
-static const struct file_operations arp_seq_fops = {
+static struct file_operations arp_seq_fops = {
 	.open		= arp_seq_open,
 	.read		= seq_read,
 	.llseek		= seq_lseek,
-	.release	= seq_release_net,
+	.release	= seq_release_private,
 	.owner		= THIS_MODULE
 };
 #endif
-
-static void atm_clip_exit_noproc(void);
 
 static int __init atm_clip_init(void)
 {
@@ -1102,22 +1125,20 @@ static int __init atm_clip_init(void)
 	{
 		struct proc_dir_entry *p;
 
-		p = proc_create("arp", S_IRUGO, atm_proc_root, &arp_seq_fops);
-		if (!p) {
-			printk(KERN_ERR "Unable to initialize "
-			       "/proc/net/atm/arp\n");
-			atm_clip_exit_noproc();
-			return -ENOMEM;
-		}
+		p = create_proc_entry("arp", S_IRUGO, atm_proc_root);
+		if (p)
+			p->proc_fops = &arp_seq_fops;
 	}
 #endif
 
 	return 0;
 }
 
-static void atm_clip_exit_noproc(void)
+static void __exit atm_clip_exit(void)
 {
 	struct net_device *dev, *next;
+
+	remove_proc_entry("arp", atm_proc_root);
 
 	unregister_inetaddr_notifier(&clip_inet_notifier);
 	unregister_netdevice_notifier(&clip_dev_notifier);
@@ -1149,22 +1170,14 @@ static void atm_clip_exit_noproc(void)
 	clip_tbl_hook = NULL;
 }
 
-static void __exit atm_clip_exit(void)
-{
-	remove_proc_entry("arp", atm_proc_root);
-
-	atm_clip_exit_noproc();
-}
-
 module_init(atm_clip_init);
 module_exit(atm_clip_exit);
-
-#if defined(CONFIG_MACH_FUSIV)
+//#ifdef CONFIG_MACH_ADI_FUSIV
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
 EXPORT_SYMBOL(updateEncapsulation_ptr);
 EXPORT_SYMBOL(AtmUpdateVCInterface_ptr);
 EXPORT_SYMBOL(AtmUpdateVCIPAddr_ptr);
 #endif
-
 MODULE_AUTHOR("Werner Almesberger");
 MODULE_DESCRIPTION("Classical/IP over ATM interface");
 MODULE_LICENSE("GPL");

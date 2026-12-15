@@ -5,7 +5,7 @@
 #include <linux/vmalloc.h>
 #include <linux/mm.h>
 #ifdef CONFIG_MIPS
-#include <asm/mipsregs.h>
+#include <asm-mips/mipsregs.h>
 #endif /*--- #ifdef CONFIG_MIPS ---*/
 
 /*------------------------------------------------------------------------------------------*\
@@ -14,32 +14,29 @@
 #include <linux/avm_profile.h>
 #include <linux/skbuff.h>
 
-unsigned int profile_BlockNeeded = (CONFIG_AVM_PROFILING_TRACE_MODE * 10);
-
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
 struct _simple_profiling simple_profiling;
-#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
 # define PROFILE_BUFFER_LEN (CONFIG_AVM_PROFILING_TRACE_MODE * 1024)
 
 struct _simple_profiling {
-    /*--- struct _avm_profile_data data[PROFILE_BUFFER_LEN]; ---*/
+    struct _avm_profile_data data[PROFILE_BUFFER_LEN];
     atomic_t pos;
     spinlock_t lock;
     unsigned int len;
     unsigned int enabled;
     unsigned int mode;
-    unsigned int mask;
     unsigned long start_time;
     unsigned long end_time;
     unsigned int wraparround;
 } simple_profiling;
-#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static unsigned int lavm_simple_profiling_incpos(void) {
     unsigned int pos = 0;
-    unsigned long flags;
+    long flags;
     
     if(simple_profiling.enabled == 1) {
         pos = atomic_inc_return(&(simple_profiling.pos)) - 1;
@@ -47,7 +44,6 @@ static unsigned int lavm_simple_profiling_incpos(void) {
             simple_profiling.enabled = 0;
             simple_profiling.end_time = jiffies | 1;
             printk("[simple_profiling] buffer full: %u entries recorded\n", simple_profiling.len);
-            return (unsigned int)-1;
         }
     } else if(simple_profiling.enabled == 2) {
         spin_lock_irqsave(&simple_profiling.lock, flags);
@@ -66,13 +62,11 @@ static unsigned int lavm_simple_profiling_incpos(void) {
 \*------------------------------------------------------------------------------------------*/
 unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num) {
     unsigned int pos, epc, time;
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
     struct _avm_profile_data *data;
-#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     if(simple_profiling.enabled == 0) return 0;
     if(simple_profiling.mode != 1) return 0;
-    if(!(simple_profiling.mask & (1 << avm_profile_data_type_code_address_info))) return 0;
-
 #if defined(CONFIG_ARM)
     epc = regs->ARM_pc;
 #endif /*--- #if defined(CONFIG_ARM) ---*/
@@ -82,9 +76,8 @@ unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num) {
 
     time = avm_profile_counter();
     pos  = lavm_simple_profiling_incpos();
-    if(pos == (unsigned int)-1) return 0;
 
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
     data = &((struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]))[pos % profile_DataSetsPerBlock];
     data->type = avm_profile_data_type_code_address_info;
     data->curr = current;
@@ -93,7 +86,7 @@ unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num) {
     data->time = time;
     data->total_access   = avm_profile_sdramacess();
     data->total_activate = avm_profile_sdramactivate();
-#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     simple_profiling.data[pos].type = avm_profile_data_type_code_address_info;
     simple_profiling.data[pos].curr = current;
     simple_profiling.data[pos].id   = irq_num;
@@ -101,7 +94,7 @@ unsigned int avm_simple_profiling(struct pt_regs *regs, unsigned int irq_num) {
     simple_profiling.data[pos].time = time;
     simple_profiling.data[pos].total_access   = avm_profile_sdramacess();
     simple_profiling.data[pos].total_activate = avm_profile_sdramactivate();
-#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     return time;
 }
 EXPORT_SYMBOL(avm_simple_profiling);
@@ -110,62 +103,55 @@ EXPORT_SYMBOL(avm_simple_profiling);
 \*------------------------------------------------------------------------------------------*/
 void avm_simple_profiling_skb(unsigned int addr, unsigned int where, struct sk_buff *skb) {
     unsigned int pos, time;
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
     struct _avm_profile_data *data;
-#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     if(simple_profiling.enabled == 0) return;
-//     if(simple_profiling.mode != 2) return;
-    if(!(simple_profiling.mask & (1 << avm_profile_data_type_trace_skb))) return;
+    if(simple_profiling.mode != 2) return;
 
     time = avm_profile_counter();
     pos  = lavm_simple_profiling_incpos();
-    if(pos == (unsigned int)-1) return;
 
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
     data = (struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) + (pos % profile_DataSetsPerBlock);
     data->curr = current;
-#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
 
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
     data->type = avm_profile_data_type_trace_skb;
     data->id   = skb_cloned(skb);
-    data->addr = __builtin_return_address(0);
+    data->addr = addr;
     data->time = time;
     data->total_access   = skb->uniq_id & 0xFFFFFF;
     data->total_activate = where;
-#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     simple_profiling.data[pos].type = avm_profile_data_type_trace_skb;
     simple_profiling.data[pos].id   = skb_cloned(skb);
     simple_profiling.data[pos].addr = addr;
     simple_profiling.data[pos].time = time;
     simple_profiling.data[pos].total_access   = skb->uniq_id & 0xFFFFFF;
     simple_profiling.data[pos].total_activate = where;
-#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
 }
 EXPORT_SYMBOL(avm_simple_profiling_skb);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int avm_simple_profiling_current_pos;
-
 void avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id) {
     unsigned int pos, time;
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
     struct _avm_profile_data *data;
-#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     if(simple_profiling.enabled == 0) return;
     if(simple_profiling.mode != 1) return;
-    if(!(simple_profiling.mask & (1 << type))) return;
 
     time = avm_profile_counter();
     pos  = lavm_simple_profiling_incpos();
-    if(pos == (unsigned int)-1) return;
 
-avm_simple_profiling_current_pos = pos;
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
     data = (struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) + (pos % profile_DataSetsPerBlock);
     data->curr = current;
-#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
 
     switch(type) {
         default:
@@ -176,19 +162,19 @@ avm_simple_profiling_current_pos = pos;
         case avm_profile_data_type_text:
         case avm_profile_data_type_code_address_info:
         case avm_profile_data_type_data_address_info:
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
             data->type = type;
             data->addr = addr;
             data->time = time;
             data->total_access   = avm_profile_sdramacess();
             data->total_activate = avm_profile_sdramactivate();
-#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
             simple_profiling.data[pos].type = type;
             simple_profiling.data[pos].addr = addr;
             simple_profiling.data[pos].time = time;
             simple_profiling.data[pos].total_access   = avm_profile_sdramacess();
             simple_profiling.data[pos].total_activate = avm_profile_sdramactivate();
-#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
             break;
 
         case avm_profile_data_type_hw_irq_begin:
@@ -209,21 +195,21 @@ avm_simple_profiling_current_pos = pos;
         case avm_profile_data_type_cpphyrx_end:
         case avm_profile_data_type_func_begin:
         case avm_profile_data_type_func_end:
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
             data->type = type;
             data->id   = id;
             data->addr = addr;
             data->time = time;
             data->total_access   = avm_profile_sdramacess();
             data->total_activate = avm_profile_sdramactivate();
-#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
             simple_profiling.data[pos].type = type;
             simple_profiling.data[pos].id   = id;
             simple_profiling.data[pos].addr = addr;
             simple_profiling.data[pos].time = time;
             simple_profiling.data[pos].total_access   = avm_profile_sdramacess();
             simple_profiling.data[pos].total_activate = avm_profile_sdramactivate();
-#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
             break;
     }
 }
@@ -233,28 +219,26 @@ EXPORT_SYMBOL(avm_simple_profiling_log);
 \*------------------------------------------------------------------------------------------*/
 void avm_simple_profiling_text(const  char *text) {
     unsigned int pos;
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
     struct _avm_profile_data *data;
-#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     if(simple_profiling.enabled == 0) return;
     if(simple_profiling.mode != 1) return;
-    if(!(simple_profiling.mask & (1 << avm_profile_data_type_text))) return;
     pos  = lavm_simple_profiling_incpos();
-    if(pos == (unsigned int)-1) return;
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
     data = (struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) + (pos % profile_DataSetsPerBlock);
     data->type = avm_profile_data_type_text;
     data->time = avm_profile_counter();
     data->addr = (unsigned int)text;
     data->total_access   = avm_profile_sdramacess();
     data->total_activate = avm_profile_sdramactivate();
-#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     simple_profiling.data[pos].type = avm_profile_data_type_text;
     simple_profiling.data[pos].time = avm_profile_counter();
     simple_profiling.data[pos].addr = (unsigned int)text;
     simple_profiling.data[pos].total_access   = avm_profile_sdramacess();
     simple_profiling.data[pos].total_activate = avm_profile_sdramactivate();
-#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     return;
 }
 EXPORT_SYMBOL(avm_simple_profiling_text);
@@ -262,15 +246,12 @@ EXPORT_SYMBOL(avm_simple_profiling_text);
 /*------------------------------------------------------------------------------------------*\
  * on = 2: wraparround-mode
 \*------------------------------------------------------------------------------------------*/
-void avm_simple_profiling_enable(unsigned int on, unsigned int mask, unsigned int *count, unsigned long *timediff) {
+void avm_simple_profiling_enable(unsigned int on, unsigned int *count, unsigned long *timediff) {
     if(on) {
 
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
-        if(simple_profiling.data == NULL) {
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
+        if(simple_profiling.data[0] == NULL) {
             int i;
-            simple_profiling.data = (void **)kmalloc(sizeof(void *) * profile_BlockNeeded, GFP_ATOMIC);
-            memset(simple_profiling.data, 0, sizeof(void *) * profile_BlockNeeded);
-            simple_profiling.len = profile_DataSetsPerBlock * profile_BlockNeeded;
             for(i = 0 ; i < profile_BlockNeeded ; i++) {
                 struct page *ptr = alloc_pages(__GFP_NORETRY, 1);
                 if(ptr == NULL) {
@@ -281,16 +262,15 @@ void avm_simple_profiling_enable(unsigned int on, unsigned int mask, unsigned in
                 simple_profiling.data[i] = (void *)lowmem_page_address(ptr);
                 /*--- printk("\t%d: %x ==> %x\n", i, ptr, simple_profiling.data[i]); ---*/
             }
-            printk("[avm_simple_profiling_enable] need %d pages for %d bytes Buffer %d samples per block, trace-mask 0x%x\n",
-                    i, simple_profiling.len, profile_DataSetsPerBlock, mask);
+            printk("[avm_simple_profiling_enable] need %d pages for %d bytes Buffer %d samples per block\n",
+                    i, simple_profiling.len, profile_DataSetsPerBlock);
         }
-#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
 
         atomic_set(&(simple_profiling.pos), 0);
         simple_profiling.start_time = jiffies;
         simple_profiling.end_time   = 0;
         simple_profiling.wraparround = 0;
-        simple_profiling.mask = mask;
         switch (on) {
             default:
                 printk(KERN_ERR "Unknown profiling mode. Assuming normal profiling without waparound.\n");
@@ -313,10 +293,8 @@ void avm_simple_profiling_enable(unsigned int on, unsigned int mask, unsigned in
         }
         if(count) *count = 0;
         if(timediff)*timediff = 0;
-        avm_profile_counter_init();
         return;
     }
-    avm_profile_counter_exit();
     simple_profiling.enabled = 0;
     if(simple_profiling.end_time  == 0) simple_profiling.end_time = jiffies;
     if(count) {
@@ -343,11 +321,11 @@ struct _avm_profile_data *avm_simple_profiling_by_idx(unsigned int idx) {
     struct _avm_profile_data *data;
     if(simple_profiling.wraparround == 0) {
         if(idx < simple_profiling.pos.counter) {
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
             data = ((struct _avm_profile_data *)(simple_profiling.data[idx / profile_DataSetsPerBlock]) + (idx % profile_DataSetsPerBlock));
-#else/*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#else/*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
             data = &simple_profiling.data[idx];
-#endif/*--- #else ---*//*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif/*--- #else ---*//*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
             return data;
         }
         return NULL;
@@ -359,22 +337,22 @@ struct _avm_profile_data *avm_simple_profiling_by_idx(unsigned int idx) {
             return NULL;
         }
     }
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
     data = ((struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]) + (pos % profile_DataSetsPerBlock));
-#else/*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#else/*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     data = &simple_profiling.data[pos];
-#endif/*--- #else ---*//*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif/*--- #else ---*//*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     return data;
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avm_simple_profiling_init(void) {
     spin_lock_init(&simple_profiling.lock);
-#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2)
-    simple_profiling.len = 0;
-#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2)
+    simple_profiling.len = profile_DataSetsPerBlock * profile_BlockNeeded;
+#else /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     simple_profiling.len = PROFILE_BUFFER_LEN;
-#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION >= 2) ---*/
+#endif /*--- #else ---*/ /*--- #if defined(AVM_PROFILING_VERSION) && (AVM_PROFILING_VERSION == 2) ---*/
     simple_profiling.enabled = 0;
     atomic_set(&(simple_profiling.pos), 0);
     printk("[simple_profiling] %u entries %u min\n", simple_profiling.len, CONFIG_AVM_PROFILING_TRACE_MODE);

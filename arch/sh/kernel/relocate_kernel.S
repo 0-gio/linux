@@ -7,9 +7,11 @@
  * This source code is licensed under the GNU General Public License,
  * Version 2.  See the file COPYING for more details.
  */
+
 #include <linux/linkage.h>
-#include <asm/addrspace.h>
-#include <asm/page.h>
+
+#define PAGE_SIZE      4096 /* must be same value as in <asm/page.h> */
+
 
 		.globl relocate_new_kernel
 relocate_new_kernel:
@@ -18,8 +20,8 @@ relocate_new_kernel:
 	/* r6 = start_address      */
 	/* r7 = vbr_reg            */
 
-	mov.l	10f,r8	  /* PAGE_SIZE */
-	mov.l	11f,r9    /* P2SEG */
+	mov.l	10f,r8	  /* 4096 */
+	mov.l	11f,r9    /* 0xa0000000 */
 
 	/*  stack setting */
 	add	r8,r5
@@ -30,7 +32,7 @@ relocate_new_kernel:
 0:
 	mov.l	@r4+,r0	  /* cmd = *ind++ */
 
-1:	/* addr = (cmd | P2SEG) & 0xfffffff0 */
+1:	/* addr = (cmd | 0xa0000000) & 0xfffffff0 */
 	mov	r0,r2
 	or	r9,r2
 	mov	#-16,r1
@@ -90,7 +92,7 @@ relocate_new_kernel:
 10:
 	.long	PAGE_SIZE
 11:
-	.long	P2SEG
+	.long	0xa0000000
 
 relocate_new_kernel_end:
 

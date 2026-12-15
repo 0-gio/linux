@@ -128,12 +128,10 @@ struct dentry * qnx4_lookup(struct inode *dir, struct dentry *dentry, struct nam
 	}
 	brelse(bh);
 
-	foundinode = qnx4_iget(dir->i_sb, ino);
-	if (IS_ERR(foundinode)) {
+	if ((foundinode = iget(dir->i_sb, ino)) == NULL) {
 		unlock_kernel();
-		QNX4DEBUG(("qnx4: lookup->iget -> error %ld\n",
-			   PTR_ERR(foundinode)));
-		return ERR_CAST(foundinode);
+		QNX4DEBUG(("qnx4: lookup->iget -> NULL\n"));
+		return ERR_PTR(-EACCES);
 	}
 out:
 	unlock_kernel();

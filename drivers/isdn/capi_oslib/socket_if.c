@@ -90,6 +90,7 @@ static inline struct net_device *capi_device(void)
    if (capi_netdev)
       printk(KERN_NOTICE "capi_oslib: device %s now there.\n", capi_netdev->name);
    return capi_netdev;
+   return capi_netdev;
 }
 
 /*-------------------------------------------------------------------------------------*\

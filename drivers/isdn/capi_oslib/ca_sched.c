@@ -11,9 +11,6 @@
 #include <linux/capi_oslib.h>
 #include <linux/ioport.h>
 #include <linux/workqueue.h>
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
-#include <irq.h>
-#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
 #include "debug.h"
 #include "host.h"
 #include "ca.h"
@@ -317,7 +314,6 @@ void capi_oslib_remove_card (struct _stack_init_params* card) {
 void  capi_oslib_init_tasklet_control(void (* tasklet_control)(enum _tasklet_control)){
     if(capi_oslib_stack == NULL) {
         DEB_ERR("capioslib: not initialized\n");
-        return;
     }
     if(capi_oslib_stack->cm_ctrl_tasklet && tasklet_control) {
         DEB_ERR("capioslib: cm_ctrl_tasklet already initialized, ignore reinit!\n");
@@ -331,14 +327,9 @@ EXPORT_SYMBOL(capi_oslib_init_tasklet_control);
 \*---------------------------------------------------------------------------*/
 void EnterCritical (void) {
 
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
-    disable_irq(IFX_PCMLINK_INT);
-#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
     /*--- printk("[EnterCritical]"); ---*/
     if(capi_oslib_init_params && capi_oslib_init_params->irq_num)
 	    disable_irq (capi_oslib_init_params->irq_num);
-
-
     /*--- printk("1"); ---*/
     if(p_delic_tasklet)
         tasklet_disable (p_delic_tasklet);
@@ -365,7 +356,6 @@ void LeaveCritical (void) {
 
     /*--- printk("[LeaveCritical]"); ---*/
 	atomic_dec (&capi_oslib_crit_level);
-	BUG_ON( atomic_read(&capi_oslib_crit_level) < 0 );
     /*--- printk("1"); ---*/
     if(capi_oslib_init_params && capi_oslib_init_params->irq_num)
 	    enable_irq (capi_oslib_init_params->irq_num);
@@ -376,9 +366,6 @@ void LeaveCritical (void) {
     if(capi_oslib_stack->cm_ctrl_tasklet)
         (*capi_oslib_stack->cm_ctrl_tasklet)(tasklet_control_leave_critical);
     /*--- printk("4\n"); ---*/
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
-    enable_irq(IFX_PCMLINK_INT);
-#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
 } 
 EXPORT_SYMBOL(LeaveCritical);
 

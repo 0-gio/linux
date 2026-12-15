@@ -3,6 +3,8 @@
  *
  * Copyright (C) 2005  Sean Young <sean@mess.org>
  *
+ * $Id: rfd_ftl.c,v 1.8 2006/01/15 12:51:44 sean Exp $
+ *
  * This type of flash translation layer (FTL) is used by the Embedded BIOS
  * by General Software. It is known as the Resident Flash Disk (RFD), see:
  *
@@ -766,7 +768,7 @@ static void rfd_ftl_add_mtd(struct mtd_blktrans_ops *tr, struct mtd_info *mtd)
 	if (mtd->type != MTD_NORFLASH)
 		return;
 
-	part = kzalloc(sizeof(struct partition), GFP_KERNEL);
+	part = kcalloc(1, sizeof(struct partition), GFP_KERNEL);
 	if (!part)
 		return;
 
@@ -777,13 +779,15 @@ static void rfd_ftl_add_mtd(struct mtd_blktrans_ops *tr, struct mtd_info *mtd)
 	else {
 		if (!mtd->erasesize) {
 			printk(KERN_WARNING PREFIX "please provide block_size");
-			goto out;
-		} else
+			return;
+		}
+		else
 			part->block_size = mtd->erasesize;
 	}
 
 	if (scan_header(part) == 0) {
 		part->mbd.size = part->sector_count;
+		part->mbd.blksize = SECTOR_SIZE;
 		part->mbd.tr = tr;
 		part->mbd.devnum = -1;
 		if (!(mtd->flags & MTD_WRITEABLE))
@@ -800,7 +804,7 @@ static void rfd_ftl_add_mtd(struct mtd_blktrans_ops *tr, struct mtd_info *mtd)
 		if (!add_mtd_blktrans_dev((void*)part))
 			return;
 	}
-out:
+
 	kfree(part);
 }
 
@@ -821,12 +825,10 @@ static void rfd_ftl_remove_dev(struct mtd_blktrans_dev *dev)
 	kfree(part);
 }
 
-static struct mtd_blktrans_ops rfd_ftl_tr = {
+struct mtd_blktrans_ops rfd_ftl_tr = {
 	.name		= "rfd",
 	.major		= RFD_FTL_MAJOR,
 	.part_bits	= PART_BITS,
-	.blksize 	= SECTOR_SIZE,
-
 	.readsect	= rfd_ftl_readsect,
 	.writesect	= rfd_ftl_writesect,
 	.getgeo		= rfd_ftl_getgeo,

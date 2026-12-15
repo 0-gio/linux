@@ -17,14 +17,14 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 #include <linux/init.h>
-#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/sysctl.h>
 #include <linux/proc_fs.h>
 #include <asm/uaccess.h>
 #include <linux/ctype.h>
+#include <asm/mach_avm.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
-#include <linux/semaphore.h>
+#include <asm/semaphore.h>
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
@@ -118,64 +118,6 @@ static int avm_urlader_getenv_proc(ctl_table   *ctl,
 
     return 0;
 }
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_ARCH_PUMA5)
-extern int test_wlan_dect_config(char *buffer, size_t *bufferlen);
-extern int copy_wlan_dect_config2user(char *buffer, size_t bufferlen);
-static int avm_urlader_get_config(ctl_table   *ctl,
-                                   int          write,
-                                   struct file *filp,
-                                   void        *buffer,
-                                   size_t      *lenp,
-                                   loff_t      *ppos) {
-
-    /*--- printk("[%s]: filp->f_pos=%u ctl->ctl_name=%u, write=%u *lenp=%u *ppos=%u\n", __FUNCTION__, ---*/
-            /*--- (int)filp->f_pos, (int)ctl->ctl_name, (int)write, (int)*lenp, (int)*ppos); ---*/
-
-	if (!*lenp || (filp->f_pos && !write)) {
-		*lenp = 0;
-		return 0;
-	}
-
-    if (write) {
-        size_t len = *lenp;
-        memset(info, 0, ADAM2_ENV_STR_SIZE);
-        if (copy_from_user(info, buffer, *lenp))
-            return 0;
-
-        /*--- printk("[%s] %s\n", __FUNCTION__, info); ---*/
-        copy_wlan_dect_config2user(info, *lenp);
-
-        filp->f_pos = len;
-        *ppos = len;
-        *lenp = len;        /*--- lenp darf nicht kleiner sein als bei Übergabe, sonst werden endlos aufgerufen ---*/
-
-        return 0;
-
-    } else {
-        char *mybuffer = kmalloc(*lenp, GFP_KERNEL);
-        if (mybuffer) {
-            if (!test_wlan_dect_config(mybuffer, lenp)) {
-                if (copy_to_user(buffer, mybuffer, *lenp)) {
-                    return -EFAULT;
-                }
-                filp->f_pos = *lenp;
-                *ppos = *lenp;
-                kfree(mybuffer);
-                return 0;
-            } 
-            kfree(mybuffer);
-        } else {
-            printk(KERN_ERR "[%s] kmalloc failed\n", __FUNCTION__);
-        }
-    }
-
-    return -EFAULT;
-
-}
-#endif /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -283,18 +225,7 @@ ctl_table avm_urlader_env_table[] = {
         .mode           = 0644, 
         .child          = NULL, 
         .proc_handler   = &avm_urlader_getenv_proc
-    }, 
-#if defined(CONFIG_ARCH_PUMA5)
-    {
-        .procname       = "config",            
-        .data           = info, 
-        .maxlen         = ADAM2_ENV_STR_SIZE, 
-        .mode           = 0644, 
-        .child          = NULL, 
-        .proc_handler   = &avm_urlader_get_config
-    }, 
-#endif
-    {
+    }, {
         .ctl_name       = 0
     }
 };
@@ -323,7 +254,8 @@ static void avm_urlader_env_sysctl_register(void)
 	if (initialized == 1)
 		return;
 
-	avm_urlader_sysctl_header  = register_sysctl_table(avm_urlader_root_table);
+	avm_urlader_sysctl_header  = register_sysctl_table(avm_urlader_root_table, 1);
+	avm_urlader_root_table->child->de->owner = THIS_MODULE;
 
 	/* set the defaults */
 	info[0] = 0;

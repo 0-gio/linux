@@ -1,6 +1,10 @@
 #ifndef _ASM_M32R_SIGNAL_H
 #define _ASM_M32R_SIGNAL_H
 
+/* $Id$ */
+
+/* orig : i386 2.4.18 */
+
 #include <linux/types.h>
 #include <linux/time.h>
 #include <linux/compiler.h>
@@ -157,7 +161,7 @@ typedef struct sigaltstack {
 #undef __HAVE_ARCH_SIG_BITOPS
 
 struct pt_regs;
-extern int do_signal(struct pt_regs *regs, sigset_t *oldset);
+extern int FASTCALL(do_signal(struct pt_regs *regs, sigset_t *oldset));
 
 #define ptrace_signal_deliver(regs, cookie)	do { } while (0)
 

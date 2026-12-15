@@ -40,7 +40,6 @@ static inline void ccids_write_unlock(void)
 static inline void ccids_read_lock(void)
 {
 	atomic_inc(&ccids_lockct);
-	smp_mb__after_atomic_inc();
 	spin_unlock_wait(&ccids_lock);
 }
 
@@ -56,9 +55,9 @@ static inline void ccids_read_unlock(void)
 #define ccids_read_unlock() do { } while(0)
 #endif
 
-static struct kmem_cache *ccid_kmem_cache_create(int obj_size, const char *fmt,...)
+static kmem_cache_t *ccid_kmem_cache_create(int obj_size, const char *fmt,...)
 {
-	struct kmem_cache *slab;
+	kmem_cache_t *slab;
 	char slab_name_fmt[32], *slab_name;
 	va_list args;
 
@@ -70,13 +69,13 @@ static struct kmem_cache *ccid_kmem_cache_create(int obj_size, const char *fmt,.
 	if (slab_name == NULL)
 		return NULL;
 	slab = kmem_cache_create(slab_name, sizeof(struct ccid) + obj_size, 0,
-				 SLAB_HWCACHE_ALIGN, NULL);
+				 SLAB_HWCACHE_ALIGN, NULL, NULL);
 	if (slab == NULL)
 		kfree(slab_name);
 	return slab;
 }
 
-static void ccid_kmem_cache_destroy(struct kmem_cache *slab)
+static void ccid_kmem_cache_destroy(kmem_cache_t *slab)
 {
 	if (slab != NULL) {
 		const char *name = kmem_cache_name(slab);
@@ -92,15 +91,15 @@ int ccid_register(struct ccid_operations *ccid_ops)
 
 	ccid_ops->ccid_hc_rx_slab =
 			ccid_kmem_cache_create(ccid_ops->ccid_hc_rx_obj_size,
-					       "ccid%u_hc_rx_sock",
-					       ccid_ops->ccid_id);
+					       "%s_hc_rx_sock",
+					       ccid_ops->ccid_name);
 	if (ccid_ops->ccid_hc_rx_slab == NULL)
 		goto out;
 
 	ccid_ops->ccid_hc_tx_slab =
 			ccid_kmem_cache_create(ccid_ops->ccid_hc_tx_obj_size,
-					       "ccid%u_hc_tx_sock",
-					       ccid_ops->ccid_id);
+					       "%s_hc_tx_sock",
+					       ccid_ops->ccid_name);
 	if (ccid_ops->ccid_hc_tx_slab == NULL)
 		goto out_free_rx_slab;
 
@@ -154,7 +153,7 @@ struct ccid *ccid_new(unsigned char id, struct sock *sk, int rx, gfp_t gfp)
 	struct ccid *ccid = NULL;
 
 	ccids_read_lock();
-#ifdef CONFIG_MODULES
+#ifdef CONFIG_KMOD
 	if (ccids[id] == NULL) {
 		/* We only try to load if in process context */
 		ccids_read_unlock();

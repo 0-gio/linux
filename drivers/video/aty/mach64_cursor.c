@@ -8,8 +8,10 @@
 #include <linux/string.h>
 
 #include <asm/io.h>
+#include <asm/uaccess.h>
 
 #ifdef __sparc__
+#include <asm/pbm.h>
 #include <asm/fbio.h>
 #endif
 

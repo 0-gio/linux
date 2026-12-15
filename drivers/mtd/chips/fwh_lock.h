@@ -65,12 +65,11 @@ static int fwh_xxlock_oneblock(struct map_info *map, struct flchip *chip,
 		return ret;
 	}
 
-	chip->oldstate = chip->state;
 	chip->state = xxlt->state;
-	map_cmd_write(map, CMD(xxlt->val), adr);
+	map_write(map, CMD(xxlt->val), adr);
 
 	/* Done and happy. */
-	chip->state = chip->oldstate;
+	chip->state = FL_READY;
 	put_chip(map, chip, adr);
 	spin_unlock(chip->mutex);
 	return 0;

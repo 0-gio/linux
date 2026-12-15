@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -17,9 +17,6 @@
 
 #ifndef _CPMAC_PRIORITY_H
 #define _CPMAC_PRIORITY_H
-
-#include "cpmac_const.h"
-#include <linux/skbuff.h>
 
 enum cpmac_enum_prio_queues {
     CPPHY_PRIO_QUEUE_LAN = 0,
@@ -72,7 +69,9 @@ typedef struct {
     volatile unsigned int   pData;
     volatile BUFFER         Buffer;
     volatile void          *NextDescr;
-#   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   error "No rcb definition available!"
+#   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     volatile void           *Next;
     volatile struct sk_buff *skb;
     volatile void           *KMallocPtr;
@@ -91,7 +90,9 @@ typedef struct {
     volatile unsigned int   pData;
 	volatile BUFFER         Buffer;
     volatile void          *NextDescr;
-#   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   error "No tcb definition available!"
+#   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     volatile struct sk_buff *skb;
     volatile void           *Next;
     volatile void           *KMallocPtr;
@@ -99,7 +100,7 @@ typedef struct {
 } cpphy_tcb_t;
 
 typedef struct {
-    volatile unsigned int  Free;
+    atomic_t               Free;
     atomic_t               DMAFree;
     spinlock_t             lock;
              unsigned int  MaxSize;
