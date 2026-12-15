@@ -171,6 +171,12 @@ static int ct_seq_show(struct seq_file *s, void *v)
 		goto release;
 #endif
 
+#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
+	if(ct->layer7.app_proto &&
+           seq_printf(s, "l7proto=%s ", ct->layer7.app_proto))
+		return -ENOSPC;
+#endif
+
 	if (seq_printf(s, "use=%u\n", atomic_read(&ct->ct_general.use)))
 		goto release;
 
@@ -390,6 +396,24 @@ static ctl_table nf_ct_sysctl_table[] = {
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec,
 	},
+#ifdef CONFIG_LTQ_HANDLE_TORRENTS
+       {
+                .ctl_name       = NET_NF_CONNTRACK_LOW_PRIO_MAX,
+                .procname       = "nf_conntrack_low_prio_max",
+                .data           = &nf_conntrack_low_prio_max,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec,
+       },
+       {
+                .ctl_name       = NET_NF_CONNTRACK_LOW_PRIO_THRESH,
+                .procname       = "nf_conntrack_low_prio_thresh",
+                .data           = &nf_conntrack_low_prio_thresh,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec,
+       },
+#endif
 	{ .ctl_name = 0 }
 };
 

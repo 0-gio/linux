@@ -540,6 +540,7 @@ extern int usb_reset_device(struct usb_device *dev);
 extern void usb_queue_reset_device(struct usb_interface *dev);
 
 extern struct usb_device *usb_find_device(u16 vendor_id, u16 product_id);
+extern struct usb_device *usb_find_device_by_name(const char *name);
 
 /* USB autosuspend and autoresume */
 #ifdef CONFIG_USB_SUSPEND
@@ -1595,6 +1596,23 @@ extern void usb_unregister_notify(struct notifier_block *nb);
 
 /* debugfs stuff */
 extern struct dentry *usb_debug_root;
+
+/* Patch for USB Led, yuanshang, 2011-11-30 
+ * For Lantiq by yangxv, 2012.4
+ */
+typedef struct
+{
+	unsigned char arg;
+	void (*fpLetOn)(int led_index);
+	void (*fpLetOff)(int led_index);
+	void (*fpLetBlink)(int led_index);
+	int portStats;
+}USB_LED_HANDLE;
+
+#define TL_MAX_USB_NUM 2
+
+/* end added */
+
 
 #endif  /* __KERNEL__ */
 

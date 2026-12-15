@@ -1,0 +1,1 @@
+cmd_drivers/leds/built-in.o :=  mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/leds/built-in.o drivers/leds/led-core.o drivers/leds/led-class.o drivers/leds/led-triggers.o drivers/leds/ledtrig-timer.o drivers/leds/ledtrig-default-on.o drivers/leds/ledtrig-netdev.o drivers/leds/ifxmips_led.o drivers/leds/ledtrig-sequence.o 

@@ -19,6 +19,90 @@
 #include <net/net_namespace.h>
 #include <asm/uaccess.h>
 #include "br_private.h"
+#ifdef CONFIG_TP_IGMP_SNOOPING
+#include "br_igmp.h"
+#endif
+
+#ifdef CONFIG_TP_IGMP_SNOOPING
+
+
+void addr_debug(unsigned char *dest)
+{
+#define NUM2PRINT 50
+	char buf[NUM2PRINT * 3 + 1];	/* 3 chars per byte */
+	int i = 0;
+	for (i = 0; i < 6 && i < NUM2PRINT; i++) {
+		sprintf(buf + i * 3, "%2.2x ", 0xff & dest[i]);
+	}
+	printk("%s ", buf);
+}
+
+#if 0 //not used
+static void ip_addr_debug(struct in_addr *addr)
+{
+        char buf[4];
+	int i = 0;
+	union ip_array src;
+
+        src.ip_addr = addr->s_addr;
+	printk("%3d.%3d.%3d.%3d", 
+                      src.ip_ar[0], src.ip_ar[1], src.ip_ar[2], src.ip_ar[3]);
+}
+#endif
+
+static void dolist(struct net_bridge *br)
+{
+	struct net_bridge_mc_fdb_entry *dst;
+	if (!br)
+	    return;
+	printk("bridge	device	group		   reporter          mode  source timeout\n");
+	list_for_each_entry_rcu(dst, &br->mc_list, list) {
+	    printk("%s %6s    ", br->dev->name, dst->dst->dev->name);
+	    addr_debug((unsigned char *) &dst->addr);
+	    //printk("  ");
+	    addr_debug((unsigned char *) &dst->host);
+            //ip_addr_debug(&dst->src_entry.src);
+	    printk(" %2s   %04x   %d\n", 
+                        (dst->src_entry.filt_mode == MCAST_EXCLUDE) ? 
+                                                            "EX" : "IN",
+                                    dst->src_entry.src.s_addr, 
+                                 (int) (dst->tstamp - jiffies)/HZ);
+	}
+}
+
+static int br_set_port_snooping(struct net_bridge_port *p,  void __user * userbuf)
+{
+    unsigned char tmp[26];
+    struct in_addr src;
+
+    if (copy_from_user(tmp, userbuf, sizeof(tmp)))
+		return -EFAULT;
+    
+    src.s_addr = *(unsigned int *)(tmp+13);
+    br_igmp_mc_fdb_add(p->br, p, tmp, tmp+6, tmp[12], &src);
+    return 0;
+}
+
+static int br_clear_port_snooping(struct net_bridge_port *p,  void __user * userbuf)
+{
+    unsigned char tmp[26];
+    unsigned char all[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    struct in_addr src;
+
+    if (copy_from_user(tmp, userbuf, sizeof(tmp)))
+		return -EFAULT;
+
+    p->br->igmp_proxy = 1;
+    if (!memcmp(tmp+6, all, 6)) {
+	br_igmp_mc_fdb_remove_grp(p->br, p, tmp);
+    }
+    else {
+	src.s_addr = *(unsigned int *)(tmp+13);
+	br_igmp_mc_fdb_remove(p->br, p, tmp, tmp+6, tmp[12], &src);
+    }
+    return 1;
+}
+#endif
 
 /* called with RTNL */
 static int get_bridge_ifindices(struct net *net, int *indices, int num)
@@ -101,6 +185,101 @@ static int add_del_if(struct net_bridge *br, int ifindex, int isadd)
 	dev_put(dev);
 	return ret;
 }
+
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+
+/* Set router port ioctl request */
+static int mcast_snoop_set_router_port(struct net_bridge *br, struct ifreq *rq)
+{
+	struct router_port rp;
+	struct net_bridge_port *port;
+	struct net_device *dev;
+
+	if (!capable(CAP_NET_ADMIN))
+		return -EPERM;
+
+	if (copy_from_user((void *)&rp, rq->ifr_data, sizeof(struct router_port)))
+		return -EFAULT;
+
+	dev = dev_get_by_index(dev_net(br->dev), rp.if_index);
+	if (dev == NULL)
+		return -EINVAL;
+
+	port = dev->br_port;
+   if (port == NULL) {
+		dev_put(dev);
+		return -ENODEV;
+	}
+
+	if (rp.type == IPV4) {
+		port->igmp_router_port = 1;
+		mod_timer(&port->igmp_router_timer, jiffies + rp.expires * HZ);
+	} else if (rp.type == IPV6) {
+		port->mld_router_port = 1;
+		mod_timer(&port->mld_router_timer, jiffies + rp.expires * HZ);
+	} else {
+		dev_put(dev);
+		return -EINVAL;
+	}
+
+	dev_put(dev);
+	return 0;
+}
+
+/* Add / delete multicast entry */
+static int add_del_mg_entry(struct net_bridge *br, struct ifreq *rq, int isadd)
+{
+    struct net_device *dev;
+    struct net_bridge_port *port;
+    struct br_grp_rec recbuf, *rec;
+    char *buf;
+    int nsrc = 0;
+    int ret;
+    int ifindex;
+
+    if (!capable(CAP_NET_ADMIN))
+        return -EPERM;
+
+    /* Step 1. get src count from record */
+    if (copy_from_user((void *)&recbuf, rq->ifr_data, sizeof(struct br_grp_rec)))
+        return -EFAULT;
+
+    ifindex = recbuf.if_index;
+    nsrc = recbuf.nsrc;
+
+    /* allocate buffer large enough to accommodate the src list also */
+    buf = kmalloc(sizeof(struct br_grp_rec) + nsrc * sizeof(ipaddr_t), GFP_KERNEL);
+    if(buf == NULL)
+        return -ENOMEM;
+
+    /* Step 2. now copy the entire record */
+    if (copy_from_user(buf, rq->ifr_data, sizeof(struct br_grp_rec) + nsrc * sizeof(ipaddr_t)))
+        return -EFAULT;
+
+    rec = (struct br_grp_rec *)buf;
+
+    dev = dev_get_by_index(dev_net(br->dev), ifindex);
+    if (dev == NULL)
+        return -EINVAL;
+
+    port = dev->br_port;
+    if (port == NULL) {
+		dev_put(dev);
+		kfree(buf);
+		return -ENODEV;
+    }
+
+    if(isadd)
+        ret = br_mg_add_entry(port, &rec->gaddr, rec->filter_mode, rec->compat, rec->nsrc, rec->slist);
+    else
+        ret = br_mg_del_record(port, &rec->gaddr);
+
+    dev_put(dev);
+    kfree(buf);
+    return ret;
+}
+#endif /* CONFIG_IFX_IGMP_SNOOPING */
+
 
 /*
  * Legacy ioctl's through SIOCDEVPRIVATE
@@ -290,6 +469,74 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 		spin_unlock_bh(&br->lock);
 		return ret;
 	}
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	case BRCTL_ENABLE_SNOOPING:
+	{
+		char buf[IFNAMSIZ];
+		struct net_device *dev2;
+		struct net_bridge *br;
+		if (!capable(CAP_NET_ADMIN))
+			{
+				printk(KERN_ERR "CAP_NET_ADMIN ERROR!\n");
+				return -EPERM;
+			}
+	
+
+		if (copy_from_user(buf, (void __user *)args[1], IFNAMSIZ))
+			{
+				printk(KERN_ERR "copy_from_user ERROR!\n");
+				return -EFAULT;
+			}
+		buf[IFNAMSIZ - 1 ] = 0;
+	
+		dev2 = __dev_get_by_name(dev_net(dev),buf);
+		if(dev2 == NULL)
+			{
+				printk(KERN_ERR "__dev_get_by_name error ERROR!\n");
+				return -ENXIO; /*Could not find device*/
+			}
+		br = netdev_priv(dev2);
+		br->igmp_snooping = args[2];
+	
+
+		return 0;
+	}
+	
+	case BRCTL_SET_PORT_SNOOPING:
+	{
+		struct net_bridge_port *p;
+		int ret = 0;
+
+		if (!capable(CAP_NET_ADMIN))
+			return -EPERM;
+
+		if ((p = br_get_port(br, args[1])) == NULL)
+			ret = -EINVAL;
+		else
+			br_set_port_snooping(p, (void __user *) args[2]);
+		return ret;
+	}
+
+	case BRCTL_CLEAR_PORT_SNOOPING:
+	{
+		struct net_bridge_port *p;
+		int ret = 0;
+
+		if (!capable(CAP_NET_ADMIN))
+			return -EPERM;
+		
+		rcu_read_lock();
+		p = br_get_port(br, args[1]);
+		rcu_read_unlock();
+
+		if(p == NULL)
+			ret = -EINVAL;
+		else
+			br_clear_port_snooping(p, (void __user *) args[2]);
+
+		return ret;
+	}
+#endif
 
 	case BRCTL_SET_PATH_COST:
 	{
@@ -364,6 +611,82 @@ static int old_deviceless(struct net *net, void __user *uarg)
 
 		return br_del_bridge(net, buf);
 	}
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	case BRCTL_SHOW_SNOOPING:
+	{
+		char buf[IFNAMSIZ];
+		struct net_device *dev;
+
+		if (!capable(CAP_NET_ADMIN))
+			return -EPERM;
+
+		if (copy_from_user(buf, (void __user *)args[1], IFNAMSIZ))
+			return -EFAULT;
+
+		buf[IFNAMSIZ-1] = 0;
+
+		dev = __dev_get_by_name(net, buf);
+		if (dev == NULL) 
+		    return  -ENXIO; 	/* Could not find device */
+		dolist(netdev_priv(dev));
+
+		return 0;
+	}
+
+	case BRCTL_ENABLE_SNOOPING:
+	{
+		char buf[IFNAMSIZ];
+		struct net_device *dev;
+		struct net_bridge *br;
+
+		if (!capable(CAP_NET_ADMIN))
+			{
+				return -EPERM;
+			}
+	
+		
+		if (copy_from_user(buf, (void __user *)args[1], IFNAMSIZ))
+			{
+				return -EFAULT;
+			}
+		buf[IFNAMSIZ - 1 ] = 0;
+		dev = __dev_get_by_name(net, buf);
+		if(dev == NULL)
+			{
+				return -ENXIO; /*Could not find device*/
+			}
+		br = netdev_priv(dev);
+		br->igmp_snooping = args[2];
+
+		return 0;
+	}
+
+	case BRCTL_ENABLE_PROXY_MODE:
+	{
+		char buf[IFNAMSIZ];
+		struct net_device *dev;
+		struct net_bridge *br;
+
+		if (!capable(CAP_NET_ADMIN))
+			return -EPERM;
+
+		if (copy_from_user(buf, (void __user *)args[1], IFNAMSIZ))
+			return -EFAULT;
+
+		buf[IFNAMSIZ-1] = 0;
+
+		dev = __dev_get_by_name(net, buf);
+		if (dev == NULL) 
+		    return  -ENXIO; 	/* Could not find device */
+		
+		br = netdev_priv(dev);
+		br->igmp_proxy = args[2];
+
+		return 0;
+	}
+	
+#endif
+
 	}
 
 	return -EOPNOTSUPP;
@@ -393,6 +716,29 @@ int br_ioctl_deviceless_stub(struct net *net, unsigned int cmd, void __user *uar
 
 		return br_del_bridge(net, buf);
 	}
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	case SIOCBRSHOWSNOOPING:
+	{
+		char buf[IFNAMSIZ];
+		struct net_device *dev;
+
+		if (!capable(CAP_NET_ADMIN))
+			return -EPERM;
+
+		if (copy_from_user(buf, uarg, IFNAMSIZ))
+			return -EFAULT;
+
+		buf[IFNAMSIZ-1] = 0;
+		
+		dev = __dev_get_by_name(net,buf);
+		if (dev == NULL) 
+		    return -ENXIO; 	/* Could not find device */
+		dolist(netdev_priv(dev));
+		
+		return 0;
+	}
+#endif
+
 	}
 	return -EOPNOTSUPP;
 }
@@ -408,6 +754,14 @@ int br_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
 		return add_del_if(br, rq->ifr_ifindex, cmd == SIOCBRADDIF);
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+	case SIOCBRADDMGREC:
+	case SIOCBRDELMGREC:
+		return add_del_mg_entry(br, rq, cmd == SIOCBRADDMGREC);
+	case SIOCBRSETROUTERPORT:
+		//printk("[%s():%d]\n", __func__, __LINE__);
+		return mcast_snoop_set_router_port(br, rq);
+#endif /* CONFIG_IFX_IGMP_SNOOPING */
 
 	}
 

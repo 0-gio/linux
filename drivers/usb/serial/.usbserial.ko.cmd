@@ -1,0 +1,1 @@
+cmd_drivers/usb/serial/usbserial.ko := mips-openwrt-linux-uclibc-ld -r  -m elf32btsmip -T /home/dev/newUI_vr200v/lantiq/build_dir/linux-ltqcpe_AC750/linux-2.6.32.42/scripts/module-common.lds --build-id -o drivers/usb/serial/usbserial.ko drivers/usb/serial/usbserial.o drivers/usb/serial/usbserial.mod.o

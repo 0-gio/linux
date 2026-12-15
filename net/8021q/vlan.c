@@ -356,6 +356,13 @@ static int register_vlan_device(struct net_device *real_dev, u16 vlan_id)
 	if (err < 0)
 		goto out_free_newdev;
 
+	/* added by wzy for QoS */
+	if (!memcmp(new_dev->name, "ptm", 3))
+	{
+		new_dev->priv_flags |= IFF_WAN_DEV;
+	}
+	/* end added */
+
 	return 0;
 
 out_free_newdev:

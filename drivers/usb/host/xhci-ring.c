@@ -64,6 +64,9 @@
  *   endpoint rings; it generates events on the event ring for these.
  */
 
+#ifdef __LQ_XHCI__
+#include <asm/types.h>
+#endif //__LQ_XHCI__
 #include <linux/scatterlist.h>
 #include "xhci.h"
 
@@ -95,7 +98,11 @@ static inline bool last_trb_on_last_seg(struct xhci_hcd *xhci, struct xhci_ring 
 		return (trb == &seg->trbs[TRBS_PER_SEGMENT]) &&
 			(seg->next == xhci->event_ring->first_seg);
 	else
+#ifdef __LQ_XHCI__
+		return DescAdj32(xhci->is_axi,trb->link.control) & LINK_TOGGLE;
+#else //__LQ_XHCI__
 		return trb->link.control & LINK_TOGGLE;
+#endif //__LQ_XHCI__
 }
 
 /* Is this TRB a link TRB or was the last TRB the last TRB in this event ring
@@ -108,7 +115,11 @@ static inline int last_trb(struct xhci_hcd *xhci, struct xhci_ring *ring,
 	if (ring == xhci->event_ring)
 		return trb == &seg->trbs[TRBS_PER_SEGMENT];
 	else
+#ifdef __LQ_XHCI__
+		return (DescAdj32(xhci->is_axi,trb->link.control) & TRB_TYPE_BITMASK) == TRB_TYPE(TRB_LINK);
+#else //__LQ_XHCI__
 		return (trb->link.control & TRB_TYPE_BITMASK) == TRB_TYPE(TRB_LINK);
+#endif //__LQ_XHCI__
 }
 
 /* Updates trb to point to the next TRB in the ring, and updates seg if the next
@@ -120,12 +131,24 @@ static void next_trb(struct xhci_hcd *xhci,
 		struct xhci_segment **seg,
 		union xhci_trb **trb)
 {
+#ifdef __LQ_XHCI__
+	struct xhci_generic_trb *trbt;
+	trbt= (struct xhci_generic_trb *)(*trb);
+	if (last_trb(xhci, ring, *seg, *trb)) {
+		*seg = (*seg)->next;
+		*trb = ((*seg)->trbs);
+	} else {
+		trbt ++;
+		*trb = (union xhci_trb *)trbt;
+	}
+#else //__LQ_XHCI__
 	if (last_trb(xhci, ring, *seg, *trb)) {
 		*seg = (*seg)->next;
 		*trb = ((*seg)->trbs);
 	} else {
 		(*trb)++;
 	}
+#endif //__LQ_XHCI__
 }
 
 /*
@@ -182,7 +205,11 @@ static void inc_enq(struct xhci_hcd *xhci, struct xhci_ring *ring, bool consumer
 	union xhci_trb *next;
 	unsigned long long addr;
 
+#ifdef __LQ_XHCI__
+	chain = DescAdj32(xhci->is_axi,ring->enqueue->generic.field[3]) & TRB_CHAIN;
+#else //__LQ_XHCI__
 	chain = ring->enqueue->generic.field[3] & TRB_CHAIN;
+#endif //__LQ_XHCI__
 	next = ++(ring->enqueue);
 
 	ring->enq_updates++;
@@ -196,6 +223,18 @@ static void inc_enq(struct xhci_hcd *xhci, struct xhci_ring *ring, bool consumer
 				 * carry over the chain bit of the previous TRB
 				 * (which may mean the chain bit is cleared).
 				 */
+#ifdef __LQ_XHCI__
+				if (!xhci_link_trb_quirk(xhci)) {
+					next->link.control &= ConstAdj32(xhci->is_axi,~TRB_CHAIN);
+					next->link.control |= DescAdj32(xhci->is_axi,chain);
+				}
+				/* Give this link TRB to the hardware */
+				wmb();
+				if (next->link.control & ConstAdj32(xhci->is_axi,TRB_CYCLE))
+					next->link.control &= ConstAdj32(xhci->is_axi,(u32) ~TRB_CYCLE);
+				else
+					next->link.control |= ConstAdj32(xhci->is_axi,(u32) TRB_CYCLE);
+#else //__LQ_XHCI__
 				if (!xhci_link_trb_quirk(xhci)) {
 					next->link.control &= ~TRB_CHAIN;
 					next->link.control |= chain;
@@ -206,6 +245,7 @@ static void inc_enq(struct xhci_hcd *xhci, struct xhci_ring *ring, bool consumer
 					next->link.control &= (u32) ~TRB_CYCLE;
 				else
 					next->link.control |= (u32) TRB_CYCLE;
+#endif //__LQ_XHCI__
 			}
 			/* Toggle the cycle bit after the last ring segment. */
 			if (last_trb_on_last_seg(xhci, ring, ring->enq_seg, next)) {
@@ -340,7 +380,11 @@ static void ring_ep_doorbell(struct xhci_hcd *xhci,
  * If we must move past a segment that has a link TRB with a toggle cycle state
  * bit set, then we will toggle the value pointed at by cycle_state.
  */
+#ifdef __LQ_XHCI__
+static struct xhci_segment *find_trb_seg(struct xhci_hcd *xhci,
+#else //__LQ_XHCI__
 static struct xhci_segment *find_trb_seg(
+#endif //__LQ_XHCI__
 		struct xhci_segment *start_seg,
 		union xhci_trb	*trb, int *cycle_state)
 {
@@ -350,10 +394,17 @@ static struct xhci_segment *find_trb_seg(
 	while (cur_seg->trbs > trb ||
 			&cur_seg->trbs[TRBS_PER_SEGMENT - 1] < trb) {
 		generic_trb = &cur_seg->trbs[TRBS_PER_SEGMENT - 1].generic;
+#ifdef __LQ_XHCI__
+		if ((DescAdj32(xhci->is_axi,generic_trb->field[3]) & TRB_TYPE_BITMASK) ==
+				TRB_TYPE(TRB_LINK) &&
+				(DescAdj32(xhci->is_axi,generic_trb->field[3]) & LINK_TOGGLE))
+			*cycle_state = ~(*cycle_state) & 0x1;
+#else //__LQ_XHCI__
 		if ((generic_trb->field[3] & TRB_TYPE_BITMASK) ==
 				TRB_TYPE(TRB_LINK) &&
 				(generic_trb->field[3] & LINK_TOGGLE))
 			*cycle_state = ~(*cycle_state) & 0x1;
+#endif //__LQ_XHCI__
 		cur_seg = cur_seg->next;
 		if (cur_seg == start_seg)
 			/* Looped over the entire list.  Oops! */
@@ -388,9 +439,15 @@ void xhci_find_new_dequeue_state(struct xhci_hcd *xhci,
 
 	state->new_cycle_state = 0;
 	xhci_dbg(xhci, "Finding segment containing stopped TRB.\n");
+#ifdef __LQ_XHCI__
+	state->new_deq_seg = find_trb_seg(xhci,cur_td->start_seg,
+			dev->eps[ep_index].stopped_trb,
+			&state->new_cycle_state);
+#else //__LQ_XHCI__
 	state->new_deq_seg = find_trb_seg(cur_td->start_seg,
 			dev->eps[ep_index].stopped_trb,
 			&state->new_cycle_state);
+#endif //__LQ_XHCI__
 	if (!state->new_deq_seg) {
 		WARN_ON(1);
 		return;
@@ -399,22 +456,38 @@ void xhci_find_new_dequeue_state(struct xhci_hcd *xhci,
 	/* Dig out the cycle state saved by the xHC during the stop ep cmd */
 	xhci_dbg(xhci, "Finding endpoint context\n");
 	ep_ctx = xhci_get_ep_ctx(xhci, dev->out_ctx, ep_index);
+#ifdef __LQ_XHCI__
+	state->new_cycle_state = 0x1 & DescAdj32(xhci->is_axi,ep_ctx->deq);
+#else //__LQ_XHCI__
 	state->new_cycle_state = 0x1 & ep_ctx->deq;
+#endif //__LQ_XHCI__
 
 	state->new_deq_ptr = cur_td->last_trb;
 	xhci_dbg(xhci, "Finding segment containing last TRB in TD.\n");
+#ifdef __LQ_XHCI__
+	state->new_deq_seg = find_trb_seg(xhci,state->new_deq_seg,
+			state->new_deq_ptr,
+			&state->new_cycle_state);
+#else //__LQ_XHCI__
 	state->new_deq_seg = find_trb_seg(state->new_deq_seg,
 			state->new_deq_ptr,
 			&state->new_cycle_state);
+#endif //__LQ_XHCI__
 	if (!state->new_deq_seg) {
 		WARN_ON(1);
 		return;
 	}
 
 	trb = &state->new_deq_ptr->generic;
+#ifdef __LQ_XHCI__
+	if ((DescAdj32(xhci->is_axi,trb->field[3]) & TRB_TYPE_BITMASK) == TRB_TYPE(TRB_LINK) &&
+				(DescAdj32(xhci->is_axi,trb->field[3]) & LINK_TOGGLE))
+		state->new_cycle_state = ~(state->new_cycle_state) & 0x1;
+#else //__LQ_XHCI__
 	if ((trb->field[3] & TRB_TYPE_BITMASK) == TRB_TYPE(TRB_LINK) &&
 				(trb->field[3] & LINK_TOGGLE))
 		state->new_cycle_state = ~(state->new_cycle_state) & 0x1;
+#endif //__LQ_XHCI__
 	next_trb(xhci, ep_ring, &state->new_deq_seg, &state->new_deq_ptr);
 
 	/*
@@ -426,10 +499,13 @@ void xhci_find_new_dequeue_state(struct xhci_hcd *xhci,
 	 * question.  Look for the one-segment case where stalled TRB's address
 	 * is greater than the new dequeue pointer address.
 	 */
+#if defined(__LQ_XHCI_SPECIAL_2__) && defined(__LQ_XHCI__) //Howard
+#else  //defined(__LQ_XHCI_SPECIAL_2__) && defined(__LQ_XHCI__)
 	if (ep_ring->first_seg == ep_ring->first_seg->next &&
 			state->new_deq_ptr < dev->eps[ep_index].stopped_trb)
 		state->new_cycle_state ^= 0x1;
 	xhci_dbg(xhci, "Cycle state = 0x%x\n", state->new_cycle_state);
+#endif //defined(__LQ_XHCI_SPECIAL_2__) && defined(__LQ_XHCI__)
 
 	/* Don't update the ring cycle state for the producer (us). */
 	xhci_dbg(xhci, "New dequeue segment = %p (virtual)\n",
@@ -451,6 +527,35 @@ static void td_to_noop(struct xhci_hcd *xhci, struct xhci_ring *ep_ring,
 	for (cur_seg = cur_td->start_seg, cur_trb = cur_td->first_trb;
 			true;
 			next_trb(xhci, ep_ring, &cur_seg, &cur_trb)) {
+#ifdef __LQ_XHCI__
+		if ((DescAdj32(xhci->is_axi,cur_trb->generic.field[3]) & TRB_TYPE_BITMASK) ==
+				TRB_TYPE(TRB_LINK)) {
+			/* Unchain any chained Link TRBs, but
+			 * leave the pointers intact.
+			 */
+			cur_trb->generic.field[3] &= ConstAdj32(xhci->is_axi,~TRB_CHAIN);
+			xhci_dbg(xhci, "Cancel (unchain) link TRB\n");
+			xhci_dbg(xhci, "Address = %p (0x%llx dma); "
+					"in seg %p (0x%llx dma)\n",
+					cur_trb,
+					(unsigned long long)xhci_trb_virt_to_dma(cur_seg, cur_trb),
+					cur_seg,
+					(unsigned long long)cur_seg->dma);
+		} else {
+			cur_trb->generic.field[0] = 0;
+			cur_trb->generic.field[1] = 0;
+			cur_trb->generic.field[2] = 0;
+			/* Preserve only the cycle bit of this TRB */
+			cur_trb->generic.field[3] &= ConstAdj32(xhci->is_axi,TRB_CYCLE);
+			cur_trb->generic.field[3] |= ConstAdj32(xhci->is_axi,TRB_TYPE(TRB_TR_NOOP));
+			xhci_dbg(xhci, "Cancel TRB %p (0x%llx dma) "
+					"in seg %p (0x%llx dma)\n",
+					cur_trb,
+					(unsigned long long)xhci_trb_virt_to_dma(cur_seg, cur_trb),
+					cur_seg,
+					(unsigned long long)cur_seg->dma);
+		}
+#else //__LQ_XHCI__
 		if ((cur_trb->generic.field[3] & TRB_TYPE_BITMASK) ==
 				TRB_TYPE(TRB_LINK)) {
 			/* Unchain any chained Link TRBs, but
@@ -478,6 +583,7 @@ static void td_to_noop(struct xhci_hcd *xhci, struct xhci_ring *ep_ring,
 					cur_seg,
 					(unsigned long long)cur_seg->dma);
 		}
+#endif //__LQ_XHCI__
 		if (cur_trb == cur_td->last_trb)
 			break;
 	}
@@ -539,8 +645,13 @@ static void handle_stopped_endpoint(struct xhci_hcd *xhci,
 #endif
 
 	memset(&deq_state, 0, sizeof(deq_state));
+#ifdef __LQ_XHCI__
+	slot_id = TRB_TO_SLOT_ID(DescAdj32(xhci->is_axi,trb->generic.field[3]));
+	ep_index = TRB_TO_EP_INDEX(DescAdj32(xhci->is_axi,trb->generic.field[3]));
+#else //__LQ_XHCI__
 	slot_id = TRB_TO_SLOT_ID(trb->generic.field[3]);
 	ep_index = TRB_TO_EP_INDEX(trb->generic.field[3]);
+#endif //__LQ_XHCI__
 	ep = &xhci->devs[slot_id]->eps[ep_index];
 	ep_ring = ep->ring;
 
@@ -605,7 +716,10 @@ static void handle_stopped_endpoint(struct xhci_hcd *xhci,
 				ktime_sub(stop_time, cur_td->start_time));
 #endif
 		cur_td->urb->hcpriv = NULL;
+#if defined(__LQ_XHCI_SPECIAL_3__) && defined(__LQ_XHCI__)
+#else  //defined(__LQ_XHCI_SPECIAL_3__) && defined(__LQ_XHCI__)
 		usb_hcd_unlink_urb_from_ep(xhci_to_hcd(xhci), cur_td->urb);
+#endif //defined(__LQ_XHCI_SPECIAL_3__) && defined(__LQ_XHCI__)
 
 		xhci_dbg(xhci, "Giveback cancelled URB %p\n", cur_td->urb);
 		spin_unlock(&xhci->lock);
@@ -639,13 +753,59 @@ static void handle_set_deq_completion(struct xhci_hcd *xhci,
 	struct xhci_ep_ctx *ep_ctx;
 	struct xhci_slot_ctx *slot_ctx;
 
+#ifdef __LQ_XHCI__
+	slot_id = TRB_TO_SLOT_ID(DescAdj32(xhci->is_axi,trb->generic.field[3]));
+	ep_index = TRB_TO_EP_INDEX(DescAdj32(xhci->is_axi,trb->generic.field[3]));
+#else //__LQ_XHCI__
 	slot_id = TRB_TO_SLOT_ID(trb->generic.field[3]);
 	ep_index = TRB_TO_EP_INDEX(trb->generic.field[3]);
+#endif //__LQ_XHCI__
 	dev = xhci->devs[slot_id];
 	ep_ring = dev->eps[ep_index].ring;
 	ep_ctx = xhci_get_ep_ctx(xhci, dev->out_ctx, ep_index);
 	slot_ctx = xhci_get_slot_ctx(xhci, dev->out_ctx);
 
+#ifdef __LQ_XHCI__
+	if (GET_COMP_CODE(DescAdj32(xhci->is_axi,event->status)) != COMP_SUCCESS) {
+		unsigned int ep_state;
+		unsigned int slot_state;
+
+		switch (GET_COMP_CODE(DescAdj32(xhci->is_axi,event->status))) {
+		case COMP_TRB_ERR:
+			xhci_warn(xhci, "WARN Set TR Deq Ptr cmd invalid because "
+					"of stream ID configuration\n");
+			break;
+		case COMP_CTX_STATE:
+			xhci_warn(xhci, "WARN Set TR Deq Ptr cmd failed due "
+					"to incorrect slot or ep state.\n");
+			ep_state = DescAdj32(xhci->is_axi,ep_ctx->ep_info);
+			ep_state &= EP_STATE_MASK;
+			slot_state = DescAdj32(xhci->is_axi,slot_ctx->dev_state);
+			slot_state = GET_SLOT_STATE(slot_state);
+			xhci_dbg(xhci, "Slot state = %u, EP state = %u\n",
+					slot_state, ep_state);
+			break;
+		case COMP_EBADSLT:
+			xhci_warn(xhci, "WARN Set TR Deq Ptr cmd failed because "
+					"slot %u was not enabled.\n", slot_id);
+			break;
+		default:
+			xhci_warn(xhci, "WARN Set TR Deq Ptr cmd with unknown "
+					"completion code of %u.\n",
+					GET_COMP_CODE(DescAdj32(xhci->is_axi,event->status)));
+			break;
+		}
+		/* OK what do we do now?  The endpoint state is hosed, and we
+		 * should never get to this point if the synchronization between
+		 * queueing, and endpoint state are correct.  This might happen
+		 * if the device gets disconnected after we've finished
+		 * cancelling URBs, which might not be an error...
+		 */
+	} else {
+		xhci_dbg(xhci, "Successful Set TR Deq Ptr cmd, deq = @%08x\n",
+				DescAdj32(xhci->is_axi,ep_ctx->deq));
+	}
+#else //__LQ_XHCI__
 	if (GET_COMP_CODE(event->status) != COMP_SUCCESS) {
 		unsigned int ep_state;
 		unsigned int slot_state;
@@ -685,6 +845,7 @@ static void handle_set_deq_completion(struct xhci_hcd *xhci,
 		xhci_dbg(xhci, "Successful Set TR Deq Ptr cmd, deq = @%08llx\n",
 				ep_ctx->deq);
 	}
+#endif //__LQ_XHCI__
 
 	dev->eps[ep_index].ep_state &= ~SET_DEQ_PENDING;
 	ring_ep_doorbell(xhci, slot_id, ep_index);
@@ -698,14 +859,24 @@ static void handle_reset_ep_completion(struct xhci_hcd *xhci,
 	unsigned int ep_index;
 	struct xhci_ring *ep_ring;
 
+#ifdef __LQ_XHCI__
+	slot_id = TRB_TO_SLOT_ID(DescAdj32(xhci->is_axi,trb->generic.field[3]));
+	ep_index = TRB_TO_EP_INDEX(DescAdj32(xhci->is_axi,trb->generic.field[3]));
+#else //__LQ_XHCI__
 	slot_id = TRB_TO_SLOT_ID(trb->generic.field[3]);
 	ep_index = TRB_TO_EP_INDEX(trb->generic.field[3]);
+#endif //__LQ_XHCI__
 	ep_ring = xhci->devs[slot_id]->eps[ep_index].ring;
 	/* This command will only fail if the endpoint wasn't halted,
 	 * but we don't care.
 	 */
+#ifdef __LQ_XHCI__
+	xhci_dbg(xhci, "Ignoring reset ep completion code of %u\n",
+			(unsigned int) GET_COMP_CODE(DescAdj32(xhci->is_axi,event->status)));
+#else //__LQ_XHCI__
 	xhci_dbg(xhci, "Ignoring reset ep completion code of %u\n",
 			(unsigned int) GET_COMP_CODE(event->status));
+#endif //__LQ_XHCI__
 
 	/* HW with the reset endpoint quirk needs to have a configure endpoint
 	 * command complete before the endpoint can be used.  Queue that here
@@ -742,8 +913,13 @@ static int handle_cmd_in_cmd_wait_list(struct xhci_hcd *xhci,
 	if (xhci->cmd_ring->dequeue != command->command_trb)
 		return 0;
 
+#ifdef __LQ_XHCI__
+	command->status =
+		GET_COMP_CODE(DescAdj32(xhci->is_axi,event->status));
+#else //__LQ_XHCI__
 	command->status =
 		GET_COMP_CODE(event->status);
+#endif //__LQ_XHCI__
 	list_del(&command->cmd_list);
 	if (command->completion)
 		complete(command->completion);
@@ -755,7 +931,11 @@ static int handle_cmd_in_cmd_wait_list(struct xhci_hcd *xhci,
 static void handle_cmd_completion(struct xhci_hcd *xhci,
 		struct xhci_event_cmd *event)
 {
+#ifdef __LQ_XHCI__
+	int slot_id = TRB_TO_SLOT_ID(DescAdj32(xhci->is_axi,event->flags));
+#else //__LQ_XHCI__
 	int slot_id = TRB_TO_SLOT_ID(event->flags);
+#endif //__LQ_XHCI__
 	u64 cmd_dma;
 	dma_addr_t cmd_dequeue_dma;
 	struct xhci_input_control_ctx *ctrl_ctx;
@@ -764,7 +944,11 @@ static void handle_cmd_completion(struct xhci_hcd *xhci,
 	struct xhci_ring *ep_ring;
 	unsigned int ep_state;
 
+#ifdef __LQ_XHCI__
+	cmd_dma = DescAdj32(xhci->is_axi,event->cmd_trb);
+#else //__LQ_XHCI__
 	cmd_dma = event->cmd_trb;
+#endif //__LQ_XHCI__
 	cmd_dequeue_dma = xhci_trb_virt_to_dma(xhci->cmd_ring->deq_seg,
 			xhci->cmd_ring->dequeue);
 	/* Is the command ring deq ptr out of sync with the deq seg ptr? */
@@ -777,6 +961,86 @@ static void handle_cmd_completion(struct xhci_hcd *xhci,
 		xhci->error_bitmask |= 1 << 5;
 		return;
 	}
+#ifdef __LQ_XHCI__
+	switch (DescAdj32(xhci->is_axi,xhci->cmd_ring->dequeue->generic.field[3]) & TRB_TYPE_BITMASK) {
+	case TRB_TYPE(TRB_ENABLE_SLOT):
+		if (GET_COMP_CODE(DescAdj32(xhci->is_axi,event->status)) == COMP_SUCCESS)
+			xhci->slot_id = slot_id;
+		else
+			xhci->slot_id = 0;
+		complete(&xhci->addr_dev);
+		break;
+	case TRB_TYPE(TRB_DISABLE_SLOT):
+		if (xhci->devs[slot_id])
+			xhci_free_virt_device(xhci, slot_id);
+		break;
+	case TRB_TYPE(TRB_CONFIG_EP):
+		virt_dev = xhci->devs[slot_id];
+		if (handle_cmd_in_cmd_wait_list(xhci, virt_dev, event))
+			break;
+		/*
+		 * Configure endpoint commands can come from the USB core
+		 * configuration or alt setting changes, or because the HW
+		 * needed an extra configure endpoint command after a reset
+		 * endpoint command.  In the latter case, the xHCI driver is
+		 * not waiting on the configure endpoint command.
+		 */
+		ctrl_ctx = xhci_get_input_control_ctx(xhci,
+				virt_dev->in_ctx);
+		/* Input ctx add_flags are the endpoint index plus one */
+		ep_index = xhci_last_valid_endpoint(DescAdj32(xhci->is_axi,ctrl_ctx->add_flags)) - 1;
+		ep_ring = xhci->devs[slot_id]->eps[ep_index].ring;
+		if (!ep_ring) {
+			/* This must have been an initial configure endpoint */
+			xhci->devs[slot_id]->cmd_status =
+				GET_COMP_CODE(DescAdj32(xhci->is_axi,event->status));
+			complete(&xhci->devs[slot_id]->cmd_completion);
+			break;
+		}
+		ep_state = xhci->devs[slot_id]->eps[ep_index].ep_state;
+		xhci_dbg(xhci, "Completed config ep cmd - last ep index = %d, "
+				"state = %d\n", ep_index, ep_state);
+		if (xhci->quirks & XHCI_RESET_EP_QUIRK &&
+				ep_state & EP_HALTED) {
+			/* Clear our internal halted state and restart ring */
+			xhci->devs[slot_id]->eps[ep_index].ep_state &=
+				~EP_HALTED;
+			ring_ep_doorbell(xhci, slot_id, ep_index);
+		} else {
+			xhci->devs[slot_id]->cmd_status =
+				GET_COMP_CODE(DescAdj32(xhci->is_axi,event->status));
+			complete(&xhci->devs[slot_id]->cmd_completion);
+		}
+		break;
+	case TRB_TYPE(TRB_EVAL_CONTEXT):
+		virt_dev = xhci->devs[slot_id];
+		if (handle_cmd_in_cmd_wait_list(xhci, virt_dev, event))
+			break;
+		xhci->devs[slot_id]->cmd_status = GET_COMP_CODE(DescAdj32(xhci->is_axi,event->status));
+		complete(&xhci->devs[slot_id]->cmd_completion);
+		break;
+	case TRB_TYPE(TRB_ADDR_DEV):
+		xhci->devs[slot_id]->cmd_status = GET_COMP_CODE(DescAdj32(xhci->is_axi,event->status));
+		complete(&xhci->addr_dev);
+		break;
+	case TRB_TYPE(TRB_STOP_RING):
+		handle_stopped_endpoint(xhci, xhci->cmd_ring->dequeue);
+		break;
+	case TRB_TYPE(TRB_SET_DEQ):
+		handle_set_deq_completion(xhci, event, xhci->cmd_ring->dequeue);
+		break;
+	case TRB_TYPE(TRB_CMD_NOOP):
+		++xhci->noops_handled;
+		break;
+	case TRB_TYPE(TRB_RESET_EP):
+		handle_reset_ep_completion(xhci, event, xhci->cmd_ring->dequeue);
+		break;
+	default:
+		/* Skip over unknown commands on the event ring */
+		xhci->error_bitmask |= 1 << 6;
+		break;
+	}
+#else //__LQ_XHCI__
 	switch (xhci->cmd_ring->dequeue->generic.field[3] & TRB_TYPE_BITMASK) {
 	case TRB_TYPE(TRB_ENABLE_SLOT):
 		if (GET_COMP_CODE(event->status) == COMP_SUCCESS)
@@ -855,6 +1119,7 @@ static void handle_cmd_completion(struct xhci_hcd *xhci,
 		xhci->error_bitmask |= 1 << 6;
 		break;
 	}
+#endif //__LQ_XHCI__
 	inc_deq(xhci, xhci->cmd_ring, false);
 }
 
@@ -864,12 +1129,21 @@ static void handle_port_status(struct xhci_hcd *xhci,
 	u32 port_id;
 
 	/* Port status change events always have a successful completion code */
+#ifdef __LQ_XHCI__
+	if (GET_COMP_CODE(DescAdj32(xhci->is_axi,event->generic.field[2])) != COMP_SUCCESS) {
+		xhci_warn(xhci, "WARN: xHC returned failed port status event\n");
+		xhci->error_bitmask |= 1 << 8;
+	}
+	/* FIXME: core doesn't care about all port link state changes yet */
+	port_id = GET_PORT_ID(DescAdj32(xhci->is_axi,event->generic.field[0]));
+#else //__LQ_XHCI__
 	if (GET_COMP_CODE(event->generic.field[2]) != COMP_SUCCESS) {
 		xhci_warn(xhci, "WARN: xHC returned failed port status event\n");
 		xhci->error_bitmask |= 1 << 8;
 	}
 	/* FIXME: core doesn't care about all port link state changes yet */
 	port_id = GET_PORT_ID(event->generic.field[0]);
+#endif //__LQ_XHCI__
 	xhci_dbg(xhci, "Port Status Change Event for port %d\n", port_id);
 
 	/* Update event ring dequeue pointer before dropping the lock */
@@ -962,7 +1236,11 @@ static int handle_tx_event(struct xhci_hcd *xhci,
 	u32 trb_comp_code;
 
 	xhci_dbg(xhci, "In %s\n", __func__);
+#ifdef __LQ_XHCI__
+	slot_id = TRB_TO_SLOT_ID(DescAdj32(xhci->is_axi,event->flags));
+#else //__LQ_XHCI__
 	slot_id = TRB_TO_SLOT_ID(event->flags);
+#endif //__LQ_XHCI__
 	xdev = xhci->devs[slot_id];
 	if (!xdev) {
 		xhci_err(xhci, "ERROR Transfer event pointed to bad slot\n");
@@ -970,24 +1248,46 @@ static int handle_tx_event(struct xhci_hcd *xhci,
 	}
 
 	/* Endpoint ID is 1 based, our index is zero based */
+#ifdef __LQ_XHCI__
+	ep_index = TRB_TO_EP_ID(DescAdj32(xhci->is_axi,event->flags)) - 1;
+#else //__LQ_XHCI__
 	ep_index = TRB_TO_EP_ID(event->flags) - 1;
+#endif //__LQ_XHCI__
 	xhci_dbg(xhci, "%s - ep index = %d\n", __func__, ep_index);
 	ep = &xdev->eps[ep_index];
 	ep_ring = ep->ring;
 	ep_ctx = xhci_get_ep_ctx(xhci, xdev->out_ctx, ep_index);
+#ifdef __LQ_XHCI__
+	if (!ep_ring || (DescAdj32(xhci->is_axi,ep_ctx->ep_info) & EP_STATE_MASK) == EP_STATE_DISABLED) {
+		xhci_err(xhci, "ERROR Transfer event pointed to disabled endpoint\n");
+		return -ENODEV;
+	}
+#else //__LQ_XHCI__
 	if (!ep_ring || (ep_ctx->ep_info & EP_STATE_MASK) == EP_STATE_DISABLED) {
 		xhci_err(xhci, "ERROR Transfer event pointed to disabled endpoint\n");
 		return -ENODEV;
 	}
+#endif //__LQ_XHCI__
 
+#ifdef __LQ_XHCI__
+	event_dma = DescAdj32(xhci->is_axi,event->buffer);
+#else //__LQ_XHCI__
 	event_dma = event->buffer;
+#endif //__LQ_XHCI__
 	/* This TRB should be in the TD at the head of this ring's TD list */
 	xhci_dbg(xhci, "%s - checking for list empty\n", __func__);
 	if (list_empty(&ep_ring->td_list)) {
+#ifdef __LQ_XHCI__
+		xhci_warn(xhci, "WARN Event TRB for slot %d ep_index %d with no TDs queued?\n",
+				TRB_TO_SLOT_ID(DescAdj32(xhci->is_axi,event->flags)), ep_index);
+		xhci_dbg(xhci, "Event TRB with TRB type ID %u\n",
+				(unsigned int) (DescAdj32(xhci->is_axi,event->flags) & TRB_TYPE_BITMASK)>>10);
+#else //__LQ_XHCI__
 		xhci_warn(xhci, "WARN Event TRB for slot %d ep %d with no TDs queued?\n",
 				TRB_TO_SLOT_ID(event->flags), ep_index);
 		xhci_dbg(xhci, "Event TRB with TRB type ID %u\n",
 				(unsigned int) (event->flags & TRB_TYPE_BITMASK)>>10);
+#endif //__LQ_XHCI__
 		xhci_print_trb_offsets(xhci, (union xhci_trb *) event);
 		urb = NULL;
 		goto cleanup;
@@ -1006,6 +1306,18 @@ static int handle_tx_event(struct xhci_hcd *xhci,
 		return -ESHUTDOWN;
 	}
 	event_trb = &event_seg->trbs[(event_dma - event_seg->dma) / sizeof(*event_trb)];
+#ifdef __LQ_XHCI__
+	xhci_dbg(xhci, "Event TRB with TRB type ID %u\n",
+			(unsigned int) (DescAdj32(xhci->is_axi,event->flags) & TRB_TYPE_BITMASK)>>10);
+	xhci_dbg(xhci, "Offset 0x00 (buffer lo) = 0x%x\n",
+			lower_32_bits(DescAdj32(xhci->is_axi,event->buffer)));
+	xhci_dbg(xhci, "Offset 0x04 (buffer hi) = 0x%x\n",
+			upper_32_bits(DescAdj32(xhci->is_axi,event->buffer)));
+	xhci_dbg(xhci, "Offset 0x08 (transfer length) = 0x%x\n",
+			(unsigned int) DescAdj32(xhci->is_axi,event->transfer_len));
+	xhci_dbg(xhci, "Offset 0x0C (flags) = 0x%x\n",
+			(unsigned int) DescAdj32(xhci->is_axi,event->flags));
+#else //__LQ_XHCI__
 	xhci_dbg(xhci, "Event TRB with TRB type ID %u\n",
 			(unsigned int) (event->flags & TRB_TYPE_BITMASK)>>10);
 	xhci_dbg(xhci, "Offset 0x00 (buffer lo) = 0x%x\n",
@@ -1016,9 +1328,14 @@ static int handle_tx_event(struct xhci_hcd *xhci,
 			(unsigned int) event->transfer_len);
 	xhci_dbg(xhci, "Offset 0x0C (flags) = 0x%x\n",
 			(unsigned int) event->flags);
+#endif //__LQ_XHCI__
 
 	/* Look for common error cases */
+#ifdef __LQ_XHCI__
+	trb_comp_code = GET_COMP_CODE(DescAdj32(xhci->is_axi,event->transfer_len));
+#else //__LQ_XHCI__
 	trb_comp_code = GET_COMP_CODE(event->transfer_len);
+#endif //__LQ_XHCI__
 	switch (trb_comp_code) {
 	/* Skip codes that require special handling depending on
 	 * transfer type
@@ -1089,11 +1406,25 @@ static int handle_tx_event(struct xhci_hcd *xhci,
 			 * endpoint anyway.  Check if a babble halted the
 			 * endpoint.
 			 */
+#ifdef __LQ_XHCI__
+			if (ep_ctx->ep_info != ConstAdj32(xhci->is_axi,EP_STATE_HALTED))
+				break;
+#else //__LQ_XHCI__
 			if (ep_ctx->ep_info != EP_STATE_HALTED)
 				break;
+#endif //__LQ_XHCI__
 			/* else fall through */
 		case COMP_STALL:
 			/* Did we transfer part of the data (middle) phase? */
+#ifdef __LQ_XHCI__
+			if (event_trb != ep_ring->dequeue &&
+					event_trb != td->last_trb)
+				td->urb->actual_length =
+					td->urb->transfer_buffer_length
+					- TRB_LEN(DescAdj32(xhci->is_axi,event->transfer_len));
+			else
+				td->urb->actual_length = 0;
+#else //__LQ_XHCI__
 			if (event_trb != ep_ring->dequeue &&
 					event_trb != td->last_trb)
 				td->urb->actual_length =
@@ -1101,6 +1432,7 @@ static int handle_tx_event(struct xhci_hcd *xhci,
 					- TRB_LEN(event->transfer_len);
 			else
 				td->urb->actual_length = 0;
+#endif //__LQ_XHCI__
 
 			ep->stopped_td = td;
 			ep->stopped_trb = event_trb;
@@ -1138,6 +1470,17 @@ static int handle_tx_event(struct xhci_hcd *xhci,
 				}
 			} else {
 			/* Maybe the event was for the data stage? */
+#ifdef __LQ_XHCI__
+				if (trb_comp_code != COMP_STOP_INVAL) {
+					/* We didn't stop on a link TRB in the middle */
+					td->urb->actual_length =
+						td->urb->transfer_buffer_length -
+						TRB_LEN(DescAdj32(xhci->is_axi,event->transfer_len));
+					xhci_dbg(xhci, "Waiting for status stage event\n");
+					urb = NULL;
+					goto cleanup;
+				}
+#else //__LQ_XHCI__
 				if (trb_comp_code != COMP_STOP_INVAL) {
 					/* We didn't stop on a link TRB in the middle */
 					td->urb->actual_length =
@@ -1147,6 +1490,7 @@ static int handle_tx_event(struct xhci_hcd *xhci,
 					urb = NULL;
 					goto cleanup;
 				}
+#endif //__LQ_XHCI__
 			}
 		}
 	} else {
@@ -1180,14 +1524,56 @@ static int handle_tx_event(struct xhci_hcd *xhci,
 			/* Others already handled above */
 			break;
 		}
+#ifdef __LQ_XHCI__
+		dev_dbg(&td->urb->dev->dev,
+				"ep %#x - asked for %d bytes, "
+				"%d bytes untransferred\n",
+				td->urb->ep->desc.bEndpointAddress,
+				td->urb->transfer_buffer_length,
+				TRB_LEN(DescAdj32(xhci->is_axi,event->transfer_len)));
+#else //__LQ_XHCI__
 		dev_dbg(&td->urb->dev->dev,
 				"ep %#x - asked for %d bytes, "
 				"%d bytes untransferred\n",
 				td->urb->ep->desc.bEndpointAddress,
 				td->urb->transfer_buffer_length,
 				TRB_LEN(event->transfer_len));
+#endif //__LQ_XHCI__
 		/* Fast path - was this the last TRB in the TD for this URB? */
 		if (event_trb == td->last_trb) {
+#ifdef __LQ_XHCI__
+			if (TRB_LEN(DescAdj32(xhci->is_axi,event->transfer_len)) != 0) {
+				td->urb->actual_length =
+					td->urb->transfer_buffer_length -
+					TRB_LEN(DescAdj32(xhci->is_axi,event->transfer_len));
+				if (td->urb->transfer_buffer_length <
+						td->urb->actual_length) {
+					xhci_warn(xhci, "HC gave bad length "
+							"of %d bytes left\n",
+							TRB_LEN(DescAdj32(xhci->is_axi,event->transfer_len)));
+					td->urb->actual_length = 0;
+					if (td->urb->transfer_flags &
+							URB_SHORT_NOT_OK)
+						status = -EREMOTEIO;
+					else
+						status = 0;
+				}
+				/* Don't overwrite a previously set error code */
+				if (status == -EINPROGRESS) {
+					if (td->urb->transfer_flags & URB_SHORT_NOT_OK)
+						status = -EREMOTEIO;
+					else
+						status = 0;
+				}
+			} else {
+				td->urb->actual_length = td->urb->transfer_buffer_length;
+				/* Ignore a short packet completion if the
+				 * untransferred length was zero.
+				 */
+				if (status == -EREMOTEIO)
+					status = 0;
+			}
+#else //__LQ_XHCI__
 			if (TRB_LEN(event->transfer_len) != 0) {
 				td->urb->actual_length =
 					td->urb->transfer_buffer_length -
@@ -1219,6 +1605,7 @@ static int handle_tx_event(struct xhci_hcd *xhci,
 				if (status == -EREMOTEIO)
 					status = 0;
 			}
+#endif //__LQ_XHCI__
 		} else {
 			/* Slow path - walk the list, starting from the dequeue
 			 * pointer, to get the actual length transferred.
@@ -1230,20 +1617,33 @@ static int handle_tx_event(struct xhci_hcd *xhci,
 			for (cur_trb = ep_ring->dequeue, cur_seg = ep_ring->deq_seg;
 					cur_trb != event_trb;
 					next_trb(xhci, ep_ring, &cur_seg, &cur_trb)) {
+#ifdef __LQ_XHCI__
+				if (TRB_TYPE(DescAdj32(xhci->is_axi,cur_trb->generic.field[3])) != TRB_TR_NOOP &&
+						TRB_TYPE(DescAdj32(xhci->is_axi,cur_trb->generic.field[3])) != TRB_LINK)
+					td->urb->actual_length +=
+						TRB_LEN(DescAdj32(xhci->is_axi,cur_trb->generic.field[2]));
+#else //__LQ_XHCI__
 				if ((cur_trb->generic.field[3] &
 				 TRB_TYPE_BITMASK) != TRB_TYPE(TRB_TR_NOOP) &&
 				    (cur_trb->generic.field[3] &
 				 TRB_TYPE_BITMASK) != TRB_TYPE(TRB_LINK))
 					td->urb->actual_length +=
 						TRB_LEN(cur_trb->generic.field[2]);
+#endif //__LQ_XHCI__
 			}
 			/* If the ring didn't stop on a Link or No-op TRB, add
 			 * in the actual bytes transferred from the Normal TRB
 			 */
 			if (trb_comp_code != COMP_STOP_INVAL)
+#ifdef __LQ_XHCI__
+				td->urb->actual_length +=
+					TRB_LEN(DescAdj32(xhci->is_axi,cur_trb->generic.field[2])) -
+					TRB_LEN(DescAdj32(xhci->is_axi,event->transfer_len));
+#else //__LQ_XHCI__
 				td->urb->actual_length +=
 					TRB_LEN(cur_trb->generic.field[2]) -
 					TRB_LEN(event->transfer_len);
+#endif //__LQ_XHCI__
 		}
 	}
 	if (trb_comp_code == COMP_STOP_INVAL ||
@@ -1317,10 +1717,16 @@ cleanup:
 
 	/* FIXME for multi-TD URBs (who have buffers bigger than 64MB) */
 	if (urb) {
+#if defined(__LQ_XHCI_SPECIAL_4__) && defined(__LQ_XHCI__) //Howard
+#else //defined(__LQ_XHCI_SPECIAL_4__) && defined(__LQ_XHCI__)
 		usb_hcd_unlink_urb_from_ep(xhci_to_hcd(xhci), urb);
+#endif //defined(__LQ_XHCI_SPECIAL_4__) && defined(__LQ_XHCI__)
 		xhci_dbg(xhci, "Giveback URB %p, len = %d, status = %d\n",
 				urb, urb->actual_length, status);
 		spin_unlock(&xhci->lock);
+#if defined(__LQ_XHCI_SPECIAL_4__) && defined(__LQ_XHCI__) //Howard
+		urb->hcpriv = NULL;
+#endif //defined(__LQ_XHCI_SPECIAL_4__) && defined(__LQ_XHCI__)
 		usb_hcd_giveback_urb(xhci_to_hcd(xhci), urb, status);
 		spin_lock(&xhci->lock);
 	}
@@ -1345,15 +1751,27 @@ void xhci_handle_event(struct xhci_hcd *xhci)
 
 	event = xhci->event_ring->dequeue;
 	/* Does the HC or OS own the TRB? */
+#ifdef __LQ_XHCI__
+	if ((DescAdj32(xhci->is_axi,event->event_cmd.flags) & TRB_CYCLE) !=
+			xhci->event_ring->cycle_state) {
+		xhci->error_bitmask |= 1 << 2;
+		return;
+	}
+#else //__LQ_XHCI__
 	if ((event->event_cmd.flags & TRB_CYCLE) !=
 			xhci->event_ring->cycle_state) {
 		xhci->error_bitmask |= 1 << 2;
 		return;
 	}
+#endif //__LQ_XHCI__
 	xhci_dbg(xhci, "%s - OS owns TRB\n", __func__);
 
 	/* FIXME: Handle more event types. */
+#ifdef __LQ_XHCI__
+	switch ((DescAdj32(xhci->is_axi,event->event_cmd.flags) & TRB_TYPE_BITMASK)) {
+#else //__LQ_XHCI__
 	switch ((event->event_cmd.flags & TRB_TYPE_BITMASK)) {
+#endif //__LQ_XHCI__
 	case TRB_TYPE(TRB_COMPLETION):
 		xhci_dbg(xhci, "%s - calling handle_cmd_completion\n", __func__);
 		handle_cmd_completion(xhci, &event->event_cmd);
@@ -1400,10 +1818,17 @@ static void queue_trb(struct xhci_hcd *xhci, struct xhci_ring *ring,
 	struct xhci_generic_trb *trb;
 
 	trb = &ring->enqueue->generic;
+#ifdef __LQ_XHCI__
+	trb->field[0] = DescAdj32(xhci->is_axi,field1);
+	trb->field[1] = DescAdj32(xhci->is_axi,field2);
+	trb->field[2] = DescAdj32(xhci->is_axi,field3);
+	trb->field[3] = DescAdj32(xhci->is_axi,field4);
+#else //__LQ_XHCI__
 	trb->field[0] = field1;
 	trb->field[1] = field2;
 	trb->field[2] = field3;
 	trb->field[3] = field4;
+#endif //__LQ_XHCI__
 	inc_enq(xhci, ring, consumer);
 }
 
@@ -1460,9 +1885,15 @@ static int prepare_transfer(struct xhci_hcd *xhci,
 {
 	int ret;
 	struct xhci_ep_ctx *ep_ctx = xhci_get_ep_ctx(xhci, xdev->out_ctx, ep_index);
+#ifdef __LQ_XHCI__
+	ret = prepare_ring(xhci, xdev->eps[ep_index].ring,
+			DescAdj32(xhci->is_axi,ep_ctx->ep_info) & EP_STATE_MASK,
+			num_trbs, mem_flags);
+#else //__LQ_XHCI__
 	ret = prepare_ring(xhci, xdev->eps[ep_index].ring,
 			ep_ctx->ep_info & EP_STATE_MASK,
 			num_trbs, mem_flags);
+#endif //__LQ_XHCI__
 	if (ret)
 		return ret;
 	*td = kzalloc(sizeof(struct xhci_td), mem_flags);
@@ -1471,11 +1902,14 @@ static int prepare_transfer(struct xhci_hcd *xhci,
 	INIT_LIST_HEAD(&(*td)->td_list);
 	INIT_LIST_HEAD(&(*td)->cancelled_td_list);
 
+#if defined(__LQ_XHCI_SPECIAL_5__) && defined(__LQ_XHCI__) //Howard
+#else  //defined(__LQ_XHCI_SPECIAL_5__) && defined(__LQ_XHCI__)
 	ret = usb_hcd_link_urb_to_ep(xhci_to_hcd(xhci), urb);
 	if (unlikely(ret)) {
 		kfree(*td);
 		return ret;
 	}
+#endif //defined(__LQ_XHCI_SPECIAL_5__) && defined(__LQ_XHCI__)
 
 	(*td)->urb = urb;
 	urb->hcpriv = (void *) (*td);
@@ -1491,6 +1925,9 @@ static unsigned int count_sg_trbs_needed(struct xhci_hcd *xhci, struct urb *urb)
 {
 	int num_sgs, num_trbs, running_total, temp, i;
 	struct scatterlist *sg;
+#ifdef __LQ_XHCI__
+	unsigned int trans_len;
+#endif //__LQ_XHCI__
 
 	sg = NULL;
 	num_sgs = urb->num_sgs;
@@ -1498,6 +1935,36 @@ static unsigned int count_sg_trbs_needed(struct xhci_hcd *xhci, struct urb *urb)
 
 	xhci_dbg(xhci, "count sg list trbs: \n");
 	num_trbs = 0;
+#ifdef __LQ_XHCI__
+	for (i = 0, sg = (urb->sg->sg); i < num_sgs; i++){
+		unsigned int previous_total_trbs = num_trbs;
+		unsigned int len = sg_dma_len(sg + i);
+
+		/* Scatter gather list entries may cross 64KB boundaries */
+		running_total = TRB_MAX_BUFF_SIZE -
+			(sg_dma_address(sg + i) & ((1 << TRB_MAX_BUFF_SHIFT) - 1));
+		if (running_total != 0)
+			num_trbs++;
+
+		/* How many more 64KB chunks to transfer, how many more TRBs? */
+		while (running_total < sg_dma_len(sg + i)) {
+			num_trbs++;
+			running_total += TRB_MAX_BUFF_SIZE;
+		}
+
+		trans_len = urb->transfer_buffer_length;
+		xhci_dbg(xhci, " sg #%d: dma = %#llx, sg_len = %#x (%d), trans_len = %#x (%d), num_trbs = %d\n",
+				i, (unsigned long long)sg_dma_address(sg + i),
+				len, len, trans_len, trans_len,
+				//num_trbs);
+				num_trbs - previous_total_trbs);
+
+		len = min_t(int, len, temp);
+		temp -= len;
+		if (temp == 0)
+			break;
+	}
+#else //__LQ_XHCI__
 	for_each_sg(urb->sg->sg, sg, num_sgs, i) {
 		unsigned int previous_total_trbs = num_trbs;
 		unsigned int len = sg_dma_len(sg);
@@ -1523,6 +1990,7 @@ static unsigned int count_sg_trbs_needed(struct xhci_hcd *xhci, struct urb *urb)
 		if (temp == 0)
 			break;
 	}
+#endif //__LQ_XHCI__
 	xhci_dbg(xhci, "\n");
 	if (!in_interrupt())
 		dev_dbg(&urb->dev->dev, "ep %#x - urb len = %d, sglist used, num_trbs = %d\n",
@@ -1557,7 +2025,11 @@ static void giveback_first_trb(struct xhci_hcd *xhci, int slot_id,
 	 * isn't reordered.
 	 */
 	wmb();
+#ifdef __LQ_XHCI__
+	start_trb->field[3] |= DescAdj32(xhci->is_axi,start_cycle);
+#else //__LQ_XHCI__
 	start_trb->field[3] |= start_cycle;
+#endif //__LQ_XHCI__
 	ring_ep_doorbell(xhci, slot_id, ep_index);
 }
 
@@ -1575,7 +2047,11 @@ int xhci_queue_intr_tx(struct xhci_hcd *xhci, gfp_t mem_flags,
 	int xhci_interval;
 	int ep_interval;
 
+#ifdef __LQ_XHCI__
+	xhci_interval = EP_INTERVAL_TO_UFRAMES(DescAdj32(xhci->is_axi,ep_ctx->ep_info));
+#else //__LQ_XHCI__
 	xhci_interval = EP_INTERVAL_TO_UFRAMES(ep_ctx->ep_info);
+#endif //__LQ_XHCI__
 	ep_interval = urb->interval;
 	/* Convert to microframes */
 	if (urb->dev->speed == USB_SPEED_LOW ||
@@ -1646,7 +2122,11 @@ static int queue_bulk_sg_tx(struct xhci_hcd *xhci, gfp_t mem_flags,
 	sg = urb->sg->sg;
 	addr = (u64) sg_dma_address(sg);
 	this_sg_len = sg_dma_len(sg);
+#ifdef __LQ_XHCI__
+	trb_buff_len = TRB_MAX_BUFF_SIZE - (addr & ((1 << TRB_MAX_BUFF_SHIFT) - 1));
+#else //__LQ_XHCI__
 	trb_buff_len = TRB_MAX_BUFF_SIZE - (addr & (TRB_MAX_BUFF_SIZE - 1));
+#endif //__LQ_XHCI__
 	trb_buff_len = min_t(int, trb_buff_len, this_sg_len);
 	if (trb_buff_len > urb->transfer_buffer_length)
 		trb_buff_len = urb->transfer_buffer_length;
@@ -1681,7 +2161,11 @@ static int queue_bulk_sg_tx(struct xhci_hcd *xhci, gfp_t mem_flags,
 				(unsigned int) (addr + TRB_MAX_BUFF_SIZE) & ~(TRB_MAX_BUFF_SIZE - 1),
 				(unsigned int) addr + trb_buff_len);
 		if (TRB_MAX_BUFF_SIZE -
+#ifdef __LQ_XHCI__
+				(addr & ((1 << TRB_MAX_BUFF_SHIFT) - 1)) < trb_buff_len) {
+#else //__LQ_XHCI__
 				(addr & (TRB_MAX_BUFF_SIZE - 1)) < trb_buff_len) {
+#endif //__LQ_XHCI__
 			xhci_warn(xhci, "WARN: sg dma xfer crosses 64KB boundaries!\n");
 			xhci_dbg(xhci, "Next boundary at %#x, end dma = %#x\n",
 					(unsigned int) (addr + TRB_MAX_BUFF_SIZE) & ~(TRB_MAX_BUFF_SIZE - 1),
@@ -1711,7 +2195,11 @@ static int queue_bulk_sg_tx(struct xhci_hcd *xhci, gfp_t mem_flags,
 			--num_sgs;
 			if (num_sgs == 0)
 				break;
+#ifdef __LQ_XHCI__
+			sg++;
+#else //__LQ_XHCI__
 			sg = sg_next(sg);
+#endif //__LQ_XHCI__
 			addr = (u64) sg_dma_address(sg);
 			this_sg_len = sg_dma_len(sg);
 		} else {
@@ -1719,7 +2207,11 @@ static int queue_bulk_sg_tx(struct xhci_hcd *xhci, gfp_t mem_flags,
 		}
 
 		trb_buff_len = TRB_MAX_BUFF_SIZE -
+#ifdef __LQ_XHCI__
+			(addr & ((1 << TRB_MAX_BUFF_SHIFT) - 1));
+#else //__LQ_XHCI__
 			(addr & (TRB_MAX_BUFF_SIZE - 1));
+#endif //__LQ_XHCI__
 		trb_buff_len = min_t(int, trb_buff_len, this_sg_len);
 		if (running_total + trb_buff_len > urb->transfer_buffer_length)
 			trb_buff_len =
@@ -1753,9 +2245,14 @@ int xhci_queue_bulk_tx(struct xhci_hcd *xhci, gfp_t mem_flags,
 
 	num_trbs = 0;
 	/* How much data is (potentially) left before the 64KB boundary? */
+#ifdef __LQ_XHCI__
+	running_total = TRB_MAX_BUFF_SIZE -
+		(urb->transfer_dma & ((1 << TRB_MAX_BUFF_SHIFT) - 1));
+#else //__LQ_XHCI__
 	running_total = TRB_MAX_BUFF_SIZE -
 		(urb->transfer_dma & (TRB_MAX_BUFF_SIZE - 1));
 	running_total &= TRB_MAX_BUFF_SIZE - 1;
+#endif //__LQ_XHCI__
 
 	/* If there's some data on this 64KB chunk, or we have to send a
 	 * zero-length transfer, we need at least one TRB
@@ -1770,7 +2267,11 @@ int xhci_queue_bulk_tx(struct xhci_hcd *xhci, gfp_t mem_flags,
 	/* FIXME: this doesn't deal with URB_ZERO_PACKET - need one more */
 
 	if (!in_interrupt())
+#ifdef __LQ_XHCI__
+		xhci_dbg(xhci, "ep %#x - urb len = %#x (%d), addr = %#llx, num_trbs = %d\n",
+#else //__LQ_XHCI__
 		dev_dbg(&urb->dev->dev, "ep %#x - urb len = %#x (%d), addr = %#llx, num_trbs = %d\n",
+#endif //__LQ_XHCI__
 				urb->ep->desc.bEndpointAddress,
 				urb->transfer_buffer_length,
 				urb->transfer_buffer_length,
@@ -1794,7 +2295,11 @@ int xhci_queue_bulk_tx(struct xhci_hcd *xhci, gfp_t mem_flags,
 	/* How much data is in the first TRB? */
 	addr = (u64) urb->transfer_dma;
 	trb_buff_len = TRB_MAX_BUFF_SIZE -
+#ifdef __LQ_XHCI__
+		(urb->transfer_dma & ((1 << TRB_MAX_BUFF_SHIFT) - 1));
+#else //__LQ_XHCI__
 		(urb->transfer_dma & (TRB_MAX_BUFF_SIZE - 1));
+#endif //__LQ_XHCI__
 	if (trb_buff_len > urb->transfer_buffer_length)
 		trb_buff_len = urb->transfer_buffer_length;
 
@@ -1900,8 +2405,15 @@ int xhci_queue_ctrl_tx(struct xhci_hcd *xhci, gfp_t mem_flags,
 	setup = (struct usb_ctrlrequest *) urb->setup_packet;
 	queue_trb(xhci, ep_ring, false,
 			/* FIXME endianness is probably going to bite my ass here. */
+#ifdef __LQ_XHCI__
+//			setup->bRequestType | setup->bRequest << 8 | setup->wValue << 16,
+//			setup->wIndex | setup->wLength << 16,
+			setup->bRequestType | setup->bRequest << 8 | le16_to_cpu(setup->wValue) << 16,
+			le16_to_cpu(setup->wIndex) | le16_to_cpu(setup->wLength) << 16,
+#else //__LQ_XHCI__
 			setup->bRequestType | setup->bRequest << 8 | setup->wValue << 16,
 			setup->wIndex | setup->wLength << 16,
+#endif //__LQ_XHCI__
 			TRB_LEN(8) | TRB_INTR_TARGET(0),
 			/* Immediate data in pointer */
 			TRB_IDT | TRB_TYPE(TRB_SETUP));

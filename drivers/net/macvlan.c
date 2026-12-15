@@ -68,6 +68,22 @@ static void macvlan_hash_add(struct macvlan_dev *vlan)
 	hlist_add_head_rcu(&vlan->hlist, &port->vlan_hash[addr[5]]);
 }
 
+static struct macvlan_dev *macvlan_slave_lookup(const struct macvlan_port *port )
+{
+        struct macvlan_dev *vlan;
+        int i;
+        struct hlist_node *n;
+        for (i = 0; i < MACVLAN_HASH_SIZE; i++) {
+              hlist_for_each_entry_rcu(vlan, n, &port->vlan_hash[i], hlist) {
+                  if(vlan->dev->br_port != NULL){
+                      return vlan;
+                  }
+              }
+        }
+        return NULL;
+}
+
+
 static void macvlan_hash_del(struct macvlan_dev *vlan)
 {
 	hlist_del_rcu(&vlan->hlist);
@@ -158,8 +174,9 @@ static struct sk_buff *macvlan_handle_frame(struct sk_buff *skb)
 	}
 
 	vlan = macvlan_hash_lookup(port, eth->h_dest);
-	if (vlan == NULL)
-		return skb;
+        if (vlan == NULL)
+            if(NULL == (vlan = macvlan_slave_lookup(port)))
+                return skb;
 
 	dev = vlan->dev;
 	if (unlikely(!(dev->flags & IFF_UP))) {

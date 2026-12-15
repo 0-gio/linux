@@ -23,3 +23,20 @@ obj-$(CONFIG_USB_USBNET)	+= usbnet.o
 obj-$(CONFIG_USB_NET_INT51X1)	+= int51x1.o
 obj-$(CONFIG_USB_CDC_PHONET)	+= cdc-phonet.o
 
+#/*added by LY for LTE, 2014.03.06 */
+ifeq ($(CONFIG_USB_USBNET), m)
+CONFIG_USB_NET_CDC_NCM = m
+obj-$(CONFIG_USB_NET_CDC_NCM)	+= cdc_ncm.o
+
+CONFIG_USB_VL600 = m
+obj-$(CONFIG_USB_VL600)		+= lg-vl600.o
+
+CONFIG_USB_NET_CDC_ENC =m
+obj-$(CONFIG_USB_NET_CDC_ENC)	+= cdc_enc.o
+
+CONFIG_USB_QMI_WWAN =m
+obj-$(CONFIG_USB_QMI_WWAN) += qmi_wwan.o
+qmi_wwan-objs := qmi_proto.o qmi_wwan_core.o
+endif
+#/*end add by LY*/
+

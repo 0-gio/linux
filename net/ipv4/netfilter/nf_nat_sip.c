@@ -8,6 +8,9 @@
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
+ *
+ * history 	\arg	2012-6 modified by tp-link hanjiayan.
+ *
  */
 
 #include <linux/module.h>
@@ -74,7 +77,7 @@ static int map_addr(struct sk_buff *skb,
 	if (newaddr == addr->ip && newport == port)
 		return 1;
 
-	buflen = sprintf(buffer, "%pI4:%u", &newaddr, ntohs(newport));
+	buflen = sprintf(buffer, "%u.%u.%u.%u:%u", NIPQUAD(newaddr), ntohs(newport));
 
 	return mangle_packet(skb, dptr, datalen, matchoff, matchlen,
 			     buffer, buflen);
@@ -151,8 +154,8 @@ static unsigned int ip_nat_sip(struct sk_buff *skb,
 					       &addr) > 0 &&
 		    addr.ip == ct->tuplehash[dir].tuple.src.u3.ip &&
 		    addr.ip != ct->tuplehash[!dir].tuple.dst.u3.ip) {
-			buflen = sprintf(buffer, "%pI4",
-					&ct->tuplehash[!dir].tuple.dst.u3.ip);
+			buflen = sprintf(buffer, "%u.%u.%u.%u",
+					NIPQUAD(ct->tuplehash[!dir].tuple.dst.u3.ip));
 			if (!mangle_packet(skb, dptr, datalen, poff, plen,
 					   buffer, buflen))
 				return NF_DROP;
@@ -165,8 +168,8 @@ static unsigned int ip_nat_sip(struct sk_buff *skb,
 					       &addr) > 0 &&
 		    addr.ip == ct->tuplehash[dir].tuple.dst.u3.ip &&
 		    addr.ip != ct->tuplehash[!dir].tuple.src.u3.ip) {
-			buflen = sprintf(buffer, "%pI4",
-					&ct->tuplehash[!dir].tuple.src.u3.ip);
+			buflen = sprintf(buffer, "%u.%u.%u.%u",
+					NIPQUAD(ct->tuplehash[!dir].tuple.src.u3.ip));
 			if (!mangle_packet(skb, dptr, datalen, poff, plen,
 					   buffer, buflen))
 				return NF_DROP;
@@ -278,7 +281,7 @@ static unsigned int ip_nat_sip_expect(struct sk_buff *skb,
 
 	if (exp->tuple.dst.u3.ip != exp->saved_ip ||
 	    exp->tuple.dst.u.udp.port != exp->saved_proto.udp.port) {
-		buflen = sprintf(buffer, "%pI4:%u", &newip, port);
+		buflen = sprintf(buffer, "%u.%u.%u.%u:%u", NIPQUAD(newip), port);
 		if (!mangle_packet(skb, dptr, datalen, matchoff, matchlen,
 				   buffer, buflen))
 			goto err;
@@ -290,6 +293,63 @@ err:
 	return NF_DROP;
 }
 
+/* 
+ * brief	hanjiayan@5Sep2012, Add For local directly Response.
+ */
+static void ip_nat_sip_response_expected(struct nf_conn *ct,
+				struct nf_conntrack_expect *exp)
+{
+	struct nf_nat_range range;
+
+	/* This must be a fresh one. */
+	BUG_ON(ct->status & IPS_NAT_DONE_MASK);
+
+	/* SNAT. */
+	range.flags = (IP_NAT_RANGE_MAP_IPS | IP_NAT_RANGE_PROTO_SPECIFIED);
+	range.min_ip = range.max_ip = exp->saved_ip;
+	range.min = range.max = exp->saved_proto;
+
+//	printk("%s()  SNAT %u.%u.%u.%u:%u\n", __FUNCTION__, NIPQUAD(range.min_ip), proto.udp.port);
+	
+	nf_nat_setup_info(ct, &range, IP_NAT_MANIP_SRC);
+
+}
+
+/* 
+ * brief	hanjiayan@5Sep2012, Add For local directly Response.
+ */
+static unsigned int ip_nat_sip_response_expect(struct sk_buff *skb,
+				      const char **dptr, unsigned int *datalen,
+				      struct nf_conntrack_expect *exp)
+{
+	enum ip_conntrack_info ctinfo;
+	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
+	enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
+	__be32 newip;
+	u_int16_t port;
+	int ret;
+	
+	/* Connection will come from reply */
+	if (ct->tuplehash[dir].tuple.src.u3.ip == ct->tuplehash[!dir].tuple.dst.u3.ip)
+	{
+		newip = ct->tuplehash[dir].tuple.dst.u3.ip;
+		port = ct->tuplehash[dir].tuple.dst.u.udp.port;
+	}
+	else
+	{
+		newip = ct->tuplehash[!dir].tuple.dst.u3.ip;
+		port = ct->tuplehash[!dir].tuple.dst.u.udp.port;
+	}
+
+	exp->saved_ip = newip;
+	exp->saved_proto.udp.port = port;
+	exp->expectfn = ip_nat_sip_response_expected;
+
+	ret = nf_ct_expect_related(exp);
+
+	return ret;
+
+}
 static int mangle_content_len(struct sk_buff *skb,
 			      const char **dptr, unsigned int *datalen)
 {
@@ -343,7 +403,7 @@ static unsigned int ip_nat_sdp_addr(struct sk_buff *skb, const char **dptr,
 	char buffer[sizeof("nnn.nnn.nnn.nnn")];
 	unsigned int buflen;
 
-	buflen = sprintf(buffer, "%pI4", &addr->ip);
+	buflen = sprintf(buffer, "%u.%u.%u.%u", NIPQUAD(addr->ip));
 	if (mangle_sdp_packet(skb, dptr, dataoff, datalen, type, term,
 			      buffer, buflen))
 		return 0;
@@ -378,7 +438,7 @@ static unsigned int ip_nat_sdp_session(struct sk_buff *skb, const char **dptr,
 	unsigned int buflen;
 
 	/* Mangle session description owner and contact addresses */
-	buflen = sprintf(buffer, "%pI4", &addr->ip);
+	buflen = sprintf(buffer, "%u.%u.%u.%u", NIPQUAD(addr->ip));
 	if (mangle_sdp_packet(skb, dptr, dataoff, datalen,
 			       SDP_HDR_OWNER_IP4, SDP_HDR_MEDIA,
 			       buffer, buflen))
@@ -476,6 +536,7 @@ static void __exit nf_nat_sip_fini(void)
 	rcu_assign_pointer(nf_nat_sdp_port_hook, NULL);
 	rcu_assign_pointer(nf_nat_sdp_session_hook, NULL);
 	rcu_assign_pointer(nf_nat_sdp_media_hook, NULL);
+	rcu_assign_pointer(nf_nat_sip_response_expect_hook, NULL);
 	synchronize_rcu();
 }
 
@@ -487,12 +548,14 @@ static int __init nf_nat_sip_init(void)
 	BUG_ON(nf_nat_sdp_port_hook != NULL);
 	BUG_ON(nf_nat_sdp_session_hook != NULL);
 	BUG_ON(nf_nat_sdp_media_hook != NULL);
+	BUG_ON(nf_nat_sip_response_expect_hook != NULL);
 	rcu_assign_pointer(nf_nat_sip_hook, ip_nat_sip);
 	rcu_assign_pointer(nf_nat_sip_expect_hook, ip_nat_sip_expect);
 	rcu_assign_pointer(nf_nat_sdp_addr_hook, ip_nat_sdp_addr);
 	rcu_assign_pointer(nf_nat_sdp_port_hook, ip_nat_sdp_port);
 	rcu_assign_pointer(nf_nat_sdp_session_hook, ip_nat_sdp_session);
 	rcu_assign_pointer(nf_nat_sdp_media_hook, ip_nat_sdp_media);
+	rcu_assign_pointer(nf_nat_sip_response_expect_hook, ip_nat_sip_response_expect);
 	return 0;
 }
 

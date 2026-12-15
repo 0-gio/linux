@@ -1,0 +1,1 @@
+cmd_drivers/usb/storage/ums-usbat.o := mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/usb/storage/ums-usbat.o drivers/usb/storage/shuttle_usbat.o ; scripts/mod/modpost drivers/usb/storage/ums-usbat.o

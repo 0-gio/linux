@@ -22,6 +22,22 @@
 #ifndef	__LINUX_USB_USBNET_H
 #define	__LINUX_USB_USBNET_H
 
+/*added by LY to transport qmi_wwan.ko form soho, in 2014.08.27*/
+#if 1
+#define netdev_dbg(__dev, format, args...)
+#endif
+#if 1
+#define netdev_info(dev, format, ...)
+#endif
+#if 1
+#define netif_dbg(priv, type, dev, format, args...)
+#endif
+#if 1
+#define netdev_err(dev, format, ...)
+#endif
+
+/*end added by LY*/
+
 /* interface from usbnet core to each USB networking link we handle */
 struct usbnet {
 	/* housekeeping */
@@ -55,6 +71,7 @@ struct usbnet {
 	struct sk_buff_head	done;
 	struct sk_buff_head	rxq_pause;
 	struct urb		*interrupt;
+	struct usb_anchor	deferred; /* added by hejian, 120502 */
 	struct tasklet_struct	bh;
 
 	struct work_struct	kevent;
@@ -64,7 +81,12 @@ struct usbnet {
 #		define EVENT_RX_MEMORY	2
 #		define EVENT_STS_SPLIT	3
 #		define EVENT_LINK_RESET	4
+/* added by hejian, 120502 */
 #		define EVENT_RX_PAUSED	5
+#		define EVENT_DEV_WAKING 6
+#		define EVENT_DEV_ASLEEP 7
+#		define EVENT_DEV_OPEN	8
+/* end adding */
 };
 
 static inline struct usb_driver *driver_of(struct usb_interface *intf)
@@ -91,6 +113,21 @@ struct driver_info {
 #define FLAG_AVOID_UNLINK_URBS 0x0100	/* don't unlink urbs at usbnet_stop() */
 #define FLAG_SEND_ZLP	0x0200		/* hw requires ZLPs are sent */
 
+/* added by hejian, 120502 */
+#define FLAG_WWAN	0x0400		/* use "wwan%d" names */
+
+#define FLAG_LINK_INTR	0x0800		/* updates link (carrier) status */
+
+#define FLAG_POINTTOPOINT 0x1000	/* possibly use "usb%d" names */
+
+/*
+ * Indicates to usbnet, that USB driver accumulates multiple IP packets.
+ * Affects statistic (counters) and short packet handling.
+ */
+#define FLAG_MULTI_PACKET	0x2000
+#define FLAG_RX_ASSEMBLE	0x4000	/* rx packets may span >1 frames */
+
+/* end adding */
 
 	/* init device ... can sleep, or cause probe() failure */
 	int	(*bind)(struct usbnet *, struct usb_interface *);
@@ -107,6 +144,9 @@ struct driver_info {
 	/* see if peer is connected ... can sleep */
 	int	(*check_connect)(struct usbnet *);
 
+	/* (dis)activate runtime power management */
+	int	(*manage_power)(struct usbnet *, int);		/*added by LY to transport qmi_wwan.ko from soho*/
+	
 	/* for status polling */
 	void	(*status)(struct usbnet *, struct urb *);
 
@@ -158,7 +198,9 @@ struct cdc_state {
 };
 
 extern int usbnet_generic_cdc_bind (struct usbnet *, struct usb_interface *);
+extern int usbnet_cdc_bind(struct usbnet *, struct usb_interface *);	/*added by LY for qmi_wwan.ko, in 2014.08.29*/
 extern void usbnet_cdc_unbind (struct usbnet *, struct usb_interface *);
+extern void usbnet_cdc_status(struct usbnet *, struct urb *);	/*added by LY for qmi_wwan.ko, in 2014.08.29*/
 
 /* CDC and RNDIS support the same host-chosen packet filters for IN transfers */
 #define	DEFAULT_FILTER	(USB_CDC_PACKET_TYPE_BROADCAST \

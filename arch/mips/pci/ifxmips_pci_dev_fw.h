@@ -1,0 +1,1 @@
+../../../../../../target/linux/ltqcpe/files-2.6.32/arch/mips/pci/ifxmips_pci_dev_fw.h

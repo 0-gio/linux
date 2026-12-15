@@ -35,6 +35,51 @@
 #define ip6t_table xt_table
 #define ip6t_get_revision xt_get_revision
 
+#if 1	/* Add by HYY: from x_tables.h, 27Apr12 */
+/* fn returns 0 to continue iteration */ 
+#define XT_MATCH_ITERATE(type, e, fn, args...)          \
+({                              \
+    unsigned int __i;                   \
+    int __ret = 0;                      \
+    struct xt_entry_match *__m;             \
+                                \
+    for (__i = sizeof(type);                \
+         __i < (e)->target_offset;              \
+         __i += __m->u.match_size) {            \
+        __m = (void *)e + __i;              \
+                                \
+        __ret = fn(__m , ## args);          \
+        if (__ret != 0)                 \
+            break;                  \
+    }                           \
+    __ret;                          \
+}) 
+ 
+/* fn returns 0 to continue iteration */ 
+#define XT_ENTRY_ITERATE_CONTINUE(type, entries, size, n, fn, args...) \
+({                              \
+    unsigned int __i, __n;                  \
+    int __ret = 0;                      \
+    type *__entry;                      \
+                                \
+    for (__i = 0, __n = 0; __i < (size);            \
+         __i += __entry->next_offset, __n++) {      \
+        __entry = (void *)(entries) + __i;      \
+        if (__n < n)                    \
+            continue;               \
+                                \
+        __ret = fn(__entry , ## args);          \
+        if (__ret != 0)                 \
+            break;                  \
+    }                           \
+    __ret;                          \
+})
+
+/* fn returns 0 to continue iteration */
+#define XT_ENTRY_ITERATE(type, entries, size, fn, args...) \
+    XT_ENTRY_ITERATE_CONTINUE(type, entries, size, 0, fn, args)
+#endif
+
 /* Yes, Virginia, you have to zero the padding. */
 struct ip6t_ip6 {
 	/* Source and destination IP6 addr */

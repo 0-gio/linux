@@ -2,8 +2,52 @@
 #define __NF_CONNTRACK_SIP_H__
 #ifdef __KERNEL__
 
+/**************************************************************************************************/
+/*                                           DEFINES                                              */
+/**************************************************************************************************/
+
+/* 
+ * brief	调试开关
+ */
+#define SIP_ALG_DEBUG_MODE	0
+
+
+#if SIP_ALG_DEBUG_MODE
+#define SIP_ALG_DBG(x, args...)\
+	do\
+	{\
+		printk("%s():%d "x, __FUNCTION__, __LINE__, ##args);\
+		printk("\n"); \
+	}\
+	while(0) 
+#else
+#define SIP_ALG_DBG(x, args...)
+#endif /*SIP_ALG_DEBUG*/
+
+/* 
+ * brief	Print tuple
+ */
+#define SIP_ALG_DUMP_TPL(tp)	\
+SIP_ALG_DBG("------ src=%u.%u.%u.%u:%u  dst=%u.%u.%u.%u:%u\n",		\
+	NIPQUAD((tp)->src.u3.ip), ntohs((tp)->src.u.udp.port), 	\
+	NIPQUAD((tp)->dst.u3.ip), ntohs((tp)->dst.u.udp.port))
+
 #define SIP_PORT	5060
 #define SIP_TIMEOUT	3600
+
+/* 
+ * brief	SIP 端口期待连接超时时间
+ */
+#define SIP_EXPECT_SIGNALLING_TIMEOUT 	10
+/* 
+ * brief	RTP 端口期待连接超时时间
+ */
+#define SIP_EXPECT_MEIDA_TIMEOUT 	3*60
+
+
+/**************************************************************************************************/
+/*                                           TYPES                                                */
+/**************************************************************************************************/
 
 struct nf_ct_sip_master {
 	unsigned int	register_cseq;
@@ -13,7 +57,6 @@ struct nf_ct_sip_master {
 enum sip_expectation_classes {
 	SIP_EXPECT_SIGNALLING,
 	SIP_EXPECT_AUDIO,
-	SIP_EXPECT_VIDEO,
 	__SIP_EXPECT_MAX
 };
 #define SIP_EXPECT_MAX	(__SIP_EXPECT_MAX - 1)
@@ -99,6 +142,14 @@ enum sdp_header_types {
 	SDP_HDR_MEDIA,
 };
 
+/**************************************************************************************************/
+/*                                           VARIABLES                                            */
+/**************************************************************************************************/
+
+/**************************************************************************************************/
+/*                                           FUNCTIONS                                            */
+/**************************************************************************************************/
+
 extern unsigned int (*nf_nat_sip_hook)(struct sk_buff *skb,
 				       const char **dptr,
 				       unsigned int *datalen);
@@ -134,6 +185,10 @@ extern unsigned int (*nf_nat_sdp_media_hook)(struct sk_buff *skb,
 					     unsigned int mediaoff,
 					     unsigned int medialen,
 					     union nf_inet_addr *rtp_addr);
+extern unsigned int (*nf_nat_sip_response_expect_hook)(struct sk_buff *skb,
+				      const char **dptr,
+				      unsigned int *datalen,
+				      struct nf_conntrack_expect *exp);
 
 extern int ct_sip_parse_request(const struct nf_conn *ct,
 				const char *dptr, unsigned int datalen,
