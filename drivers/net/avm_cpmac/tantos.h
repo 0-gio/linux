@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -15,12 +15,14 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
+
 #if !defined(TANTOS_H)
 #define TANTOS_H
 
 
 /* Registers of Tantos-0G */
 
+#if defined(LITTLE_ENDIAN) || defined(__LITTLE_ENDIAN)
 typedef struct {
     unsigned short token_r   : 11;
     unsigned short reserved0 :  5;
@@ -90,19 +92,6 @@ typedef struct {
     } port[TANTOS_MAX_PORTS];
 } tantos_ports_struct;
 extern tantos_ports_struct *tantos_ports;
-
-/*--- typedef struct { ---*/
-    /*--- struct { ---*/
-        /*--- unsigned short VID : 12; ---*/
-        /*--- unsigned short VP  :  3; ---*/
-        /*--- unsigned short VV  :  1; ---*/
-    /*--- } VFL; ---*/
-    /*--- struct { ---*/
-        /*--- unsigned short M   : 7; ---*/
-        /*--- unsigned short TM  : 7; ---*/
-        /*--- unsigned short FID : 2; ---*/
-    /*--- } VFH; ---*/
-/*--- } tantos_vlan_filter; ---*/
 
 typedef struct {
     union {
@@ -402,6 +391,7 @@ typedef struct {
     unsigned long long RxBadByte;
     unsigned long long TxGoodByte;
 } tantos_counter_struct;
+#endif /*--- #if defined(LITTLE_ENDIAN) || defined(__LITTLE_ENDIAN) ---*/
 
 #endif /*--- #if !defined(TANTOS_H) ---*/
 

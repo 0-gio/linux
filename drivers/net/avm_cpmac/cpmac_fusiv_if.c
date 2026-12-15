@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007, ... ,2011 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -15,7 +15,8 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
+
+#if defined(CONFIG_FUSIV_VX180)
 
 #include <linux/delay.h>
 #include <linux/skbuff.h>
@@ -35,7 +36,6 @@
 
 #if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
 static struct mcfw_netdriver *fusiv_mcfw_netdrv = NULL;
-extern int cpmac_mcfw_sourceid;
 #endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
 
 /* TODO list */
@@ -43,7 +43,7 @@ extern int cpmac_mcfw_sourceid;
  
 extern cpmac_global_t cpmac_global;
 extern unsigned int cpmac_devices_installed;
-/*--- extern dev_desc_t g_dev_array[AVM_CPMAC_MAX_PHYS]; ---*/
+/*--- extern dev_desc_t g_dev_array[CPMAC_MAX_PHY]; ---*/
 struct semaphore mdio_semaphore;
 EXPORT_SYMBOL(mdio_semaphore);
 
@@ -74,7 +74,7 @@ void cpmac_set_vx180_port(void                   *pPort,
                           fusiv_mdio_write_t      mdio_write_ptr,
                           fusiv_set_port_speed_t  set_port_speed) {
     cpmac_priv_t *cpmac_priv;
-
+   
     DEB_INFO("[%s] Initializing for instance %u\n", __FUNCTION__, instance);
     cpmac_priv = cpmac_global.cpphy[instance].cpmac_priv;
     assert(cpmac_priv); /* This must be set, otherwise something must have gone badly wrong */
@@ -89,38 +89,18 @@ void cpmac_set_vx180_port(void                   *pPort,
 }
 EXPORT_SYMBOL(cpmac_set_vx180_port);
 
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpmac_set_vx180_dev(struct net_device *dev) {
     cpmac_priv_t *cpmac_priv;
 
+    DEB_INFO("[%s] Start for instance %u\n", __FUNCTION__, cpmac_devices_installed);
     cpmac_priv = kzalloc(sizeof(cpmac_priv_t), GFP_KERNEL);
     cpmac_global.cpphy[cpmac_devices_installed].cpmac_priv = cpmac_priv;
     assert(cpmac_priv); /* Can not work without memory */
     cpmac_priv->owner = dev;
     cpmac_devices_installed++;
-#   ifdef CONFIG_AVM_PA
-    {
-        struct avm_pa_pid_cfg cfg;
-        snprintf(cfg.name, sizeof(cfg.name), "%s", dev->name);
-        cfg.framing = avm_pa_framing_dev;
-        cfg.default_mtu = 1500;
-        cfg.tx_func = cpmac_pa_dev_transmit;
-        cfg.tx_arg = dev;
-        if(avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev), &cfg) < 0)
-            printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
-    }
-	if (strncmp(dev->name, "cpmac", 5) != 0) {  /* z.B. 7340 */
-        struct avm_pa_vpid_cfg cfg;
-        snprintf(cfg.name, sizeof(cfg.name), "%s", dev->name);
-        cfg.v4_mtu = 1500;
-        cfg.v6_mtu = 1500;
-        if(avm_pa_dev_vpid_register(AVM_PA_DEVINFO(dev), &cfg) < 0)
-            printk(KERN_ERR "%s: failed to register PA VPID\n", cfg.name);
-
-    }
-#   endif /*--- #ifdef CONFIG_AVM_PA ---*/
-    DEB_INFO("[%s] Instance %u started\n", __FUNCTION__, cpmac_devices_installed);
 }
 EXPORT_SYMBOL(cpmac_set_vx180_dev);
 
@@ -187,18 +167,11 @@ void cpmac_fusiv_if_rx(struct sk_buff *skb) {
     cpphy_mdio_t *mdio = &cpmac_global.cpphy[0].mdio;
     unsigned char port, is_wan = 0;
     struct net_device *p_dev;
-
-    DEB_DEBUG("[%s] %s: %u %*pB ... \n", 
-              __FUNCTION__,
-              skb->dev->name,
-              skb->len,
-              min(24u, skb->len),
-              skb->data);
-
-#   ifdef CONFIG_AVM_PA
-    if(avm_pa_dev_receive(AVM_PA_DEVINFO(skb->dev), skb) == 0)
-        return; /* skb accelarated */
-#   endif /*--- #ifdef CONFIG_AVM_PA ---*/
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
+    int hlen = skb->data - skb->mac.raw;
+#else
+    int hlen = skb->data - skb_mac_header(skb);
+#endif
 
     if(mdio->f->get_phy_port) {
         port = mdio->f->get_phy_port(mdio, skb);
@@ -213,27 +186,21 @@ void cpmac_fusiv_if_rx(struct sk_buff *skb) {
             ((struct cpmac_devinfo *) (p_dev->priv))->stats.rx_bytes += skb->len;
             skb->dev = p_dev;
         }
-        /*--- DEB_DEBUG("[%s] p%u - %u (%s): %u %*pB ... \n", ---*/ 
+        /*--- DEB_TRC("[%s] p%u - %u (%s): %u %:24B ... \n", ---*/ 
                 /*--- __FUNCTION__, ---*/
                 /*--- port, ---*/ 
                 /*--- mdio->switch_config.map_port_to_dev[port], ---*/
                 /*--- skb->dev->name, ---*/
-                /*--- skb->len, ---*/
-                /*--- min(24u, skb->len), ---*/
-                /*--- skb->data); ---*/
+                /*--- skb->len, ---*/ 
+                /*--- skb->mac.raw); ---*/
     }
 
     if(is_wan && mdio->switch_config.wan_receive_function) {
         mdio->switch_config.wan_receive_function(skb);
     } else {
 #       if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-#       if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 28)
-        int hlen = skb->data - skb->mac.raw;
-#       else
-        int hlen = skb->data - skb_mac_header(skb);
-#       endif
     	skb_push(skb, hlen);
-	    mcfw_snoop_recv(fusiv_mcfw_netdrv, (skb->uniq_id >> 24) & 0xff, skb);
+	    mcfw_snoop_recv(&mdio->cpmac_priv->vx180_priv->mcfwdrv, (skb->uniq_id >> 24) & 0xff, skb);
     	skb_pull(skb, hlen);
 #       endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
         netif_rx(skb);
@@ -290,6 +257,9 @@ EXPORT_SYMBOL(cpmac_fusiv_portset_to_vlan);
 /*------------------------------------------------------------------------------------------*\
  * Functions for working with different device names                                        *
 \*------------------------------------------------------------------------------------------*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 char *fusiv_device_name_get(unsigned int device_number) {
     return cpmac_device_name_get(device_number);
 }
@@ -310,41 +280,5 @@ unsigned int fusiv_get_number_of_instances(void) {
     return cpmac_get_number_of_instances();
 }
 EXPORT_SYMBOL(fusiv_get_number_of_instances);
-
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void cpmac_fusiv_set_port_speed(unsigned char port,
-                                enum _avm_event_ethernet_speed speed,
-                                unsigned char fullduplex) {
-    static enum _avm_event_ethernet_speed old_speed[2] = {avm_event_ethernet_speed_items, 
-                                                          avm_event_ethernet_speed_items};
-    unsigned char speed_bits;
-
-    if(unlikely(port > 1)) {
-        DEB_WARN("[%s] Illegal port %u given!\n", __FUNCTION__, port);
-        return;
-    }
-    if(likely(old_speed[port] == speed)) {
-        DEB_DEBUG("[%s] No speed change on port %u\n", __FUNCTION__, port);
-        return;
-    }
-    switch(speed) {
-        case avm_event_ethernet_speed_10M:
-            speed_bits = 0; break;
-        case avm_event_ethernet_speed_100M:
-            speed_bits = 1; break;
-        case avm_event_ethernet_speed_1G:
-            speed_bits = 2; break;
-        case avm_event_ethernet_speed_no_link:
-        default:
-            DEB_WARN("[%s] Illegal speed value given.\n", __FUNCTION__);
-            return;
-    }
-
-    old_speed[port] = speed;
-    cpmac_global.cpphy[cpmac_global.map_port_to_instance[port]].cpmac_priv->fusiv.set_port_speed(port, speed_bits, fullduplex);
-}
-
-#endif /*--- #if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) ---*/
+#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 
