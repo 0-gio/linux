@@ -26,9 +26,7 @@ extern void __iomem *__pci_ioport_map(struct pci_dev *dev, unsigned long port,
 #endif
 
 #elif defined(CONFIG_GENERIC_PCI_IOMAP)
-static inline void __iomem *pci_iomap(struct pci_dev *dev __maybe_unused,
-				      int bar __maybe_unused,
-				      unsigned long max __maybe_unused)
+static inline void __iomem *pci_iomap(struct pci_dev *dev, int bar, unsigned long max)
 {
 	return NULL;
 }

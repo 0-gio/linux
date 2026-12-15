@@ -615,9 +615,6 @@ void phy_detach(struct phy_device *phydev)
 	phydev->attached_dev->phydev = NULL;
 	phydev->attached_dev = NULL;
 
-	if (phydev->drv && phydev->drv->detach)
-		phydev->drv->detach(phydev);
-
 	/* If the device had no specific driver before (i.e. - it
 	 * was using the generic driver), we unbind the device
 	 * from the generic driver so that there's a chance a

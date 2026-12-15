@@ -877,7 +877,6 @@ int devinet_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	char *colon;
 	int ret = -EFAULT;
 	int tryaddrmatch = 0;
-	int in_offload_lock = 0;
 
 	/*
 	 *	Fetch the caller's info block into kernel space
@@ -931,7 +930,6 @@ int devinet_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 		goto out;
 	}
 
-	in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 	rtnl_lock();
 
 	ret = -ENODEV;
@@ -1101,12 +1099,10 @@ int devinet_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	}
 done:
 	rtnl_unlock();
-	release_offload_lock(in_offload_lock);
 out:
 	return ret;
 rarok:
 	rtnl_unlock();
-	release_offload_lock(in_offload_lock);
 	ret = copy_to_user(arg, &ifr, sizeof(struct ifreq)) ? -EFAULT : 0;
 	goto out;
 }

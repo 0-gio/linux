@@ -211,16 +211,12 @@ static inline pte_t *pmd_page_vaddr(pmd_t pmd)
 
 #define pte_clear(mm,addr,ptep)	set_pte_ext(ptep, __pte(0), 0)
 
-#define pte_isset(pte, val)	((u32)(val) == (val) ? pte_val(pte) & (val) \
-						: !!(pte_val(pte) & (val)))
-#define pte_isclear(pte, val)	(!(pte_val(pte) & (val)))
-
 #define pte_none(pte)		(!pte_val(pte))
-#define pte_present(pte)	(pte_isset((pte), L_PTE_PRESENT))
-#define pte_write(pte)		(pte_isclear((pte), L_PTE_RDONLY))
-#define pte_dirty(pte)		(pte_isset((pte), L_PTE_DIRTY))
-#define pte_young(pte)		(pte_isset((pte), L_PTE_YOUNG))
-#define pte_exec(pte)		(pte_isclear((pte), L_PTE_XN))
+#define pte_present(pte)	(pte_val(pte) & L_PTE_PRESENT)
+#define pte_write(pte)		(!(pte_val(pte) & L_PTE_RDONLY))
+#define pte_dirty(pte)		(pte_val(pte) & L_PTE_DIRTY)
+#define pte_young(pte)		(pte_val(pte) & L_PTE_YOUNG)
+#define pte_exec(pte)		(!(pte_val(pte) & L_PTE_XN))
 #define pte_special(pte)	(0)
 
 #define pte_present_user(pte)  (pte_present(pte) && (pte_val(pte) & L_PTE_USER))
@@ -233,8 +229,8 @@ static inline void __sync_icache_dcache(pte_t pteval)
 extern void __sync_icache_dcache(pte_t pteval);
 #endif
 
-static inline void set_pte_at(struct mm_struct *mm __maybe_unused,
-			      unsigned long addr, pte_t * ptep, pte_t pteval)
+static inline void set_pte_at(struct mm_struct *mm, unsigned long addr,
+			      pte_t *ptep, pte_t pteval)
 {
 	unsigned long ext = 0;
 

@@ -41,8 +41,6 @@ typedef long asiduse;
 
 extern asiduse smtc_live_asid[MAX_SMTC_TLBS][MAX_SMTC_ASIDS];
 
-extern struct smtc_ipi_q IPIQ[NR_CPUS];
-
 struct mm_struct;
 struct task_struct;
 
@@ -56,7 +54,6 @@ extern void smtc_boot_secondary(int cpu, struct task_struct *t);
 extern void smtc_cpus_done(void);
 extern void smtc_init_secondary(void);
 
-extern void deferred_smtc_ipi(void);
 
 /*
  * Sharing the TLB between multiple VPEs means that the
@@ -77,7 +74,5 @@ extern void deferred_smtc_ipi(void);
 #ifndef MIPS_CPU_IPI_IRQ
 #define MIPS_CPU_IPI_IRQ 1
 #endif
-
-extern struct plat_smp_ops smtc_smp_ops;
 
 #endif /*  _ASM_SMTC_MT_H */

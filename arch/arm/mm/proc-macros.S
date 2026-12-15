@@ -309,10 +309,6 @@ ENTRY(\name\()_cache_fns)
 	.long	\name\()_flush_kern_dcache_area
 	.long	\name\()_dma_map_area
 	.long	\name\()_dma_unmap_area
-#if defined(CONFIG_ARCH_IPQ806X) || defined(CONFIG_ARCH_IPQ806X_DT)
-	.long	\name\()_dma_inv_range
-	.long	\name\()_dma_clean_range
-#endif /* AVM: TODO: Notwendigkeit prüfen */
 	.long	\name\()_dma_flush_range
 	.size	\name\()_cache_fns, . - \name\()_cache_fns
 .endm

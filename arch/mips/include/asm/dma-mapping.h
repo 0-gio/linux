@@ -28,8 +28,7 @@ static inline bool dma_capable(struct device *dev, dma_addr_t addr, size_t size)
 	return addr + size <= *dev->dma_mask;
 }
 
-static inline void dma_mark_clean(void *addr __maybe_unused,
-				  size_t size __maybe_unused) {}
+static inline void dma_mark_clean(void *addr, size_t size) {}
 
 #include <asm-generic/dma-mapping-common.h>
 

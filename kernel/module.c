@@ -619,9 +619,6 @@ MODINFO_ATTR(version);
 MODINFO_ATTR(srcversion);
 
 static char last_unloaded_module[MODULE_NAME_LEN+1];
-#if defined(CONFIG_AVM_ENHANCED)
-static unsigned long last_unloaded_module_jiffies;
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #ifdef CONFIG_MODULE_UNLOAD
 
@@ -893,9 +890,7 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 
 	/* Store the name of the last unloaded module for diagnostic purposes */
 	strlcpy(last_unloaded_module, mod->name, sizeof(last_unloaded_module));
-#if defined(CONFIG_AVM_ENHANCED)
-    last_unloaded_module_jiffies = jiffies;
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
 	free_module(mod);
 	return 0;
 out:
@@ -1853,13 +1848,10 @@ static void unset_module_core_ro_nx(struct module *mod) { }
 static void unset_module_init_ro_nx(struct module *mod) { }
 #endif
 
-#if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS)
-/*--- mbahr@avm.de: special case distingtion (kseg0/kseg1 vs virtual) free for mips ---*/
 void __weak module_free(struct module *mod, void *module_region)
 {
 	vfree(module_region);
 }
-#endif /*--- #if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS) ---*/
 
 void __weak module_arch_cleanup(struct module *mod)
 {
@@ -1874,9 +1866,7 @@ static void free_module(struct module *mod)
 
 	/* We leave it in list to prevent duplicate loads, but make sure
 	 * that noone uses it while it's being deconstructed. */
-	mutex_lock(&module_mutex);
 	mod->state = MODULE_STATE_UNFORMED;
-	mutex_unlock(&module_mutex);
 
 	/* Remove dynamic debug info */
 	ddebug_remove_module(mod->name);
@@ -2410,24 +2400,14 @@ static void dynamic_debug_remove(struct _ddebug *debug)
 		ddebug_remove_module(debug->modname);
 }
 
-#if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS)
 void * __weak module_alloc(unsigned long size)
 {
 	return vmalloc_exec(size);
 }
-#endif/*--- #if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS) ---*/
 
-static void *module_alloc_update_bounds(unsigned long size, char *name 
-#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS)
-        , enum _module_alloc_type_ type
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-        ) {
-    void *ret;
-	ret = module_alloc(size 
-#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS)
-                       , name , type
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-            );
+static void *module_alloc_update_bounds(unsigned long size)
+{
+	void *ret = module_alloc(size);
 
 	if (ret) {
 		mutex_lock(&module_mutex);
@@ -2440,10 +2420,6 @@ static void *module_alloc_update_bounds(unsigned long size, char *name
 	}
 	return ret;
 }
-#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS)
-/*--- mbahr@avm.de: if we use KSEG0 it produce a kmemleak-warning: unknown object ???? ---*/
-#undef CONFIG_DEBUG_KMEMLEAK
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS) ---*/
 
 #ifdef CONFIG_DEBUG_KMEMLEAK
 static void kmemleak_load_module(const struct module *mod,
@@ -2453,6 +2429,7 @@ static void kmemleak_load_module(const struct module *mod,
 
 	/* only scan the sections containing data */
 	kmemleak_scan_area(mod, sizeof(struct module), GFP_KERNEL);
+
 	for (i = 1; i < info->hdr->e_shnum; i++) {
 		/* Scan all writable sections that's not executable */
 		if (!(info->sechdrs[i].sh_flags & SHF_ALLOC) ||
@@ -2822,19 +2799,13 @@ static int move_module(struct module *mod, struct load_info *info)
 	void *ptr;
 
 	/* Do the allocs. */
-	ptr = module_alloc_update_bounds(mod->core_size, mod->name 
-#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS)
-            , module_alloc_type_core
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS) ---*/
-            );
+	ptr = module_alloc_update_bounds(mod->core_size);
 	/*
 	 * The pointer to this block is stored in the module structure
 	 * which is inside the block. Just mark it as not being a
 	 * leak.
 	 */
-#ifdef CONFIG_DEBUG_KMEMLEAK
 	kmemleak_not_leak(ptr);
-#endif/*--- #ifdef CONFIG_DEBUG_KMEMLEAK ---*/
 	if (!ptr)
 		return -ENOMEM;
 
@@ -2842,20 +2813,14 @@ static int move_module(struct module *mod, struct load_info *info)
 	mod->module_core = ptr;
 
 	if (mod->init_size) {
-		ptr = module_alloc_update_bounds(mod->init_size, mod->name
-#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS)
-                , module_alloc_type_init
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_MIPS) ---*/
-                );
+		ptr = module_alloc_update_bounds(mod->init_size);
 		/*
 		 * The pointer to this block is stored in the module structure
 		 * which is inside the block. This block doesn't need to be
 		 * scanned as it contains data and code that will be freed
 		 * after the module is initialized.
 		 */
-#ifdef CONFIG_DEBUG_KMEMLEAK
 		kmemleak_ignore(ptr);
-#endif/*--- #ifdef CONFIG_DEBUG_KMEMLEAK ---*/
 		if (!ptr) {
 			module_free(mod, mod->module_core);
 			return -ENOMEM;
@@ -3065,13 +3030,8 @@ static void do_mod_ctors(struct module *mod)
 #endif
 }
 
-/*
- * This is where the real work happens.
- *
- * Keep it uninlined to provide a reliable breakpoint target, e.g. for the gdb
- * helper command 'lx-symbols'.
- */
-static noinline int do_init_module(struct module *mod)
+/* This is where the real work happens */
+static int do_init_module(struct module *mod)
 {
 	int ret = 0;
 
@@ -3871,15 +3831,8 @@ void print_modules(void)
 		printk(" %s%s", mod->name, module_flags(mod, buf));
 	}
 	preempt_enable();
-	if (last_unloaded_module[0]) {
-#if defined(CONFIG_AVM_ENHANCED)
-        struct timespec sincetime;
-        jiffies_to_timespec(jiffies - last_unloaded_module_jiffies, &sincetime);
-		printk(" [last unloaded: %s before %lu.%03lu s]", last_unloaded_module, sincetime.tv_sec, sincetime.tv_nsec / (1000* 1000));
-#else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+	if (last_unloaded_module[0])
 		printk(" [last unloaded: %s]", last_unloaded_module);
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-    }
 	printk("\n");
 }
 

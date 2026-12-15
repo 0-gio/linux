@@ -45,12 +45,6 @@
 #include <linux/poll.h>
 #include <linux/irq_work.h>
 #include <linux/utsname.h>
-#ifdef CONFIG_AVM_DEBUG
-#include <linux/avm_debug.h>
-#if defined(CONFIG_SMP) && defined(CONFIG_MIPS)
-#include <asm/yield_context.h>
-#endif/*--- #if defined(CONFIG_SMP) && defined(CONFIG_MIPS) ---*/
-#endif/*--- #ifdef CONFIG_AVM_DEBUG ---*/
 
 #include <asm/uaccess.h>
 
@@ -204,9 +198,6 @@ enum log_flags {
 	LOG_NEWLINE	= 2,	/* text ended with a newline */
 	LOG_PREFIX	= 4,	/* text started with a prefix */
 	LOG_CONT	= 8,	/* text is a fragment of a continuation line */
-#if defined(CONFIG_AVM_DEBUG)
-	LOG_PRINTK_AVM = 0x10,	
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
 };
 
 struct log {
@@ -217,13 +208,7 @@ struct log {
 	u8 facility;		/* syslog facility */
 	u8 flags:5;		/* internal record flags */
 	u8 level:3;		/* syslog level */
-#if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_SMP)
-    u8  cpu;
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_SMP) ---*/
 };
-#if defined(CONFIG_AVM_DEBUG)
-static int force_printk_avm = 0;
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
 
 /*
  * The logbuf_lock protects kmsg buffer, indices, counters. It is also
@@ -257,7 +242,7 @@ static u64 clear_seq;
 static u32 clear_idx;
 
 #define PREFIX_MAX		32
-#define LOG_LINE_MAX		(1024 - PREFIX_MAX)
+#define LOG_LINE_MAX		1024 - PREFIX_MAX
 
 /* record buffer */
 #if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS)
@@ -370,9 +355,6 @@ static void log_store(int facility, int level,
 		msg->ts_nsec = ts_nsec;
 	else
 		msg->ts_nsec = local_clock();
-#if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_SMP)
-    msg->cpu  = raw_smp_processor_id();    
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_SMP) ---*/
 	memset(log_dict(msg) + dict_len, 0, pad_len);
 	msg->len = sizeof(struct log) + text_len + dict_len + pad_len;
 
@@ -730,7 +712,7 @@ const struct file_operations kmsg_fops = {
 /*
  * This appends the listed symbols to /proc/vmcoreinfo
  *
- * /proc/vmcoreinfo is used by various utilties, like crash and makedumpfile to
+ * /proc/vmcoreinfo is used by various utiilties, like crash and makedumpfile to
  * obtain access to symbols that are otherwise very difficult to locate.  These
  * symbols are specifically used so that utilities can access and extract the
  * dmesg log from a vmcore file after a crash.
@@ -898,7 +880,7 @@ static size_t print_time(u64 ts, char *buf)
 	if (!buf)
 		return snprintf(NULL, 0, "[%5lu.000000] ", (unsigned long)ts);
 
-	return sprintf(buf, "[%5lu.%06lu] ", 
+	return sprintf(buf, "[%5lu.%06lu] ",
 		       (unsigned long)ts, rem_nsec / 1000);
 }
 
@@ -920,13 +902,8 @@ static size_t print_prefix(const struct log *msg, bool syslog, char *buf)
 				len++;
 		}
 	}
-	len += print_time(msg->ts_nsec, buf ? buf + len : NULL); 
-#if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_SMP)
-    if((msg->flags & LOG_PRINTK_AVM) && buf) {
-        if(len && buf[len-1] == ' ') len--; 
-        len += sprintf(&buf[len], "[%x]", msg->cpu);
-    }
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_SMP) ---*/
+
+	len += print_time(msg->ts_nsec, buf ? buf + len : NULL);
 	return len;
 }
 
@@ -1289,22 +1266,14 @@ SYSCALL_DEFINE3(syslog, int, type, char __user *, buf, int, len)
  * log_buf[start] to log_buf[end - 1].
  * The console_lock must be held.
  */
-static void call_console_drivers(int level, 
-#if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK)
-                            int flags,
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK) ---*/
-        const char *text, size_t len) {
+static void call_console_drivers(int level, const char *text, size_t len)
+{
 	struct console *con;
 
 	trace_console(text, len);
 
 	if (level >= console_loglevel && !ignore_loglevel)
 		return;
-#if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK)
-    if((flags & LOG_PRINTK_AVM) && (avm_debug_console_write(text, len) == 0)) {
-        return;
-    }
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK) ---*/
 	if (!console_drivers)
 		return;
 
@@ -1466,22 +1435,14 @@ static void cont_flush(enum log_flags flags)
 	}
 }
 
-static bool cont_add(
-#if defined(CONFIG_AVM_DEBUG)
-        int lflag_force_avm_printk,
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-        int facility, int level, const char *text, size_t len)
+static bool cont_add(int facility, int level, const char *text, size_t len)
 {
 	if (cont.len && cont.flushed)
 		return false;
 
 	if (cont.len + len > sizeof(cont.buf)) {
 		/* the line gets too long, split it up in separate records */
-		cont_flush(LOG_CONT
-#if defined(CONFIG_AVM_DEBUG)
-                    | lflag_force_avm_printk
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-                );
+		cont_flush(LOG_CONT);
 		return false;
 	}
 
@@ -1490,11 +1451,7 @@ static bool cont_add(
 		cont.level = level;
 		cont.owner = current;
 		cont.ts_nsec = local_clock();
-		cont.flags = 0
-#if defined(CONFIG_AVM_DEBUG)
-                    | lflag_force_avm_printk
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-                        ;
+		cont.flags = 0;
 		cont.cons = 0;
 		cont.flushed = false;
 	}
@@ -1502,13 +1459,8 @@ static bool cont_add(
 	memcpy(cont.buf + cont.len, text, len);
 	cont.len += len;
 
-	if (cont.len > (sizeof(cont.buf) * 80) / 100) {
-		cont_flush(LOG_CONT
-#if defined(CONFIG_AVM_DEBUG)
-                    | lflag_force_avm_printk
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-                );
-    }
+	if (cont.len > (sizeof(cont.buf) * 80) / 100)
+		cont_flush(LOG_CONT);
 
 	return true;
 }
@@ -1540,35 +1492,6 @@ static size_t cont_print_text(char *text, size_t size)
 	}
 	return textlen;
 }
-#if defined(CONFIG_AVM_DEBUG)
-/*--------------------------------------------------------------------------------*\
- output from yield (nonlinux!) goes never over the standard-console!
-\*--------------------------------------------------------------------------------*/
-static int print_yield_output(int level, int this_cpu, char *text, int len, enum log_flags lflags) {
-    char txt[64];
-    int txt_len = 0;
-    u64 ts_nsec;
-
-	if (level >= console_loglevel && !ignore_loglevel) {
-        return 0;
-    }
-
-	if(lflags & LOG_PREFIX) {
-        ts_nsec = (u64)(jiffies - INITIAL_JIFFIES) * (NSEC_PER_SEC / HZ);
-        txt_len = print_time(ts_nsec, txt);
-        if(txt_len) {
-            txt_len--;
-        }
-        txt_len += sprintf(&txt[txt_len], "[Y%d:%d]", this_cpu & 0xFF, (this_cpu >> 8) & 0xFF /* tc */);
-        avm_debug_console_write(txt, txt_len);
-    }
-    avm_debug_console_write(text, len);
-    if(lflags & LOG_NEWLINE) {
-        avm_debug_console_write("\n", 1);
-    }
-    return len + txt_len;
-}
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
 
 asmlinkage int vprintk_emit(int facility, int level,
 			    const char *dict, size_t dictlen,
@@ -1579,25 +1502,17 @@ asmlinkage int vprintk_emit(int facility, int level,
 	char *text = textbuf;
 	size_t text_len;
 	enum log_flags lflags = 0;
-	unsigned long flags = 0;
+	unsigned long flags;
 	int this_cpu;
 	int printed_len = 0;
-#if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_SMP) && defined(CONFIG_MIPS) 
-    int yield_context = is_yield_context();
-#else 
-#define yield_context 0
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-    this_cpu  = raw_smp_processor_id();
 
-    if(!yield_context) {
-        boot_delay_msec(level);
-        printk_delay();
+	boot_delay_msec(level);
+	printk_delay();
 
-        /* This stops the holder of console_sem just where we want him */
-        local_irq_save(flags);
-    } else {
-        this_cpu |= ((yield_context - 1) << 8);
-    }
+	/* This stops the holder of console_sem just where we want him */
+	local_irq_save(flags);
+	this_cpu = smp_processor_id();
+
 	/*
 	 * Ouch, printk recursed into itself!
 	 */
@@ -1616,9 +1531,7 @@ asmlinkage int vprintk_emit(int facility, int level,
 		zap_locks();
 	}
 
-    if(!yield_context) {
-        lockdep_off();
-    }
+	lockdep_off();
 	raw_spin_lock(&logbuf_lock);
 	logbuf_cpu = this_cpu;
 
@@ -1644,14 +1557,6 @@ asmlinkage int vprintk_emit(int facility, int level,
 		text_len--;
 		lflags |= LOG_NEWLINE;
 	}
-#if defined(CONFIG_AVM_DEBUG)
-	if (facility & FORCE_PRINTK_LINUX_FACILITIES_VALUE) {
-        facility &= ~FORCE_PRINTK_LINUX_FACILITIES_VALUE;
-    } else if (force_printk_avm || (facility & FORCE_PRINTK_AVM_FACILITIES_VALUE))  {
-        facility &= ~FORCE_PRINTK_AVM_FACILITIES_VALUE;
-		lflags |= LOG_PRINTK_AVM;  /*--- force console-output over avm_debug_console_write() ---*/
-    }
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 	/* strip kernel syslog prefix and extract log level or control flags */
 	if (facility == 0) {
@@ -1676,16 +1581,6 @@ asmlinkage int vprintk_emit(int facility, int level,
 	if (level == -1)
 		level = default_message_loglevel;
 
-#if defined(CONFIG_AVM_DEBUG)
-    if(yield_context) {
-        /*---  output from yield (nonlinux!) goes never over the standard-console! ---*/
-        printed_len = print_yield_output(level, this_cpu, text, text_len, lflags);
-        logbuf_cpu = UINT_MAX;
-        raw_spin_unlock(&logbuf_lock);
-        return printed_len;
-    }
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-
 	if (dict)
 		lflags |= LOG_PREFIX|LOG_NEWLINE;
 
@@ -1695,18 +1590,10 @@ asmlinkage int vprintk_emit(int facility, int level,
 		 * or another task also prints continuation lines.
 		 */
 		if (cont.len && (lflags & LOG_PREFIX || cont.owner != current))
-			cont_flush(LOG_NEWLINE
-#if defined(CONFIG_AVM_DEBUG)
-                        | (lflags & LOG_PRINTK_AVM)
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-                    );
+			cont_flush(LOG_NEWLINE);
 
 		/* buffer line if possible, otherwise store it right away */
-		if (!cont_add(
-#if defined(CONFIG_AVM_DEBUG)
-                   (lflags & LOG_PRINTK_AVM),
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-                    facility, level, text, text_len))
+		if (!cont_add(facility, level, text, text_len))
 			log_store(facility, level, lflags | LOG_CONT, 0,
 				  dict, dictlen, text, text_len);
 	} else {
@@ -1720,16 +1607,8 @@ asmlinkage int vprintk_emit(int facility, int level,
 		 */
 		if (cont.len && cont.owner == current) {
 			if (!(lflags & LOG_PREFIX))
-				stored = cont_add(
-#if defined(CONFIG_AVM_DEBUG)
-                                   (lflags & LOG_PRINTK_AVM),
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-                                    facility, level, text, text_len);
-			cont_flush(LOG_NEWLINE
-#if defined(CONFIG_AVM_DEBUG)
-                        | (lflags & LOG_PRINTK_AVM)
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-                    );
+				stored = cont_add(facility, level, text, text_len);
+			cont_flush(LOG_NEWLINE);
 		}
 
 		if (!stored)
@@ -1749,18 +1628,17 @@ asmlinkage int vprintk_emit(int facility, int level,
 	if (console_trylock_for_printk(this_cpu))
 		console_unlock();
 
-    lockdep_on();
+	lockdep_on();
 out_restore_irqs:
-    if(!yield_context) {
-        local_irq_restore(flags);
-    }
+	local_irq_restore(flags);
+
 	return printed_len;
 }
 EXPORT_SYMBOL(vprintk_emit);
 
 asmlinkage int vprintk(const char *fmt, va_list args)
 {
-	return vprintk_emit( 0, -1, NULL, 0, fmt, args);
+	return vprintk_emit(0, -1, NULL, 0, fmt, args);
 }
 EXPORT_SYMBOL(vprintk);
 
@@ -1772,7 +1650,7 @@ asmlinkage int printk_emit(int facility, int level,
 	int r;
 
 	va_start(args, fmt);
-	r = vprintk_emit( facility, level, dict, dictlen, fmt, args);
+	r = vprintk_emit(facility, level, dict, dictlen, fmt, args);
 	va_end(args);
 
 	return r;
@@ -1814,45 +1692,12 @@ asmlinkage int printk(const char *fmt, ...)
 	}
 #endif
 	va_start(args, fmt);
-	r = vprintk_emit( 0 , -1, NULL, 0, fmt, args);
+	r = vprintk_emit(0, -1, NULL, 0, fmt, args);
 	va_end(args);
 
 	return r;
 }
 EXPORT_SYMBOL(printk);
-
-#ifdef CONFIG_AVM_DEBUG
-asmlinkage int printk_linux(const char *fmt, ...) {
-	va_list args;
-	int r;
-
-	va_start(args, fmt);
-    r = vprintk_emit(FORCE_PRINTK_LINUX_FACILITIES_VALUE, -1, NULL, 0, fmt, args);
-	va_end(args);
-	return r;
-}
-EXPORT_SYMBOL(printk_linux);
-
-/*--------------------------------------------------------------------------------*\
- * ret: old-mode: 1 bended, 0: std.printk
-\*--------------------------------------------------------------------------------*/
-int printk_avm_console_bend(unsigned int activate) {
-    int ret = 0;
-#ifdef CONFIG_AVM_DEBUG
-    ret = force_printk_avm;
-    force_printk_avm = activate ? 1 : 0;
-#endif /*--- #ifdef CONFIG_AVM_DEBUG ---*/
-    return ret;
-}
-EXPORT_SYMBOL(printk_avm_console_bend);
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void vprintk_restore(void){ /* depreciated: use printk_avm_console_bend() instead */
-    printk_avm_console_bend(0);
-}
-EXPORT_SYMBOL(vprintk_restore);
-#endif /* CONFIG_AVM_ENHANCED */
 
 #else /* CONFIG_PRINTK */
 
@@ -1876,21 +1721,10 @@ static struct cont {
 } cont;
 static struct log *log_from_idx(u32 idx) { return NULL; }
 static u32 log_next(u32 idx) { return 0; }
-static void call_console_drivers(int level, 
-#if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK)
-                            int flags,
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK) ---*/
-                                const char *text, size_t len) {}
+static void call_console_drivers(int level, const char *text, size_t len) {}
 static size_t msg_print_text(const struct log *msg, enum log_flags prev,
 			     bool syslog, char *buf, size_t size) { return 0; }
 static size_t cont_print_text(char *text, size_t size) { return 0; }
-
-#ifdef CONFIG_AVM_ENHANCED
-static int no_vprintk(const char *fmt __maybe_unused, va_list args __maybe_unused)
-{
-	return 0;
-}
-#endif /* CONFIG_AVM_ENHANCED */
 
 #endif /* CONFIG_PRINTK */
 
@@ -2171,11 +2005,7 @@ static void console_cont_flush(char *text, size_t size)
 	len = cont_print_text(text, size);
 	raw_spin_unlock(&logbuf_lock);
 	stop_critical_timings();
-    call_console_drivers(cont.level, 
-#if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK)
-                        cont.flags,
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK) ---*/
-                        text, len);
+	call_console_drivers(cont.level, text, len);
 	start_critical_timings();
 	local_irq_restore(flags);
 	return;
@@ -2263,11 +2093,7 @@ skip:
 		raw_spin_unlock(&logbuf_lock);
 
 		stop_critical_timings();	/* don't trace print latency */
-		call_console_drivers(level,
-#if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK)
-                            msg->flags,
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) && defined(CONFIG_PRINTK) ---*/
-                            text, len);
+		call_console_drivers(level, text, len);
 		start_critical_timings();
 		local_irq_restore(flags);
 	}
@@ -2719,25 +2545,6 @@ EXPORT_SYMBOL(printk_timed_ratelimit);
 
 static DEFINE_SPINLOCK(dump_list_lock);
 static LIST_HEAD(dump_list);
-
-#if defined(CONFIG_AVM_DEBUG)
-bool kmsg_dump_get_buffer_nocontext(bool syslog, char *buf, size_t size, size_t *len) {
-    struct kmsg_dumper _dumper, *dumper;
-	unsigned long flags;
-
-    dumper = &_dumper;
-    /* initialize iterator with data about the stored records */
-	dumper->active = true;
-    raw_spin_lock_irqsave(&logbuf_lock, flags);
-	dumper->cur_seq = clear_seq;
-	dumper->cur_idx = clear_idx;
-	dumper->next_seq = log_next_seq;
-	dumper->next_idx = log_next_idx;
-	raw_spin_unlock_irqrestore(&logbuf_lock, flags);
-
-    return kmsg_dump_get_buffer(dumper, 0, buf, size, len);
-}
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
 
 /**
  * kmsg_dump_register - register a kernel log dumper.

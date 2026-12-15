@@ -1,6 +1,0 @@
-lib-$(CONFIG_AVM_ENHANCED) += bug_table.o
-lib-$(CONFIG_AVM_ENHANCED) += avm_watch.o
-lib-$(CONFIG_AVM_ENHANCED) += bthelper.o
-lib-$(CONFIG_AVM_ENHANCED) += avm_writeprotect.o
-lib-$(CONFIG_AVM_ENHANCED) += kseg0_module.o
-

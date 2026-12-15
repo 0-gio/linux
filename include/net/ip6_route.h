@@ -161,7 +161,7 @@ extern void rt6_remove_prefsrc(struct inet6_ifaddr *ifp);
  */
 static inline void __ip6_dst_store(struct sock *sk, struct dst_entry *dst,
 				   const struct in6_addr *daddr,
-				   const struct in6_addr *saddr __maybe_unused)
+				   const struct in6_addr *saddr)
 {
 	struct ipv6_pinfo *np = inet6_sk(sk);
 	struct rt6_info *rt = (struct rt6_info *) dst;

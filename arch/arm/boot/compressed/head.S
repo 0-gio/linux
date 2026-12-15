@@ -178,10 +178,7 @@ not_angel:
 		@ determine final kernel image address
 		mov	r4, pc
 		and	r4, r4, #0xf8000000
-		add	r4, r4, #TEXT_OFFSET & 0xff000000
-		add	r4, r4, #TEXT_OFFSET & 0x00ff0000
-		add	r4, r4, #TEXT_OFFSET & 0x0000ff00
-		add	r4, r4, #TEXT_OFFSET & 0x000000ff
+		add	r4, r4, #TEXT_OFFSET
 #else
 		ldr	r4, =zreladdr
 #endif
@@ -279,11 +276,7 @@ restart:	adr	r0, LC0
 		 * of RAM and hope for the best.
 		 */
 		cmp	r0, #1
-		mov	r0, r4
-		sub	r0, r0, #TEXT_OFFSET & 0xff000000
-		sub	r0, r0, #TEXT_OFFSET & 0x00ff0000
-		sub	r0, r0, #TEXT_OFFSET & 0x0000ff00
-		sub	r0, r0, #TEXT_OFFSET & 0x000000ff
+		sub	r0, r4, #TEXT_OFFSET
 		add	r0, r0, #0x100
 		mov	r1, r6
 		sub	r2, sp, r6

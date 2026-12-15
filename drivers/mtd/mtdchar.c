@@ -1004,14 +1004,9 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 	}
 
 	case BLKRRPART:
-	case MTDREFRESH:
 	{
-#if IS_ENABLED(CONFIG_AVM_ENHANCED)
-		ret = mtd_refresh_partitions(mtd);
-#else
 		/* No reread partition feature. Just return ok */
 		ret = 0;
-#endif
 		break;
 	}
 

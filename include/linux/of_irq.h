@@ -50,9 +50,8 @@ extern int of_irq_map_oldworld(struct device_node *device, int index,
 #else /* CONFIG_PPC32 && CONFIG_PPC_PMAC */
 #define of_irq_workarounds (0)
 #define of_irq_dflt_pic (NULL)
-static inline int of_irq_map_oldworld(struct device_node *device __maybe_unused,
-				      int index __maybe_unused,
-				      struct of_irq *out_irq __maybe_unused)
+static inline int of_irq_map_oldworld(struct device_node *device, int index,
+				      struct of_irq *out_irq)
 {
 	return -EINVAL;
 }

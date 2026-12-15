@@ -110,7 +110,7 @@
 #endif
 
 #if defined(CONFIG_CPU_V7)
-# if defined(_CACHE) || defined(CONFIG_ARCH_IPQ806X) || defined(CONFIG_ARCH_IPQ806X_DT)
+# ifdef _CACHE
 #  define MULTI_CACHE 1
 # else
 #  define _CACHE v7
