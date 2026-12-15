@@ -543,7 +543,7 @@ static inline struct device_node *to_of_node(const struct fwnode_handle *fwnode)
 	return NULL;
 }
 
-static inline const char* of_node_full_name(const struct device_node *np)
+static inline const char* of_node_full_name(const struct device_node *np __maybe_unused)
 {
 	return "<no-node>";
 }
@@ -708,9 +708,9 @@ static inline int of_property_read_string_helper(const struct device_node *np,
 	return -ENOSYS;
 }
 
-static inline const void *of_get_property(const struct device_node *node,
-				const char *name,
-				int *lenp)
+static inline const void *of_get_property(const struct device_node *node __maybe_unused,
+				const char *name __maybe_unused,
+				int *lenp __maybe_unused)
 {
 	return NULL;
 }

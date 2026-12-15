@@ -1171,6 +1171,7 @@ int gpiochip_add_data(struct gpio_chip *chip, void *data)
 	if (chip->ngpio == 0) {
 		chip_err(chip, "tried to insert a GPIO chip with zero lines\n");
 		status = -EINVAL;
+	    printk("gpio base valid %d  max pin valid %d", gpio_is_valid(base), gpio_is_valid(base + chip->ngpio - 1));
 		goto err_free_descs;
 	}
 

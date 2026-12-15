@@ -39,10 +39,10 @@ struct device; /* we have a circular dep with device.h */
 extern void pm_vt_switch_required(struct device *dev, bool required);
 extern void pm_vt_switch_unregister(struct device *dev);
 #else
-static inline void pm_vt_switch_required(struct device *dev __maybe_unused, bool required __maybe_unused)
+static inline void pm_vt_switch_required(struct device *dev, bool required)
 {
 }
-static inline void pm_vt_switch_unregister(struct device *dev __maybe_unused)
+static inline void pm_vt_switch_unregister(struct device *dev)
 {
 }
 #endif /* CONFIG_VT_CONSOLE_SLEEP */

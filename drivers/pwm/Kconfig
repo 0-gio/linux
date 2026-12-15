@@ -471,4 +471,13 @@ config PWM_VT8500
 	  To compile this driver as a module, choose M here: the module
 	  will be called pwm-vt8500.
 
+config PWM_INTELCE2700
+        tristate "IntelCE 2700 PWM support"
+        depends on PWM
+        depends on NET_SUBSYSTEM
+        help
+          PWM driver for IntelCE 2700.
+
+          To compile this driver as a module, choose M here: the module
+          will be called pwm-intelce2700.
 endif

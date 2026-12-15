@@ -510,8 +510,8 @@ static __always_inline unsigned dquot_state_types(unsigned flags, unsigned flag)
 extern void quota_send_warning(struct kqid qid, dev_t dev,
 			       const char warntype);
 #else
-static inline void quota_send_warning(struct kqid qid __maybe_unused, dev_t dev __maybe_unused,
-				      const char warntype __maybe_unused)
+static inline void quota_send_warning(struct kqid qid, dev_t dev,
+				      const char warntype)
 {
 	return;
 }

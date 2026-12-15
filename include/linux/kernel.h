@@ -264,13 +264,16 @@ static inline void might_fault(void) { }
 
 extern struct atomic_notifier_head panic_notifier_list;
 extern long (*panic_blink)(int state);
+
 #ifdef CONFIG_FULL_PANIC
 __printf(1, 2)
 void panic(const char *fmt, ...) __noreturn __cold;
 #else
 #define panic(fmt, ...) tiny_panic(0, ## __VA_ARGS__)
-void tiny_panic(int a, ...) __noreturn;
+void tiny_panic(int a, ...)
+	__noreturn __cold;
 #endif
+
 void nmi_panic(struct pt_regs *regs, const char *msg);
 extern void oops_enter(void);
 extern void oops_exit(void);
@@ -736,7 +739,7 @@ static inline void tracing_snapshot(void) { }
 static inline void tracing_snapshot_alloc(void) { }
 
 static inline __printf(1, 2)
-int trace_printk(const char *fmt __maybe_unused, ...)
+int trace_printk(const char *fmt, ...)
 {
 	return 0;
 }
@@ -745,7 +748,7 @@ ftrace_vprintk(const char *fmt, va_list ap)
 {
 	return 0;
 }
-static inline void ftrace_dump(enum ftrace_dump_mode oops_dump_mode __maybe_unused) { }
+static inline void ftrace_dump(enum ftrace_dump_mode oops_dump_mode) { }
 #endif /* CONFIG_TRACING */
 
 /*

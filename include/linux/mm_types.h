@@ -523,7 +523,7 @@ struct mm_struct {
 	struct work_struct async_put_work;
 };
 
-static inline void mm_init_cpumask(struct mm_struct *mm)
+static inline void mm_init_cpumask(struct mm_struct *mm __maybe_unused)
 {
 #ifdef CONFIG_CPUMASK_OFFSTACK
 	mm->cpu_vm_mask_var = &mm->cpumask_allocation;
@@ -566,14 +566,14 @@ static inline void clear_tlb_flush_pending(struct mm_struct *mm)
 	mm->tlb_flush_pending = false;
 }
 #else
-static inline bool mm_tlb_flush_pending(struct mm_struct *mm __maybe_unused)
+static inline bool mm_tlb_flush_pending(struct mm_struct *mm)
 {
 	return false;
 }
-static inline void set_tlb_flush_pending(struct mm_struct *mm __maybe_unused)
+static inline void set_tlb_flush_pending(struct mm_struct *mm)
 {
 }
-static inline void clear_tlb_flush_pending(struct mm_struct *mm __maybe_unused)
+static inline void clear_tlb_flush_pending(struct mm_struct *mm)
 {
 }
 #endif

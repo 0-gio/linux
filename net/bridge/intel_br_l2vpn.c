@@ -1,7 +1,7 @@
 /* 
   GPL LICENSE SUMMARY
 
-  Copyright(c) 2014-2018 Intel Corporation.
+  Copyright(c) 2014-2017 Intel Corporation.
 
   This program is free software; you can redistribute it and/or modify 
   it under the terms of version 2 of the GNU General Public License as
@@ -57,6 +57,7 @@ int intel_l2vpn_packet_handler (struct sk_buff *skb, int *l2vpnRelate)
 
 	struct net_bridge       *br;
 	struct net_bridge_port  *p;
+//    struct l2_sph       *handle;
  
     int                 ret = 0;
 	/* Get bridge port. */ 
@@ -76,8 +77,8 @@ int intel_l2vpn_packet_handler (struct sk_buff *skb, int *l2vpnRelate)
 
     }
     ret = br->l2vpn_packet_handler(skb, l2vpnRelate); 
-    
     return ret;
+    
 }
 
 /**************************************************************************

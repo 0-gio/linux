@@ -1,4 +1,9 @@
 #
+# Includes Intel Corporation's changes/modifications dated: 2017.
+# Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+#
+
+#
 # Makefile for x86-compatible CPU details, features and quirks
 #
 
@@ -26,7 +31,9 @@ obj-$(CONFIG_PROC_FS)	+= proc.o
 obj-$(CONFIG_X86_FEATURE_NAMES) += capflags.o powerflags.o
 
 obj-$(CONFIG_CPU_SUP_INTEL)		+= intel.o
+ifdef CONFIG_X86_LOCAL_APIC
 obj-$(CONFIG_CPU_SUP_AMD)		+= amd.o
+endif
 obj-$(CONFIG_CPU_SUP_CYRIX_32)		+= cyrix.o
 obj-$(CONFIG_CPU_SUP_CENTAUR)		+= centaur.o
 obj-$(CONFIG_CPU_SUP_TRANSMETA_32)	+= transmeta.o

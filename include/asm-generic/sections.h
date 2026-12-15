@@ -54,14 +54,14 @@ extern __visible const void __nosave_begin, __nosave_end;
 /* random extra sections (if any).  Override
  * in asm/sections.h */
 #ifndef arch_is_kernel_text
-static inline int arch_is_kernel_text(unsigned long addr)
+static inline int arch_is_kernel_text(unsigned long addr __maybe_unused)
 {
 	return 0;
 }
 #endif
 
 #ifndef arch_is_kernel_data
-static inline int arch_is_kernel_data(unsigned long addr)
+static inline int arch_is_kernel_data(unsigned long addr __maybe_unused)
 {
 	return 0;
 }

@@ -392,7 +392,7 @@ kmem_cache_alloc_node_trace(struct kmem_cache *s,
 
 #else /* CONFIG_TRACING */
 static __always_inline void *kmem_cache_alloc_trace(struct kmem_cache *s,
-		gfp_t flags, size_t size __maybe_unused)
+		gfp_t flags, size_t size)
 {
 	void *ret = kmem_cache_alloc(s, flags);
 
@@ -403,7 +403,7 @@ static __always_inline void *kmem_cache_alloc_trace(struct kmem_cache *s,
 static __always_inline void *
 kmem_cache_alloc_node_trace(struct kmem_cache *s,
 			      gfp_t gfpflags,
-			      int node __maybe_unused, size_t size __maybe_unused)
+			      int node, size_t size)
 {
 	void *ret = kmem_cache_alloc_node(s, gfpflags, node);
 

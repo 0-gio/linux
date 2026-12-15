@@ -1466,9 +1466,7 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev)
 		goto err_undo_flags;
 	}
 
-	new_slave->bond = bond;
-	new_slave->dev = slave_dev;
-	
+
 	/* Create manual link params override sysfs */
 	new_slave->man_speed = SPEED_UNKNOWN;
 	new_slave->man_duplex = DUPLEX_UNKNOWN;
@@ -1476,6 +1474,10 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev)
 
 	sysfs_attr_init(&new_slave->man_linkprop.attr);
 	new_slave->man_linkprop.attr.name = kzalloc(strlen(slave_dev->name) + sizeof("_man_linkprop") + 1, GFP_KERNEL);
+	if (!new_slave->man_linkprop.attr.name) {
+		res = -ENOMEM;
+		goto err_undo_flags;
+	}
 	sprintf((char *)new_slave->man_linkprop.attr.name, "%s_man_linkprop", slave_dev->name);
 
 	new_slave->man_linkprop.attr.mode = 0644;
@@ -1489,6 +1491,8 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev)
 		goto err_free;
 	}
 
+	new_slave->bond = bond;
+	new_slave->dev = slave_dev;
 	/* Set the new_slave's queue_id to be zero.  Queue ID mapping
 	 * is set via sysfs or module option if desired.
 	 */
@@ -2069,6 +2073,7 @@ static int bond_miimon_inspect(struct bonding *bond)
 	ignore_updelay = !rcu_dereference(bond->curr_active_slave);
 
 	bond_for_each_slave_rcu(bond, slave, iter) {
+
 		slave->new_link = BOND_LINK_NOCHANGE;
 
 		/* override, upcasting  */

@@ -97,7 +97,7 @@ static inline int numa_node_id(void)
  */
 #define numa_node_id numa_node_id
 
-static inline int early_cpu_to_node(int cpu)
+static inline int early_cpu_to_node(int cpu __maybe_unused)
 {
 	return 0;
 }
