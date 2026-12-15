@@ -56,7 +56,8 @@
  */
 
 #include <linux/kernel.h>
-#include <asm/cmpxchg.h>
+#include <asm/system.h>
+#include <asm/processor.h>
 
 struct llist_head {
 	struct llist_node *first;

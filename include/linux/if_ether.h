@@ -17,11 +17,13 @@
  *		as published by the Free Software Foundation; either version
  *		2 of the License, or (at your option) any later version.
  */
+
 #ifndef _LINUX_IF_ETHER_H
 #define _LINUX_IF_ETHER_H
 
-#include <linux/skbuff.h>
 #include <uapi/linux/if_ether.h>
+#ifdef __KERNEL__
+#include <linux/skbuff.h>
 
 static inline struct ethhdr *eth_hdr(const struct sk_buff *skb)
 {
@@ -30,7 +32,11 @@ static inline struct ethhdr *eth_hdr(const struct sk_buff *skb)
 
 int eth_header_parse(const struct sk_buff *skb, unsigned char *haddr);
 
-int mac_pton(const char *s, u8 *mac);
+#ifdef CONFIG_SYSCTL
+extern struct ctl_table ether_table[];
+#endif
+
 extern ssize_t sysfs_format_mac(char *buf, const unsigned char *addr, int len);
 
+#endif
 #endif	/* _LINUX_IF_ETHER_H */

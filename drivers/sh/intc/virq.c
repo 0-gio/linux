@@ -14,10 +14,9 @@
 #include <linux/list.h>
 #include <linux/radix-tree.h>
 #include <linux/spinlock.h>
-#include <linux/export.h>
 #include "internals.h"
 
-static struct intc_map_entry intc_irq_xlate[INTC_NR_IRQS];
+static struct intc_map_entry intc_irq_xlate[NR_IRQS];
 
 struct intc_virq_list {
 	unsigned int irq;
@@ -219,13 +218,11 @@ restart:
 		if (radix_tree_deref_retry(entry))
 			goto restart;
 
-		irq = irq_alloc_desc(numa_node_id());
+		irq = create_irq();
 		if (unlikely(irq < 0)) {
 			pr_err("no more free IRQs, bailing..\n");
 			break;
 		}
-
-		activate_irq(irq);
 
 		pr_info("Setting up a chained VIRQ from %d -> %d\n",
 			irq, entry->pirq);
@@ -237,11 +234,6 @@ restart:
 		irq_set_chip_data(irq, irq_get_chip_data(entry->pirq));
 
 		irq_set_handler_data(irq, (void *)entry->handle);
-
-		/*
-		 * Set the virtual IRQ as non-threadable.
-		 */
-		irq_set_nothread(irq);
 
 		irq_set_chained_handler(entry->pirq, intc_virq_handler);
 		add_virq_to_pirq(entry->pirq, irq);

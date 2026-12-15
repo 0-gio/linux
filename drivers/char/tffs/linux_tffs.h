@@ -21,6 +21,19 @@
 
 #include <uapi/linux/tffs.h>
 
+#if defined(CONFIG_X86_PUMA7)
+#  define TFFS_X86_PUMA7
+#endif
+#if defined(CONFIG_ARCH_AVALANCHE) && defined(CONFIG_MACH_PUMA7)
+#  define TFFS_ARM_PUMA7
+#endif
+#if defined(CONFIG_X86) && defined(CONFIG_MACH_PUMA6)
+#  define TFFS_X86_PUMA6
+#endif
+#if defined(CONFIG_ARM) && defined(CONFIG_MACH_PUMA6)
+#  define TFFS_ARM_PUMA6
+#endif
+
 /*-----------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------*/
 #if defined(__KERNEL__) || defined(URLADER) || defined(FLASH_TFFS_IMAGE)
@@ -112,6 +125,7 @@ struct tffs_core_handle {
 
 typedef struct mtd_info *(*panic_setup_cb)(struct mtd_info *mtd);
 
+extern void TFFS3_Backend_Ready(void);
 extern int TFFS3_Register_NAND(struct mtd_info *mtd);
 extern int TFFS3_Register_REMOTE(unsigned int node_id);
 extern int TFFS3_Register_SERVER(unsigned int node_id);

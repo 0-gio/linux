@@ -18,6 +18,9 @@
 #include <asm/pgtable.h>
 #include <linux/usb/ehci_def.h>
 
+#ifdef CONFIG_ARCH_GEN3
+#include <asm/serial.h>
+#endif
 /* Simple VGA output */
 #define VGABASE		(__ISA_IO_base + 0xb8000)
 
@@ -146,7 +149,11 @@ static __init void early_serial_init(char *s)
 	outb(0x3, early_serial_base + LCR);	/* 8n1 */
 	outb(0, early_serial_base + IER);	/* no interrupt */
 	outb(0, early_serial_base + FCR);	/* no fifo */
+#ifdef CONFIG_ARCH_GEN3
+	outb(0x0, early_serial_base + MCR);	/* DTR + RTS */
+#else
 	outb(0x3, early_serial_base + MCR);	/* DTR + RTS */
+#endif
 
 	if (*s) {
 		baud = simple_strtoul(s, &e, 0);
@@ -154,7 +161,11 @@ static __init void early_serial_init(char *s)
 			baud = DEFAULT_BAUD;
 	}
 
+#ifdef CONFIG_ARCH_GEN3
+	divisor = BASE_BAUD/baud;
+#else
 	divisor = 115200 / baud;
+#endif
 	c = inb(early_serial_base + LCR);
 	outb(c | DLAB, early_serial_base + LCR);
 	outb(divisor & 0xff, early_serial_base + DLL);
@@ -169,9 +180,25 @@ static struct console early_serial_console = {
 	.index =	-1,
 };
 
+/* Direct interface for emergencies */
+static struct console *early_console = &early_vga_console;
+static int __initdata early_console_initialized;
+
+asmlinkage void early_printk(const char *fmt, ...)
+{
+	char buf[512];
+	int n;
+	va_list ap;
+
+	va_start(ap, fmt);
+	n = vscnprintf(buf, sizeof(buf), fmt, ap);
+	early_console->write(early_console, buf, n);
+	va_end(ap);
+}
+
 static inline void early_console_register(struct console *con, int keep_early)
 {
-	if (con->index != -1) {
+	if (early_console->index != -1) {
 		printk(KERN_CRIT "ERROR: earlyprintk= %s already used\n",
 		       con->name);
 		return;
@@ -191,8 +218,9 @@ static int __init setup_early_printk(char *buf)
 	if (!buf)
 		return 0;
 
-	if (early_console)
+	if (early_console_initialized)
 		return 0;
+	early_console_initialized = 1;
 
 	keep = (strstr(buf, "keep") != NULL);
 
@@ -223,14 +251,14 @@ static int __init setup_early_printk(char *buf)
 		if (!strncmp(buf, "xen", 3))
 			early_console_register(&xenboot_console, keep);
 #endif
-#ifdef CONFIG_EARLY_PRINTK_INTEL_MID
+#ifdef CONFIG_EARLY_PRINTK_MRST
 		if (!strncmp(buf, "mrst", 4)) {
 			mrst_early_console_init();
 			early_console_register(&early_mrst_console, keep);
 		}
 
 		if (!strncmp(buf, "hsu", 3)) {
-			hsu_early_console_init(buf + 3);
+			hsu_early_console_init();
 			early_console_register(&early_hsu_console, keep);
 		}
 #endif

@@ -695,6 +695,7 @@ struct tffs_core_handle {
 
 typedef struct mtd_info *(*panic_setup_cb)(struct mtd_info *mtd);
 
+extern void TFFS3_Backend_Ready(void);
 extern int TFFS3_Register_NAND(struct mtd_info *mtd);
 extern int TFFS3_Register_REMOTE(unsigned int node_id);
 extern int TFFS3_Register_SERVER(unsigned int node_id);
