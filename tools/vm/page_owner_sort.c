@@ -4,7 +4,8 @@
  *
  * Example use:
  * cat /sys/kernel/debug/page_owner > page_owner_full.txt
- * ./page_owner_sort page_owner_full.txt sorted_page_owner.txt
+ * grep -v ^PFN page_owner_full.txt > page_owner.txt
+ * ./page_owner_sort page_owner.txt sorted_page_owner.txt
  *
  * See Documentation/vm/page_owner.rst
 */
@@ -37,8 +38,6 @@ int read_block(char *buf, int buf_size, FILE *fin)
 	while (buf_end - curr > 1 && fgets(curr, buf_end - curr, fin)) {
 		if (*curr == '\n') /* empty line */
 			return curr - buf;
-		if (!strncmp(curr, "PFN", 3))
-			continue;
 		curr += strlen(curr);
 	}
 
@@ -132,10 +131,6 @@ int main(int argc, char **argv)
 	qsort(list, list_size, sizeof(list[0]), compare_txt);
 
 	list2 = malloc(sizeof(*list) * list_size);
-	if (!list2) {
-		printf("Out of memory\n");
-		exit(1);
-	}
 
 	printf("culling\n");
 

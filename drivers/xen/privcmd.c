@@ -25,6 +25,9 @@
 #include <linux/miscdevice.h>
 #include <linux/moduleparam.h>
 
+#include <asm/pgalloc.h>
+#include <asm/pgtable.h>
+#include <asm/tlb.h>
 #include <asm/xen/hypervisor.h>
 #include <asm/xen/hypercall.h>
 
@@ -257,7 +260,7 @@ static long privcmd_ioctl_mmap(struct file *file, void __user *udata)
 	LIST_HEAD(pagelist);
 	struct mmap_gfn_state state;
 
-	/* We only support privcmd_ioctl_mmap_batch for non-auto-translated. */
+	/* We only support privcmd_ioctl_mmap_batch for auto translated. */
 	if (xen_feature(XENFEAT_auto_translated_physmap))
 		return -ENOSYS;
 
@@ -275,7 +278,7 @@ static long privcmd_ioctl_mmap(struct file *file, void __user *udata)
 	if (rc || list_empty(&pagelist))
 		goto out;
 
-	mmap_write_lock(mm);
+	down_write(&mm->mmap_sem);
 
 	{
 		struct page *page = list_first_entry(&pagelist,
@@ -300,7 +303,7 @@ static long privcmd_ioctl_mmap(struct file *file, void __user *udata)
 
 
 out_up:
-	mmap_write_unlock(mm);
+	up_write(&mm->mmap_sem);
 
 out:
 	free_page_list(&pagelist);
@@ -420,15 +423,15 @@ static int alloc_empty_pages(struct vm_area_struct *vma, int numpgs)
 	int rc;
 	struct page **pages;
 
-	pages = kvcalloc(numpgs, sizeof(pages[0]), GFP_KERNEL);
+	pages = kcalloc(numpgs, sizeof(pages[0]), GFP_KERNEL);
 	if (pages == NULL)
 		return -ENOMEM;
 
-	rc = xen_alloc_unpopulated_pages(numpgs, pages);
+	rc = alloc_xenballooned_pages(numpgs, pages);
 	if (rc != 0) {
 		pr_warn("%s Could not alloc %d pfns rc:%d\n", __func__,
 			numpgs, rc);
-		kvfree(pages);
+		kfree(pages);
 		return -ENOMEM;
 	}
 	BUG_ON(vma->vm_private_data != NULL);
@@ -496,7 +499,7 @@ static long privcmd_ioctl_mmap_batch(
 		}
 	}
 
-	mmap_write_lock(mm);
+	down_write(&mm->mmap_sem);
 
 	vma = find_vma(mm, m.addr);
 	if (!vma ||
@@ -552,7 +555,7 @@ static long privcmd_ioctl_mmap_batch(
 	BUG_ON(traverse_pages_block(m.num, sizeof(xen_pfn_t),
 				    &pagelist, mmap_batch_fn, &state));
 
-	mmap_write_unlock(mm);
+	up_write(&mm->mmap_sem);
 
 	if (state.global_error) {
 		/* Write back errors in second pass. */
@@ -573,38 +576,34 @@ out:
 	return ret;
 
 out_unlock:
-	mmap_write_unlock(mm);
+	up_write(&mm->mmap_sem);
 	goto out;
 }
 
 static int lock_pages(
 	struct privcmd_dm_op_buf kbufs[], unsigned int num,
-	struct page *pages[], unsigned int nr_pages, unsigned int *pinned)
+	struct page *pages[], unsigned int nr_pages)
 {
-	unsigned int i, off = 0;
+	unsigned int i;
 
-	for (i = 0; i < num; ) {
+	for (i = 0; i < num; i++) {
 		unsigned int requested;
-		int page_count;
+		int pinned;
 
 		requested = DIV_ROUND_UP(
 			offset_in_page(kbufs[i].uptr) + kbufs[i].size,
-			PAGE_SIZE) - off;
+			PAGE_SIZE);
 		if (requested > nr_pages)
 			return -ENOSPC;
 
-		page_count = pin_user_pages_fast(
-			(unsigned long)kbufs[i].uptr + off * PAGE_SIZE,
+		pinned = get_user_pages_fast(
+			(unsigned long) kbufs[i].uptr,
 			requested, FOLL_WRITE, pages);
-		if (page_count <= 0)
-			return page_count ? : -EFAULT;
+		if (pinned < 0)
+			return pinned;
 
-		*pinned += page_count;
-		nr_pages -= page_count;
-		pages += page_count;
-
-		off = (requested == page_count) ? 0 : off + page_count;
-		i += !off;
+		nr_pages -= pinned;
+		pages += pinned;
 	}
 
 	return 0;
@@ -612,7 +611,15 @@ static int lock_pages(
 
 static void unlock_pages(struct page *pages[], unsigned int nr_pages)
 {
-	unpin_user_pages_dirty_lock(pages, nr_pages, true);
+	unsigned int i;
+
+	if (!pages)
+		return;
+
+	for (i = 0; i < nr_pages; i++) {
+		if (pages[i])
+			put_page(pages[i]);
+	}
 }
 
 static long privcmd_ioctl_dm_op(struct file *file, void __user *udata)
@@ -625,7 +632,6 @@ static long privcmd_ioctl_dm_op(struct file *file, void __user *udata)
 	struct xen_dm_op_buf *xbufs = NULL;
 	unsigned int i;
 	long rc;
-	unsigned int pinned = 0;
 
 	if (copy_from_user(&kdata, udata, sizeof(kdata)))
 		return -EFAULT;
@@ -679,8 +685,8 @@ static long privcmd_ioctl_dm_op(struct file *file, void __user *udata)
 		goto out;
 	}
 
-	rc = lock_pages(kbufs, kdata.num, pages, nr_pages, &pinned);
-	if (rc < 0)
+	rc = lock_pages(kbufs, kdata.num, pages, nr_pages);
+	if (rc)
 		goto out;
 
 	for (i = 0; i < kdata.num; i++) {
@@ -693,7 +699,7 @@ static long privcmd_ioctl_dm_op(struct file *file, void __user *udata)
 	xen_preemptible_hcall_end();
 
 out:
-	unlock_pages(pages, pinned);
+	unlock_pages(pages, nr_pages);
 	kfree(xbufs);
 	kfree(pages);
 	kfree(kbufs);
@@ -752,7 +758,7 @@ static long privcmd_ioctl_mmap_resource(struct file *file,
 		return __put_user(xdata.nr_frames, &udata->num);
 	}
 
-	mmap_write_lock(mm);
+	down_write(&mm->mmap_sem);
 
 	vma = find_vma(mm, kdata.addr);
 	if (!vma || vma->vm_ops != &privcmd_vm_ops) {
@@ -760,7 +766,7 @@ static long privcmd_ioctl_mmap_resource(struct file *file,
 		goto out;
 	}
 
-	pfns = kcalloc(kdata.num, sizeof(*pfns), GFP_KERNEL | __GFP_NOWARN);
+	pfns = kcalloc(kdata.num, sizeof(*pfns), GFP_KERNEL);
 	if (!pfns) {
 		rc = -ENOMEM;
 		goto out;
@@ -811,7 +817,8 @@ static long privcmd_ioctl_mmap_resource(struct file *file,
 						 kdata.addr & PAGE_MASK,
 						 pfns, kdata.num, errs,
 						 vma->vm_page_prot,
-						 domid);
+						 domid,
+						 vma->vm_private_data);
 		if (num < 0)
 			rc = num;
 		else if (num != kdata.num) {
@@ -827,7 +834,7 @@ static long privcmd_ioctl_mmap_resource(struct file *file,
 	}
 
 out:
-	mmap_write_unlock(mm);
+	up_write(&mm->mmap_sem);
 	kfree(pfns);
 
 	return rc;
@@ -909,11 +916,11 @@ static void privcmd_close(struct vm_area_struct *vma)
 
 	rc = xen_unmap_domain_gfn_range(vma, numgfns, pages);
 	if (rc == 0)
-		xen_free_unpopulated_pages(numpgs, pages);
+		free_xenballooned_pages(numpgs, pages);
 	else
 		pr_crit("unable to unmap MFN range: leaking %d pages. rc=%d\n",
 			numpgs, rc);
-	kvfree(pages);
+	kfree(pages);
 }
 
 static vm_fault_t privcmd_fault(struct vm_fault *vmf)

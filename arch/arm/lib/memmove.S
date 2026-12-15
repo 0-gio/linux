@@ -24,8 +24,9 @@
  * occurring in the opposite direction.
  */
 
+.weak memmove
 ENTRY(__memmove)
-WEAK(memmove)
+ENTRY(memmove)
 	UNWIND(	.fnstart			)
 
 		subs	ip, r0, r1

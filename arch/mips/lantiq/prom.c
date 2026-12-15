@@ -23,6 +23,12 @@ DEFINE_SPINLOCK(ebu_lock);
 EXPORT_SYMBOL_GPL(ebu_lock);
 
 /*
+ * This is needed by the VPE loader code, just set it to 0 and assume
+ * that the firmware hardcodes this value to something useful.
+ */
+unsigned long physical_memsize = 0L;
+
+/*
  * this struct is filled by the soc specific detection code and holds
  * information about the specific soc type, revision and name
  */
@@ -36,6 +42,10 @@ const char *get_system_type(void)
 int ltq_soc_type(void)
 {
 	return soc_info.type;
+}
+
+void __init prom_free_prom_memory(void)
+{
 }
 
 static void __init prom_init_cmdline(void)
@@ -67,8 +77,11 @@ void __init plat_mem_setup(void)
 
 	set_io_port_base((unsigned long) KSEG1);
 
-	dtb = get_fdt();
-	if (dtb == NULL)
+	if (fw_passed_dtb) /* UHI interface */
+		dtb = (void *)fw_passed_dtb;
+	else if (&__dtb_start != &__dtb_end)
+		dtb = (void *)__dtb_start;
+	else
 		panic("no dtb found");
 
 	/*

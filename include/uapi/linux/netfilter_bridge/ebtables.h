@@ -182,21 +182,19 @@ struct ebt_entry {
 	unsigned char sourcemsk[ETH_ALEN];
 	unsigned char destmac[ETH_ALEN];
 	unsigned char destmsk[ETH_ALEN];
-	__struct_group(/* no tag */, offsets, /* no attrs */,
-		/* sizeof ebt_entry + matches */
-		unsigned int watchers_offset;
-		/* sizeof ebt_entry + matches + watchers */
-		unsigned int target_offset;
-		/* sizeof ebt_entry + matches + watchers + target */
-		unsigned int next_offset;
-	);
+	/* sizeof ebt_entry + matches */
+	unsigned int watchers_offset;
+	/* sizeof ebt_entry + matches + watchers */
+	unsigned int target_offset;
+	/* sizeof ebt_entry + matches + watchers + target */
+	unsigned int next_offset;
 	unsigned char elems[0] __attribute__ ((aligned (__alignof__(struct ebt_replace))));
 };
 
 static __inline__ struct ebt_entry_target *
 ebt_get_target(struct ebt_entry *e)
 {
-	return (struct ebt_entry_target *)((char *)e + e->target_offset);
+	return (void *)e + e->target_offset;
 }
 
 /* {g,s}etsockopt numbers */

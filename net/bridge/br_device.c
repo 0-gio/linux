@@ -6,10 +6,6 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
@@ -18,6 +14,10 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <linux/ethtool.h>
 #include <linux/list.h>
 #include <linux/netfilter_bridge.h>
+#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
+#include <linux/netfilter.h>
+#include <net/netfilter/nf_flow_table.h>
+#endif
 
 #include <linux/uaccess.h>
 #include "br_private.h"
@@ -31,23 +31,15 @@ EXPORT_SYMBOL_GPL(nf_br_ops);
 /* net device transmit always called with BH disabled */
 netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 {
-	struct net_bridge_mcast_port *pmctx_null = NULL;
 	struct net_bridge *br = netdev_priv(dev);
-	struct net_bridge_mcast *brmctx = &br->multicast_ctx;
 	struct net_bridge_fdb_entry *dst;
 	struct net_bridge_mdb_entry *mdst;
+	struct pcpu_sw_netstats *brstats = this_cpu_ptr(br->stats);
 	const struct nf_br_ops *nf_ops;
-	u8 state = BR_STATE_FORWARDING;
-	struct net_bridge_vlan *vlan;
 	const unsigned char *dest;
 	u16 vid = 0;
-
-	if (unlikely(!pskb_may_pull(skb, ETH_HLEN))) {
-		kfree_skb(skb);
-		return NETDEV_TX_OK;
-	}
-
-	memset(skb->cb, 0, sizeof(struct br_input_skb_cb));
+	struct net_bridge_port *pdst;
+	br_get_dst_hook_t *get_dst_hook;
 
 	rcu_read_lock();
 	nf_ops = rcu_dereference(nf_br_ops);
@@ -56,7 +48,10 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 		return NETDEV_TX_OK;
 	}
 
-	dev_sw_netstats_tx_add(dev, 1, skb->len);
+	u64_stats_update_begin(&brstats->syncp);
+	brstats->tx_packets++;
+	brstats->tx_bytes += skb->len;
+	u64_stats_update_end(&brstats->syncp);
 
 	br_switchdev_frame_unmark(skb);
 	BR_INPUT_SKB_CB(skb)->brdev = dev;
@@ -65,8 +60,7 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	skb_reset_mac_header(skb);
 	skb_pull(skb, ETH_HLEN);
 
-	if (!br_allowed_ingress(br, br_vlan_group_rcu(br), skb, &vid,
-				&state, &vlan))
+	if (!br_allowed_ingress(br, br_vlan_group_rcu(br), skb, &vid))
 		goto out;
 
 	if (IS_ENABLED(CONFIG_INET) &&
@@ -87,40 +81,50 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 				br_do_suppress_nd(skb, br, vid, NULL, msg);
 	}
 
+	get_dst_hook = rcu_dereference(br_get_dst_hook);
+
 	dest = eth_hdr(skb)->h_dest;
 	if (is_broadcast_ether_addr(dest)) {
 		br_flood(br, skb, BR_PKT_BROADCAST, false, true);
 	} else if (is_multicast_ether_addr(dest)) {
+		br_multicast_handle_hook_t *multicast_handle_hook =
+			rcu_dereference(br_multicast_handle_hook);
+		if (!__br_get(multicast_handle_hook, true, NULL, skb))
+			goto out;
+
 		if (unlikely(netpoll_tx_running(dev))) {
 			br_flood(br, skb, BR_PKT_MULTICAST, false, true);
 			goto out;
 		}
-		if (br_multicast_rcv(&brmctx, &pmctx_null, vlan, skb, vid)) {
+		if (br_multicast_rcv(br, NULL, skb, vid)) {
 			kfree_skb(skb);
 			goto out;
 		}
 
-		mdst = br_mdb_get(brmctx, skb, vid);
+		mdst = br_mdb_get(br, skb, vid);
 		if ((mdst || BR_INPUT_SKB_CB_MROUTERS_ONLY(skb)) &&
-		    br_multicast_querier_exists(brmctx, eth_hdr(skb), mdst))
-			br_multicast_flood(mdst, skb, brmctx, false, true);
+		    br_multicast_querier_exists(br, eth_hdr(skb)))
+			br_multicast_flood(mdst, skb, false, true);
 		else
 			br_flood(br, skb, BR_PKT_MULTICAST, false, true);
-	} else if ((dst = br_fdb_find_rcu(br, dest, vid)) != NULL) {
-		br_forward(dst->dst, skb, false, true);
 	} else {
-		br_flood(br, skb, BR_PKT_UNICAST, false, true);
+		pdst = __br_get(get_dst_hook, NULL, NULL, &skb);
+		if (pdst) {
+			if (!skb)
+				goto out;
+			br_forward(pdst, skb, false, true);
+		} else {
+			dst = br_fdb_find_rcu(br, dest, vid);
+			if (dst)
+				br_forward(dst->dst, skb, false, true);
+			else
+				br_flood(br, skb, BR_PKT_UNICAST, false, true);
+		}
 	}
+
 out:
 	rcu_read_unlock();
 	return NETDEV_TX_OK;
-}
-
-static struct lock_class_key bridge_netdev_addr_lock_key;
-
-static void br_set_lockdep_class(struct net_device *dev)
-{
-	lockdep_set_class(&dev->addr_list_lock, &bridge_netdev_addr_lock_key);
 }
 
 static int br_dev_init(struct net_device *dev)
@@ -128,26 +132,26 @@ static int br_dev_init(struct net_device *dev)
 	struct net_bridge *br = netdev_priv(dev);
 	int err;
 
-	dev->tstats = netdev_alloc_pcpu_stats(struct pcpu_sw_netstats);
-	if (!dev->tstats)
+	br->stats = netdev_alloc_pcpu_stats(struct pcpu_sw_netstats);
+	if (!br->stats)
 		return -ENOMEM;
 
 	err = br_fdb_hash_init(br);
 	if (err) {
-		free_percpu(dev->tstats);
+		free_percpu(br->stats);
 		return err;
 	}
 
 	err = br_mdb_hash_init(br);
 	if (err) {
-		free_percpu(dev->tstats);
+		free_percpu(br->stats);
 		br_fdb_hash_fini(br);
 		return err;
 	}
 
 	err = br_vlan_init(br);
 	if (err) {
-		free_percpu(dev->tstats);
+		free_percpu(br->stats);
 		br_mdb_hash_fini(br);
 		br_fdb_hash_fini(br);
 		return err;
@@ -155,13 +159,12 @@ static int br_dev_init(struct net_device *dev)
 
 	err = br_multicast_init_stats(br);
 	if (err) {
-		free_percpu(dev->tstats);
+		free_percpu(br->stats);
 		br_vlan_flush(br);
 		br_mdb_hash_fini(br);
 		br_fdb_hash_fini(br);
 	}
 
-	br_set_lockdep_class(dev);
 	return err;
 }
 
@@ -174,7 +177,7 @@ static void br_dev_uninit(struct net_device *dev)
 	br_vlan_flush(br);
 	br_mdb_hash_fini(br);
 	br_fdb_hash_fini(br);
-	free_percpu(dev->tstats);
+	free_percpu(br->stats);
 }
 
 static int br_dev_open(struct net_device *dev)
@@ -215,6 +218,34 @@ static int br_dev_stop(struct net_device *dev)
 	netif_stop_queue(dev);
 
 	return 0;
+}
+
+static void br_get_stats64(struct net_device *dev,
+			   struct rtnl_link_stats64 *stats)
+{
+	struct net_bridge *br = netdev_priv(dev);
+	struct pcpu_sw_netstats tmp, sum = { 0 };
+	unsigned int cpu;
+
+	for_each_possible_cpu(cpu) {
+		unsigned int start;
+		const struct pcpu_sw_netstats *bstats
+			= per_cpu_ptr(br->stats, cpu);
+		do {
+			start = u64_stats_fetch_begin_irq(&bstats->syncp);
+			memcpy(&tmp, bstats, sizeof(tmp));
+		} while (u64_stats_fetch_retry_irq(&bstats->syncp, start));
+		sum.tx_bytes   += tmp.tx_bytes;
+		sum.tx_packets += tmp.tx_packets;
+		sum.rx_bytes   += tmp.rx_bytes;
+		sum.rx_packets += tmp.rx_packets;
+	}
+
+	netdev_stats_to_stats64(stats, &dev->stats);
+	stats->tx_bytes   = sum.tx_bytes;
+	stats->tx_packets = sum.tx_packets;
+	stats->rx_bytes   = sum.rx_bytes;
+	stats->rx_packets = sum.rx_packets;
 }
 
 static int br_change_mtu(struct net_device *dev, int new_mtu)
@@ -264,37 +295,6 @@ static void br_getinfo(struct net_device *dev, struct ethtool_drvinfo *info)
 	strlcpy(info->version, BR_VERSION, sizeof(info->version));
 	strlcpy(info->fw_version, "N/A", sizeof(info->fw_version));
 	strlcpy(info->bus_info, "N/A", sizeof(info->bus_info));
-}
-
-static int br_get_link_ksettings(struct net_device *dev,
-				 struct ethtool_link_ksettings *cmd)
-{
-	struct net_bridge *br = netdev_priv(dev);
-	struct net_bridge_port *p;
-
-	cmd->base.duplex = DUPLEX_UNKNOWN;
-	cmd->base.port = PORT_OTHER;
-	cmd->base.speed = SPEED_UNKNOWN;
-
-	list_for_each_entry(p, &br->port_list, list) {
-		struct ethtool_link_ksettings ecmd;
-		struct net_device *pdev = p->dev;
-
-		if (!netif_running(pdev) || !netif_oper_up(pdev))
-			continue;
-
-		if (__ethtool_get_link_ksettings(pdev, &ecmd))
-			continue;
-
-		if (ecmd.base.speed == (__u32)SPEED_UNKNOWN)
-			continue;
-
-		if (cmd->base.speed == (__u32)SPEED_UNKNOWN ||
-		    cmd->base.speed < ecmd.base.speed)
-			cmd->base.speed = ecmd.base.speed;
-	}
-
-	return 0;
 }
 
 static netdev_features_t br_fix_features(struct net_device *dev,
@@ -398,59 +398,32 @@ static int br_del_slave(struct net_device *dev, struct net_device *slave_dev)
 	return br_del_if(br, slave_dev);
 }
 
-static int br_fill_forward_path(struct net_device_path_ctx *ctx,
-				struct net_device_path *path)
+static const struct ethtool_ops br_ethtool_ops = {
+	.get_drvinfo    = br_getinfo,
+	.get_link	= ethtool_op_get_link,
+};
+
+#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
+static int br_flow_offload_check(struct flow_offload_hw_path *path)
 {
-	struct net_bridge_fdb_entry *f;
-	struct net_bridge_port *dst;
-	struct net_bridge *br;
+	struct net_device *dev = path->dev;
+	struct net_bridge *br = netdev_priv(dev);
+	struct net_bridge_fdb_entry *dst;
 
-	if (netif_is_bridge_port(ctx->dev))
-		return -1;
+	if (!(path->flags & FLOW_OFFLOAD_PATH_ETHERNET))
+		return -EINVAL;
 
-	br = netdev_priv(ctx->dev);
+	dst = br_fdb_find_rcu(br, path->eth_dest, path->vlan_id);
+	if (!dst || !dst->dst)
+		return -ENOENT;
 
-	br_vlan_fill_forward_path_pvid(br, ctx, path);
-
-	f = br_fdb_find_rcu(br, ctx->daddr, path->bridge.vlan_id);
-	if (!f || !f->dst)
-		return -1;
-
-	dst = READ_ONCE(f->dst);
-	if (!dst)
-		return -1;
-
-	if (br_vlan_fill_forward_path_mode(br, dst, path))
-		return -1;
-
-	path->type = DEV_PATH_BRIDGE;
-	path->dev = dst->br->dev;
-	ctx->dev = dst->dev;
-
-	switch (path->bridge.vlan_mode) {
-	case DEV_PATH_BR_VLAN_TAG:
-		if (ctx->num_vlans >= ARRAY_SIZE(ctx->vlan))
-			return -ENOSPC;
-		ctx->vlan[ctx->num_vlans].id = path->bridge.vlan_id;
-		ctx->vlan[ctx->num_vlans].proto = path->bridge.vlan_proto;
-		ctx->num_vlans++;
-		break;
-	case DEV_PATH_BR_VLAN_UNTAG_HW:
-	case DEV_PATH_BR_VLAN_UNTAG:
-		ctx->num_vlans--;
-		break;
-	case DEV_PATH_BR_VLAN_KEEP:
-		break;
-	}
+	path->dev = dst->dst->dev;
+	if (path->dev->netdev_ops->ndo_flow_offload_check)
+		return path->dev->netdev_ops->ndo_flow_offload_check(path);
 
 	return 0;
 }
-
-static const struct ethtool_ops br_ethtool_ops = {
-	.get_drvinfo		 = br_getinfo,
-	.get_link		 = ethtool_op_get_link,
-	.get_link_ksettings	 = br_get_link_ksettings,
-};
+#endif /* CONFIG_NF_FLOW_TABLE */
 
 static const struct net_device_ops br_netdev_ops = {
 	.ndo_open		 = br_dev_open,
@@ -458,12 +431,12 @@ static const struct net_device_ops br_netdev_ops = {
 	.ndo_init		 = br_dev_init,
 	.ndo_uninit		 = br_dev_uninit,
 	.ndo_start_xmit		 = br_dev_xmit,
-	.ndo_get_stats64	 = dev_get_tstats64,
+	.ndo_get_stats64	 = br_get_stats64,
 	.ndo_set_mac_address	 = br_set_mac_address,
 	.ndo_set_rx_mode	 = br_dev_set_multicast_list,
 	.ndo_change_rx_flags	 = br_dev_change_rx_flags,
 	.ndo_change_mtu		 = br_change_mtu,
-	.ndo_siocdevprivate	 = br_dev_siocdevprivate,
+	.ndo_do_ioctl		 = br_dev_ioctl,
 #ifdef CONFIG_NET_POLL_CONTROLLER
 	.ndo_netpoll_setup	 = br_netpoll_setup,
 	.ndo_netpoll_cleanup	 = br_netpoll_cleanup,
@@ -480,7 +453,9 @@ static const struct net_device_ops br_netdev_ops = {
 	.ndo_bridge_setlink	 = br_setlink,
 	.ndo_bridge_dellink	 = br_dellink,
 	.ndo_features_check	 = passthru_features_check,
-	.ndo_fill_forward_path	 = br_fill_forward_path,
+#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
+	.ndo_flow_offload_check	 = br_flow_offload_check,
+#endif
 };
 
 static struct device_type br_type = {
@@ -510,13 +485,6 @@ void br_dev_setup(struct net_device *dev)
 	spin_lock_init(&br->lock);
 	INIT_LIST_HEAD(&br->port_list);
 	INIT_HLIST_HEAD(&br->fdb_list);
-	INIT_HLIST_HEAD(&br->frame_type_list);
-#if IS_ENABLED(CONFIG_BRIDGE_MRP)
-	INIT_HLIST_HEAD(&br->mrp_list);
-#endif
-#if IS_ENABLED(CONFIG_BRIDGE_CFM)
-	INIT_HLIST_HEAD(&br->mep_list);
-#endif
 	spin_lock_init(&br->hash_lock);
 
 	br->bridge_id.prio[0] = 0x80;
@@ -535,12 +503,10 @@ void br_dev_setup(struct net_device *dev)
 	br->bridge_ageing_time = br->ageing_time = BR_DEFAULT_AGEING_TIME;
 	dev->max_mtu = ETH_MAX_MTU;
 
+	br->fdb_max_learned = CONFIG_BRIDGE_DEFAULT_FDB_MAX_LEARNED;
+
 	br_netfilter_rtable_init(br);
 	br_stp_timer_init(br);
 	br_multicast_init(br);
-#ifdef CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING
-	br->selective_packet_handler = NULL;
-#endif /* CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING */
-
 	INIT_DELAYED_WORK(&br->gc_work, br_fdb_cleanup);
 }

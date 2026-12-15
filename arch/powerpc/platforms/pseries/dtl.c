@@ -11,15 +11,15 @@
 #include <linux/spinlock.h>
 #include <asm/smp.h>
 #include <linux/uaccess.h>
-#include <linux/debugfs.h>
 #include <asm/firmware.h>
-#include <asm/dtl.h>
 #include <asm/lppaca.h>
+#include <asm/debugfs.h>
 #include <asm/plpar_wrappers.h>
 #include <asm/machdep.h>
 
 struct dtl {
 	struct dtl_entry	*buf;
+	struct dentry		*file;
 	int			cpu;
 	int			buf_entries;
 	u64			last_idx;
@@ -181,7 +181,7 @@ static int dtl_enable(struct dtl *dtl)
 		return -EBUSY;
 
 	/* ensure there are no other conflicting dtl users */
-	if (!down_read_trylock(&dtl_access_lock))
+	if (!read_trylock(&dtl_access_lock))
 		return -EBUSY;
 
 	n_entries = dtl_buf_entries;
@@ -189,7 +189,7 @@ static int dtl_enable(struct dtl *dtl)
 	if (!buf) {
 		printk(KERN_WARNING "%s: buffer alloc failed for cpu %d\n",
 				__func__, dtl->cpu);
-		up_read(&dtl_access_lock);
+		read_unlock(&dtl_access_lock);
 		return -ENOMEM;
 	}
 
@@ -207,7 +207,7 @@ static int dtl_enable(struct dtl *dtl)
 	spin_unlock(&dtl->lock);
 
 	if (rc) {
-		up_read(&dtl_access_lock);
+		read_unlock(&dtl_access_lock);
 		kmem_cache_free(dtl_cache, buf);
 	}
 
@@ -222,7 +222,7 @@ static void dtl_disable(struct dtl *dtl)
 	dtl->buf = NULL;
 	dtl->buf_entries = 0;
 	spin_unlock(&dtl->lock);
-	up_read(&dtl_access_lock);
+	read_unlock(&dtl_access_lock);
 }
 
 /* file interface */
@@ -320,28 +320,46 @@ static const struct file_operations dtl_fops = {
 
 static struct dentry *dtl_dir;
 
-static void dtl_setup_file(struct dtl *dtl)
+static int dtl_setup_file(struct dtl *dtl)
 {
 	char name[10];
 
 	sprintf(name, "cpu-%d", dtl->cpu);
 
-	debugfs_create_file(name, 0400, dtl_dir, dtl, &dtl_fops);
+	dtl->file = debugfs_create_file(name, 0400, dtl_dir, dtl, &dtl_fops);
+	if (!dtl->file)
+		return -ENOMEM;
+
+	return 0;
 }
 
 static int dtl_init(void)
 {
-	int i;
+	struct dentry *event_mask_file, *buf_entries_file;
+	int rc, i;
 
 	if (!firmware_has_feature(FW_FEATURE_SPLPAR))
 		return -ENODEV;
 
 	/* set up common debugfs structure */
 
-	dtl_dir = debugfs_create_dir("dtl", arch_debugfs_dir);
+	rc = -ENOMEM;
+	dtl_dir = debugfs_create_dir("dtl", powerpc_debugfs_root);
+	if (!dtl_dir) {
+		printk(KERN_WARNING "%s: can't create dtl root dir\n",
+				__func__);
+		goto err;
+	}
 
-	debugfs_create_x8("dtl_event_mask", 0600, dtl_dir, &dtl_event_mask);
-	debugfs_create_u32("dtl_buf_entries", 0400, dtl_dir, &dtl_buf_entries);
+	event_mask_file = debugfs_create_x8("dtl_event_mask", 0600,
+				dtl_dir, &dtl_event_mask);
+	buf_entries_file = debugfs_create_u32("dtl_buf_entries", 0400,
+				dtl_dir, &dtl_buf_entries);
+
+	if (!event_mask_file || !buf_entries_file) {
+		printk(KERN_WARNING "%s: can't create dtl files\n", __func__);
+		goto err_remove_dir;
+	}
 
 	/* set up the per-cpu log structures */
 	for_each_possible_cpu(i) {
@@ -349,9 +367,16 @@ static int dtl_init(void)
 		spin_lock_init(&dtl->lock);
 		dtl->cpu = i;
 
-		dtl_setup_file(dtl);
+		rc = dtl_setup_file(dtl);
+		if (rc)
+			goto err_remove_dir;
 	}
 
 	return 0;
+
+err_remove_dir:
+	debugfs_remove_recursive(dtl_dir);
+err:
+	return rc;
 }
 machine_arch_initcall(pseries, dtl_init);

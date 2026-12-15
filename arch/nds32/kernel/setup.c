@@ -52,7 +52,7 @@ EXPORT_SYMBOL(elf_hwcap);
 
 /*
  * The following string table, must sync with HWCAP_xx bitmask,
- * which is defined above
+ * which is defined in <asm/procinfo.h>
  */
 static const char *hwcap_str[] = {
 	"mfusr_pc",
@@ -244,12 +244,17 @@ static void __init setup_memory(void)
 	unsigned long ram_start_pfn;
 	unsigned long free_ram_start_pfn;
 	phys_addr_t memory_start, memory_end;
+	struct memblock_region *region;
 
 	memory_end = memory_start = 0;
 
 	/* Find main memory where is the kernel */
-	memory_start = memblock_start_of_DRAM();
-	memory_end = memblock_end_of_DRAM();
+	for_each_memblock(memory, region) {
+		memory_start = region->base;
+		memory_end = region->base + region->size;
+		pr_info("%s: Memory: 0x%x-0x%x\n", __func__,
+			memory_start, memory_end);
+	}
 
 	if (!memory_end) {
 		panic("No memory!");
@@ -293,7 +298,10 @@ void __init setup_arch(char **cmdline_p)
 
 	setup_cpuinfo();
 
-	setup_initial_init_mm(_stext, _etext, _edata, _end);
+	init_mm.start_code = (unsigned long)&_stext;
+	init_mm.end_code = (unsigned long)&_etext;
+	init_mm.end_data = (unsigned long)&_edata;
+	init_mm.brk = (unsigned long)&_end;
 
 	/* setup bootmem allocator */
 	setup_memory();
@@ -308,6 +316,11 @@ void __init setup_arch(char **cmdline_p)
 	parse_early_param();
 
 	unflatten_and_copy_device_tree();
+
+	if(IS_ENABLED(CONFIG_VT)) {
+		if(IS_ENABLED(CONFIG_DUMMY_CONSOLE))
+			conswitchp = &dummy_con;
+	}
 
 	*cmdline_p = boot_command_line;
 	early_trap_init();
