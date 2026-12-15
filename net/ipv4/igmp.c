@@ -946,6 +946,7 @@ int igmp_rcv(struct sk_buff *skb)
 		break;
 	case IGMP_HOST_MEMBERSHIP_REPORT:
 	case IGMPV2_HOST_MEMBERSHIP_REPORT:
+	case IGMPV3_HOST_MEMBERSHIP_REPORT:
 		/* Is it our report looped back? */
 		if (skb_rtable(skb)->fl.iif == 0)
 			break;
@@ -959,7 +960,6 @@ int igmp_rcv(struct sk_buff *skb)
 		in_dev_put(in_dev);
 		return pim_rcv_v1(skb);
 #endif
-	case IGMPV3_HOST_MEMBERSHIP_REPORT:
 	case IGMP_DVMRP:
 	case IGMP_TRACE:
 	case IGMP_HOST_LEAVE_MESSAGE:
@@ -1296,28 +1296,6 @@ void ip_mc_dec_group(struct in_device *in_dev, __be32 addr)
 			break;
 		}
 	}
-}
-
-/* Device changing type */
-
-void ip_mc_unmap(struct in_device *in_dev)
-{
-	struct ip_mc_list *i;
-
-	ASSERT_RTNL();
-
-	for (i = in_dev->mc_list; i; i = i->next)
-		igmp_group_dropped(i);
-}
-
-void ip_mc_remap(struct in_device *in_dev)
-{
-	struct ip_mc_list *i;
-
-	ASSERT_RTNL();
-
-	for (i = in_dev->mc_list; i; i = i->next)
-		igmp_group_added(i);
 }
 
 /* Device going down */

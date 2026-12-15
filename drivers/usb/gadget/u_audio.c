@@ -10,6 +10,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/utsname.h>
 #include <linux/device.h>
 #include <linux/delay.h>
 #include <linux/ctype.h>
@@ -162,7 +163,7 @@ static int playback_default_hw_params(struct gaudio_snd_dev *snd)
 
 	return 0;
 }
-
+#if 0
 /**
  * Playback audio buffer data by ALSA PCM device
  */
@@ -210,7 +211,7 @@ static int u_audio_get_playback_rate(struct gaudio *card)
 {
 	return card->playback.rate;
 }
-
+#endif
 /**
  * Open ALSA PCM and control device files
  * Initial the PCM or control device
@@ -252,13 +253,11 @@ static int gaudio_open_snd_dev(struct gaudio *card)
 	snd->filp = filp_open(fn_cap, O_RDONLY, 0);
 	if (IS_ERR(snd->filp)) {
 		ERROR(card, "No such PCM capture device: %s\n", fn_cap);
-		snd->substream = NULL;
-		snd->card = NULL;
-	} else {
-		pcm_file = snd->filp->private_data;
-		snd->substream = pcm_file->substream;
-		snd->card = card;
+		snd->filp = NULL;
 	}
+	pcm_file = snd->filp->private_data;
+	snd->substream = pcm_file->substream;
+	snd->card = card;
 
 	return 0;
 }

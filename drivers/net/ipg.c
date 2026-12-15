@@ -1858,8 +1858,7 @@ static int ipg_nic_stop(struct net_device *dev)
 	return 0;
 }
 
-static netdev_tx_t ipg_nic_hard_start_xmit(struct sk_buff *skb,
-					   struct net_device *dev)
+static int ipg_nic_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct ipg_nic_private *sp = netdev_priv(dev);
 	void __iomem *ioaddr = sp->ioaddr;
@@ -2186,7 +2185,7 @@ static int ipg_nway_reset(struct net_device *dev)
 	return rc;
 }
 
-static const struct ethtool_ops ipg_ethtool_ops = {
+static struct ethtool_ops ipg_ethtool_ops = {
 	.get_settings = ipg_get_settings,
 	.set_settings = ipg_set_settings,
 	.nway_reset   = ipg_nway_reset,

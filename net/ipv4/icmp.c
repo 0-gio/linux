@@ -655,7 +655,7 @@ static void icmp_unreach(struct sk_buff *skb)
 	struct iphdr *iph;
 	struct icmphdr *icmph;
 	int hash, protocol;
-	const struct net_protocol *ipprot;
+	struct net_protocol *ipprot;
 	u32 info = 0;
 	struct net *net;
 

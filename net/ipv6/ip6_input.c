@@ -50,6 +50,13 @@ inline int ip6_rcv_finish( struct sk_buff *skb)
 {
 	if (skb_dst(skb) == NULL)
 		ip6_route_input(skb);
+#ifdef	CONFIG_MAPPING
+        struct dst_entry *rt = skb_dst(skb);
+	if ((rt == NULL) || (rt->mapping)) {	/* To free the old sk_buff */
+		kfree_skb(skb);
+		return NET_RX_DROP;
+	}
+#endif
 
 	return dst_input(skb);
 }
@@ -63,7 +70,7 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 
 	if (skb->pkt_type == PACKET_OTHERHOST) {
 		kfree_skb(skb);
-		return NET_RX_DROP;
+		return 0;
 	}
 
 	rcu_read_lock();
@@ -133,7 +140,7 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 		if (ipv6_parse_hopopts(skb) < 0) {
 			IP6_INC_STATS_BH(net, idev, IPSTATS_MIB_INHDRERRORS);
 			rcu_read_unlock();
-			return NET_RX_DROP;
+			return 0;
 		}
 	}
 
@@ -149,7 +156,7 @@ err:
 drop:
 	rcu_read_unlock();
 	kfree_skb(skb);
-	return NET_RX_DROP;
+	return 0;
 }
 
 /*
@@ -159,7 +166,7 @@ drop:
 
 static int ip6_input_finish(struct sk_buff *skb)
 {
-	const struct inet6_protocol *ipprot;
+	struct inet6_protocol *ipprot;
 	unsigned int nhoff;
 	int nexthdr, raw;
 	u8 hash;

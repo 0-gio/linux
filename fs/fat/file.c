@@ -176,26 +176,8 @@ static int fat_cont_expand(struct inode *inode, loff_t size)
 
 	inode->i_ctime = inode->i_mtime = CURRENT_TIME_SEC;
 	mark_inode_dirty(inode);
-	if (IS_SYNC(inode)) {
-		int err2;
-
-		/*
-		 * Opencode syncing since we don't have a file open to use
-		 * standard fsync path.
-		 */
-		err = filemap_fdatawrite_range(mapping, start,
-					       start + count - 1);
-		err2 = sync_mapping_buffers(mapping);
-		if (!err)
-			err = err2;
-		err2 = write_inode_now(inode, 1);
-		if (!err)
-			err = err2;
-		if (!err) {
-			err =  filemap_fdatawait_range(mapping, start,
-						       start + count - 1);
-		}
-	}
+	if (IS_SYNC(inode))
+		err = sync_page_range_nolock(inode, mapping, start, count);
 out:
 	return err;
 }
@@ -369,10 +351,19 @@ int fat_setattr(struct dentry *dentry, struct iattr *attr)
 	 */
 	if (attr->ia_valid & ATTR_SIZE) {
 		if (attr->ia_size > inode->i_size) {
+			#if 0
 			error = fat_cont_expand(inode, attr->ia_size);
 			if (error || attr->ia_valid == ATTR_SIZE)
 				goto out;
 			attr->ia_valid &= ~ATTR_SIZE;
+			#endif
+			
+			/* 
+			 * modify for writing big files to fat Udisk,which whill lead to 
+			 * network down.laihaiping,2012-09-07 
+			 */
+			error = -EPERM;
+			goto out;
 		}
 	}
 

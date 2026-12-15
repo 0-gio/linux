@@ -1,5 +1,5 @@
 /*
- * $Id: synclinkmp.c,v 4.38 2005/07/15 13:29:44 paulkf Exp $
+ * $Id: //depot/sw/branches/NewmaStaging/linux/kernels/mips-linux-2.6.31/drivers/char/synclinkmp.c#1 $
  *
  * Device driver for Microgate SyncLink Multiport
  * high speed multiprotocol serial adapter.
@@ -477,7 +477,7 @@ module_param(debug_level, int, 0);
 module_param_array(maxframe, int, NULL, 0);
 
 static char *driver_name = "SyncLink MultiPort driver";
-static char *driver_version = "$Revision: 4.38 $";
+static char *driver_version = "$Revision: #1 $";
 
 static int synclinkmp_init_one(struct pci_dev *dev,const struct pci_device_id *ent);
 static void synclinkmp_remove_one(struct pci_dev *dev);
@@ -1608,9 +1608,10 @@ static int hdlcdev_attach(struct net_device *dev, unsigned short encoding,
  *
  * skb  socket buffer containing HDLC frame
  * dev  pointer to network device structure
+ *
+ * returns 0 if success, otherwise error code
  */
-static netdev_tx_t hdlcdev_xmit(struct sk_buff *skb,
-				      struct net_device *dev)
+static int hdlcdev_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	SLMP_INFO *info = dev_to_port(dev);
 	unsigned long flags;
@@ -1641,7 +1642,7 @@ static netdev_tx_t hdlcdev_xmit(struct sk_buff *skb,
 	 	tx_start(info);
 	spin_unlock_irqrestore(&info->lock,flags);
 
-	return NETDEV_TX_OK;
+	return 0;
 }
 
 /**

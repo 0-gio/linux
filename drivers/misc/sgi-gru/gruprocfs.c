@@ -161,15 +161,14 @@ static int options_show(struct seq_file *s, void *p)
 static ssize_t options_write(struct file *file, const char __user *userbuf,
 			     size_t count, loff_t *data)
 {
-	char buf[20];
+	unsigned long val;
+	char buf[80];
 
-	if (count >= sizeof(buf))
-		return -EINVAL;
-	if (copy_from_user(buf, userbuf, count))
+	if (strncpy_from_user(buf, userbuf, sizeof(buf) - 1) < 0)
 		return -EFAULT;
-	buf[count] = '\0';
-	if (strict_strtoul(buf, 0, &gru_options))
-		return -EINVAL;
+	buf[count - 1] = '\0';
+	if (!strict_strtoul(buf, 10, &val))
+		gru_options = val;
 
 	return count;
 }
@@ -341,9 +340,10 @@ static struct proc_dir_entry *proc_gru __read_mostly;
 
 static int create_proc_file(struct proc_entry *p)
 {
-	p->entry = proc_create(p->name, p->mode, proc_gru, p->fops);
+	p->entry = create_proc_entry(p->name, p->mode, proc_gru);
 	if (!p->entry)
 		return -1;
+	p->entry->proc_fops = p->fops;
 	return 0;
 }
 

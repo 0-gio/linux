@@ -367,7 +367,9 @@ void __noreturn die(const char * str, const struct pt_regs * regs)
 	mips_mt_regdump(dvpret);
 #endif /* CONFIG_MIPS_MT_SMTC */
 	printk("%s[#%d]:\n", str, ++die_counter);
+#ifndef        CONFIG_MAPPING
 	show_registers(regs);
+#endif
 	add_taint(TAINT_DIE);
 	spin_unlock_irq(&die_lock);
 
@@ -466,8 +468,9 @@ asmlinkage void do_be(struct pt_regs *regs)
  * The ll_bit is cleared by r*_switch.S
  */
 
-unsigned int ll_bit;
-struct task_struct *ll_task;
+unsigned long ll_bit;
+
+static struct task_struct *ll_task = NULL;
 
 static inline int simulate_ll(struct pt_regs *regs, unsigned int opcode)
 {

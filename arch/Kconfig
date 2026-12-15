@@ -6,14 +6,29 @@ config OPROFILE
 	tristate "OProfile system profiling (EXPERIMENTAL)"
 	depends on PROFILING
 	depends on HAVE_OPROFILE
+	depends on TRACING_SUPPORT
+	select TRACING
 	select RING_BUFFER
-	select RING_BUFFER_ALLOW_SWAP
 	help
 	  OProfile is a profiling system capable of profiling the
 	  whole system, include the kernel, kernel modules, libraries,
 	  and applications.
 
 	  If unsure, say N.
+
+config OPROFILE_WASP
+	bool "OProfile support for Atheros WASP/7240 chip"
+	default n
+	depends on WASP_SUPPORT || MACH_AR7240
+	select HAVE_PROFILE
+	select PROFILING
+	select TRACING
+	select TRACING_SUPPORT
+	select RING_BUFFER
+	select OPROFILE
+	help
+	  Add the support for profiling linux kernel running on the
+	  atheros wasp chip
 
 config OPROFILE_IBS
 	bool "OProfile AMD IBS support (EXPERIMENTAL)"
@@ -26,18 +41,6 @@ config OPROFILE_IBS
           (AMD Opteron Quad-Core processor "Barcelona") to overcome
           the limitations of conventional performance counter
           sampling.
-
-	  If unsure, say N.
-
-config OPROFILE_EVENT_MULTIPLEX
-	bool "OProfile multiplexing support (EXPERIMENTAL)"
-	default n
-	depends on OPROFILE && X86
-	help
-	  The number of hardware counters is limited. The multiplexing
-	  feature enables OProfile to gather more events than counters
-	  are provided by the hardware. This is realized by switching
-	  between events at an user specified time interval.
 
 	  If unsure, say N.
 
@@ -122,6 +125,12 @@ config HAVE_DMA_API_DEBUG
 	bool
 
 config HAVE_DEFAULT_NO_SPIN_MUTEXES
+	bool
+
+#
+# Whether Atheros AoW is supported for a given platform.
+#
+config HAVE_AOW_PLATFORM_SUPPORT
 	bool
 
 source "kernel/gcov/Kconfig"

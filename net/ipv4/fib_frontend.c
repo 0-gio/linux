@@ -229,17 +229,14 @@ unsigned int inet_dev_addr_type(struct net *net, const struct net_device *dev,
  */
 
 int fib_validate_source(__be32 src, __be32 dst, u8 tos, int oif,
-			struct net_device *dev, __be32 *spec_dst,
-			u32 *itag, u32 mark)
+			struct net_device *dev, __be32 *spec_dst, u32 *itag)
 {
 	struct in_device *in_dev;
 	struct flowi fl = { .nl_u = { .ip4_u =
 				      { .daddr = src,
 					.saddr = dst,
 					.tos = tos } },
-			    .mark = mark,
 			    .iif = oif };
-
 	struct fib_result res;
 	int no_addr, rpf;
 	int ret;
@@ -251,8 +248,6 @@ int fib_validate_source(__be32 src, __be32 dst, u8 tos, int oif,
 	if (in_dev) {
 		no_addr = in_dev->ifa_list == NULL;
 		rpf = IN_DEV_RPFILTER(in_dev);
-		if (mark && !IN_DEV_SRC_VMARK(in_dev))
-			fl.mark = 0;
 	}
 	rcu_read_unlock();
 
@@ -448,6 +443,14 @@ static int rtentry_to_fib_config(struct net *net, int cmd, struct rtentry *rt,
 		cfg->fc_mx_len = len;
 	}
 
+#ifdef CONFIG_MAPPING
+	if(rt->rt_flags & RTF_MAPPING)
+	{
+		cfg->fib_config_rtm_mapping = 1;
+		cfg->fib_config_rtm_src_prefix = rt->src_prefix;
+		cfg->fib_config_rtm_dst_prefix = rt->dst_prefix;
+	}
+#endif
 	return 0;
 }
 
@@ -533,6 +536,12 @@ static int rtm_to_fib_config(struct net *net, struct sk_buff *skb,
 	cfg->fc_type = rtm->rtm_type;
 	cfg->fc_flags = rtm->rtm_flags;
 	cfg->fc_nlflags = nlh->nlmsg_flags;
+
+#ifdef CONFIG_MAPPING
+	cfg->fib_config_rtm_mapping = rtm->rtm_mapping;
+	cfg->fib_config_rtm_dst_prefix = rtm->rtm_dst_prefix;
+	cfg->fib_config_rtm_src_prefix = rtm->rtm_src_prefix;
+#endif
 
 	cfg->fc_nlinfo.pid = NETLINK_CB(skb).pid;
 	cfg->fc_nlinfo.nlh = nlh;
