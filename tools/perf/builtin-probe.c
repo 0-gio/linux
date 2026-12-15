@@ -1,10 +1,24 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * builtin-probe.c
  *
  * Builtin probe command: Set up probe events by C expression
  *
  * Written by Masami Hiramatsu <mhiramat@redhat.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
+ *
  */
 #include <sys/utsname.h>
 #include <sys/types.h>
@@ -16,22 +30,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "perf.h"
 #include "builtin.h"
-#include "namespaces.h"
-#include "util/build-id.h"
+#include "util/util.h"
 #include "util/strlist.h"
 #include "util/strfilter.h"
-#include "util/symbol_conf.h"
+#include "util/symbol.h"
 #include "util/debug.h"
 #include <subcmd/parse-options.h>
 #include "util/probe-finder.h"
 #include "util/probe-event.h"
 #include "util/probe-file.h"
-#include <linux/string.h>
-#include <linux/zalloc.h>
 
 #define DEFAULT_VAR_FILTER "!__k???tab_* & !__crc_*"
-#define DEFAULT_FUNC_FILTER "!_* & !*@plt"
+#define DEFAULT_FUNC_FILTER "!_*"
 #define DEFAULT_LIST_FILTER "*"
 
 /* Session management structure */
@@ -46,7 +58,6 @@ static struct {
 	struct line_range line_range;
 	char *target;
 	struct strfilter *filter;
-	struct nsinfo *nsi;
 } params;
 
 /* Parse an event definition. Note that any error must die. */
@@ -68,8 +79,6 @@ static int parse_probe_event(const char *str)
 			return -ENOMEM;
 		params.target_used = true;
 	}
-
-	pev->nsi = nsinfo__get(params.nsi);
 
 	/* Parse a perf-probe command into event */
 	ret = parse_perf_probe_command(str, pev);
@@ -180,7 +189,7 @@ static int opt_set_target(const struct option *opt, const char *str,
 
 		/* Expand given path to absolute path, except for modulename */
 		if (params.uprobes || strchr(str, '/')) {
-			tmp = nsinfo__realpath(str, params.nsi);
+			tmp = realpath(str, NULL);
 			if (!tmp) {
 				pr_warning("Failed to get the absolute path of %s: %m\n", str);
 				return ret;
@@ -198,34 +207,6 @@ static int opt_set_target(const struct option *opt, const char *str,
 
 	return ret;
 }
-
-static int opt_set_target_ns(const struct option *opt __maybe_unused,
-			     const char *str, int unset __maybe_unused)
-{
-	int ret = -ENOENT;
-	pid_t ns_pid;
-	struct nsinfo *nsip;
-
-	if (str) {
-		errno = 0;
-		ns_pid = (pid_t)strtol(str, NULL, 10);
-		if (errno != 0) {
-			ret = -errno;
-			pr_warning("Failed to parse %s as a pid: %s\n", str,
-				   strerror(errno));
-			return ret;
-		}
-		nsip = nsinfo__new(ns_pid);
-		if (nsip && nsip->need_setns)
-			params.nsi = nsinfo__get(nsip);
-		nsinfo__put(nsip);
-
-		ret = 0;
-	}
-
-	return ret;
-}
-
 
 /* Command option callbacks */
 
@@ -318,7 +299,6 @@ static void cleanup_params(void)
 	line_range__clear(&params.line_range);
 	free(params.target);
 	strfilter__delete(params.filter);
-	nsinfo__put(params.nsi);
 	memset(&params, 0, sizeof(params));
 }
 
@@ -347,10 +327,7 @@ static int perf_add_probe_events(struct perf_probe_event *pevs, int npevs)
 		goto out_cleanup;
 
 	if (params.command == 'D') {	/* it shows definition */
-		if (probe_conf.bootconfig)
-			ret = show_bootconfig_events(pevs, npevs);
-		else
-			ret = show_probe_trace_events(pevs, npevs);
+		ret = show_probe_trace_events(pevs, npevs);
 		goto out_cleanup;
 	}
 
@@ -409,7 +386,7 @@ static int del_perf_probe_caches(struct strfilter *filter)
 	}
 
 	strlist__for_each_entry(nd, bidlist) {
-		cache = probe_cache__new(nd->s, NULL);
+		cache = probe_cache__new(nd->s);
 		if (!cache)
 			continue;
 		if (probe_cache__filter_purge(cache, filter) < 0 ||
@@ -455,8 +432,7 @@ static int perf_del_probe_events(struct strfilter *filter)
 		ret = probe_file__del_strlist(kfd, klist);
 		if (ret < 0)
 			goto error;
-	} else if (ret == -ENOMEM)
-		goto error;
+	}
 
 	ret2 = probe_file__get_events(ufd, filter, ulist);
 	if (ret2 == 0) {
@@ -466,8 +442,7 @@ static int perf_del_probe_events(struct strfilter *filter)
 		ret2 = probe_file__del_strlist(ufd, ulist);
 		if (ret2 < 0)
 			goto error;
-	} else if (ret2 == -ENOMEM)
-		goto error;
+	}
 
 	if (ret == -ENOENT && ret2 == -ENOENT)
 		pr_warning("\"%s\" does not hit any event.\n", str);
@@ -496,7 +471,7 @@ out:
 
 
 static int
-__cmd_probe(int argc, const char **argv)
+__cmd_probe(int argc, const char **argv, const char *prefix __maybe_unused)
 {
 	const char * const probe_usage[] = {
 		"perf probe [<options>] 'PROBEDEF' ['PROBEDEF' ...]",
@@ -514,7 +489,7 @@ __cmd_probe(int argc, const char **argv)
 	OPT_INCR('v', "verbose", &verbose,
 		    "be more verbose (show parsed arguments, etc)"),
 	OPT_BOOLEAN('q', "quiet", &params.quiet,
-		    "be quiet (do not show any messages)"),
+		    "be quiet (do not show any mesages)"),
 	OPT_CALLBACK_DEFAULT('l', "list", NULL, "[GROUP:]EVENT",
 			     "list up probe events",
 			     opt_set_filter_with_command, DEFAULT_LIST_FILTER),
@@ -580,12 +555,6 @@ __cmd_probe(int argc, const char **argv)
 	OPT_BOOLEAN(0, "demangle-kernel", &symbol_conf.demangle_kernel,
 		    "Enable kernel symbol demangling"),
 	OPT_BOOLEAN(0, "cache", &probe_conf.cache, "Manipulate probe cache"),
-	OPT_STRING(0, "symfs", &symbol_conf.symfs, "directory",
-		   "Look for files with symbols relative to this directory"),
-	OPT_CALLBACK(0, "target-ns", NULL, "pid",
-		     "target pid for namespace contexts", opt_set_target_ns),
-	OPT_BOOLEAN(0, "bootconfig", &probe_conf.bootconfig,
-		    "Output probe definition with bootconfig format"),
 	OPT_END()
 	};
 	int ret;
@@ -666,15 +635,15 @@ __cmd_probe(int argc, const char **argv)
 			pr_err_with_code("  Error: Failed to show event list.", ret);
 		return ret;
 	case 'F':
-		ret = show_available_funcs(params.target, params.nsi,
-					   params.filter, params.uprobes);
+		ret = show_available_funcs(params.target, params.filter,
+					params.uprobes);
 		if (ret < 0)
 			pr_err_with_code("  Error: Failed to show functions.", ret);
 		return ret;
 #ifdef HAVE_DWARF_SUPPORT
 	case 'L':
 		ret = show_line_range(&params.line_range, params.target,
-				      params.nsi, params.uprobes);
+				      params.uprobes);
 		if (ret < 0)
 			pr_err_with_code("  Error: Failed to show lines.", ret);
 		return ret;
@@ -697,11 +666,6 @@ __cmd_probe(int argc, const char **argv)
 		}
 		break;
 	case 'D':
-		if (probe_conf.bootconfig && params.uprobes) {
-			pr_err("  Error: --bootconfig doesn't support uprobes.\n");
-			return -EINVAL;
-		}
-		__fallthrough;
 	case 'a':
 
 		/* Ensure the last given target is used */
@@ -734,13 +698,13 @@ __cmd_probe(int argc, const char **argv)
 	return 0;
 }
 
-int cmd_probe(int argc, const char **argv)
+int cmd_probe(int argc, const char **argv, const char *prefix)
 {
 	int ret;
 
 	ret = init_params();
 	if (!ret) {
-		ret = __cmd_probe(argc, argv);
+		ret = __cmd_probe(argc, argv, prefix);
 		cleanup_params();
 	}
 

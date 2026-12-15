@@ -127,16 +127,6 @@ static void octeon_irq_free_cd(struct irq_domain *d, unsigned int irq)
 static int octeon_irq_force_ciu_mapping(struct irq_domain *domain,
 					int irq, int line, int bit)
 {
-	struct device_node *of_node;
-	int ret;
-
-	of_node = irq_domain_get_of_node(domain);
-	if (!of_node)
-		return -EINVAL;
-	ret = irq_alloc_desc_at(irq, of_node_to_nid(of_node));
-	if (ret < 0)
-		return ret;
-
 	return irq_domain_associate(domain, irq, line << 6 | bit);
 }
 
@@ -824,7 +814,7 @@ static int octeon_irq_ciu_set_affinity(struct irq_data *data,
 			pen = &per_cpu(octeon_irq_ciu1_en_mirror, cpu);
 
 		if (cpumask_test_cpu(cpu, dest) && enable_one) {
-			enable_one = false;
+			enable_one = 0;
 			__set_bit(cd->bit, pen);
 		} else {
 			__clear_bit(cd->bit, pen);
@@ -1190,8 +1180,8 @@ static int octeon_irq_gpio_xlat(struct irq_domain *d,
 		type = IRQ_TYPE_LEVEL_LOW;
 		break;
 	default:
-		pr_err("Error: (%pOFn) Invalid irq trigger specification: %x\n",
-		       node,
+		pr_err("Error: (%s) Invalid irq trigger specification: %x\n",
+		       node->name,
 		       trigger);
 		type = IRQ_TYPE_LEVEL_LOW;
 		break;
@@ -1454,7 +1444,7 @@ static void octeon_irq_setup_secondary_ciu2(void)
 static int __init octeon_irq_init_ciu(
 	struct device_node *ciu_node, struct device_node *parent)
 {
-	int i, r;
+	unsigned int i, r;
 	struct irq_chip *chip;
 	struct irq_chip *chip_edge;
 	struct irq_chip *chip_mbox;
@@ -1515,20 +1505,10 @@ static int __init octeon_irq_init_ciu(
 			goto err;
 	}
 
-	r = irq_alloc_desc_at(OCTEON_IRQ_MBOX0, -1);
-	if (r < 0) {
-		pr_err("Failed to allocate desc for %s\n", "OCTEON_IRQ_MBOX0");
-		goto err;
-	}
 	r = octeon_irq_set_ciu_mapping(
 		OCTEON_IRQ_MBOX0, 0, 32, 0, chip_mbox, handle_percpu_irq);
 	if (r)
 		goto err;
-	r = irq_alloc_desc_at(OCTEON_IRQ_MBOX1, -1);
-	if (r < 0) {
-		pr_err("Failed to allocate desc for %s\n", "OCTEON_IRQ_MBOX1");
-		goto err;
-	}
 	r = octeon_irq_set_ciu_mapping(
 		OCTEON_IRQ_MBOX1, 0, 33, 0, chip_mbox, handle_percpu_irq);
 	if (r)
@@ -1566,11 +1546,6 @@ static int __init octeon_irq_init_ciu(
 	if (r)
 		goto err;
 
-	r = irq_alloc_descs(OCTEON_IRQ_WDOG0, OCTEON_IRQ_WDOG0, 16, -1);
-	if (r < 0) {
-		pr_err("Failed to allocate desc for %s\n", "OCTEON_IRQ_WDOGx");
-		goto err;
-	}
 	/* CIU_1 */
 	for (i = 0; i < 16; i++) {
 		r = octeon_irq_set_ciu_mapping(
@@ -2218,7 +2193,7 @@ static int octeon_irq_cib_map(struct irq_domain *d,
 	struct octeon_irq_cib_chip_data *cd;
 
 	if (hw >= host_data->max_bits) {
-		pr_err("ERROR: %s mapping %u is too big!\n",
+		pr_err("ERROR: %s mapping %u is to big!\n",
 		       irq_domain_get_of_node(d)->name, (unsigned)hw);
 		return -EINVAL;
 	}
@@ -2299,8 +2274,8 @@ static int __init octeon_irq_init_cib(struct device_node *ciu_node,
 
 	parent_irq = irq_of_parse_and_map(ciu_node, 0);
 	if (!parent_irq) {
-		pr_err("ERROR: Couldn't acquire parent_irq for %pOFn\n",
-			ciu_node);
+		pr_err("ERROR: Couldn't acquire parent_irq for %s\n",
+			ciu_node->name);
 		return -EINVAL;
 	}
 
@@ -2311,7 +2286,7 @@ static int __init octeon_irq_init_cib(struct device_node *ciu_node,
 
 	addr = of_get_address(ciu_node, 0, NULL, NULL);
 	if (!addr) {
-		pr_err("ERROR: Couldn't acquire reg(0) %pOFn\n", ciu_node);
+		pr_err("ERROR: Couldn't acquire reg(0) %s\n", ciu_node->name);
 		return -EINVAL;
 	}
 	host_data->raw_reg = (u64)phys_to_virt(
@@ -2319,7 +2294,7 @@ static int __init octeon_irq_init_cib(struct device_node *ciu_node,
 
 	addr = of_get_address(ciu_node, 1, NULL, NULL);
 	if (!addr) {
-		pr_err("ERROR: Couldn't acquire reg(1) %pOFn\n", ciu_node);
+		pr_err("ERROR: Couldn't acquire reg(1) %s\n", ciu_node->name);
 		return -EINVAL;
 	}
 	host_data->en_reg = (u64)phys_to_virt(
@@ -2327,8 +2302,8 @@ static int __init octeon_irq_init_cib(struct device_node *ciu_node,
 
 	r = of_property_read_u32(ciu_node, "cavium,max-bits", &val);
 	if (r) {
-		pr_err("ERROR: Couldn't read cavium,max-bits from %pOFn\n",
-			ciu_node);
+		pr_err("ERROR: Couldn't read cavium,max-bits from %s\n",
+			ciu_node->name);
 		return r;
 	}
 	host_data->max_bits = val;
@@ -2511,8 +2486,8 @@ void octeon_irq_ciu3_mask_ack(struct irq_data *data)
 }
 
 #ifdef CONFIG_SMP
-static int octeon_irq_ciu3_set_affinity(struct irq_data *data,
-					const struct cpumask *dest, bool force)
+int octeon_irq_ciu3_set_affinity(struct irq_data *data,
+				 const struct cpumask *dest, bool force)
 {
 	union cvmx_ciu3_iscx_ctl isc_ctl;
 	union cvmx_ciu3_iscx_w1c isc_w1c;
@@ -2993,12 +2968,3 @@ void octeon_fixup_irqs(void)
 }
 
 #endif /* CONFIG_HOTPLUG_CPU */
-
-struct irq_domain *octeon_irq_get_block_domain(int node, uint8_t block)
-{
-	struct octeon_ciu3_info *ciu3_info;
-
-	ciu3_info = octeon_ciu3_info_per_node[node & CVMX_NODE_MASK];
-	return ciu3_info->domain[block];
-}
-EXPORT_SYMBOL(octeon_irq_get_block_domain);

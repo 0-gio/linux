@@ -1,58 +1,16 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef _LINUX_STRING_H_
 #define _LINUX_STRING_H_
+
 
 #include <linux/compiler.h>	/* for inline */
 #include <linux/types.h>	/* for size_t */
 #include <linux/stddef.h>	/* for NULL */
-#include <linux/err.h>		/* for ERR_PTR() */
-#include <linux/errno.h>	/* for E2BIG */
-#include <linux/overflow.h>	/* for check_mul_overflow() */
-#include <linux/stdarg.h>
+#include <stdarg.h>
 #include <uapi/linux/string.h>
 
 extern char *strndup_user(const char __user *, long);
 extern void *memdup_user(const void __user *, size_t);
-extern void *vmemdup_user(const void __user *, size_t);
 extern void *memdup_user_nul(const void __user *, size_t);
-
-/**
- * memdup_array_user - duplicate array from user space
- * @src: source address in user space
- * @n: number of array members to copy
- * @size: size of one array member
- *
- * Return: an ERR_PTR() on failure. Result is physically
- * contiguous, to be freed by kfree().
- */
-static inline void *memdup_array_user(const void __user *src, size_t n, size_t size)
-{
-	size_t nbytes;
-
-	if (check_mul_overflow(n, size, &nbytes))
-		return ERR_PTR(-EOVERFLOW);
-
-	return memdup_user(src, nbytes);
-}
-
-/**
- * vmemdup_array_user - duplicate array from user space
- * @src: source address in user space
- * @n: number of array members to copy
- * @size: size of one array member
- *
- * Return: an ERR_PTR() on failure. Result may be not
- * physically contiguous. Use kvfree() to free.
- */
-static inline void *vmemdup_array_user(const void __user *src, size_t n, size_t size)
-{
-	size_t nbytes;
-
-	if (check_mul_overflow(n, size, &nbytes))
-		return ERR_PTR(-EOVERFLOW);
-
-	return vmemdup_user(src, nbytes);
-}
 
 /*
  * Include machine specific inline routines
@@ -102,7 +60,6 @@ extern char * strchr(const char *,int);
 #ifndef __HAVE_ARCH_STRCHRNUL
 extern char * strchrnul(const char *,int);
 #endif
-extern char * strnchrnul(const char *, size_t, int);
 #ifndef __HAVE_ARCH_STRNCHR
 extern char * strnchr(const char *, size_t, int);
 #endif
@@ -176,13 +133,6 @@ static inline void *memset_p(void **p, void *v, __kernel_size_t n)
 		return memset64((uint64_t *)p, (uintptr_t)v, n);
 }
 
-extern void **__memcat_p(void **a, void **b);
-#define memcat_p(a, b) ({					\
-	BUILD_BUG_ON_MSG(!__same_type(*(a), *(b)),		\
-			 "type mismatch in memcat_p()");	\
-	(typeof(*a) *)__memcat_p((void **)(a), (void **)(b));	\
-})
-
 #ifndef __HAVE_ARCH_MEMCPY
 extern void * memcpy(void *,const void *,__kernel_size_t);
 #endif
@@ -201,13 +151,6 @@ extern int bcmp(const void *,const void *,__kernel_size_t);
 #ifndef __HAVE_ARCH_MEMCHR
 extern void * memchr(const void *,int,__kernel_size_t);
 #endif
-#ifndef __HAVE_ARCH_MEMCPY_FLUSHCACHE
-static inline void memcpy_flushcache(void *dst, const void *src, size_t cnt)
-{
-	memcpy(dst, src, cnt);
-}
-#endif
-
 void *memchr_inv(const void *s, int c, size_t n);
 char *strreplace(char *s, char old, char new);
 
@@ -223,17 +166,13 @@ extern char **argv_split(gfp_t gfp, const char *str, int *argcp);
 extern void argv_free(char **argv);
 
 extern bool sysfs_streq(const char *s1, const char *s2);
-int match_string(const char * const *array, size_t n, const char *string);
-int __sysfs_match_string(const char * const *array, size_t n, const char *s);
+extern int kstrtobool(const char *s, bool *res);
+static inline int strtobool(const char *s, bool *res)
+{
+	return kstrtobool(s, res);
+}
 
-/**
- * sysfs_match_string - matches given string in an array
- * @_a: array of strings
- * @_s: string to match with
- *
- * Helper for __sysfs_match_string(). Calculates the size of @a automatically.
- */
-#define sysfs_match_string(_a, _s) __sysfs_match_string(_a, ARRAY_SIZE(_a), _s)
+int match_string(const char * const *array, size_t n, const char *string);
 
 #ifdef CONFIG_BINARY_PRINTF
 int vbin_printf(u32 *bin_buf, size_t size, const char *fmt, va_list args);
@@ -243,8 +182,6 @@ int bprintf(u32 *bin_buf, size_t size, const char *fmt, ...) __printf(3, 4);
 
 extern ssize_t memory_read_from_buffer(void *to, size_t count, loff_t *ppos,
 				       const void *from, size_t available);
-
-int ptr_to_hashval(const void *ptr, unsigned long *hashval_out);
 
 /**
  * strstarts - does @str start with @prefix?
@@ -257,26 +194,7 @@ static inline bool strstarts(const char *str, const char *prefix)
 }
 
 size_t memweight(const void *ptr, size_t bytes);
-
-/**
- * memzero_explicit - Fill a region of memory (e.g. sensitive
- *		      keying data) with 0s.
- * @s: Pointer to the start of the area.
- * @count: The size of the area.
- *
- * Note: usually using memset() is just fine (!), but in cases
- * where clearing out _local_ data at the end of a scope is
- * necessary, memzero_explicit() should be used instead in
- * order to prevent the compiler from optimising away zeroing.
- *
- * memzero_explicit() doesn't need an arch-specific version as
- * it just invokes the one of memset() implicitly.
- */
-static inline void memzero_explicit(void *s, size_t count)
-{
-	memset(s, 0, count);
-	barrier_data(s);
-}
+void memzero_explicit(void *s, size_t count);
 
 /**
  * kbasename - return the last part of a pathname.
@@ -289,22 +207,6 @@ static inline const char *kbasename(const char *path)
 	return tail ? tail + 1 : path;
 }
 
-#define __FORTIFY_INLINE extern __always_inline __attribute__((gnu_inline))
-#define __RENAME(x) __asm__(#x)
-
-void fortify_panic(const char *name) __noreturn __cold;
-void __read_overflow(void) __compiletime_error("detected read beyond size of object passed as 1st parameter");
-void __read_overflow2(void) __compiletime_error("detected read beyond size of object passed as 2nd parameter");
-void __read_overflow3(void) __compiletime_error("detected read beyond size of object passed as 3rd parameter");
-void __write_overflow(void) __compiletime_error("detected write beyond size of object passed as 1st parameter");
-
-#if !defined(__NO_FORTIFY) && defined(__OPTIMIZE__) && defined(CONFIG_FORTIFY_SOURCE)
-#include <linux/fortify-string.h>
-#endif
-
-void memcpy_and_pad(void *dest, size_t dest_len, const void *src, size_t count,
-		    int pad);
-
 /**
  * str_has_prefix - Test if a string has a given prefix
  * @str: The string to test
@@ -316,9 +218,8 @@ void memcpy_and_pad(void *dest, size_t dest_len, const void *src, size_t count,
  * But this can lead to bugs due to typos, or if prefix is a pointer
  * and not a constant. Instead use str_has_prefix().
  *
- * Returns:
- * * strlen(@prefix) if @str starts with @prefix
- * * 0 if @str does not start with @prefix
+ * Returns: 0 if @str does not start with @prefix
+         strlen(@prefix) if @str does start with @prefix
  */
 static __always_inline size_t str_has_prefix(const char *str, const char *prefix)
 {

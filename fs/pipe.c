@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  *  linux/fs/pipe.c
  *
@@ -14,7 +13,6 @@
 #include <linux/fs.h>
 #include <linux/log2.h>
 #include <linux/mount.h>
-#include <linux/pseudo_fs.h>
 #include <linux/magic.h>
 #include <linux/pipe_fs_i.h>
 #include <linux/uio.h>
@@ -24,9 +22,8 @@
 #include <linux/syscalls.h>
 #include <linux/fcntl.h>
 #include <linux/memcontrol.h>
-#include <linux/watch_queue.h>
 
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 #include <asm/ioctls.h>
 
 #include "internal.h"
@@ -52,6 +49,11 @@
  */
 unsigned int pipe_max_size = 1048576;
 
+/*
+ * Minimum pipe size, as required by POSIX
+ */
+unsigned int pipe_min_size = PAGE_SIZE;
+
 /* Maximum allocatable pages per user. Hard limit is unset by default, soft
  * matches default values.
  */
@@ -59,12 +61,10 @@ unsigned long pipe_user_pages_hard;
 unsigned long pipe_user_pages_soft = PIPE_DEF_BUFFERS * INR_OPEN_CUR;
 
 /*
- * We use head and tail indices that aren't masked off, except at the point of
- * dereference, but rather they're allowed to wrap naturally.  This means there
- * isn't a dead spot in the buffer, but the ring has to be a power of two and
- * <= 2^31.
- * -- David Howells 2019-09-23.
- *
+ * We use a start+len construction, which provides full use of the 
+ * allocated memory.
+ * -- Florian Coosmann (FGC)
+ * 
  * Reads with count = 0 should always return 0.
  * -- Julian Bradfield 1999-06-07.
  *
@@ -121,6 +121,22 @@ void pipe_double_lock(struct pipe_inode_info *pipe1,
 	}
 }
 
+/* Drop the inode semaphore and wait for a pipe event, atomically */
+void pipe_wait(struct pipe_inode_info *pipe)
+{
+	DEFINE_WAIT(wait);
+
+	/*
+	 * Pipes are system-local resources, so sleeping on them
+	 * is considered a noninteractive wait:
+	 */
+	prepare_to_wait(&pipe->wait, &wait, TASK_INTERRUPTIBLE);
+	pipe_unlock(pipe);
+	schedule();
+	finish_wait(&pipe->wait, &wait);
+	pipe_lock(pipe);
+}
+
 static void anon_pipe_buf_release(struct pipe_inode_info *pipe,
 				  struct pipe_buffer *buf)
 {
@@ -137,20 +153,22 @@ static void anon_pipe_buf_release(struct pipe_inode_info *pipe,
 		put_page(page);
 }
 
-static bool anon_pipe_buf_try_steal(struct pipe_inode_info *pipe,
-		struct pipe_buffer *buf)
+static int anon_pipe_buf_steal(struct pipe_inode_info *pipe,
+			       struct pipe_buffer *buf)
 {
 	struct page *page = buf->page;
 
-	if (page_count(page) != 1)
-		return false;
-	memcg_kmem_uncharge_page(page, 0);
-	__SetPageLocked(page);
-	return true;
+	if (page_count(page) == 1) {
+		if (memcg_kmem_enabled())
+			memcg_kmem_uncharge(page, 0);
+		__SetPageLocked(page);
+		return 0;
+	}
+	return 1;
 }
 
 /**
- * generic_pipe_buf_try_steal - attempt to take ownership of a &pipe_buffer
+ * generic_pipe_buf_steal - attempt to take ownership of a &pipe_buffer
  * @pipe:	the pipe that the buffer belongs to
  * @buf:	the buffer to attempt to steal
  *
@@ -161,8 +179,8 @@ static bool anon_pipe_buf_try_steal(struct pipe_inode_info *pipe,
  *	he wishes; the typical use is insertion into a different file
  *	page cache.
  */
-bool generic_pipe_buf_try_steal(struct pipe_inode_info *pipe,
-		struct pipe_buffer *buf)
+int generic_pipe_buf_steal(struct pipe_inode_info *pipe,
+			   struct pipe_buffer *buf)
 {
 	struct page *page = buf->page;
 
@@ -173,11 +191,12 @@ bool generic_pipe_buf_try_steal(struct pipe_inode_info *pipe,
 	 */
 	if (page_count(page) == 1) {
 		lock_page(page);
-		return true;
+		return 0;
 	}
-	return false;
+
+	return 1;
 }
-EXPORT_SYMBOL(generic_pipe_buf_try_steal);
+EXPORT_SYMBOL(generic_pipe_buf_steal);
 
 /**
  * generic_pipe_buf_get - get a reference to a &struct pipe_buffer
@@ -186,7 +205,7 @@ EXPORT_SYMBOL(generic_pipe_buf_try_steal);
  *
  * Description:
  *	This function grabs an extra reference to @buf. It's used in
- *	the tee() system call, when we duplicate the buffers in one
+ *	in the tee() system call, when we duplicate the buffers in one
  *	pipe into another.
  */
 bool generic_pipe_buf_get(struct pipe_inode_info *pipe, struct pipe_buffer *buf)
@@ -194,6 +213,22 @@ bool generic_pipe_buf_get(struct pipe_inode_info *pipe, struct pipe_buffer *buf)
 	return try_get_page(buf->page);
 }
 EXPORT_SYMBOL(generic_pipe_buf_get);
+
+/**
+ * generic_pipe_buf_confirm - verify contents of the pipe buffer
+ * @info:	the pipe that the buffer belongs to
+ * @buf:	the buffer to confirm
+ *
+ * Description:
+ *	This function does nothing, because the generic pipe code uses
+ *	pages that are always good when inserted into the pipe.
+ */
+int generic_pipe_buf_confirm(struct pipe_inode_info *info,
+			     struct pipe_buffer *buf)
+{
+	return 0;
+}
+EXPORT_SYMBOL(generic_pipe_buf_confirm);
 
 /**
  * generic_pipe_buf_release - put a reference to a &struct pipe_buffer
@@ -211,19 +246,33 @@ void generic_pipe_buf_release(struct pipe_inode_info *pipe,
 EXPORT_SYMBOL(generic_pipe_buf_release);
 
 static const struct pipe_buf_operations anon_pipe_buf_ops = {
-	.release	= anon_pipe_buf_release,
-	.try_steal	= anon_pipe_buf_try_steal,
-	.get		= generic_pipe_buf_get,
+	.can_merge = 1,
+	.confirm = generic_pipe_buf_confirm,
+	.release = anon_pipe_buf_release,
+	.steal = anon_pipe_buf_steal,
+	.get = generic_pipe_buf_get,
 };
 
-/* Done while waiting without holding the pipe lock - thus the READ_ONCE() */
-static inline bool pipe_readable(const struct pipe_inode_info *pipe)
-{
-	unsigned int head = READ_ONCE(pipe->head);
-	unsigned int tail = READ_ONCE(pipe->tail);
-	unsigned int writers = READ_ONCE(pipe->writers);
+static const struct pipe_buf_operations anon_pipe_buf_nomerge_ops = {
+	.can_merge = 0,
+	.confirm = generic_pipe_buf_confirm,
+	.release = anon_pipe_buf_release,
+	.steal = anon_pipe_buf_steal,
+	.get = generic_pipe_buf_get,
+};
 
-	return !pipe_empty(head, tail) || !writers;
+static const struct pipe_buf_operations packet_pipe_buf_ops = {
+	.can_merge = 0,
+	.confirm = generic_pipe_buf_confirm,
+	.release = anon_pipe_buf_release,
+	.steal = anon_pipe_buf_steal,
+	.get = generic_pipe_buf_get,
+};
+
+void pipe_buf_mark_unmergeable(struct pipe_buffer *buf)
+{
+	if (buf->ops == &anon_pipe_buf_ops)
+		buf->ops = &anon_pipe_buf_nomerge_ops;
 }
 
 static ssize_t
@@ -232,69 +281,27 @@ pipe_read(struct kiocb *iocb, struct iov_iter *to)
 	size_t total_len = iov_iter_count(to);
 	struct file *filp = iocb->ki_filp;
 	struct pipe_inode_info *pipe = filp->private_data;
-	bool was_full, wake_next_reader = false;
+	int do_wakeup;
 	ssize_t ret;
 
 	/* Null read succeeds. */
 	if (unlikely(total_len == 0))
 		return 0;
 
+	do_wakeup = 0;
 	ret = 0;
 	__pipe_lock(pipe);
-
-	/*
-	 * We only wake up writers if the pipe was full when we started
-	 * reading in order to avoid unnecessary wakeups.
-	 *
-	 * But when we do wake up writers, we do so using a sync wakeup
-	 * (WF_SYNC), because we want them to get going and generate more
-	 * data for us.
-	 */
-	was_full = pipe_full(pipe->head, pipe->tail, pipe->max_usage);
 	for (;;) {
-		/* Read ->head with a barrier vs post_one_notification() */
-		unsigned int head = smp_load_acquire(&pipe->head);
-		unsigned int tail = pipe->tail;
-		unsigned int mask = pipe->ring_size - 1;
-
-#ifdef CONFIG_WATCH_QUEUE
-		if (pipe->note_loss) {
-			struct watch_notification n;
-
-			if (total_len < 8) {
-				if (ret == 0)
-					ret = -ENOBUFS;
-				break;
-			}
-
-			n.type = WATCH_TYPE_META;
-			n.subtype = WATCH_META_LOSS_NOTIFICATION;
-			n.info = watch_sizeof(n);
-			if (copy_to_iter(&n, sizeof(n), to) != sizeof(n)) {
-				if (ret == 0)
-					ret = -EFAULT;
-				break;
-			}
-			ret += sizeof(n);
-			total_len -= sizeof(n);
-			pipe->note_loss = false;
-		}
-#endif
-
-		if (!pipe_empty(head, tail)) {
-			struct pipe_buffer *buf = &pipe->bufs[tail & mask];
+		int bufs = pipe->nrbufs;
+		if (bufs) {
+			int curbuf = pipe->curbuf;
+			struct pipe_buffer *buf = pipe->bufs + curbuf;
 			size_t chars = buf->len;
 			size_t written;
 			int error;
 
-			if (chars > total_len) {
-				if (buf->flags & PIPE_BUF_FLAG_WHOLE) {
-					if (ret == 0)
-						ret = -ENOBUFS;
-					break;
-				}
+			if (chars > total_len)
 				chars = total_len;
-			}
 
 			error = pipe_buf_confirm(pipe, buf);
 			if (error) {
@@ -321,75 +328,50 @@ pipe_read(struct kiocb *iocb, struct iov_iter *to)
 
 			if (!buf->len) {
 				pipe_buf_release(pipe, buf);
-				spin_lock_irq(&pipe->rd_wait.lock);
-#ifdef CONFIG_WATCH_QUEUE
-				if (buf->flags & PIPE_BUF_FLAG_LOSS)
-					pipe->note_loss = true;
-#endif
-				tail++;
-				pipe->tail = tail;
-				spin_unlock_irq(&pipe->rd_wait.lock);
+				curbuf = (curbuf + 1) & (pipe->buffers - 1);
+				pipe->curbuf = curbuf;
+				pipe->nrbufs = --bufs;
+				do_wakeup = 1;
 			}
 			total_len -= chars;
 			if (!total_len)
 				break;	/* common path: read succeeded */
-			if (!pipe_empty(head, tail))	/* More to do? */
-				continue;
 		}
-
+		if (bufs)	/* More to do? */
+			continue;
 		if (!pipe->writers)
 			break;
-		if (ret)
-			break;
-		if (filp->f_flags & O_NONBLOCK) {
-			ret = -EAGAIN;
+		if (!pipe->waiting_writers) {
+			/* syscall merging: Usually we must not sleep
+			 * if O_NONBLOCK is set, or if we got some data.
+			 * But if a writer sleeps in kernel space, then
+			 * we can wait for that data without violating POSIX.
+			 */
+			if (ret)
+				break;
+			if (filp->f_flags & O_NONBLOCK) {
+				ret = -EAGAIN;
+				break;
+			}
+		}
+		if (signal_pending(current)) {
+			if (!ret)
+				ret = -ERESTARTSYS;
 			break;
 		}
-		__pipe_unlock(pipe);
-
-		/*
-		 * We only get here if we didn't actually read anything.
-		 *
-		 * However, we could have seen (and removed) a zero-sized
-		 * pipe buffer, and might have made space in the buffers
-		 * that way.
-		 *
-		 * You can't make zero-sized pipe buffers by doing an empty
-		 * write (not even in packet mode), but they can happen if
-		 * the writer gets an EFAULT when trying to fill a buffer
-		 * that already got allocated and inserted in the buffer
-		 * array.
-		 *
-		 * So we still need to wake up any pending writers in the
-		 * _very_ unlikely case that the pipe was full, but we got
-		 * no data.
-		 */
-		if (unlikely(was_full))
-			wake_up_interruptible_sync_poll(&pipe->wr_wait, EPOLLOUT | EPOLLWRNORM);
-		kill_fasync(&pipe->fasync_writers, SIGIO, POLL_OUT);
-
-		/*
-		 * But because we didn't read anything, at this point we can
-		 * just return directly with -ERESTARTSYS if we're interrupted,
-		 * since we've done any required wakeups and there's no need
-		 * to mark anything accessed. And we've dropped the lock.
-		 */
-		if (wait_event_interruptible_exclusive(pipe->rd_wait, pipe_readable(pipe)) < 0)
-			return -ERESTARTSYS;
-
-		__pipe_lock(pipe);
-		was_full = pipe_full(pipe->head, pipe->tail, pipe->max_usage);
-		wake_next_reader = true;
+		if (do_wakeup) {
+			wake_up_interruptible_sync_poll(&pipe->wait, POLLOUT | POLLWRNORM);
+ 			kill_fasync(&pipe->fasync_writers, SIGIO, POLL_OUT);
+		}
+		pipe_wait(pipe);
 	}
-	if (pipe_empty(pipe->head, pipe->tail))
-		wake_next_reader = false;
 	__pipe_unlock(pipe);
 
-	if (was_full)
-		wake_up_interruptible_sync_poll(&pipe->wr_wait, EPOLLOUT | EPOLLWRNORM);
-	if (wake_next_reader)
-		wake_up_interruptible_sync_poll(&pipe->rd_wait, EPOLLIN | EPOLLRDNORM);
-	kill_fasync(&pipe->fasync_writers, SIGIO, POLL_OUT);
+	/* Signal writers asynchronously that there is more room. */
+	if (do_wakeup) {
+		wake_up_interruptible_sync_poll(&pipe->wait, POLLOUT | POLLWRNORM);
+		kill_fasync(&pipe->fasync_writers, SIGIO, POLL_OUT);
+	}
 	if (ret > 0)
 		file_accessed(filp);
 	return ret;
@@ -400,40 +382,15 @@ static inline int is_packetized(struct file *file)
 	return (file->f_flags & O_DIRECT) != 0;
 }
 
-/* Done while waiting without holding the pipe lock - thus the READ_ONCE() */
-static inline bool pipe_writable(const struct pipe_inode_info *pipe)
-{
-	unsigned int head = READ_ONCE(pipe->head);
-	unsigned int tail = READ_ONCE(pipe->tail);
-	unsigned int max_usage = READ_ONCE(pipe->max_usage);
-
-	return !pipe_full(head, tail, max_usage) ||
-		!READ_ONCE(pipe->readers);
-}
-
 static ssize_t
 pipe_write(struct kiocb *iocb, struct iov_iter *from)
 {
 	struct file *filp = iocb->ki_filp;
 	struct pipe_inode_info *pipe = filp->private_data;
-	unsigned int head;
 	ssize_t ret = 0;
+	int do_wakeup = 0;
 	size_t total_len = iov_iter_count(from);
 	ssize_t chars;
-	bool was_empty = false;
-	bool wake_next_writer = false;
-
-	/*
-	 * Reject writing to watch queue pipes before the point where we lock
-	 * the pipe.
-	 * Otherwise, lockdep would be unhappy if the caller already has another
-	 * pipe locked.
-	 * If we had to support locking a normal pipe and a notification pipe at
-	 * the same time, we could set up lockdep annotations for that, but
-	 * since we don't actually need that, it's simpler to just bail here.
-	 */
-	if (pipe_has_watch_queue(pipe))
-		return -EXDEV;
 
 	/* Null write succeeds. */
 	if (unlikely(total_len == 0))
@@ -447,24 +404,15 @@ pipe_write(struct kiocb *iocb, struct iov_iter *from)
 		goto out;
 	}
 
-	/*
-	 * If it wasn't empty we try to merge new data into
-	 * the last buffer.
-	 *
-	 * That naturally merges small writes, but it also
-	 * page-aligns the rest of the writes for large writes
-	 * spanning multiple pages.
-	 */
-	head = pipe->head;
-	was_empty = pipe_empty(head, pipe->tail);
-	chars = total_len & (PAGE_SIZE-1);
-	if (chars && !was_empty) {
-		unsigned int mask = pipe->ring_size - 1;
-		struct pipe_buffer *buf = &pipe->bufs[(head - 1) & mask];
+	/* We try to merge small writes */
+	chars = total_len & (PAGE_SIZE-1); /* size of the last buffer */
+	if (pipe->nrbufs && chars != 0) {
+		int lastbuf = (pipe->curbuf + pipe->nrbufs - 1) &
+							(pipe->buffers - 1);
+		struct pipe_buffer *buf = pipe->bufs + lastbuf;
 		int offset = buf->offset + buf->len;
 
-		if ((buf->flags & PIPE_BUF_FLAG_CAN_MERGE) &&
-		    offset + chars <= PAGE_SIZE) {
+		if (buf->ops->can_merge && offset + chars <= PAGE_SIZE) {
 			ret = pipe_buf_confirm(pipe, buf);
 			if (ret)
 				goto out;
@@ -474,7 +422,7 @@ pipe_write(struct kiocb *iocb, struct iov_iter *from)
 				ret = -EFAULT;
 				goto out;
 			}
-
+			do_wakeup = 1;
 			buf->len += ret;
 			if (!iov_iter_count(from))
 				goto out;
@@ -482,17 +430,18 @@ pipe_write(struct kiocb *iocb, struct iov_iter *from)
 	}
 
 	for (;;) {
+		int bufs;
+
 		if (!pipe->readers) {
 			send_sig(SIGPIPE, current, 0);
 			if (!ret)
 				ret = -EPIPE;
 			break;
 		}
-
-		head = pipe->head;
-		if (!pipe_full(head, pipe->tail, pipe->max_usage)) {
-			unsigned int mask = pipe->ring_size - 1;
-			struct pipe_buffer *buf = &pipe->bufs[head & mask];
+		bufs = pipe->nrbufs;
+		if (bufs < pipe->buffers) {
+			int newbuf = (pipe->curbuf + bufs) & (pipe->buffers-1);
+			struct pipe_buffer *buf = pipe->bufs + newbuf;
 			struct page *page = pipe->tmp_page;
 			int copied;
 
@@ -504,35 +453,12 @@ pipe_write(struct kiocb *iocb, struct iov_iter *from)
 				}
 				pipe->tmp_page = page;
 			}
-
-			/* Allocate a slot in the ring in advance and attach an
-			 * empty buffer.  If we fault or otherwise fail to use
-			 * it, either the reader will consume it or it'll still
-			 * be there for the next write.
+			/* Always wake up, even if the copy fails. Otherwise
+			 * we lock up (O_NONBLOCK-)readers that sleep due to
+			 * syscall merging.
+			 * FIXME! Is this really true?
 			 */
-			spin_lock_irq(&pipe->rd_wait.lock);
-
-			head = pipe->head;
-			if (pipe_full(head, pipe->tail, pipe->max_usage)) {
-				spin_unlock_irq(&pipe->rd_wait.lock);
-				continue;
-			}
-
-			pipe->head = head + 1;
-			spin_unlock_irq(&pipe->rd_wait.lock);
-
-			/* Insert it into the buffer array */
-			buf = &pipe->bufs[head & mask];
-			buf->page = page;
-			buf->ops = &anon_pipe_buf_ops;
-			buf->offset = 0;
-			buf->len = 0;
-			if (is_packetized(filp))
-				buf->flags = PIPE_BUF_FLAG_PACKET;
-			else
-				buf->flags = PIPE_BUF_FLAG_CAN_MERGE;
-			pipe->tmp_page = NULL;
-
+			do_wakeup = 1;
 			copied = copy_page_from_iter(page, 0, PAGE_SIZE, from);
 			if (unlikely(copied < PAGE_SIZE && iov_iter_count(from))) {
 				if (!ret)
@@ -540,17 +466,25 @@ pipe_write(struct kiocb *iocb, struct iov_iter *from)
 				break;
 			}
 			ret += copied;
+
+			/* Insert it into the buffer array */
+			buf->page = page;
+			buf->ops = &anon_pipe_buf_ops;
 			buf->offset = 0;
 			buf->len = copied;
+			buf->flags = 0;
+			if (is_packetized(filp)) {
+				buf->ops = &packet_pipe_buf_ops;
+				buf->flags = PIPE_BUF_FLAG_PACKET;
+			}
+			pipe->nrbufs = ++bufs;
+			pipe->tmp_page = NULL;
 
 			if (!iov_iter_count(from))
 				break;
 		}
-
-		if (!pipe_full(head, pipe->tail, pipe->max_usage))
+		if (bufs < pipe->buffers)
 			continue;
-
-		/* Wait for buffer space to become available. */
 		if (filp->f_flags & O_NONBLOCK) {
 			if (!ret)
 				ret = -EAGAIN;
@@ -561,44 +495,21 @@ pipe_write(struct kiocb *iocb, struct iov_iter *from)
 				ret = -ERESTARTSYS;
 			break;
 		}
-
-		/*
-		 * We're going to release the pipe lock and wait for more
-		 * space. We wake up any readers if necessary, and then
-		 * after waiting we need to re-check whether the pipe
-		 * become empty while we dropped the lock.
-		 */
-		__pipe_unlock(pipe);
-		if (was_empty)
-			wake_up_interruptible_sync_poll(&pipe->rd_wait, EPOLLIN | EPOLLRDNORM);
-		kill_fasync(&pipe->fasync_readers, SIGIO, POLL_IN);
-		wait_event_interruptible_exclusive(pipe->wr_wait, pipe_writable(pipe));
-		__pipe_lock(pipe);
-		was_empty = pipe_empty(pipe->head, pipe->tail);
-		wake_next_writer = true;
+		if (do_wakeup) {
+			wake_up_interruptible_sync_poll(&pipe->wait, POLLIN | POLLRDNORM);
+			kill_fasync(&pipe->fasync_readers, SIGIO, POLL_IN);
+			do_wakeup = 0;
+		}
+		pipe->waiting_writers++;
+		pipe_wait(pipe);
+		pipe->waiting_writers--;
 	}
 out:
-	if (pipe_full(pipe->head, pipe->tail, pipe->max_usage))
-		wake_next_writer = false;
 	__pipe_unlock(pipe);
-
-	/*
-	 * If we do do a wakeup event, we do a 'sync' wakeup, because we
-	 * want the reader to start processing things asap, rather than
-	 * leave the data pending.
-	 *
-	 * This is particularly important for small writes, because of
-	 * how (for example) the GNU make jobserver uses small writes to
-	 * wake up pending jobs
-	 *
-	 * Epoll nonsensically wants a wakeup whether the pipe
-	 * was already empty or not.
-	 */
-	if (was_empty || pipe->poll_usage)
-		wake_up_interruptible_sync_poll(&pipe->rd_wait, EPOLLIN | EPOLLRDNORM);
-	kill_fasync(&pipe->fasync_readers, SIGIO, POLL_IN);
-	if (wake_next_writer)
-		wake_up_interruptible_sync_poll(&pipe->wr_wait, EPOLLOUT | EPOLLWRNORM);
+	if (do_wakeup) {
+		wake_up_interruptible_sync_poll(&pipe->wait, POLLIN | POLLRDNORM);
+		kill_fasync(&pipe->fasync_readers, SIGIO, POLL_IN);
+	}
 	if (ret > 0 && sb_start_write_trylock(file_inode(filp)->i_sb)) {
 		int err = file_update_time(filp);
 		if (err)
@@ -611,90 +522,53 @@ out:
 static long pipe_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	struct pipe_inode_info *pipe = filp->private_data;
-	int count, head, tail, mask;
+	int count, buf, nrbufs;
 
 	switch (cmd) {
-	case FIONREAD:
-		__pipe_lock(pipe);
-		count = 0;
-		head = pipe->head;
-		tail = pipe->tail;
-		mask = pipe->ring_size - 1;
+		case FIONREAD:
+			__pipe_lock(pipe);
+			count = 0;
+			buf = pipe->curbuf;
+			nrbufs = pipe->nrbufs;
+			while (--nrbufs >= 0) {
+				count += pipe->bufs[buf].len;
+				buf = (buf+1) & (pipe->buffers - 1);
+			}
+			__pipe_unlock(pipe);
 
-		while (tail != head) {
-			count += pipe->bufs[tail & mask].len;
-			tail++;
-		}
-		__pipe_unlock(pipe);
-
-		return put_user(count, (int __user *)arg);
-
-#ifdef CONFIG_WATCH_QUEUE
-	case IOC_WATCH_QUEUE_SET_SIZE: {
-		int ret;
-		__pipe_lock(pipe);
-		ret = watch_queue_set_size(pipe, arg);
-		__pipe_unlock(pipe);
-		return ret;
-	}
-
-	case IOC_WATCH_QUEUE_SET_FILTER:
-		return watch_queue_set_filter(
-			pipe, (struct watch_notification_filter __user *)arg);
-#endif
-
-	default:
-		return -ENOIOCTLCMD;
+			return put_user(count, (int __user *)arg);
+		default:
+			return -ENOIOCTLCMD;
 	}
 }
 
 /* No kernel lock held - fine */
-static __poll_t
+static unsigned int
 pipe_poll(struct file *filp, poll_table *wait)
 {
-	__poll_t mask;
+	unsigned int mask;
 	struct pipe_inode_info *pipe = filp->private_data;
-	unsigned int head, tail;
+	int nrbufs;
 
-	/* Epoll has some historical nasty semantics, this enables them */
-	WRITE_ONCE(pipe->poll_usage, true);
+	poll_wait(filp, &pipe->wait, wait);
 
-	/*
-	 * Reading pipe state only -- no need for acquiring the semaphore.
-	 *
-	 * But because this is racy, the code has to add the
-	 * entry to the poll table _first_ ..
-	 */
-	if (filp->f_mode & FMODE_READ)
-		poll_wait(filp, &pipe->rd_wait, wait);
-	if (filp->f_mode & FMODE_WRITE)
-		poll_wait(filp, &pipe->wr_wait, wait);
-
-	/*
-	 * .. and only then can you do the racy tests. That way,
-	 * if something changes and you got it wrong, the poll
-	 * table entry will wake you up and fix it.
-	 */
-	head = READ_ONCE(pipe->head);
-	tail = READ_ONCE(pipe->tail);
-
+	/* Reading only -- no need for acquiring the semaphore.  */
+	nrbufs = pipe->nrbufs;
 	mask = 0;
 	if (filp->f_mode & FMODE_READ) {
-		if (!pipe_empty(head, tail))
-			mask |= EPOLLIN | EPOLLRDNORM;
+		mask = (nrbufs > 0) ? POLLIN | POLLRDNORM : 0;
 		if (!pipe->writers && filp->f_version != pipe->w_counter)
-			mask |= EPOLLHUP;
+			mask |= POLLHUP;
 	}
 
 	if (filp->f_mode & FMODE_WRITE) {
-		if (!pipe_full(head, tail, pipe->max_usage))
-			mask |= EPOLLOUT | EPOLLWRNORM;
+		mask |= (nrbufs < pipe->buffers) ? POLLOUT | POLLWRNORM : 0;
 		/*
-		 * Most Unices do not set EPOLLERR for FIFOs but on Linux they
+		 * Most Unices do not set POLLERR for FIFOs but on Linux they
 		 * behave exactly like pipes for poll().
 		 */
 		if (!pipe->readers)
-			mask |= EPOLLERR;
+			mask |= POLLERR;
 	}
 
 	return mask;
@@ -726,10 +600,8 @@ pipe_release(struct inode *inode, struct file *file)
 	if (file->f_mode & FMODE_WRITE)
 		pipe->writers--;
 
-	/* Was that the last reader or writer, but not the other side? */
-	if (!pipe->readers != !pipe->writers) {
-		wake_up_interruptible_all(&pipe->rd_wait);
-		wake_up_interruptible_all(&pipe->wr_wait);
+	if (pipe->readers || pipe->writers) {
+		wake_up_interruptible_sync_poll(&pipe->wait, POLLIN | POLLOUT | POLLRDNORM | POLLWRNORM | POLLERR | POLLHUP);
 		kill_fasync(&pipe->fasync_readers, SIGIO, POLL_IN);
 		kill_fasync(&pipe->fasync_writers, SIGIO, POLL_OUT);
 	}
@@ -758,27 +630,23 @@ pipe_fasync(int fd, struct file *filp, int on)
 	return retval;
 }
 
-unsigned long account_pipe_buffers(struct user_struct *user,
-				   unsigned long old, unsigned long new)
+static unsigned long account_pipe_buffers(struct user_struct *user,
+                                 unsigned long old, unsigned long new)
 {
 	return atomic_long_add_return(new - old, &user->pipe_bufs);
 }
 
-bool too_many_pipe_buffers_soft(unsigned long user_bufs)
+static bool too_many_pipe_buffers_soft(unsigned long user_bufs)
 {
-	unsigned long soft_limit = READ_ONCE(pipe_user_pages_soft);
-
-	return soft_limit && user_bufs > soft_limit;
+	return pipe_user_pages_soft && user_bufs > pipe_user_pages_soft;
 }
 
-bool too_many_pipe_buffers_hard(unsigned long user_bufs)
+static bool too_many_pipe_buffers_hard(unsigned long user_bufs)
 {
-	unsigned long hard_limit = READ_ONCE(pipe_user_pages_hard);
-
-	return hard_limit && user_bufs > hard_limit;
+	return pipe_user_pages_hard && user_bufs > pipe_user_pages_hard;
 }
 
-bool pipe_is_unprivileged_user(void)
+static bool is_unprivileged_user(void)
 {
 	return !capable(CAP_SYS_RESOURCE) && !capable(CAP_SYS_ADMIN);
 }
@@ -789,35 +657,31 @@ struct pipe_inode_info *alloc_pipe_info(void)
 	unsigned long pipe_bufs = PIPE_DEF_BUFFERS;
 	struct user_struct *user = get_current_user();
 	unsigned long user_bufs;
-	unsigned int max_size = READ_ONCE(pipe_max_size);
 
 	pipe = kzalloc(sizeof(struct pipe_inode_info), GFP_KERNEL_ACCOUNT);
 	if (pipe == NULL)
 		goto out_free_uid;
 
-	if (pipe_bufs * PAGE_SIZE > max_size && !capable(CAP_SYS_RESOURCE))
-		pipe_bufs = max_size >> PAGE_SHIFT;
+	if (pipe_bufs * PAGE_SIZE > pipe_max_size && !capable(CAP_SYS_RESOURCE))
+		pipe_bufs = pipe_max_size >> PAGE_SHIFT;
 
 	user_bufs = account_pipe_buffers(user, 0, pipe_bufs);
 
-	if (too_many_pipe_buffers_soft(user_bufs) && pipe_is_unprivileged_user()) {
+	if (too_many_pipe_buffers_soft(user_bufs) && is_unprivileged_user()) {
 		user_bufs = account_pipe_buffers(user, pipe_bufs, PIPE_MIN_DEF_BUFFERS);
 		pipe_bufs = PIPE_MIN_DEF_BUFFERS;
 	}
 
-	if (too_many_pipe_buffers_hard(user_bufs) && pipe_is_unprivileged_user())
+	if (too_many_pipe_buffers_hard(user_bufs) && is_unprivileged_user())
 		goto out_revert_acct;
 
 	pipe->bufs = kcalloc(pipe_bufs, sizeof(struct pipe_buffer),
 			     GFP_KERNEL_ACCOUNT);
 
 	if (pipe->bufs) {
-		init_waitqueue_head(&pipe->rd_wait);
-		init_waitqueue_head(&pipe->wr_wait);
+		init_waitqueue_head(&pipe->wait);
 		pipe->r_counter = pipe->w_counter = 1;
-		pipe->max_usage = pipe_bufs;
-		pipe->ring_size = pipe_bufs;
-		pipe->nr_accounted = pipe_bufs;
+		pipe->buffers = pipe_bufs;
 		pipe->user = user;
 		mutex_init(&pipe->mutex);
 		return pipe;
@@ -835,22 +699,13 @@ void free_pipe_info(struct pipe_inode_info *pipe)
 {
 	int i;
 
-#ifdef CONFIG_WATCH_QUEUE
-	if (pipe->watch_queue)
-		watch_queue_clear(pipe->watch_queue);
-#endif
-
-	(void) account_pipe_buffers(pipe->user, pipe->nr_accounted, 0);
+	(void) account_pipe_buffers(pipe->user, pipe->buffers, 0);
 	free_uid(pipe->user);
-	for (i = 0; i < pipe->ring_size; i++) {
+	for (i = 0; i < pipe->buffers; i++) {
 		struct pipe_buffer *buf = pipe->bufs + i;
 		if (buf->ops)
 			pipe_buf_release(pipe, buf);
 	}
-#ifdef CONFIG_WATCH_QUEUE
-	if (pipe->watch_queue)
-		put_watch_queue(pipe->watch_queue);
-#endif
 	if (pipe->tmp_page)
 		__free_page(pipe->tmp_page);
 	kfree(pipe->bufs);
@@ -914,45 +769,55 @@ fail_inode:
 
 int create_pipe_files(struct file **res, int flags)
 {
+	int err;
 	struct inode *inode = get_pipe_inode();
 	struct file *f;
-	int error;
+	struct path path;
+	static struct qstr name = { .name = "" };
 
 	if (!inode)
 		return -ENFILE;
 
-	if (flags & O_NOTIFICATION_PIPE) {
-		error = watch_queue_init(inode->i_pipe);
-		if (error) {
-			free_pipe_info(inode->i_pipe);
-			iput(inode);
-			return error;
-		}
-	}
+	err = -ENOMEM;
+	path.dentry = d_alloc_pseudo(pipe_mnt->mnt_sb, &name);
+	if (!path.dentry)
+		goto err_inode;
+	path.mnt = mntget(pipe_mnt);
 
-	f = alloc_file_pseudo(inode, pipe_mnt, "",
-				O_WRONLY | (flags & (O_NONBLOCK | O_DIRECT)),
-				&pipefifo_fops);
+	d_instantiate(path.dentry, inode);
+
+	f = alloc_file(&path, FMODE_WRITE, &pipefifo_fops);
 	if (IS_ERR(f)) {
-		free_pipe_info(inode->i_pipe);
-		iput(inode);
-		return PTR_ERR(f);
+		err = PTR_ERR(f);
+		goto err_dentry;
 	}
 
+	f->f_flags = O_WRONLY | (flags & (O_NONBLOCK | O_DIRECT));
 	f->private_data = inode->i_pipe;
 
-	res[0] = alloc_file_clone(f, O_RDONLY | (flags & O_NONBLOCK),
-				  &pipefifo_fops);
+	res[0] = alloc_file(&path, FMODE_READ, &pipefifo_fops);
 	if (IS_ERR(res[0])) {
-		put_pipe_info(inode, inode->i_pipe);
-		fput(f);
-		return PTR_ERR(res[0]);
+		err = PTR_ERR(res[0]);
+		goto err_file;
 	}
+
+	path_get(&path);
 	res[0]->private_data = inode->i_pipe;
+	res[0]->f_flags = O_RDONLY | (flags & O_NONBLOCK);
 	res[1] = f;
-	stream_open(inode, res[0]);
-	stream_open(inode, res[1]);
 	return 0;
+
+err_file:
+	put_filp(f);
+err_dentry:
+	free_pipe_info(inode->i_pipe);
+	path_put(&path);
+	return err;
+
+err_inode:
+	free_pipe_info(inode->i_pipe);
+	iput(inode);
+	return err;
 }
 
 static int __do_pipe_flags(int *fd, struct file **files, int flags)
@@ -960,7 +825,7 @@ static int __do_pipe_flags(int *fd, struct file **files, int flags)
 	int error;
 	int fdw, fdr;
 
-	if (flags & ~(O_CLOEXEC | O_NONBLOCK | O_DIRECT | O_NOTIFICATION_PIPE))
+	if (flags & ~(O_CLOEXEC | O_NONBLOCK | O_DIRECT))
 		return -EINVAL;
 
 	error = create_pipe_files(files, flags);
@@ -1005,7 +870,7 @@ int do_pipe_flags(int *fd, int flags)
  * sys_pipe() is the normal C calling standard for creating
  * a pipe. It's not the way Unix traditionally does this, though.
  */
-static int do_pipe2(int __user *fildes, int flags)
+SYSCALL_DEFINE2(pipe2, int __user *, fildes, int, flags)
 {
 	struct file *files[2];
 	int fd[2];
@@ -1027,62 +892,17 @@ static int do_pipe2(int __user *fildes, int flags)
 	return error;
 }
 
-SYSCALL_DEFINE2(pipe2, int __user *, fildes, int, flags)
-{
-	return do_pipe2(fildes, flags);
-}
-
 SYSCALL_DEFINE1(pipe, int __user *, fildes)
 {
-	return do_pipe2(fildes, 0);
+	return sys_pipe2(fildes, 0);
 }
 
-/*
- * This is the stupid "wait for pipe to be readable or writable"
- * model.
- *
- * See pipe_read/write() for the proper kind of exclusive wait,
- * but that requires that we wake up any other readers/writers
- * if we then do not end up reading everything (ie the whole
- * "wake_next_reader/writer" logic in pipe_read/write()).
- */
-void pipe_wait_readable(struct pipe_inode_info *pipe)
-{
-	pipe_unlock(pipe);
-	wait_event_interruptible(pipe->rd_wait, pipe_readable(pipe));
-	pipe_lock(pipe);
-}
-
-void pipe_wait_writable(struct pipe_inode_info *pipe)
-{
-	pipe_unlock(pipe);
-	wait_event_interruptible(pipe->wr_wait, pipe_writable(pipe));
-	pipe_lock(pipe);
-}
-
-/*
- * This depends on both the wait (here) and the wakeup (wake_up_partner)
- * holding the pipe lock, so "*cnt" is stable and we know a wakeup cannot
- * race with the count check and waitqueue prep.
- *
- * Normally in order to avoid races, you'd do the prepare_to_wait() first,
- * then check the condition you're waiting for, and only then sleep. But
- * because of the pipe lock, we can check the condition before being on
- * the wait queue.
- *
- * We use the 'rd_wait' waitqueue for pipe partner waiting.
- */
 static int wait_for_partner(struct pipe_inode_info *pipe, unsigned int *cnt)
 {
-	DEFINE_WAIT(rdwait);
-	int cur = *cnt;
+	int cur = *cnt;	
 
 	while (cur == *cnt) {
-		prepare_to_wait(&pipe->rd_wait, &rdwait, TASK_INTERRUPTIBLE);
-		pipe_unlock(pipe);
-		schedule();
-		finish_wait(&pipe->rd_wait, &rdwait);
-		pipe_lock(pipe);
+		pipe_wait(pipe);
 		if (signal_pending(current))
 			break;
 	}
@@ -1091,7 +911,7 @@ static int wait_for_partner(struct pipe_inode_info *pipe, unsigned int *cnt)
 
 static void wake_up_partner(struct pipe_inode_info *pipe)
 {
-	wake_up_interruptible_all(&pipe->rd_wait);
+	wake_up_interruptible(&pipe->wait);
 }
 
 static int fifo_open(struct inode *inode, struct file *filp)
@@ -1130,9 +950,9 @@ static int fifo_open(struct inode *inode, struct file *filp)
 	__pipe_lock(pipe);
 
 	/* We can only do regular read/write on fifos */
-	stream_open(inode, filp);
+	filp->f_mode &= (FMODE_READ | FMODE_WRITE);
 
-	switch (filp->f_mode & (FMODE_READ | FMODE_WRITE)) {
+	switch (filp->f_mode) {
 	case FMODE_READ:
 	/*
 	 *  O_RDONLY
@@ -1145,7 +965,7 @@ static int fifo_open(struct inode *inode, struct file *filp)
 
 		if (!is_pipe && !pipe->writers) {
 			if ((filp->f_flags & O_NONBLOCK)) {
-				/* suppress EPOLLHUP until we have
+				/* suppress POLLHUP until we have
 				 * seen a writer */
 				filp->f_version = pipe->w_counter;
 			} else {
@@ -1154,7 +974,7 @@ static int fifo_open(struct inode *inode, struct file *filp)
 			}
 		}
 		break;
-
+	
 	case FMODE_WRITE:
 	/*
 	 *  O_WRONLY
@@ -1174,7 +994,7 @@ static int fifo_open(struct inode *inode, struct file *filp)
 				goto err_wr;
 		}
 		break;
-
+	
 	case FMODE_READ | FMODE_WRITE:
 	/*
 	 *  O_RDWR
@@ -1202,13 +1022,13 @@ static int fifo_open(struct inode *inode, struct file *filp)
 
 err_rd:
 	if (!--pipe->readers)
-		wake_up_interruptible(&pipe->wr_wait);
+		wake_up_interruptible(&pipe->wait);
 	ret = -ERESTARTSYS;
 	goto err;
 
 err_wr:
 	if (!--pipe->writers)
-		wake_up_interruptible_all(&pipe->rd_wait);
+		wake_up_interruptible(&pipe->wait);
 	ret = -ERESTARTSYS;
 	goto err;
 
@@ -1228,95 +1048,24 @@ const struct file_operations pipefifo_fops = {
 	.unlocked_ioctl	= pipe_ioctl,
 	.release	= pipe_release,
 	.fasync		= pipe_fasync,
-	.splice_write	= iter_file_splice_write,
 };
 
 /*
  * Currently we rely on the pipe array holding a power-of-2 number
  * of pages. Returns 0 on error.
  */
-unsigned int round_pipe_size(unsigned long size)
+static inline unsigned int round_pipe_size(unsigned int size)
 {
-	if (size > (1U << 31))
+	unsigned long nr_pages;
+
+	if (size < pipe_min_size)
+		size = pipe_min_size;
+
+	nr_pages = (size + PAGE_SIZE - 1) >> PAGE_SHIFT;
+	if (nr_pages == 0)
 		return 0;
 
-	/* Minimum pipe size, as required by POSIX */
-	if (size < PAGE_SIZE)
-		return PAGE_SIZE;
-
-	return roundup_pow_of_two(size);
-}
-
-/*
- * Resize the pipe ring to a number of slots.
- *
- * Note the pipe can be reduced in capacity, but only if the current
- * occupancy doesn't exceed nr_slots; if it does, EBUSY will be
- * returned instead.
- */
-int pipe_resize_ring(struct pipe_inode_info *pipe, unsigned int nr_slots)
-{
-	struct pipe_buffer *bufs;
-	unsigned int head, tail, mask, n;
-
-	bufs = kcalloc(nr_slots, sizeof(*bufs),
-		       GFP_KERNEL_ACCOUNT | __GFP_NOWARN);
-	if (unlikely(!bufs))
-		return -ENOMEM;
-
-	spin_lock_irq(&pipe->rd_wait.lock);
-	mask = pipe->ring_size - 1;
-	head = pipe->head;
-	tail = pipe->tail;
-
-	n = pipe_occupancy(head, tail);
-	if (nr_slots < n) {
-		spin_unlock_irq(&pipe->rd_wait.lock);
-		kfree(bufs);
-		return -EBUSY;
-	}
-
-	/*
-	 * The pipe array wraps around, so just start the new one at zero
-	 * and adjust the indices.
-	 */
-	if (n > 0) {
-		unsigned int h = head & mask;
-		unsigned int t = tail & mask;
-		if (h > t) {
-			memcpy(bufs, pipe->bufs + t,
-			       n * sizeof(struct pipe_buffer));
-		} else {
-			unsigned int tsize = pipe->ring_size - t;
-			if (h > 0)
-				memcpy(bufs + tsize, pipe->bufs,
-				       h * sizeof(struct pipe_buffer));
-			memcpy(bufs, pipe->bufs + t,
-			       tsize * sizeof(struct pipe_buffer));
-		}
-	}
-
-	head = n;
-	tail = 0;
-
-	kfree(pipe->bufs);
-	pipe->bufs = bufs;
-	pipe->ring_size = nr_slots;
-	if (pipe->max_usage > nr_slots)
-		pipe->max_usage = nr_slots;
-	pipe->tail = tail;
-	pipe->head = head;
-
-	if (!pipe_has_watch_queue(pipe)) {
-		pipe->max_usage = nr_slots;
-		pipe->nr_accounted = nr_slots;
-	}
-
-	spin_unlock_irq(&pipe->rd_wait.lock);
-
-	/* This might have made more room for writers */
-	wake_up_interruptible(&pipe->wr_wait);
-	return 0;
+	return roundup_pow_of_two(nr_pages) << PAGE_SHIFT;
 }
 
 /*
@@ -1325,17 +1074,17 @@ int pipe_resize_ring(struct pipe_inode_info *pipe, unsigned int nr_slots)
  */
 static long pipe_set_size(struct pipe_inode_info *pipe, unsigned long arg)
 {
+	struct pipe_buffer *bufs;
+	unsigned int size, nr_pages;
 	unsigned long user_bufs;
-	unsigned int nr_slots, size;
 	long ret = 0;
 
-	if (pipe_has_watch_queue(pipe))
-		return -EBUSY;
-
 	size = round_pipe_size(arg);
-	nr_slots = size >> PAGE_SHIFT;
+	if (size == 0)
+		return -EINVAL;
+	nr_pages = size >> PAGE_SHIFT;
 
-	if (!nr_slots)
+	if (!nr_pages)
 		return -EINVAL;
 
 	/*
@@ -1345,44 +1094,100 @@ static long pipe_set_size(struct pipe_inode_info *pipe, unsigned long arg)
 	 * Decreasing the pipe capacity is always permitted, even
 	 * if the user is currently over a limit.
 	 */
-	if (nr_slots > pipe->max_usage &&
+	if (nr_pages > pipe->buffers &&
 			size > pipe_max_size && !capable(CAP_SYS_RESOURCE))
 		return -EPERM;
 
-	user_bufs = account_pipe_buffers(pipe->user, pipe->nr_accounted, nr_slots);
+	user_bufs = account_pipe_buffers(pipe->user, pipe->buffers, nr_pages);
 
-	if (nr_slots > pipe->max_usage &&
+	if (nr_pages > pipe->buffers &&
 			(too_many_pipe_buffers_hard(user_bufs) ||
 			 too_many_pipe_buffers_soft(user_bufs)) &&
-			pipe_is_unprivileged_user()) {
+			is_unprivileged_user()) {
 		ret = -EPERM;
 		goto out_revert_acct;
 	}
 
-	ret = pipe_resize_ring(pipe, nr_slots);
-	if (ret < 0)
+	/*
+	 * We can shrink the pipe, if arg >= pipe->nrbufs. Since we don't
+	 * expect a lot of shrink+grow operations, just free and allocate
+	 * again like we would do for growing. If the pipe currently
+	 * contains more buffers than arg, then return busy.
+	 */
+	if (nr_pages < pipe->nrbufs) {
+		ret = -EBUSY;
 		goto out_revert_acct;
+	}
 
-	return pipe->max_usage * PAGE_SIZE;
+	bufs = kcalloc(nr_pages, sizeof(*bufs),
+		       GFP_KERNEL_ACCOUNT | __GFP_NOWARN);
+	if (unlikely(!bufs)) {
+		ret = -ENOMEM;
+		goto out_revert_acct;
+	}
+
+	/*
+	 * The pipe array wraps around, so just start the new one at zero
+	 * and adjust the indexes.
+	 */
+	if (pipe->nrbufs) {
+		unsigned int tail;
+		unsigned int head;
+
+		tail = pipe->curbuf + pipe->nrbufs;
+		if (tail < pipe->buffers)
+			tail = 0;
+		else
+			tail &= (pipe->buffers - 1);
+
+		head = pipe->nrbufs - tail;
+		if (head)
+			memcpy(bufs, pipe->bufs + pipe->curbuf, head * sizeof(struct pipe_buffer));
+		if (tail)
+			memcpy(bufs + head, pipe->bufs, tail * sizeof(struct pipe_buffer));
+	}
+
+	pipe->curbuf = 0;
+	kfree(pipe->bufs);
+	pipe->bufs = bufs;
+	pipe->buffers = nr_pages;
+	return nr_pages * PAGE_SIZE;
 
 out_revert_acct:
-	(void) account_pipe_buffers(pipe->user, nr_slots, pipe->nr_accounted);
+	(void) account_pipe_buffers(pipe->user, nr_pages, pipe->buffers);
 	return ret;
 }
 
 /*
- * Note that i_pipe and i_cdev share the same location, so checking ->i_pipe is
- * not enough to verify that this is a pipe.
+ * This should work even if CONFIG_PROC_FS isn't set, as proc_dointvec_minmax
+ * will return an error.
  */
-struct pipe_inode_info *get_pipe_info(struct file *file, bool for_splice)
+int pipe_proc_fn(struct ctl_table *table, int write, void __user *buf,
+		 size_t *lenp, loff_t *ppos)
 {
-	struct pipe_inode_info *pipe = file->private_data;
+	unsigned int rounded_pipe_max_size;
+	int ret;
 
-	if (file->f_op != &pipefifo_fops || !pipe)
-		return NULL;
-	if (for_splice && pipe_has_watch_queue(pipe))
-		return NULL;
-	return pipe;
+	ret = proc_dointvec_minmax(table, write, buf, lenp, ppos);
+	if (ret < 0 || !write)
+		return ret;
+
+	rounded_pipe_max_size = round_pipe_size(pipe_max_size);
+	if (rounded_pipe_max_size == 0)
+		return -EINVAL;
+
+	pipe_max_size = rounded_pipe_max_size;
+	return ret;
+}
+
+/*
+ * After the inode slimming patch, i_pipe/i_bdev/i_cdev share the same
+ * location, so checking ->i_pipe is not enough to verify that this is a
+ * pipe.
+ */
+struct pipe_inode_info *get_pipe_info(struct file *file)
+{
+	return file->f_op == &pipefifo_fops ? file->private_data : NULL;
 }
 
 long pipe_fcntl(struct file *file, unsigned int cmd, unsigned long arg)
@@ -1390,7 +1195,7 @@ long pipe_fcntl(struct file *file, unsigned int cmd, unsigned long arg)
 	struct pipe_inode_info *pipe;
 	long ret;
 
-	pipe = get_pipe_info(file, false);
+	pipe = get_pipe_info(file);
 	if (!pipe)
 		return -EBADF;
 
@@ -1401,7 +1206,7 @@ long pipe_fcntl(struct file *file, unsigned int cmd, unsigned long arg)
 		ret = pipe_set_size(pipe, arg);
 		break;
 	case F_GETPIPE_SZ:
-		ret = pipe->max_usage * PAGE_SIZE;
+		ret = pipe->buffers * PAGE_SIZE;
 		break;
 	default:
 		ret = -EINVAL;
@@ -1423,20 +1228,16 @@ static const struct super_operations pipefs_ops = {
  * any operations on the root directory. However, we need a non-trivial
  * d_name - pipe: will go nicely and kill the special-casing in procfs.
  */
-
-static int pipefs_init_fs_context(struct fs_context *fc)
+static struct dentry *pipefs_mount(struct file_system_type *fs_type,
+			 int flags, const char *dev_name, void *data)
 {
-	struct pseudo_fs_context *ctx = init_pseudo(fc, PIPEFS_MAGIC);
-	if (!ctx)
-		return -ENOMEM;
-	ctx->ops = &pipefs_ops;
-	ctx->dops = &pipefs_dentry_operations;
-	return 0;
+	return mount_pseudo(fs_type, "pipe:", &pipefs_ops,
+			&pipefs_dentry_operations, PIPEFS_MAGIC);
 }
 
 static struct file_system_type pipe_fs_type = {
 	.name		= "pipefs",
-	.init_fs_context = pipefs_init_fs_context,
+	.mount		= pipefs_mount,
 	.kill_sb	= kill_anon_super,
 };
 

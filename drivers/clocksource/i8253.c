@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * i8253 PIT clocksource
  */
@@ -33,7 +32,7 @@ bool i8253_clear_counter_on_shutdown __ro_after_init = true;
  * to just read by itself. So use jiffies to emulate a free
  * running counter:
  */
-static u64 i8253_read(struct clocksource *cs)
+static cycle_t i8253_read(struct clocksource *cs)
 {
 	static int old_count;
 	static u32 old_jifs;
@@ -91,7 +90,7 @@ static u64 i8253_read(struct clocksource *cs)
 
 	count = (PIT_LATCH - 1) - count;
 
-	return (u64)(jifs * PIT_LATCH) + count;
+	return (cycle_t)(jifs * PIT_LATCH) + count;
 }
 
 static struct clocksource i8253_cs = {
@@ -108,8 +107,11 @@ int __init clocksource_i8253_init(void)
 #endif
 
 #ifdef CONFIG_CLKEVT_I8253
-void clockevent_i8253_disable(void)
+static int pit_shutdown(struct clock_event_device *evt)
 {
+	if (!clockevent_state_oneshot(evt) && !clockevent_state_periodic(evt))
+		return 0;
+
 	raw_spin_lock(&i8253_lock);
 
 	outb_p(0x30, PIT_MODE);
@@ -120,14 +122,6 @@ void clockevent_i8253_disable(void)
 	}
 
 	raw_spin_unlock(&i8253_lock);
-}
-
-static int pit_shutdown(struct clock_event_device *evt)
-{
-	if (!clockevent_state_oneshot(evt) && !clockevent_state_periodic(evt))
-		return 0;
-
-	clockevent_i8253_disable();
 	return 0;
 }
 

@@ -1,19 +1,16 @@
-# SPDX-License-Identifier: GPL-2.0
 # Makefile for KVM support for MIPS
 #
 
-ccflags-y += -Ivirt/kvm -Iarch/mips/kvm
+common-objs-y = $(addprefix ../../../virt/kvm/, kvm_main.o coalesced_mmio.o)
 
-kvm-y := $(addprefix ../../../virt/kvm/, kvm_main.o coalesced_mmio.o eventfd.o binary_stats.o)
-kvm-$(CONFIG_CPU_HAS_MSA) += msa.o
+EXTRA_CFLAGS += -Ivirt/kvm -Iarch/mips/kvm
 
-kvm-y +=    mips.o emulate.o entry.o \
-	    interrupt.o stats.o \
-	    fpu.o
-kvm-y += hypcall.o
-kvm-y += mmu.o
-kvm-$(CONFIG_CPU_LOONGSON64) += loongson_ipi.o
+common-objs-$(CONFIG_CPU_HAS_MSA) += msa.o
 
-kvm-y		+= vz.o
+kvm-objs := $(common-objs-y) mips.o emulate.o entry.o \
+	    interrupt.o stats.o commpage.o \
+	    dyntrans.o trap_emul.o fpu.o
+kvm-objs += mmu.o
+
 obj-$(CONFIG_KVM)	+= kvm.o
 obj-y			+= callback.o tlb.o

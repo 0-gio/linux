@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 1999  Eddie C. Dost  (ecd@atecom.com)
  */
@@ -6,7 +5,7 @@
 #include <linux/types.h>
 #include <linux/sched.h>
 
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 #include <asm/reg.h>
 #include <asm/switch_to.h>
 
@@ -225,7 +224,7 @@ record_exception(struct pt_regs *regs, int eflag)
 int
 do_mathemu(struct pt_regs *regs)
 {
-	void *op0 = NULL, *op1 = NULL, *op2 = NULL, *op3 = NULL;
+	void *op0 = 0, *op1 = 0, *op2 = 0, *op3 = 0;
 	unsigned long pc = regs->nip;
 	signed short sdisp;
 	u32 insn = 0;
@@ -234,7 +233,7 @@ do_mathemu(struct pt_regs *regs)
 	int type = 0;
 	int eflag, trap;
 
-	if (get_user(insn, (u32 __user *)pc))
+	if (get_user(insn, (u32 *)pc))
 		return -EFAULT;
 
 	switch (insn >> 26) {
@@ -453,7 +452,7 @@ do_mathemu(struct pt_regs *regs)
 		break;
 	}
 
-	regs_add_return_ip(regs, 4);
+	regs->nip += 4;
 	return 0;
 
 illegal:

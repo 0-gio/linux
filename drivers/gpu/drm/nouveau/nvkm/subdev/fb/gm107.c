@@ -32,11 +32,11 @@ gm107_fb = {
 	.init_page = gf100_fb_init_page,
 	.intr = gf100_fb_intr,
 	.ram_new = gm107_ram_new,
-	.default_bigpage = 17,
+	.memtype_valid = gf100_fb_memtype_valid,
 };
 
 int
-gm107_fb_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst, struct nvkm_fb **pfb)
+gm107_fb_new(struct nvkm_device *device, int index, struct nvkm_fb **pfb)
 {
-	return gf100_fb_new_(&gm107_fb, device, type, inst, pfb);
+	return gf100_fb_new_(&gm107_fb, device, index, pfb);
 }

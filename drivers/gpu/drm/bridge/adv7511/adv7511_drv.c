@@ -1,24 +1,21 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Analog Devices ADV7511 HDMI transmitter driver
  *
  * Copyright 2012 Analog Devices Inc.
+ *
+ * Licensed under the GPL-2.
  */
 
-#include <linux/clk.h>
 #include <linux/device.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
 #include <linux/of_device.h>
 #include <linux/slab.h>
 
-#include <media/cec.h>
-
+#include <drm/drmP.h>
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_edid.h>
-#include <drm/drm_print.h>
-#include <drm/drm_probe_helper.h>
 
 #include "adv7511.h"
 
@@ -202,14 +199,17 @@ static const uint16_t adv7511_csc_ycbcr_to_rgb[] = {
 
 static void adv7511_set_config_csc(struct adv7511 *adv7511,
 				   struct drm_connector *connector,
-				   bool rgb, bool hdmi_mode)
+				   bool rgb)
 {
 	struct adv7511_video_config config;
 	bool output_format_422, output_format_ycbcr;
 	unsigned int mode;
 	uint8_t infoframe[17];
 
-	config.hdmi_mode = hdmi_mode;
+	if (adv7511->edid)
+		config.hdmi_mode = drm_detect_hdmi_monitor(adv7511->edid);
+	else
+		config.hdmi_mode = false;
 
 	hdmi_avi_infoframe_init(&config.avi_infoframe);
 
@@ -338,11 +338,9 @@ static void __adv7511_power_on(struct adv7511 *adv7511)
 		 * Still, let's be safe and stick to the documentation.
 		 */
 		regmap_write(adv7511->regmap, ADV7511_REG_INT_ENABLE(0),
-			     ADV7511_INT0_EDID_READY | ADV7511_INT0_HPD);
-		regmap_update_bits(adv7511->regmap,
-				   ADV7511_REG_INT_ENABLE(1),
-				   ADV7511_INT1_DDC_ERROR,
-				   ADV7511_INT1_DDC_ERROR);
+			     ADV7511_INT0_EDID_READY);
+		regmap_write(adv7511->regmap, ADV7511_REG_INT_ENABLE(1),
+			     ADV7511_INT1_DDC_ERROR);
 	}
 
 	/*
@@ -351,17 +349,11 @@ static void __adv7511_power_on(struct adv7511 *adv7511)
 	 * from standby or are enabled. When the HPD goes low the adv7511 is
 	 * reset and the outputs are disabled which might cause the monitor to
 	 * go to standby again. To avoid this we ignore the HPD pin for the
-	 * first few seconds after enabling the output. On the other hand
-	 * adv7535 require to enable HPD Override bit for proper HPD.
+	 * first few seconds after enabling the output.
 	 */
-	if (adv7511->type == ADV7535)
-		regmap_update_bits(adv7511->regmap, ADV7511_REG_POWER2,
-				   ADV7535_REG_POWER2_HPD_OVERRIDE,
-				   ADV7535_REG_POWER2_HPD_OVERRIDE);
-	else
-		regmap_update_bits(adv7511->regmap, ADV7511_REG_POWER2,
-				   ADV7511_REG_POWER2_HPD_SRC_MASK,
-				   ADV7511_REG_POWER2_HPD_SRC_NONE);
+	regmap_update_bits(adv7511->regmap, ADV7511_REG_POWER2,
+			   ADV7511_REG_POWER2_HPD_SRC_MASK,
+			   ADV7511_REG_POWER2_HPD_SRC_NONE);
 }
 
 static void adv7511_power_on(struct adv7511 *adv7511)
@@ -373,7 +365,7 @@ static void adv7511_power_on(struct adv7511 *adv7511)
 	 */
 	regcache_sync(adv7511->regmap);
 
-	if (adv7511->type == ADV7533 || adv7511->type == ADV7535)
+	if (adv7511->type == ADV7533)
 		adv7533_dsi_power_on(adv7511);
 	adv7511->powered = true;
 }
@@ -381,23 +373,16 @@ static void adv7511_power_on(struct adv7511 *adv7511)
 static void __adv7511_power_off(struct adv7511 *adv7511)
 {
 	/* TODO: setup additional power down modes */
-	if (adv7511->type == ADV7535)
-		regmap_update_bits(adv7511->regmap, ADV7511_REG_POWER2,
-				   ADV7535_REG_POWER2_HPD_OVERRIDE, 0);
-
 	regmap_update_bits(adv7511->regmap, ADV7511_REG_POWER,
 			   ADV7511_POWER_POWER_DOWN,
 			   ADV7511_POWER_POWER_DOWN);
-	regmap_update_bits(adv7511->regmap,
-			   ADV7511_REG_INT_ENABLE(1),
-			   ADV7511_INT1_DDC_ERROR, 0);
 	regcache_mark_dirty(adv7511->regmap);
 }
 
 static void adv7511_power_off(struct adv7511 *adv7511)
 {
 	__adv7511_power_off(adv7511);
-	if (adv7511->type == ADV7533 || adv7511->type == ADV7535)
+	if (adv7511->type == ADV7533)
 		adv7533_dsi_power_off(adv7511);
 	adv7511->powered = false;
 }
@@ -453,14 +438,7 @@ static void adv7511_hpd_work(struct work_struct *work)
 
 	if (adv7511->connector.status != status) {
 		adv7511->connector.status = status;
-
-		if (adv7511->connector.dev) {
-			if (status == connector_status_disconnected)
-				cec_phys_addr_invalidate(adv7511->cec_adap);
-			drm_kms_helper_hotplug_event(adv7511->connector.dev);
-		} else {
-			drm_bridge_hpd_notify(&adv7511->bridge, status);
-		}
+		drm_kms_helper_hotplug_event(adv7511->connector.dev);
 	}
 }
 
@@ -489,10 +467,6 @@ static int adv7511_irq_process(struct adv7511 *adv7511, bool process_hpd)
 		if (adv7511->i2c_main->irq)
 			wake_up_all(&adv7511->wq);
 	}
-
-#ifdef CONFIG_DRM_I2C_ADV7511_CEC
-	adv7511_cec_irq_process(adv7511, irq1);
-#endif
 
 	return 0;
 }
@@ -604,15 +578,16 @@ static int adv7511_get_edid_block(void *data, u8 *buf, unsigned int block,
  * ADV75xx helpers
  */
 
-static struct edid *adv7511_get_edid(struct adv7511 *adv7511,
-				     struct drm_connector *connector)
+static int adv7511_get_modes(struct adv7511 *adv7511,
+			     struct drm_connector *connector)
 {
 	struct edid *edid;
+	unsigned int count;
 
 	/* Reading the EDID only works if the device is powered */
 	if (!adv7511->powered) {
 		unsigned int edid_i2c_addr =
-					(adv7511->i2c_edid->addr << 1);
+					(adv7511->i2c_main->addr << 1) + 4;
 
 		__adv7511_power_on(adv7511);
 
@@ -626,26 +601,15 @@ static struct edid *adv7511_get_edid(struct adv7511 *adv7511,
 	if (!adv7511->powered)
 		__adv7511_power_off(adv7511);
 
-	adv7511_set_config_csc(adv7511, connector, adv7511->rgb,
-			       drm_detect_hdmi_monitor(edid));
+	kfree(adv7511->edid);
+	adv7511->edid = edid;
+	if (!edid)
+		return 0;
 
-	cec_s_phys_addr_from_edid(adv7511->cec_adap, edid);
-
-	return edid;
-}
-
-static int adv7511_get_modes(struct adv7511 *adv7511,
-			     struct drm_connector *connector)
-{
-	struct edid *edid;
-	unsigned int count;
-
-	edid = adv7511_get_edid(adv7511, connector);
-
-	drm_connector_update_edid_property(connector, edid);
+	drm_mode_connector_update_edid_property(connector, edid);
 	count = drm_add_edid_modes(connector, edid);
 
-	kfree(edid);
+	adv7511_set_config_csc(adv7511, connector, adv7511->rgb);
 
 	return count;
 }
@@ -676,28 +640,22 @@ adv7511_detect(struct adv7511 *adv7511, struct drm_connector *connector)
 	if (status == connector_status_connected && hpd && adv7511->powered) {
 		regcache_mark_dirty(adv7511->regmap);
 		adv7511_power_on(adv7511);
-		if (connector)
-			adv7511_get_modes(adv7511, connector);
+		adv7511_get_modes(adv7511, connector);
 		if (adv7511->status == connector_status_connected)
 			status = connector_status_disconnected;
 	} else {
 		/* Renable HPD sensing */
-		if (adv7511->type == ADV7535)
-			regmap_update_bits(adv7511->regmap, ADV7511_REG_POWER2,
-					   ADV7535_REG_POWER2_HPD_OVERRIDE,
-					   ADV7535_REG_POWER2_HPD_OVERRIDE);
-		else
-			regmap_update_bits(adv7511->regmap, ADV7511_REG_POWER2,
-					   ADV7511_REG_POWER2_HPD_SRC_MASK,
-					   ADV7511_REG_POWER2_HPD_SRC_BOTH);
+		regmap_update_bits(adv7511->regmap, ADV7511_REG_POWER2,
+				   ADV7511_REG_POWER2_HPD_SRC_MASK,
+				   ADV7511_REG_POWER2_HPD_SRC_BOTH);
 	}
 
 	adv7511->status = status;
 	return status;
 }
 
-static enum drm_mode_status adv7511_mode_valid(struct adv7511 *adv7511,
-			      const struct drm_display_mode *mode)
+static int adv7511_mode_valid(struct adv7511 *adv7511,
+			      struct drm_display_mode *mode)
 {
 	if (mode->clock > 165000)
 		return MODE_CLOCK_HIGH;
@@ -706,8 +664,8 @@ static enum drm_mode_status adv7511_mode_valid(struct adv7511 *adv7511,
 }
 
 static void adv7511_mode_set(struct adv7511 *adv7511,
-			     const struct drm_display_mode *mode,
-			     const struct drm_display_mode *adj_mode)
+			     struct drm_display_mode *mode,
+			     struct drm_display_mode *adj_mode)
 {
 	unsigned int low_refresh_rate;
 	unsigned int hsync_polarity = 0;
@@ -786,15 +744,13 @@ static void adv7511_mode_set(struct adv7511 *adv7511,
 	else
 		low_refresh_rate = ADV7511_LOW_REFRESH_RATE_NONE;
 
-	if (adv7511->type == ADV7511)
-		regmap_update_bits(adv7511->regmap, 0xfb,
-				   0x6, low_refresh_rate << 1);
-	else
-		regmap_update_bits(adv7511->regmap, 0x4a,
-				   0xc, low_refresh_rate << 2);
-
+	regmap_update_bits(adv7511->regmap, 0xfb,
+		0x6, low_refresh_rate << 1);
 	regmap_update_bits(adv7511->regmap, 0x17,
 		0x60, (vsync_polarity << 6) | (hsync_polarity << 5));
+
+	if (adv7511->type == ADV7533)
+		adv7533_mode_set(adv7511, adj_mode);
 
 	drm_mode_copy(&adv7511->curr_mode, adj_mode);
 
@@ -806,10 +762,7 @@ static void adv7511_mode_set(struct adv7511 *adv7511,
 	adv7511->f_tmds = mode->clock;
 }
 
-/* -----------------------------------------------------------------------------
- * DRM Connector Operations
- */
-
+/* Connector funcs */
 static struct adv7511 *connector_to_adv7511(struct drm_connector *connector)
 {
 	return container_of(connector, struct adv7511, connector);
@@ -844,7 +797,8 @@ adv7511_connector_detect(struct drm_connector *connector, bool force)
 	return adv7511_detect(adv, connector);
 }
 
-static const struct drm_connector_funcs adv7511_connector_funcs = {
+static struct drm_connector_funcs adv7511_connector_funcs = {
+	.dpms = drm_atomic_helper_connector_dpms,
 	.fill_modes = drm_helper_probe_single_connector_modes,
 	.detect = adv7511_connector_detect,
 	.destroy = drm_connector_cleanup,
@@ -853,40 +807,7 @@ static const struct drm_connector_funcs adv7511_connector_funcs = {
 	.atomic_destroy_state = drm_atomic_helper_connector_destroy_state,
 };
 
-static int adv7511_connector_init(struct adv7511 *adv)
-{
-	struct drm_bridge *bridge = &adv->bridge;
-	int ret;
-
-	if (!bridge->encoder) {
-		DRM_ERROR("Parent encoder object not found");
-		return -ENODEV;
-	}
-
-	if (adv->i2c_main->irq)
-		adv->connector.polled = DRM_CONNECTOR_POLL_HPD;
-	else
-		adv->connector.polled = DRM_CONNECTOR_POLL_CONNECT |
-				DRM_CONNECTOR_POLL_DISCONNECT;
-
-	ret = drm_connector_init(bridge->dev, &adv->connector,
-				 &adv7511_connector_funcs,
-				 DRM_MODE_CONNECTOR_HDMIA);
-	if (ret < 0) {
-		DRM_ERROR("Failed to initialize connector with drm\n");
-		return ret;
-	}
-	drm_connector_helper_add(&adv->connector,
-				 &adv7511_connector_helper_funcs);
-	drm_connector_attach_encoder(&adv->connector, bridge->encoder);
-
-	return 0;
-}
-
-/* -----------------------------------------------------------------------------
- * DRM Bridge Operations
- */
-
+/* Bridge funcs */
 static struct adv7511 *bridge_to_adv7511(struct drm_bridge *bridge)
 {
 	return container_of(bridge, struct adv7511, bridge);
@@ -907,201 +828,53 @@ static void adv7511_bridge_disable(struct drm_bridge *bridge)
 }
 
 static void adv7511_bridge_mode_set(struct drm_bridge *bridge,
-				    const struct drm_display_mode *mode,
-				    const struct drm_display_mode *adj_mode)
+				    struct drm_display_mode *mode,
+				    struct drm_display_mode *adj_mode)
 {
 	struct adv7511 *adv = bridge_to_adv7511(bridge);
 
 	adv7511_mode_set(adv, mode, adj_mode);
 }
 
-static enum drm_mode_status adv7511_bridge_mode_valid(struct drm_bridge *bridge,
-						      const struct drm_display_info *info,
-		const struct drm_display_mode *mode)
+static int adv7511_bridge_attach(struct drm_bridge *bridge)
 {
 	struct adv7511 *adv = bridge_to_adv7511(bridge);
+	int ret;
 
-	if (adv->type == ADV7533 || adv->type == ADV7535)
-		return adv7533_mode_valid(adv, mode);
-	else
-		return adv7511_mode_valid(adv, mode);
-}
-
-static int adv7511_bridge_attach(struct drm_bridge *bridge,
-				 enum drm_bridge_attach_flags flags)
-{
-	struct adv7511 *adv = bridge_to_adv7511(bridge);
-	int ret = 0;
-
-	if (!(flags & DRM_BRIDGE_ATTACH_NO_CONNECTOR)) {
-		ret = adv7511_connector_init(adv);
-		if (ret < 0)
-			return ret;
+	if (!bridge->encoder) {
+		DRM_ERROR("Parent encoder object not found");
+		return -ENODEV;
 	}
 
-	if (adv->type == ADV7533 || adv->type == ADV7535)
-		ret = adv7533_attach_dsi(adv);
+	adv->connector.polled = DRM_CONNECTOR_POLL_HPD;
 
-	if (adv->i2c_main->irq)
-		regmap_write(adv->regmap, ADV7511_REG_INT_ENABLE(0),
-			     ADV7511_INT0_HPD);
+	ret = drm_connector_init(bridge->dev, &adv->connector,
+				 &adv7511_connector_funcs,
+				 DRM_MODE_CONNECTOR_HDMIA);
+	if (ret) {
+		DRM_ERROR("Failed to initialize connector with drm\n");
+		return ret;
+	}
+	drm_connector_helper_add(&adv->connector,
+				 &adv7511_connector_helper_funcs);
+	drm_mode_connector_attach_encoder(&adv->connector, bridge->encoder);
+
+	if (adv->type == ADV7533)
+		ret = adv7533_attach_dsi(adv);
 
 	return ret;
 }
 
-static enum drm_connector_status adv7511_bridge_detect(struct drm_bridge *bridge)
-{
-	struct adv7511 *adv = bridge_to_adv7511(bridge);
-
-	return adv7511_detect(adv, NULL);
-}
-
-static struct edid *adv7511_bridge_get_edid(struct drm_bridge *bridge,
-					    struct drm_connector *connector)
-{
-	struct adv7511 *adv = bridge_to_adv7511(bridge);
-
-	return adv7511_get_edid(adv, connector);
-}
-
-static void adv7511_bridge_hpd_notify(struct drm_bridge *bridge,
-				      enum drm_connector_status status)
-{
-	struct adv7511 *adv = bridge_to_adv7511(bridge);
-
-	if (status == connector_status_disconnected)
-		cec_phys_addr_invalidate(adv->cec_adap);
-}
-
-static const struct drm_bridge_funcs adv7511_bridge_funcs = {
+static struct drm_bridge_funcs adv7511_bridge_funcs = {
 	.enable = adv7511_bridge_enable,
 	.disable = adv7511_bridge_disable,
 	.mode_set = adv7511_bridge_mode_set,
-	.mode_valid = adv7511_bridge_mode_valid,
 	.attach = adv7511_bridge_attach,
-	.detect = adv7511_bridge_detect,
-	.get_edid = adv7511_bridge_get_edid,
-	.hpd_notify = adv7511_bridge_hpd_notify,
 };
 
 /* -----------------------------------------------------------------------------
  * Probe & remove
  */
-
-static const char * const adv7511_supply_names[] = {
-	"avdd",
-	"dvdd",
-	"pvdd",
-	"bgvdd",
-	"dvdd-3v",
-};
-
-static const char * const adv7533_supply_names[] = {
-	"avdd",
-	"dvdd",
-	"pvdd",
-	"a2vdd",
-	"v3p3",
-	"v1p2",
-};
-
-static int adv7511_init_regulators(struct adv7511 *adv)
-{
-	struct device *dev = &adv->i2c_main->dev;
-	const char * const *supply_names;
-	unsigned int i;
-	int ret;
-
-	if (adv->type == ADV7511) {
-		supply_names = adv7511_supply_names;
-		adv->num_supplies = ARRAY_SIZE(adv7511_supply_names);
-	} else {
-		supply_names = adv7533_supply_names;
-		adv->num_supplies = ARRAY_SIZE(adv7533_supply_names);
-	}
-
-	adv->supplies = devm_kcalloc(dev, adv->num_supplies,
-				     sizeof(*adv->supplies), GFP_KERNEL);
-	if (!adv->supplies)
-		return -ENOMEM;
-
-	for (i = 0; i < adv->num_supplies; i++)
-		adv->supplies[i].supply = supply_names[i];
-
-	ret = devm_regulator_bulk_get(dev, adv->num_supplies, adv->supplies);
-	if (ret)
-		return ret;
-
-	return regulator_bulk_enable(adv->num_supplies, adv->supplies);
-}
-
-static void adv7511_uninit_regulators(struct adv7511 *adv)
-{
-	regulator_bulk_disable(adv->num_supplies, adv->supplies);
-}
-
-static bool adv7511_cec_register_volatile(struct device *dev, unsigned int reg)
-{
-	struct i2c_client *i2c = to_i2c_client(dev);
-	struct adv7511 *adv7511 = i2c_get_clientdata(i2c);
-
-	if (adv7511->type == ADV7533 || adv7511->type == ADV7535)
-		reg -= ADV7533_REG_CEC_OFFSET;
-
-	switch (reg) {
-	case ADV7511_REG_CEC_RX_FRAME_HDR:
-	case ADV7511_REG_CEC_RX_FRAME_DATA0...
-		ADV7511_REG_CEC_RX_FRAME_DATA0 + 14:
-	case ADV7511_REG_CEC_RX_FRAME_LEN:
-	case ADV7511_REG_CEC_RX_BUFFERS:
-	case ADV7511_REG_CEC_TX_LOW_DRV_CNT:
-		return true;
-	}
-
-	return false;
-}
-
-static const struct regmap_config adv7511_cec_regmap_config = {
-	.reg_bits = 8,
-	.val_bits = 8,
-
-	.max_register = 0xff,
-	.cache_type = REGCACHE_RBTREE,
-	.volatile_reg = adv7511_cec_register_volatile,
-};
-
-static int adv7511_init_cec_regmap(struct adv7511 *adv)
-{
-	int ret;
-
-	adv->i2c_cec = i2c_new_ancillary_device(adv->i2c_main, "cec",
-						ADV7511_CEC_I2C_ADDR_DEFAULT);
-	if (IS_ERR(adv->i2c_cec))
-		return PTR_ERR(adv->i2c_cec);
-
-	regmap_write(adv->regmap, ADV7511_REG_CEC_I2C_ADDR,
-		     adv->i2c_cec->addr << 1);
-
-	i2c_set_clientdata(adv->i2c_cec, adv);
-
-	adv->regmap_cec = devm_regmap_init_i2c(adv->i2c_cec,
-					&adv7511_cec_regmap_config);
-	if (IS_ERR(adv->regmap_cec)) {
-		ret = PTR_ERR(adv->regmap_cec);
-		goto err;
-	}
-
-	if (adv->type == ADV7533 || adv->type == ADV7535) {
-		ret = adv7533_patch_cec_registers(adv);
-		if (ret)
-			goto err;
-	}
-
-	return 0;
-err:
-	i2c_unregister_device(adv->i2c_cec);
-	return ret;
-}
 
 static int adv7511_parse_dt(struct device_node *np,
 			    struct adv7511_link_config *config)
@@ -1191,6 +964,8 @@ static int adv7511_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 	struct adv7511_link_config link_config;
 	struct adv7511 *adv7511;
 	struct device *dev = &i2c->dev;
+	unsigned int main_i2c_addr = i2c->addr << 1;
+	unsigned int edid_i2c_addr = main_i2c_addr + 4;
 	unsigned int val;
 	int ret;
 
@@ -1201,7 +976,6 @@ static int adv7511_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 	if (!adv7511)
 		return -ENOMEM;
 
-	adv7511->i2c_main = i2c;
 	adv7511->powered = false;
 	adv7511->status = connector_status_disconnected;
 
@@ -1219,36 +993,26 @@ static int adv7511_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 	if (ret)
 		return ret;
 
-	ret = adv7511_init_regulators(adv7511);
-	if (ret) {
-		dev_err(dev, "failed to init regulators\n");
-		return ret;
-	}
-
 	/*
 	 * The power down GPIO is optional. If present, toggle it from active to
 	 * inactive to wake up the encoder.
 	 */
 	adv7511->gpio_pd = devm_gpiod_get_optional(dev, "pd", GPIOD_OUT_HIGH);
-	if (IS_ERR(adv7511->gpio_pd)) {
-		ret = PTR_ERR(adv7511->gpio_pd);
-		goto uninit_regulators;
-	}
+	if (IS_ERR(adv7511->gpio_pd))
+		return PTR_ERR(adv7511->gpio_pd);
 
 	if (adv7511->gpio_pd) {
-		usleep_range(5000, 6000);
+		mdelay(5);
 		gpiod_set_value_cansleep(adv7511->gpio_pd, 0);
 	}
 
 	adv7511->regmap = devm_regmap_init_i2c(i2c, &adv7511_regmap_config);
-	if (IS_ERR(adv7511->regmap)) {
-		ret = PTR_ERR(adv7511->regmap);
-		goto uninit_regulators;
-	}
+	if (IS_ERR(adv7511->regmap))
+		return PTR_ERR(adv7511->regmap);
 
 	ret = regmap_read(adv7511->regmap, ADV7511_REG_CHIP_REVISION, &val);
 	if (ret)
-		goto uninit_regulators;
+		return ret;
 	dev_dbg(dev, "Rev. %d\n", val);
 
 	if (adv7511->type == ADV7511)
@@ -1258,33 +1022,26 @@ static int adv7511_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 	else
 		ret = adv7533_patch_registers(adv7511);
 	if (ret)
-		goto uninit_regulators;
+		return ret;
+
+	regmap_write(adv7511->regmap, ADV7511_REG_EDID_I2C_ADDR, edid_i2c_addr);
+	regmap_write(adv7511->regmap, ADV7511_REG_PACKET_I2C_ADDR,
+		     main_i2c_addr - 0xa);
+	regmap_write(adv7511->regmap, ADV7511_REG_CEC_I2C_ADDR,
+		     main_i2c_addr - 2);
 
 	adv7511_packet_disable(adv7511, 0xffff);
 
-	adv7511->i2c_edid = i2c_new_ancillary_device(i2c, "edid",
-					ADV7511_EDID_I2C_ADDR_DEFAULT);
-	if (IS_ERR(adv7511->i2c_edid)) {
-		ret = PTR_ERR(adv7511->i2c_edid);
-		goto uninit_regulators;
+	adv7511->i2c_main = i2c;
+	adv7511->i2c_edid = i2c_new_dummy(i2c->adapter, edid_i2c_addr >> 1);
+	if (!adv7511->i2c_edid)
+		return -ENOMEM;
+
+	if (adv7511->type == ADV7533) {
+		ret = adv7533_init_cec(adv7511);
+		if (ret)
+			goto err_i2c_unregister_edid;
 	}
-
-	regmap_write(adv7511->regmap, ADV7511_REG_EDID_I2C_ADDR,
-		     adv7511->i2c_edid->addr << 1);
-
-	adv7511->i2c_packet = i2c_new_ancillary_device(i2c, "packet",
-					ADV7511_PACKET_I2C_ADDR_DEFAULT);
-	if (IS_ERR(adv7511->i2c_packet)) {
-		ret = PTR_ERR(adv7511->i2c_packet);
-		goto err_i2c_unregister_edid;
-	}
-
-	regmap_write(adv7511->regmap, ADV7511_REG_PACKET_I2C_ADDR,
-		     adv7511->i2c_packet->addr << 1);
-
-	ret = adv7511_init_cec_regmap(adv7511);
-	if (ret)
-		goto err_i2c_unregister_packet;
 
 	INIT_WORK(&adv7511->hpd_work, adv7511_hpd_work);
 
@@ -1299,6 +1056,10 @@ static int adv7511_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 			goto err_unregister_cec;
 	}
 
+	/* CEC is unused for now */
+	regmap_write(adv7511->regmap, ADV7511_REG_CEC_CTRL,
+		     ADV7511_CEC_CTRL_POWER_DOWN);
+
 	adv7511_power_off(adv7511);
 
 	i2c_set_clientdata(i2c, adv7511);
@@ -1306,31 +1067,21 @@ static int adv7511_probe(struct i2c_client *i2c, const struct i2c_device_id *id)
 	if (adv7511->type == ADV7511)
 		adv7511_set_link_config(adv7511, &link_config);
 
-	ret = adv7511_cec_init(dev, adv7511);
-	if (ret)
-		goto err_unregister_cec;
-
 	adv7511->bridge.funcs = &adv7511_bridge_funcs;
-	adv7511->bridge.ops = DRM_BRIDGE_OP_DETECT | DRM_BRIDGE_OP_EDID
-			    | DRM_BRIDGE_OP_HPD;
 	adv7511->bridge.of_node = dev->of_node;
-	adv7511->bridge.type = DRM_MODE_CONNECTOR_HDMIA;
 
-	drm_bridge_add(&adv7511->bridge);
+	ret = drm_bridge_add(&adv7511->bridge);
+	if (ret) {
+		dev_err(dev, "failed to add adv7511 bridge\n");
+		goto err_unregister_cec;
+	}
 
-	adv7511_audio_init(dev, adv7511);
 	return 0;
 
 err_unregister_cec:
-	cec_unregister_adapter(adv7511->cec_adap);
-	i2c_unregister_device(adv7511->i2c_cec);
-	clk_disable_unprepare(adv7511->cec_clk);
-err_i2c_unregister_packet:
-	i2c_unregister_device(adv7511->i2c_packet);
+	adv7533_uninit_cec(adv7511);
 err_i2c_unregister_edid:
 	i2c_unregister_device(adv7511->i2c_edid);
-uninit_regulators:
-	adv7511_uninit_regulators(adv7511);
 
 	return ret;
 }
@@ -1339,21 +1090,16 @@ static int adv7511_remove(struct i2c_client *i2c)
 {
 	struct adv7511 *adv7511 = i2c_get_clientdata(i2c);
 
-	if (adv7511->type == ADV7533 || adv7511->type == ADV7535)
+	if (adv7511->type == ADV7533) {
 		adv7533_detach_dsi(adv7511);
-
-	adv7511_uninit_regulators(adv7511);
+		adv7533_uninit_cec(adv7511);
+	}
 
 	drm_bridge_remove(&adv7511->bridge);
 
-	adv7511_audio_exit(adv7511);
-
-	cec_unregister_adapter(adv7511->cec_adap);
-	i2c_unregister_device(adv7511->i2c_cec);
-	clk_disable_unprepare(adv7511->cec_clk);
-
-	i2c_unregister_device(adv7511->i2c_packet);
 	i2c_unregister_device(adv7511->i2c_edid);
+
+	kfree(adv7511->edid);
 
 	return 0;
 }
@@ -1362,8 +1108,9 @@ static const struct i2c_device_id adv7511_i2c_ids[] = {
 	{ "adv7511", ADV7511 },
 	{ "adv7511w", ADV7511 },
 	{ "adv7513", ADV7511 },
+#ifdef CONFIG_DRM_I2C_ADV7533
 	{ "adv7533", ADV7533 },
-	{ "adv7535", ADV7535 },
+#endif
 	{ }
 };
 MODULE_DEVICE_TABLE(i2c, adv7511_i2c_ids);
@@ -1372,8 +1119,9 @@ static const struct of_device_id adv7511_of_ids[] = {
 	{ .compatible = "adi,adv7511", .data = (void *)ADV7511 },
 	{ .compatible = "adi,adv7511w", .data = (void *)ADV7511 },
 	{ .compatible = "adi,adv7513", .data = (void *)ADV7511 },
+#ifdef CONFIG_DRM_I2C_ADV7533
 	{ .compatible = "adi,adv7533", .data = (void *)ADV7533 },
-	{ .compatible = "adi,adv7535", .data = (void *)ADV7535 },
+#endif
 	{ }
 };
 MODULE_DEVICE_TABLE(of, adv7511_of_ids);
@@ -1394,21 +1142,10 @@ static struct i2c_driver adv7511_driver = {
 
 static int __init adv7511_init(void)
 {
-	int ret;
+	if (IS_ENABLED(CONFIG_DRM_MIPI_DSI))
+		mipi_dsi_driver_register(&adv7533_dsi_driver);
 
-	if (IS_ENABLED(CONFIG_DRM_MIPI_DSI)) {
-		ret = mipi_dsi_driver_register(&adv7533_dsi_driver);
-		if (ret)
-			return ret;
-	}
-
-	ret = i2c_add_driver(&adv7511_driver);
-	if (ret) {
-		if (IS_ENABLED(CONFIG_DRM_MIPI_DSI))
-			mipi_dsi_driver_unregister(&adv7533_dsi_driver);
-	}
-
-	return ret;
+	return i2c_add_driver(&adv7511_driver);
 }
 module_init(adv7511_init);
 

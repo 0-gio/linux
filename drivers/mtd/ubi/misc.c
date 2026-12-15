@@ -1,6 +1,19 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Copyright (c) International Business Machines Corp., 2006
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See
+ * the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  *
  * Author: Artem Bityutskiy (Битюцкий Артём)
  */
@@ -79,6 +92,7 @@ int ubi_check_volume(struct ubi_device *ubi, int vol_id)
 	vfree(buf);
 	return err;
 }
+EXPORT_SYMBOL_GPL(ubi_check_volume);
 
 /**
  * ubi_update_reserved - update bad eraseblock handling accounting data.
@@ -173,6 +187,7 @@ void ubi_warn(const struct ubi_device *ubi, const char *fmt, ...)
 
 	va_end(args);
 }
+EXPORT_SYMBOL_GPL(ubi_warn);
 
 /* UBI error messages */
 void ubi_err(const struct ubi_device *ubi, const char *fmt, ...)
@@ -189,3 +204,4 @@ void ubi_err(const struct ubi_device *ubi, const char *fmt, ...)
 	       ubi->ubi_num, __builtin_return_address(0), &vaf);
 	va_end(args);
 }
+EXPORT_SYMBOL_GPL(ubi_err);

@@ -13,12 +13,9 @@
 #include <linux/mm.h>
 #include <linux/ptrace.h>
 #include <linux/sched.h>
-#include <linux/sched/debug.h>
 #include <linux/interrupt.h>
 #include <linux/extable.h>
 #include <linux/uaccess.h>
-#include <linux/hugetlb.h>
-#include <linux/perf_event.h>
 
 #include <asm/traps.h>
 
@@ -30,6 +27,8 @@
 
 #define BITSSET		0x1c0	/* for identifying LDCW */
 
+
+DEFINE_PER_CPU(struct exception_data, exception_data);
 
 int show_unhandled_signals = 1;
 
@@ -67,7 +66,6 @@ parisc_acctyp(unsigned long code, unsigned int inst)
 	case 0x30000000: /* coproc2 */
 		if (bit22set(inst))
 			return VM_WRITE;
-		fallthrough;
 
 	case 0x0: /* indexed/memory management */
 		if (bit22set(inst)) {
@@ -144,6 +142,13 @@ int fixup_exception(struct pt_regs *regs)
 
 	fix = search_exception_tables(regs->iaoq[0]);
 	if (fix) {
+		struct exception_data *d;
+		d = this_cpu_ptr(&exception_data);
+		d->fault_ip = regs->iaoq[0];
+		d->fault_gp = regs->gr[27];
+		d->fault_space = regs->isr;
+		d->fault_addr = regs->ior;
+
 		/*
 		 * Fix up get_user() and put_user().
 		 * ASM_EXCEPTIONTABLE_ENTRY_EFAULT() sets the least-significant
@@ -157,7 +162,6 @@ int fixup_exception(struct pt_regs *regs)
 			/* zero target register for get_user() */
 			if (parisc_acctyp(0, regs->iir) == VM_READ) {
 				int treg = regs->iir & 0x1f;
-				BUG_ON(treg == 0);
 				regs->gr[treg] = 0;
 			}
 		}
@@ -251,8 +255,8 @@ show_signal_msg(struct pt_regs *regs, unsigned long code,
 		vma ? ',':'\n');
 
 	if (vma)
-		pr_cont(" vm_start = 0x%08lx, vm_end = 0x%08lx\n",
-			vma->vm_start, vma->vm_end);
+		pr_warn(KERN_CONT " vm_start = 0x%08lx, vm_end = 0x%08lx\n",
+				vma->vm_start, vma->vm_end);
 
 	show_regs(regs);
 }
@@ -264,7 +268,7 @@ void do_page_fault(struct pt_regs *regs, unsigned long code,
 	struct task_struct *tsk;
 	struct mm_struct *mm;
 	unsigned long acc_type;
-	vm_fault_t fault = 0;
+	int fault;
 	unsigned int flags;
 
 	if (faulthandler_disabled())
@@ -275,16 +279,15 @@ void do_page_fault(struct pt_regs *regs, unsigned long code,
 	if (!mm)
 		goto no_context;
 
-	flags = FAULT_FLAG_DEFAULT;
+	flags = FAULT_FLAG_ALLOW_RETRY | FAULT_FLAG_KILLABLE;
 	if (user_mode(regs))
 		flags |= FAULT_FLAG_USER;
 
 	acc_type = parisc_acctyp(code, regs->iir);
 	if (acc_type & VM_WRITE)
 		flags |= FAULT_FLAG_WRITE;
-	perf_sw_event(PERF_COUNT_SW_PAGE_FAULTS, 1, regs, address);
 retry:
-	mmap_read_lock(mm);
+	down_read(&mm->mmap_sem);
 	vma = find_vma_prev(mm, address, &prev_vma);
 	if (!vma || address < vma->vm_start)
 		goto check_expansion;
@@ -304,9 +307,9 @@ good_area:
 	 * fault.
 	 */
 
-	fault = handle_mm_fault(vma, address, flags, regs);
+	fault = handle_mm_fault(vma, address, flags);
 
-	if (fault_signal_pending(fault, regs))
+	if ((fault & VM_FAULT_RETRY) && fatal_signal_pending(current))
 		return;
 
 	if (unlikely(fault & VM_FAULT_ERROR)) {
@@ -319,23 +322,28 @@ good_area:
 			goto out_of_memory;
 		else if (fault & VM_FAULT_SIGSEGV)
 			goto bad_area;
-		else if (fault & (VM_FAULT_SIGBUS|VM_FAULT_HWPOISON|
-				  VM_FAULT_HWPOISON_LARGE))
+		else if (fault & VM_FAULT_SIGBUS)
 			goto bad_area;
 		BUG();
 	}
 	if (flags & FAULT_FLAG_ALLOW_RETRY) {
+		if (fault & VM_FAULT_MAJOR)
+			current->maj_flt++;
+		else
+			current->min_flt++;
 		if (fault & VM_FAULT_RETRY) {
+			flags &= ~FAULT_FLAG_ALLOW_RETRY;
+
 			/*
-			 * No need to mmap_read_unlock(mm) as we would
+			 * No need to up_read(&mm->mmap_sem) as we would
 			 * have already released it in __lock_page_or_retry
 			 * in mm/filemap.c.
 			 */
-			flags |= FAULT_FLAG_TRIED;
+
 			goto retry;
 		}
 	}
-	mmap_read_unlock(mm);
+	up_read(&mm->mmap_sem);
 	return;
 
 check_expansion:
@@ -347,66 +355,47 @@ check_expansion:
  * Something tried to access memory that isn't in our memory map..
  */
 bad_area:
-	mmap_read_unlock(mm);
+	up_read(&mm->mmap_sem);
 
 	if (user_mode(regs)) {
-		int signo, si_code;
+		struct siginfo si;
+
+		show_signal_msg(regs, code, address, tsk, vma);
 
 		switch (code) {
 		case 15:	/* Data TLB miss fault/Data page fault */
 			/* send SIGSEGV when outside of vma */
 			if (!vma ||
 			    address < vma->vm_start || address >= vma->vm_end) {
-				signo = SIGSEGV;
-				si_code = SEGV_MAPERR;
+				si.si_signo = SIGSEGV;
+				si.si_code = SEGV_MAPERR;
 				break;
 			}
 
 			/* send SIGSEGV for wrong permissions */
 			if ((vma->vm_flags & acc_type) != acc_type) {
-				signo = SIGSEGV;
-				si_code = SEGV_ACCERR;
+				si.si_signo = SIGSEGV;
+				si.si_code = SEGV_ACCERR;
 				break;
 			}
 
 			/* probably address is outside of mapped file */
-			fallthrough;
+			/* fall through */
 		case 17:	/* NA data TLB miss / page fault */
 		case 18:	/* Unaligned access - PCXS only */
-			signo = SIGBUS;
-			si_code = (code == 18) ? BUS_ADRALN : BUS_ADRERR;
+			si.si_signo = SIGBUS;
+			si.si_code = (code == 18) ? BUS_ADRALN : BUS_ADRERR;
 			break;
 		case 16:	/* Non-access instruction TLB miss fault */
 		case 26:	/* PCXL: Data memory access rights trap */
 		default:
-			signo = SIGSEGV;
-			si_code = (code == 26) ? SEGV_ACCERR : SEGV_MAPERR;
+			si.si_signo = SIGSEGV;
+			si.si_code = (code == 26) ? SEGV_ACCERR : SEGV_MAPERR;
 			break;
 		}
-#ifdef CONFIG_MEMORY_FAILURE
-		if (fault & (VM_FAULT_HWPOISON|VM_FAULT_HWPOISON_LARGE)) {
-			unsigned int lsb = 0;
-			printk(KERN_ERR
-	"MCE: Killing %s:%d due to hardware memory corruption fault at %08lx\n",
-			tsk->comm, tsk->pid, address);
-			/*
-			 * Either small page or large page may be poisoned.
-			 * In other words, VM_FAULT_HWPOISON_LARGE and
-			 * VM_FAULT_HWPOISON are mutually exclusive.
-			 */
-			if (fault & VM_FAULT_HWPOISON_LARGE)
-				lsb = hstate_index_to_shift(VM_FAULT_GET_HINDEX(fault));
-			else if (fault & VM_FAULT_HWPOISON)
-				lsb = PAGE_SHIFT;
-
-			force_sig_mceerr(BUS_MCEERR_AR, (void __user *) address,
-					 lsb);
-			return;
-		}
-#endif
-		show_signal_msg(regs, code, address, tsk, vma);
-
-		force_sig_fault(signo, si_code, (void __user *) address);
+		si.si_errno = 0;
+		si.si_addr = (void __user *) address;
+		force_sig_info(si.si_signo, &si, current);
 		return;
 	}
 
@@ -419,97 +408,8 @@ no_context:
 	parisc_terminate("Bad Address (null pointer deref?)", regs, code, address);
 
   out_of_memory:
-	mmap_read_unlock(mm);
+	up_read(&mm->mmap_sem);
 	if (!user_mode(regs))
 		goto no_context;
 	pagefault_out_of_memory();
-}
-
-/* Handle non-access data TLB miss faults.
- *
- * For probe instructions, accesses to userspace are considered allowed
- * if they lie in a valid VMA and the access type matches. We are not
- * allowed to handle MM faults here so there may be situations where an
- * actual access would fail even though a probe was successful.
- */
-int
-handle_nadtlb_fault(struct pt_regs *regs)
-{
-	unsigned long insn = regs->iir;
-	int breg, treg, xreg, val = 0;
-	struct vm_area_struct *vma, *prev_vma;
-	struct task_struct *tsk;
-	struct mm_struct *mm;
-	unsigned long address;
-	unsigned long acc_type;
-
-	switch (insn & 0x380) {
-	case 0x280:
-		/* FDC instruction */
-		fallthrough;
-	case 0x380:
-		/* PDC and FIC instructions */
-		if (printk_ratelimit()) {
-			pr_warn("BUG: nullifying cache flush/purge instruction\n");
-			show_regs(regs);
-		}
-		if (insn & 0x20) {
-			/* Base modification */
-			breg = (insn >> 21) & 0x1f;
-			xreg = (insn >> 16) & 0x1f;
-			if (breg && xreg)
-				regs->gr[breg] += regs->gr[xreg];
-		}
-		regs->gr[0] |= PSW_N;
-		return 1;
-
-	case 0x180:
-		/* PROBE instruction */
-		treg = insn & 0x1f;
-		if (regs->isr) {
-			tsk = current;
-			mm = tsk->mm;
-			if (mm) {
-				/* Search for VMA */
-				address = regs->ior;
-				mmap_read_lock(mm);
-				vma = find_vma_prev(mm, address, &prev_vma);
-				mmap_read_unlock(mm);
-
-				/*
-				 * Check if access to the VMA is okay.
-				 * We don't allow for stack expansion.
-				 */
-				acc_type = (insn & 0x40) ? VM_WRITE : VM_READ;
-				if (vma
-				    && address >= vma->vm_start
-				    && (vma->vm_flags & acc_type) == acc_type)
-					val = 1;
-			}
-		}
-		if (treg)
-			regs->gr[treg] = val;
-		regs->gr[0] |= PSW_N;
-		return 1;
-
-	case 0x300:
-		/* LPA instruction */
-		if (insn & 0x20) {
-			/* Base modification */
-			breg = (insn >> 21) & 0x1f;
-			xreg = (insn >> 16) & 0x1f;
-			if (breg && xreg)
-				regs->gr[breg] += regs->gr[xreg];
-		}
-		treg = insn & 0x1f;
-		if (treg)
-			regs->gr[treg] = 0;
-		regs->gr[0] |= PSW_N;
-		return 1;
-
-	default:
-		break;
-	}
-
-	return 0;
 }

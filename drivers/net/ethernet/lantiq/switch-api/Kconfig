@@ -3,11 +3,11 @@
 #
 config LTQ_ETHSW_API
     tristate "Lantiq Ethernet Switch API"
-    default n
+    default y
     help
     Support for Lantiq Ethernet Switch API.
 
-menu "LTQ_GSW_API_OPTIONS"
+menu LTQ_GSW_API_OPTIONS
  
 config LTQ_8021X
 	depends on (LTQ_ETHSW_API && ((SOC_XWAY) || (SOC_GRX500) || (X86_INTEL_CE2700)))

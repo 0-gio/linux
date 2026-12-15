@@ -1,23 +1,25 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2007-2014 Nicira, Inc.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of version 2 of the GNU General Public
+ * License as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
+ * 02110-1301, USA
  */
-
-/*
- * Includes Inango Systems Ltd’s changes/modifications dated: 2021.
- * Changed/modified portions - Copyright (c) 2021 , Inango Systems Ltd.
- */
-
-/*
-  Includes MaxLinear's changes dated: 2021, 2022, 2023
-  Changed portions - Copyright 2021-2023 MaxLinear, Inc.
-*/
 
 #ifndef DATAPATH_H
 #define DATAPATH_H 1
 
 #include <asm/page.h>
-#include <linux/if_bridge.h>
 #include <linux/kernel.h>
 #include <linux/mutex.h>
 #include <linux/netdevice.h>
@@ -26,17 +28,13 @@
 #include <net/ip_tunnels.h>
 
 #include "conntrack.h"
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-#include "dp_sysfs.h"
-#endif
 #include "flow.h"
 #include "flow_table.h"
-#include "meter.h"
-#include "vport-internal_dev.h"
 
-#define DP_MAX_PORTS                USHRT_MAX
-#define DP_VPORT_HASH_BUCKETS       1024
-#define DP_MASKS_REBALANCE_INTERVAL 4000
+#define DP_MAX_PORTS           USHRT_MAX
+#define DP_VPORT_HASH_BUCKETS  1024
+
+#define SAMPLE_ACTION_DEPTH 3
 
 /**
  * struct dp_stats_percpu - per-cpu packet processing statistics for a given
@@ -52,48 +50,19 @@
  * @n_mask_hit: Number of masks looked up for flow match.
  *   @n_mask_hit / (@n_hit + @n_missed)  will be the average masks looked
  *   up per packet.
- * @n_cache_hit: The number of received packets that had their mask found using
- * the mask cache.
  */
 struct dp_stats_percpu {
 	u64 n_hit;
 	u64 n_missed;
 	u64 n_lost;
 	u64 n_mask_hit;
-	u64 n_cache_hit;
 	struct u64_stats_sync syncp;
-};
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-#ifdef OVS_DEBUG_LOG_ENABLE
- #define OVS_LOG_DBG(format, ...) printk(KERN_INFO "OVS:%s:%d " format, __func__, __LINE__,##__VA_ARGS__ )
-#else
- #define OVS_LOG_DBG(format, ...)
-#endif
-#endif
-
-/**
- * struct dp_nlsk_pids - array of netlink portids of for a datapath.
- *                       This is used when OVS_DP_F_DISPATCH_UPCALL_PER_CPU
- *                       is enabled and must be protected by rcu.
- * @rcu: RCU callback head for deferred destruction.
- * @n_pids: Size of @pids array.
- * @pids: Array storing the Netlink socket PIDs indexed by CPU ID for packets
- *       that miss the flow table.
- */
-struct dp_nlsk_pids {
-	struct rcu_head rcu;
-	u32 n_pids;
-	u32 pids[];
 };
 
 /**
  * struct datapath - datapath for flow-based packet switching
  * @rcu: RCU callback head for deferred destruction.
  * @list_node: Element in global 'dps' list.
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
- * @ifobj: Represents /sys/class/net/<devname>/brif.  Protected by RTNL.
-#endif
  * @table: flow table.
  * @ports: Hash table for ports.  %OVSP_LOCAL port always exists.  Protected by
  * ovs_mutex and RCU.
@@ -101,7 +70,6 @@ struct dp_nlsk_pids {
  * @net: Reference to net namespace.
  * @max_headroom: the maximum headroom of all vports in this datapath; it will
  * be used by all the internal vports in this dp.
- * @upcall_portids: RCU protected 'struct dp_nlsk_pids'.
  *
  * Context: See the comment on locking at the top of datapath.c for additional
  * locking information.
@@ -110,9 +78,6 @@ struct datapath {
 	struct rcu_head rcu;
 	struct list_head list_node;
 
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	struct kobject ifobj;
-#endif
 	/* Flow table. */
 	struct flow_table table;
 
@@ -128,35 +93,16 @@ struct datapath {
 	u32 user_features;
 
 	u32 max_headroom;
-
-	/* Switch meters. */
-	struct dp_meter_table meter_tbl;
-
-	struct dp_nlsk_pids __rcu *upcall_portids;
 };
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-/**
- * struct br_pair_t used to save the bridge - interface pairs.
- * @brname: bridge name
- * @prname: port name
- * @next: pointer for the next pair
- */
- typedef struct br_pair_t {
-	char *brname;
-	char *prname;
-	struct br_pair_t* next;
-} br_pair_t;
-#endif
 
 /**
  * struct ovs_skb_cb - OVS data in skb CB
  * @input_vport: The original vport packet came in on. This value is cached
  * when a packet is received by OVS.
  * @mru: The maximum received fragement size; 0 if the packet is not
- * fragmented.
  * @acts_origlen: The netlink size of the flow actions applied to this skb.
  * @cutlen: The number of bytes from the packet end to be removed.
+ * fragmented.
  */
 struct ovs_skb_cb {
 	struct vport		*input_vport;
@@ -195,28 +141,12 @@ struct dp_upcall_info {
 struct ovs_net {
 	struct list_head dps;
 	struct work_struct dp_notify_work;
-	struct delayed_work masks_rebalance;
-#if	IS_ENABLED(CONFIG_NETFILTER_CONNCOUNT)
-	struct ovs_ct_limit_info *ct_limit_info;
-#endif
 
 	/* Module reference for configuring conntrack. */
 	bool xt_label;
 };
 
-/**
- * enum ovs_pkt_hash_types - hash info to include with a packet
- * to send to userspace.
- * @OVS_PACKET_HASH_SW_BIT: indicates hash was computed in software stack.
- * @OVS_PACKET_HASH_L4_BIT: indicates hash is a canonical 4-tuple hash
- * over transport ports.
- */
-enum ovs_pkt_hash_types {
-	OVS_PACKET_HASH_SW_BIT = (1ULL << 32),
-	OVS_PACKET_HASH_L4_BIT = (1ULL << 33),
-};
-
-extern unsigned int ovs_net_id;
+extern int ovs_net_id;
 void ovs_lock(void);
 void ovs_unlock(void);
 
@@ -231,11 +161,6 @@ int lockdep_ovsl_is_held(void);
 	rcu_dereference_protected(p, lockdep_ovsl_is_held())
 #define rcu_dereference_ovsl(p)					\
 	rcu_dereference_check(p, lockdep_ovsl_is_held())
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-/* Function to get the vport structure through its bridge name*/
-struct vport* get_vport_by_bridge(struct datapath *dp, const char *bridge);
-#endif
 
 static inline struct net *ovs_dp_get_net(const struct datapath *dp)
 {
@@ -267,69 +192,8 @@ static inline struct vport *ovs_vport_ovsl(const struct datapath *dp, int port_n
 	return ovs_lookup_vport(dp, port_no);
 }
 
-/* Must be called with rcu_read_lock. */
-static inline struct datapath *get_dp_rcu(struct net *net, int dp_ifindex)
-{
-	struct net_device *dev = dev_get_by_index_rcu(net, dp_ifindex);
-
-	if (dev) {
-		struct vport *vport = ovs_internal_dev_get_vport(dev);
-
-		if (vport)
-			return vport->dp;
-	}
-
-	return NULL;
-}
-
-/* The caller must hold either ovs_mutex or rcu_read_lock to keep the
- * returned dp pointer valid.
- */
-static inline struct datapath *get_dp(struct net *net, int dp_ifindex)
-{
-	struct datapath *dp;
-
-	WARN_ON_ONCE(!rcu_read_lock_held() && !lockdep_ovsl_is_held());
-	rcu_read_lock();
-	dp = get_dp_rcu(net, dp_ifindex);
-	rcu_read_unlock();
-
-	return dp;
-}
-
 extern struct notifier_block ovs_dp_device_notifier;
 extern struct genl_family dp_vport_genl_family;
-
-DECLARE_STATIC_KEY_FALSE(tc_recirc_sharing_support);
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-extern int (*ovs_dp_ioctl_hook)(struct net_device *dev, struct ifreq *rq, void __user *data, int cmd);;
-extern int (*ovs_dp_mac_addr_hook)(struct net_device *dev, void *p);
-extern int (*ovs_dp_mtu_hook)(struct net_device *dev, int mtu);
-extern int (*ovs_dp_add_del_port_hook)(struct net_device *br_dev, struct net_device *p_dev, int add);
-extern int (*ovs_dp_br_changelink_hook)(struct vport *vport, struct nlattr *tb[], struct nlattr *data[]);
-extern struct net_device *(*ovs_dp_br_get_netdev_hook)(void);
-extern int (*ovs_dp_br_brc_add_bridge_netlink_hook)(struct net *net, struct net_device *dev);
-extern void (*ovs_dp_br_brc_del_bridge_netlink_hook)(struct net *net, struct net_device *dev);
-extern int (*ovs_dp_br_port_slave_changelink_hook)(struct vport *vport, struct net_device *br_dev, struct net_device *dev, struct nlattr *tb[], struct nlattr *data[], struct netlink_ext_ack *ack);
-extern int (*ovs_dp_br_fill_info_hook)(struct vport *vport, struct sk_buff *skb, const struct net_device *br_dev);
-extern int (*ovs_dp_br_fill_ifinfo_hook)(struct vport *vport, struct sk_buff *skb, const struct net_device *dev, u32 pid, u32 seq, int event, unsigned int flags);
-extern int (*ovs_dp_br_port_fill_slave_info_hook)(struct vport *vport, struct sk_buff *skb, const struct net_device *br_dev, const struct net_device *dev);
-extern int (*ovs_dp_br_setlink_hook)(struct vport *vport, struct net_device *dev, struct nlmsghdr *nlh, u16 flags);
-extern int (*ovs_dp_br_bridge_setup)(struct vport *vport, int add);
-extern int (*ovs_dp_br_bridge_port_setup)(struct vport *br_vport, struct vport *vport, int add);
-extern struct rtnl_link_ops * (*ovs_dp_get_rtnl_link_ops_hook)(void);
-extern int (*ovs_dp_sysfs_hook)(struct net_device *dev, unsigned long *ul_value, int cmd, int oper);
-extern int (*ovs_dp_sysfs_string_hook)(struct net_device *dev, char *ustring, int cmd);
-extern int (*ovs_get_fdb_entries)(struct net_device *dev, void *userbuf, unsigned long maxnum, unsigned long offset, bool is_user_buf);
-extern void (*ovs_dp_dev_init)(struct vport *vport);
-extern void (*ovs_dp_dev_open)(struct vport *vport);
-extern void (*ovs_dp_dev_stop)(struct vport *vport);
-extern int (*ovs_dp_dev_set_mtu_set_by_user)(struct net_device *dev, int is_set_by_user);
-extern int (*ovs_dp_multicast_add_group)(struct vport *vport, struct br_ip *group, unsigned char *mac);
-extern int (*ovs_dp_multicast_del_group)(struct vport *vport, struct br_ip *group, unsigned char *mac);
-extern int (*brc_handle_event_hook)(struct net_device *dev, unsigned long event);
-#endif
 
 void ovs_dp_process_packet(struct sk_buff *skb, struct sw_flow_key *key);
 void ovs_dp_detach_port(struct vport *);
@@ -337,25 +201,17 @@ int ovs_dp_upcall(struct datapath *, struct sk_buff *,
 		  const struct sw_flow_key *, const struct dp_upcall_info *,
 		  uint32_t cutlen);
 
-u32 ovs_dp_get_upcall_portid(const struct datapath *dp, uint32_t cpu_id);
-
 const char *ovs_dp_name(const struct datapath *dp);
-struct sk_buff *ovs_vport_cmd_build_info(struct vport *vport, struct net *net,
-					 u32 portid, u32 seq, u8 cmd);
+struct sk_buff *ovs_vport_cmd_build_info(struct vport *, u32 pid, u32 seq,
+					 u8 cmd);
 
 int ovs_execute_actions(struct datapath *dp, struct sk_buff *skb,
-			const struct sw_flow_actions *, struct sw_flow *flow /*, struct sw_flow_key *,
-			const struct sw_flow_id *ufid*/);
+			const struct sw_flow_actions *, struct sw_flow_key *);
 
 void ovs_dp_notify_wq(struct work_struct *work);
 
 int action_fifos_init(void);
 void action_fifos_exit(void);
-
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-uint32_t set_vport_flags(struct vport *vport, uint32_t flags);
-uint32_t del_vport_flags(struct vport *vport, uint32_t flags);
-#endif
 
 /* 'KEY' must not have any bits set outside of the 'MASK' */
 #define OVS_MASKED(OLD, KEY, MASK) ((KEY) | ((OLD) & ~(MASK)))

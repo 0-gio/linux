@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * linux/arch/xtensa/kernel/irq.c
  *
@@ -26,13 +25,15 @@
 #include <linux/of.h>
 
 #include <asm/mxregs.h>
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 #include <asm/platform.h>
 
 DECLARE_PER_CPU(unsigned long, nmi_count);
 
 asmlinkage void do_IRQ(int hwirq, struct pt_regs *regs)
 {
+	int irq = irq_find_mapping(NULL, hwirq);
+
 #ifdef CONFIG_DEBUG_STACKOVERFLOW
 	/* Debugging check for stack overflow: is there less than 1KB free? */
 	{
@@ -46,7 +47,7 @@ asmlinkage void do_IRQ(int hwirq, struct pt_regs *regs)
 			       sp - sizeof(struct thread_info));
 	}
 #endif
-	generic_handle_domain_irq(NULL, hwirq);
+	generic_handle_irq(irq);
 }
 
 int arch_show_interrupts(struct seq_file *p, int prec)
@@ -156,6 +157,7 @@ void __init init_IRQ(void)
 #ifdef CONFIG_SMP
 	ipi_init();
 #endif
+	variant_init_irq();
 }
 
 #ifdef CONFIG_HOTPLUG_CPU

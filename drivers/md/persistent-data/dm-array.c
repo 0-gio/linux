@@ -108,10 +108,12 @@ static void *element_at(struct dm_array_info *info, struct array_block *ab,
  * in an array block.
  */
 static void on_entries(struct dm_array_info *info, struct array_block *ab,
-		       void (*fn)(void *, const void *, unsigned))
+		       void (*fn)(void *, const void *))
 {
-	unsigned nr_entries = le32_to_cpu(ab->nr_entries);
-	fn(info->value_type.context, element_at(info, ab, 0), nr_entries);
+	unsigned i, nr_entries = le32_to_cpu(ab->nr_entries);
+
+	for (i = 0; i < nr_entries; i++)
+		fn(info->value_type.context, element_at(info, ab, i));
 }
 
 /*
@@ -173,18 +175,19 @@ static int alloc_ablock(struct dm_array_info *info, size_t size_of_block,
 static void fill_ablock(struct dm_array_info *info, struct array_block *ab,
 			const void *value, unsigned new_nr)
 {
-	uint32_t nr_entries, delta, i;
+	unsigned i;
+	uint32_t nr_entries;
 	struct dm_btree_value_type *vt = &info->value_type;
 
 	BUG_ON(new_nr > le32_to_cpu(ab->max_entries));
 	BUG_ON(new_nr < le32_to_cpu(ab->nr_entries));
 
 	nr_entries = le32_to_cpu(ab->nr_entries);
-	delta = new_nr - nr_entries;
-	if (vt->inc)
-		vt->inc(vt->context, value, delta);
-	for (i = nr_entries; i < new_nr; i++)
+	for (i = nr_entries; i < new_nr; i++) {
+		if (vt->inc)
+			vt->inc(vt->context, value);
 		memcpy(element_at(info, ab, i), value, vt->size);
+	}
 	ab->nr_entries = cpu_to_le32(new_nr);
 }
 
@@ -196,16 +199,17 @@ static void fill_ablock(struct dm_array_info *info, struct array_block *ab,
 static void trim_ablock(struct dm_array_info *info, struct array_block *ab,
 			unsigned new_nr)
 {
-	uint32_t nr_entries, delta;
+	unsigned i;
+	uint32_t nr_entries;
 	struct dm_btree_value_type *vt = &info->value_type;
 
 	BUG_ON(new_nr > le32_to_cpu(ab->max_entries));
 	BUG_ON(new_nr > le32_to_cpu(ab->nr_entries));
 
 	nr_entries = le32_to_cpu(ab->nr_entries);
-	delta = nr_entries - new_nr;
-	if (vt->dec)
-		vt->dec(vt->context, element_at(info, ab, new_nr - 1), delta);
+	for (i = nr_entries; i > new_nr; i--)
+		if (vt->dec)
+			vt->dec(vt->context, element_at(info, ab, i - 1));
 	ab->nr_entries = cpu_to_le32(new_nr);
 }
 
@@ -569,17 +573,16 @@ static int grow(struct resize *resize)
  * These are the value_type functions for the btree elements, which point
  * to array blocks.
  */
-static void block_inc(void *context, const void *value, unsigned count)
+static void block_inc(void *context, const void *value)
 {
-	const __le64 *block_le = value;
+	__le64 block_le;
 	struct dm_array_info *info = context;
-	unsigned i;
 
-	for (i = 0; i < count; i++, block_le++)
-		dm_tm_inc(info->btree_info.tm, le64_to_cpu(*block_le));
+	memcpy(&block_le, value, sizeof(block_le));
+	dm_tm_inc(info->btree_info.tm, le64_to_cpu(block_le));
 }
 
-static void __block_dec(void *context, const void *value)
+static void block_dec(void *context, const void *value)
 {
 	int r;
 	uint64_t b;
@@ -616,13 +619,6 @@ static void __block_dec(void *context, const void *value)
 	}
 
 	dm_tm_dec(info->btree_info.tm, b);
-}
-
-static void block_dec(void *context, const void *value, unsigned count)
-{
-	unsigned i;
-	for (i = 0; i < count; i++, value += sizeof(__le64))
-		__block_dec(context, value);
 }
 
 static int block_equal(void *context, const void *value1, const void *value2)
@@ -704,18 +700,20 @@ static int populate_ablock_with_values(struct dm_array_info *info, struct array_
 {
 	int r;
 	unsigned i;
+	uint32_t nr_entries;
 	struct dm_btree_value_type *vt = &info->value_type;
 
 	BUG_ON(le32_to_cpu(ab->nr_entries));
 	BUG_ON(new_nr > le32_to_cpu(ab->max_entries));
 
+	nr_entries = le32_to_cpu(ab->nr_entries);
 	for (i = 0; i < new_nr; i++) {
 		r = fn(base + i, element_at(info, ab, i), context);
 		if (r)
 			return r;
 
 		if (vt->inc)
-			vt->inc(vt->context, element_at(info, ab, i), 1);
+			vt->inc(vt->context, element_at(info, ab, i));
 	}
 
 	ab->nr_entries = cpu_to_le32(new_nr);
@@ -826,9 +824,9 @@ static int array_set_value(struct dm_array_info *info, dm_block_t root,
 	old_value = element_at(info, ab, entry);
 	if (vt->dec &&
 	    (!vt->equal || !vt->equal(vt->context, old_value, value))) {
-		vt->dec(vt->context, old_value, 1);
+		vt->dec(vt->context, old_value);
 		if (vt->inc)
-			vt->inc(vt->context, value, 1);
+			vt->inc(vt->context, value);
 	}
 
 	memcpy(old_value, value, info->value_type.size);
@@ -911,27 +909,23 @@ static int load_ablock(struct dm_array_cursor *c)
 	if (c->block)
 		unlock_ablock(c->info, c->block);
 
+	c->block = NULL;
+	c->ab = NULL;
 	c->index = 0;
 
 	r = dm_btree_cursor_get_value(&c->cursor, &key, &value_le);
 	if (r) {
 		DMERR("dm_btree_cursor_get_value failed");
-		goto out;
+		dm_btree_cursor_end(&c->cursor);
 
 	} else {
 		r = get_ablock(c->info, le64_to_cpu(value_le), &c->block, &c->ab);
 		if (r) {
 			DMERR("get_ablock failed");
-			goto out;
+			dm_btree_cursor_end(&c->cursor);
 		}
 	}
 
-	return 0;
-
-out:
-	dm_btree_cursor_end(&c->cursor);
-	c->block = NULL;
-	c->ab = NULL;
 	return r;
 }
 
@@ -954,10 +948,10 @@ EXPORT_SYMBOL_GPL(dm_array_cursor_begin);
 
 void dm_array_cursor_end(struct dm_array_cursor *c)
 {
-	if (c->block)
+	if (c->block) {
 		unlock_ablock(c->info, c->block);
-
-	dm_btree_cursor_end(&c->cursor);
+		dm_btree_cursor_end(&c->cursor);
+	}
 }
 EXPORT_SYMBOL_GPL(dm_array_cursor_end);
 
@@ -983,28 +977,6 @@ int dm_array_cursor_next(struct dm_array_cursor *c)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(dm_array_cursor_next);
-
-int dm_array_cursor_skip(struct dm_array_cursor *c, uint32_t count)
-{
-	int r;
-
-	do {
-		uint32_t remaining = le32_to_cpu(c->ab->nr_entries) - c->index;
-
-		if (count < remaining) {
-			c->index += count;
-			return 0;
-		}
-
-		count -= remaining;
-		c->index += (remaining - 1);
-		r = dm_array_cursor_next(c);
-
-	} while (!r);
-
-	return r;
-}
-EXPORT_SYMBOL_GPL(dm_array_cursor_skip);
 
 void dm_array_cursor_get_value(struct dm_array_cursor *c, void **value_le)
 {

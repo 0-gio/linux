@@ -2,7 +2,7 @@
 *
 * FILE NAME   : mcast_helper_api.h
 * DESCRIPTION : mcast_helper exported MACRO, struct and API Header File
-* COPYRIGHT   : Copyright (c) 2020-2022, MaxLinear, Inc.
+* COPYRIGHT   : Copyright (c) 2020-2021, MaxLinear, Inc.
 *
 *******************************************************************************/
 
@@ -13,35 +13,35 @@
 #include <net/ipv6.h>
 
 /* Reg/dereg flag definition */
-#define MCH_F_REGISTER		0x01
-#define MCH_F_DEREGISTER	0x02
-#define MCH_F_DIRECTPATH	0x04
-#define MCH_F_UPDATE_MAC_ADDR	0x08
-#define MCH_F_FW_RESET		0x10
-#define MCH_F_NEW_STA		0x20
-#define MCH_F_DISCONN_MAC	0x40
+#define MCH_F_REGISTER 0x01
+#define MCH_F_DEREGISTER 0x02
+#define MCH_F_DIRECTPATH 0x04
+#define MCH_F_UPDATE_MAC_ADDR 0x08
+#define MCH_F_FW_RESET 0x10
+#define MCH_F_NEW_STA 0x20
+#define MCH_F_DISCONN_MAC 0x40
 
 /* Callback flag definition */
-#define MCH_CB_F_ADD		0x01
-#define MCH_CB_F_DEL		0x02
-#define MCH_CB_F_UPD		0x03
-#define MCH_CB_F_DEL_UPD	0x08
+#define MCH_CB_F_ADD 0x01
+#define MCH_CB_F_DEL 0x02
+#define MCH_CB_F_UPD 0x03
+#define MCH_CB_F_DEL_UPD 0x08
 
-#define MAX_MAC			64
+#define MAX_MAC 64
 
-#define MCH_GID_BCAST		0
-#define MCH_GID_ERR		-1
+#define MCH_GID_BCAST 0
+#define MCH_GID_ERR -1
 
 /** Protocol type */
 typedef enum {
 	MCH_IPV4 = 0,
 	MCH_IPV6 = 1,
 	MCH_INVALID
-} mch_ptype_t;
+} ptype_t;
 
 typedef struct _ip_addr_t {
 	/* Protocol type IPV4 or IPV6 */
-	mch_ptype_t ip_type;
+	ptype_t ip_type;
 	union {
 		struct in_addr ip4;
 		struct in6_addr ip6;
@@ -70,31 +70,28 @@ typedef struct _mcast_stream_t {
 } mcast_stream_t;
 
 typedef int32_t (*Mcast_module_callback_t)(unsigned int grpidx,
-		struct net_device *netdev, void *mc_stream, unsigned int flag);
+					   struct net_device *netdev, void *mc_stream, unsigned int flag);
 
 extern void mcast_helper_register_module(
-	struct net_device *dev,		/* Registered netdev e.g. wlan0.1 */
-	struct module *mod_name,	/* Kernel module name */
-	char *addl_name,		/* Optional additional name */
-	Mcast_module_callback_t *cb,	/* Callback function */
-	void *data,			/* Variable input data */
-	unsigned int flags		/* Flag - MCH_F_* */
+	struct net_device *dev, /* Registered netdev e.g. wlan0.1 */
+	struct module *mod_name, /* Kernel module name */
+	char *addl_name, /* Optional additional name */
+	Mcast_module_callback_t *cb, /* Callback function */
+	void *data, /* Variable input data */
+	unsigned int flags /* Flag - MCH_F_* */
 );
 
 #if IS_ENABLED(CONFIG_BRIDGE_IGMP_SNOOPING)
 static inline int mcast_helper_get_skb_gid(struct sk_buff *skb)
 {
-#if IS_ENABLED(CONFIG_MCAST_HELPER)
-	/* TODO: use CONFIG_SKB_EXTENSIONS to get mc_gid */
+#if IS_ENABLED(CONFIG_SKB_EXTENSION)
+	/* FIXME: need to get from extension */
+#else
 	return (skb->mc_gid > 0) ? skb->mc_gid : -1;
-#else
-	return -1;
-#endif /* CONFIG_MCAST_HELPER */
+#endif
 }
-#else
-static inline int mcast_helper_get_skb_gid(struct sk_buff *skb)
-{
-	return -1;
-}
-#endif /* !CONFIG_BRIDGE_IGMP_SNOOPING */
+#endif
+#if IS_ENABLED(CONFIG_MCAST_SNOOPING)
+extern int mcast_helper_get_skb_gid(struct sk_buff *skb);
+#endif
 #endif /* _MCAST_HELPER_API_H */

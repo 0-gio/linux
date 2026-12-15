@@ -23,6 +23,7 @@
  */
 #include <linux/init.h>
 #include <linux/serial_8250.h>
+#include <linux/module.h>
 #include <linux/irq.h>
 #include <linux/platform_device.h>
 #include <asm/mips-boards/maltaint.h>
@@ -33,8 +34,7 @@
 	.irq		= int,						\
 	.uartclk	= 1843200,					\
 	.iotype		= UPIO_PORT,					\
-	.flags		= UPF_BOOT_AUTOCONF | UPF_SKIP_TEST |		\
-			  UPF_MAGIC_MULTIPLIER,				\
+	.flags		= UPF_BOOT_AUTOCONF | UPF_SKIP_TEST,		\
 	.regshift	= 0,						\
 }
 

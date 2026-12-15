@@ -1632,7 +1632,7 @@ static u32 cake_calc_overhead(struct cake_sched_data *q, u32 len, u32 off)
 	if (q->min_netlen > len)
 		q->min_netlen = len;
 
-	len += q->rate_overhead;
+	len = clamp((int)len + q->rate_overhead, 0, 0xffff);
 
 	if (len < q->rate_mpu)
 		len = q->rate_mpu;

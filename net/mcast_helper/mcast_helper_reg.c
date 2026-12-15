@@ -3,7 +3,7 @@
  ** FILE NAME   : mcast_helper_reg.c
  ** AUTHOR      :
  ** DESCRIPTION : Multicast Helper Register function
- ** COPYRIGHT   : Copyright (c) 2020-2022, MaxLinear, Inc.
+ ** COPYRIGHT   : Copyright (c) 2020-2021, MaxLinear, Inc.
  **               Copyright (c) 2014 2015 Lantiq Beteiligungs-GmbH & Co. KG
  **
  **    This program is free software; you can redistribute it and/or modify
@@ -15,7 +15,7 @@
 
 #if IS_ENABLED(CONFIG_MCAST_HELPER_REG)
 
-#define pr_fmt(fmt)		"MCH: "fmt
+#define pr_fmt(fmt) "MCH: " fmt
 
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
@@ -24,21 +24,22 @@
 #include <linux/errno.h>
 #include <linux/netdevice.h>
 #include <linux/netlink.h>
-#include <linux/if_vlan.h>
 #include <net/netlink.h>
 #include <net/net_namespace.h>
 #include <linux/string.h>
 #include <linux/rtnetlink.h>
 #include <net/mcast_helper_api.h>
 
-#define MCH_SUCCESS		(0)
-#define MCH_FAILURE		(-1)
+#define SUCCESS (0)
+#define FAILURE (-1)
 
-#define MCAST_PROCESS_NAME	"mcastd"
-#define IF_INFO_SIZE		NLMSG_ALIGN(sizeof(struct ifinfomsg))
-#define NLMSG_TOTAL_SIZE	IF_INFO_SIZE + nla_total_size(MAX_ADDR_LEN)
+#define MCAST_PROCESS_NAME "mcastd"
 
-typedef struct _mcast_callback_t{
+#define IF_INFO_SIZE NLMSG_ALIGN(sizeof(struct ifinfomsg))
+#define TOTAL_SIZE NLMSG_ALIGN(sizeof(struct ifinfomsg)) + \
+			   nla_total_size(MAX_ADDR_LEN)
+
+typedef struct _mcast_callback_t {
 	/* Number of callback */
 	int num_cb;
 	/* Member netdevice */
@@ -55,32 +56,52 @@ typedef struct _mcast_callback_t{
 	struct rcu_head rcu_head;
 } mcast_callback_t;
 
+#if IS_ENABLED(CONFIG_MCAST_SNOOPING)
+int (*mcast_helper_get_skb_gid_ptr)(struct sk_buff *skb) = NULL;
+EXPORT_SYMBOL(mcast_helper_get_skb_gid_ptr);
+#endif
+
 static DEFINE_MUTEX(mch_cb_list_lock);
+
 LIST_HEAD(mch_callback_list_g);
 
 static int
 mcast_helper_send_netlink_msg_user(struct net_device *dev,
 				   int type, int queryflag, void *data)
 {
-	int ret = MCH_FAILURE;
-	struct sk_buff *skb, *skb_v6;
+	struct sk_buff *skb;
 	struct nlmsghdr *nlh;
 	struct ifinfomsg *ifm;
 	struct net *net = dev_net(dev);
+	unsigned int pid;
+	bool pid_found = false;
+	int res, res_v6;
+	struct task_struct *task;
+	struct sk_buff *skb_v6;
 
-	if (!dev)
-		return ret;
+	for_each_process (task) {
+		/* Compare the process name with each of the
+		 * task struct process name.
+		 */
+		if (strstr(task->comm, MCAST_PROCESS_NAME) == NULL)
+			continue;
+		pid_found = true;
+		pid = task->pid;
+		break;
+	}
 
-	skb = nlmsg_new(NLMSG_TOTAL_SIZE, GFP_ATOMIC);
+	if (pid_found == false)
+		return FAILURE;
+
+	skb = nlmsg_new(TOTAL_SIZE, GFP_ATOMIC);
 	if (!skb) {
-		pr_err("SKB allocation for IPv4 failure.\n");
-		return ret;
+		pr_err("SKB allocation failure.\n");
+		return FAILURE;
 	}
 	nlh = nlmsg_put(skb, 0, 0, type, IF_INFO_SIZE, 0);
 	if (nlh == NULL) {
 		kfree_skb(skb);
-		pr_err("failed to put NL message.\n");
-		return ret;
+		return -EMSGSIZE;
 	}
 	nlh->nlmsg_type = type;
 	ifm = nlmsg_data(nlh);
@@ -89,37 +110,28 @@ mcast_helper_send_netlink_msg_user(struct net_device *dev,
 	ifm->ifi_type = dev->type;
 	ifm->ifi_index = dev->ifindex;
 	if (type == RTM_NEWLINK)
-		ifm->ifi_flags = dev_get_flags(dev) | IFF_UP;
+		ifm->ifi_flags = IFF_UP;
 	if (queryflag)
-		ifm->ifi_flags |= IFF_SLAVE;
+		ifm->ifi_flags = ifm->ifi_flags | IFF_SLAVE;
+
 	ifm->ifi_change = 0;
-
-	if (data) {
-		/* Send STA's MAC which got disconnected */
-		ret = nla_put(skb, NLA_BINARY, ETH_ALEN, data);
-		if (ret) {
+	if (data != NULL) {
+		nla_put(skb, NLA_BINARY, MAX_ADDR_LEN, data);
+		skb_v6 = skb_clone(skb, GFP_ATOMIC);
+		if (!skb_v6) {
+			pr_err("SKB allocation failure.\n");
 			kfree_skb(skb);
-			pr_err("failed to put NL binary message.\n");
-			return ret;
+			return FAILURE;
 		}
+		res = nlmsg_multicast(net->rtnl, skb, 0, RTNLGRP_LINK | RTNLGRP_IPV4_IFADDR, GFP_ATOMIC);
+		res_v6 = nlmsg_multicast(net->rtnl, skb_v6, 0, RTNLGRP_LINK | RTNLGRP_IPV6_IFADDR, GFP_ATOMIC);
+		if (res < 0 || res_v6 < 0)
+			return FAILURE;
+		else
+			return SUCCESS;
 	}
-
-	skb_v6 = skb_clone(skb, GFP_ATOMIC);
-	if (!skb_v6) {
-		pr_err("SKB allocation for IPv6 failure.\n");
-		kfree_skb(skb);
-		return ret;
-	}
-	/* Always sending via both IPV4 & IPV6, so that daemon can clear.
-	 * Because daemon has IPV4 & IPV6 netlink socket per interface. */
-	ret = nlmsg_multicast(net->rtnl, skb, 0, RTNLGRP_LINK |
-			      RTNLGRP_IPV4_IFADDR, GFP_ATOMIC);
-	ret |= nlmsg_multicast(net->rtnl, skb_v6, 0, RTNLGRP_LINK |
-			       RTNLGRP_IPV6_IFADDR, GFP_ATOMIC);
-	if (ret)
-		return MCH_FAILURE;
-	else
-		return MCH_SUCCESS;
+	res = netlink_unicast(net->rtnl, skb, pid, MSG_DONTWAIT);
+	return res;
 }
 
 static int
@@ -129,11 +141,11 @@ mcast_helper_reg_callback(struct net_device *dev, Mcast_module_callback_t *cb,
 	mcast_callback_t *mc_cb_rec = NULL;
 
 	if (dev == NULL)
-		return MCH_FAILURE;
+		return FAILURE;
 
 	mc_cb_rec = kmalloc(sizeof(mcast_callback_t), GFP_ATOMIC);
 	if (mc_cb_rec == NULL)
-		return MCH_FAILURE;
+		return FAILURE;
 
 	mc_cb_rec->net_dev = dev;
 	mc_cb_rec->cb = (void *)cb;
@@ -146,7 +158,7 @@ mcast_helper_reg_callback(struct net_device *dev, Mcast_module_callback_t *cb,
 	if ((flags & MCH_F_FW_RESET) == MCH_F_FW_RESET)
 		mcast_helper_send_netlink_msg_user(dev, RTM_NEWLINK, 0, NULL);
 
-	return MCH_SUCCESS;
+	return SUCCESS;
 }
 
 static int
@@ -159,15 +171,15 @@ mcast_helper_dereg_callback(struct net_device *dev, Mcast_module_callback_t *cb,
 	mcast_callback_t *mc_cb_rec = NULL;
 
 	if (dev == NULL)
-		return MCH_FAILURE;
+		return FAILURE;
 
 	mutex_lock(&mch_cb_list_lock);
-	list_for_each_safe(liter, gliter, &mch_callback_list_g) {
+	list_for_each_safe (liter, gliter, &mch_callback_list_g) {
 		mc_cb_rec = list_entry(liter, mcast_callback_t, list);
 		if (mc_cb_rec->net_dev != dev)
 			continue;
 		if (strncmp(mod_name->name,
-		    mc_cb_rec->mod_name->name, MODULE_NAME_LEN))
+			    mc_cb_rec->mod_name->name, MODULE_NAME_LEN))
 			continue;
 		list_del_rcu(&mc_cb_rec->list);
 		kfree_rcu(mc_cb_rec, rcu_head);
@@ -175,21 +187,21 @@ mcast_helper_dereg_callback(struct net_device *dev, Mcast_module_callback_t *cb,
 		if ((flags & MCH_F_FW_RESET) == MCH_F_FW_RESET)
 			mcast_helper_send_netlink_msg_user(dev, RTM_DELLINK,
 							   0, NULL);
-		return MCH_SUCCESS;
+		return SUCCESS;
 	}
 	mutex_unlock(&mch_cb_list_lock);
 
-	return MCH_FAILURE;
+	return FAILURE;
 }
 
 /** Register callback function **/
 void mcast_helper_register_module(
-		struct net_device *dev,		/* Registered dev e.g. wlan0 */
-		struct module *mod_name,	/* Kernel Module Name */
-		char *addl_name,		/* Optional Additional Name */
-		Mcast_module_callback_t *cb,	/* Callback Function */
-		void *data,			/* Variable input data */
-		unsigned int flags)		/* Flag - MCH_F_* */
+	struct net_device *dev, /* Registered dev e.g. wlan0 */
+	struct module *mod_name, /* Kernel Module Name */
+	char *addl_name, /* Optional Additional Name */
+	Mcast_module_callback_t *cb, /* Callback Function */
+	void *data, /* Variable input data */
+	unsigned int flags) /* Flag - MCH_F_* */
 {
 	if (dev == NULL)
 		return;
@@ -198,7 +210,7 @@ void mcast_helper_register_module(
 		mcast_helper_reg_callback(dev, cb, mod_name, flags);
 	} else if (flags & MCH_F_DEREGISTER) {
 		mcast_helper_dereg_callback(dev, cb, mod_name, flags);
-	} else if(flags & MCH_F_NEW_STA) {
+	} else if (flags & MCH_F_NEW_STA) {
 		mcast_helper_send_netlink_msg_user(dev, RTM_NEWLINK, 1, NULL);
 	} else if (flags & MCH_F_DISCONN_MAC) {
 		if (data == NULL)
@@ -212,19 +224,15 @@ EXPORT_SYMBOL(mcast_helper_register_module);
 int mcast_helper_invoke_callback(unsigned int grpidx, struct net_device *dev,
 				 void *mc_stream, unsigned int flag)
 {
-	struct net_device *vap_dev = dev;
 	mcast_callback_t *mc_cb_rec = NULL;
 	unsigned int passflag = flag;
 
 	if (dev == NULL)
-		return MCH_FAILURE;
-
-	if (is_vlan_dev(dev))
-		vap_dev = vlan_dev_real_dev(dev);
+		return FAILURE;
 
 	rcu_read_lock();
-	list_for_each_entry_rcu(mc_cb_rec, &mch_callback_list_g, list) {
-		if ((mc_cb_rec->net_dev != dev) && (mc_cb_rec->net_dev != vap_dev))
+	list_for_each_entry_rcu (mc_cb_rec, &mch_callback_list_g, list) {
+		if (mc_cb_rec->net_dev != dev)
 			continue;
 		if (mc_cb_rec->cb == NULL)
 			continue;
@@ -232,8 +240,8 @@ int mcast_helper_invoke_callback(unsigned int grpidx, struct net_device *dev,
 			/* WLAN driver needs UPDATE for host tracking */
 			if ((flag & MCH_CB_F_DEL_UPD))
 				passflag = MCH_CB_F_UPD;
-			/* Device must be VAP interface even for VLAN iface */
-			mc_cb_rec->cb(grpidx, vap_dev, mc_stream, passflag);
+			/* TODO: Device must be VAP interface even for VLAN iface */
+			mc_cb_rec->cb(grpidx, dev, mc_stream, passflag);
 		} else {
 			if (flag == MCH_CB_F_UPD)
 				passflag = MCH_CB_F_ADD;
@@ -243,8 +251,18 @@ int mcast_helper_invoke_callback(unsigned int grpidx, struct net_device *dev,
 	}
 	rcu_read_unlock();
 
-	return MCH_SUCCESS;
+	return SUCCESS;
 }
 EXPORT_SYMBOL(mcast_helper_invoke_callback);
 
-#endif /* CONFIG_MCAST_HELPER_REG */
+#if IS_ENABLED(CONFIG_MCAST_SNOOPING)
+int mcast_helper_get_skb_gid(struct sk_buff *skb)
+{
+	if (mcast_helper_get_skb_gid_ptr)
+		return mcast_helper_get_skb_gid_ptr(skb);
+
+	return MCH_GID_ERR;
+}
+EXPORT_SYMBOL(mcast_helper_get_skb_gid);
+#endif
+#endif

@@ -4,16 +4,14 @@ Driver Basics
 Driver Entry and Exit points
 ----------------------------
 
-.. kernel-doc:: include/linux/module.h
+.. kernel-doc:: include/linux/init.h
    :internal:
 
-Driver device table
--------------------
+Atomic and pointer manipulation
+-------------------------------
 
-.. kernel-doc:: include/linux/mod_devicetable.h
+.. kernel-doc:: arch/x86/include/asm/atomic.h
    :internal:
-   :no-identifiers: pci_device_id
-
 
 Delaying, scheduling, and timer routines
 ----------------------------------------
@@ -57,6 +55,15 @@ High-resolution timers
 .. kernel-doc:: kernel/time/hrtimer.c
    :export:
 
+Workqueues and Kevents
+----------------------
+
+.. kernel-doc:: include/linux/workqueue.h
+   :internal:
+
+.. kernel-doc:: kernel/workqueue.c
+   :export:
+
 Internal Functions
 ------------------
 
@@ -72,21 +79,6 @@ Internal Functions
 .. kernel-doc:: kernel/kthread.c
    :export:
 
-Reference counting
-------------------
-
-.. kernel-doc:: include/linux/refcount.h
-   :internal:
-
-.. kernel-doc:: lib/refcount.c
-   :export:
-
-Atomics
--------
-
-.. kernel-doc:: arch/x86/include/asm/atomic.h
-   :internal:
-
 Kernel objects manipulation
 ---------------------------
 
@@ -98,17 +90,27 @@ Kernel utility functions
 
 .. kernel-doc:: include/linux/kernel.h
    :internal:
-   :no-identifiers: kstrtol kstrtoul
 
 .. kernel-doc:: kernel/printk/printk.c
    :export:
-   :no-identifiers: printk
 
 .. kernel-doc:: kernel/panic.c
    :export:
 
-.. kernel-doc:: include/linux/overflow.h
-   :internal:
+.. kernel-doc:: kernel/sys.c
+   :export:
+
+.. kernel-doc:: kernel/rcu/srcu.c
+   :export:
+
+.. kernel-doc:: kernel/rcu/tree.c
+   :export:
+
+.. kernel-doc:: kernel/rcu/tree_plugin.h
+   :export:
+
+.. kernel-doc:: kernel/rcu/update.c
+   :export:
 
 Device Resource Management
 --------------------------
