@@ -38,16 +38,14 @@
 #include <asm/syscalls.h>
 #include <asm/smp.h>
 #include <asm/atomic.h>
-#include <asm/time.h>
 
 struct rtas_t rtas = {
-	.lock = __RAW_SPIN_LOCK_UNLOCKED
+	.lock = SPIN_LOCK_UNLOCKED
 };
 EXPORT_SYMBOL(rtas);
 
 struct rtas_suspend_me_data {
 	atomic_t working; /* number of cpus accessing this struct */
-	atomic_t done;
 	int token; /* ibm,suspend-me */
 	int error;
 	struct completion *complete; /* wait on this until working == 0 */
@@ -68,28 +66,6 @@ unsigned long rtas_rmo_buf;
 void (*rtas_flash_term_hook)(int);
 EXPORT_SYMBOL(rtas_flash_term_hook);
 
-/* RTAS use home made raw locking instead of spin_lock_irqsave
- * because those can be called from within really nasty contexts
- * such as having the timebase stopped which would lockup with
- * normal locks and spinlock debugging enabled
- */
-static unsigned long lock_rtas(void)
-{
-	unsigned long flags;
-
-	local_irq_save(flags);
-	preempt_disable();
-	__raw_spin_lock_flags(&rtas.lock, flags);
-	return flags;
-}
-
-static void unlock_rtas(unsigned long flags)
-{
-	__raw_spin_unlock(&rtas.lock);
-	local_irq_restore(flags);
-	preempt_enable();
-}
-
 /*
  * call_rtas_display_status and call_rtas_display_status_delay
  * are designed only for very early low-level debugging, which
@@ -102,7 +78,7 @@ static void call_rtas_display_status(char c)
 
 	if (!rtas.base)
 		return;
-	s = lock_rtas();
+	spin_lock_irqsave(&rtas.lock, s);
 
 	args->token = 10;
 	args->nargs = 1;
@@ -112,7 +88,7 @@ static void call_rtas_display_status(char c)
 
 	enter_rtas(__pa(args));
 
-	unlock_rtas(s);
+	spin_unlock_irqrestore(&rtas.lock, s);
 }
 
 static void call_rtas_display_status_delay(char c)
@@ -434,7 +410,8 @@ int rtas_call(int token, int nargs, int nret, int *outputs, ...)
 	if (!rtas.entry || token == RTAS_UNKNOWN_SERVICE)
 		return -1;
 
-	s = lock_rtas();
+	/* Gotta do something different here, use global lock for now... */
+	spin_lock_irqsave(&rtas.lock, s);
 	rtas_args = &rtas.args;
 
 	rtas_args->token = token;
@@ -461,7 +438,8 @@ int rtas_call(int token, int nargs, int nret, int *outputs, ...)
 			outputs[i] = rtas_args->rets[i+1];
 	ret = (nret > 0)? rtas_args->rets[0]: 0;
 
-	unlock_rtas(s);
+	/* Gotta do something different here, use global lock for now... */
+	spin_unlock_irqrestore(&rtas.lock, s);
 
 	if (buff_copy) {
 		log_error(buff_copy, ERR_TYPE_RTAS_LOG, 0);
@@ -588,32 +566,6 @@ int rtas_get_sensor(int sensor, int index, int *state)
 }
 EXPORT_SYMBOL(rtas_get_sensor);
 
-bool rtas_indicator_present(int token, int *maxindex)
-{
-	int proplen, count, i;
-	const struct indicator_elem {
-		u32 token;
-		u32 maxindex;
-	} *indicators;
-
-	indicators = of_get_property(rtas.dev, "rtas-indicators", &proplen);
-	if (!indicators)
-		return false;
-
-	count = proplen / sizeof(struct indicator_elem);
-
-	for (i = 0; i < count; i++) {
-		if (indicators[i].token != token)
-			continue;
-		if (maxindex)
-			*maxindex = indicators[i].maxindex;
-		return true;
-	}
-
-	return false;
-}
-EXPORT_SYMBOL(rtas_indicator_present);
-
 int rtas_set_indicator(int indicator, int index, int new_value)
 {
 	int token = rtas_token("set-indicator");
@@ -711,7 +663,7 @@ static int ibm_suspend_me_token = RTAS_UNKNOWN_SERVICE;
 #ifdef CONFIG_PPC_PSERIES
 static void rtas_percpu_suspend_me(void *info)
 {
-	long rc = H_SUCCESS;
+	long rc;
 	unsigned long msr_save;
 	int cpu;
 	struct rtas_suspend_me_data *data =
@@ -723,8 +675,7 @@ static void rtas_percpu_suspend_me(void *info)
 	msr_save = mfmsr();
 	mtmsr(msr_save & ~(MSR_EE));
 
-	while (rc == H_SUCCESS && !atomic_read(&data->done))
-		rc = plpar_hcall_norets(H_JOIN);
+	rc = plpar_hcall_norets(H_JOIN);
 
 	mtmsr(msr_save);
 
@@ -747,9 +698,6 @@ static void rtas_percpu_suspend_me(void *info)
 		       smp_processor_id(), rc);
 		data->error = rc;
 	}
-
-	atomic_set(&data->done, 1);
-
 	/* This cpu did the suspend or got an error; in either case,
 	 * we need to prod all other other cpus out of join state.
 	 * Extra prods are harmless.
@@ -792,7 +740,6 @@ static int rtas_ibm_suspend_me(struct rtas_args *args)
 	}
 
 	atomic_set(&data.working, 0);
-	atomic_set(&data.done, 0);
 	data.token = rtas_token("ibm,suspend-me");
 	data.error = 0;
 	data.complete = &done;
@@ -858,7 +805,7 @@ asmlinkage int ppc_rtas(struct rtas_args __user *uargs)
 
 	buff_copy = get_errorlog_buffer();
 
-	flags = lock_rtas();
+	spin_lock_irqsave(&rtas.lock, flags);
 
 	rtas.args = args;
 	enter_rtas(__pa(&rtas.args));
@@ -869,7 +816,7 @@ asmlinkage int ppc_rtas(struct rtas_args __user *uargs)
 	if (args.rets[0] == -1)
 		errbuf = __fetch_rtas_last_error(buff_copy);
 
-	unlock_rtas(flags);
+	spin_unlock_irqrestore(&rtas.lock, flags);
 
 	if (buff_copy) {
 		if (errbuf)
@@ -971,34 +918,4 @@ int __init early_init_dt_scan_rtas(unsigned long node,
 
 	/* break now */
 	return 1;
-}
-
-static raw_spinlock_t timebase_lock;
-static u64 timebase = 0;
-
-void __cpuinit rtas_give_timebase(void)
-{
-	unsigned long flags;
-
-	local_irq_save(flags);
-	hard_irq_disable();
-	__raw_spin_lock(&timebase_lock);
-	rtas_call(rtas_token("freeze-time-base"), 0, 1, NULL);
-	timebase = get_tb();
-	__raw_spin_unlock(&timebase_lock);
-
-	while (timebase)
-		barrier();
-	rtas_call(rtas_token("thaw-time-base"), 0, 1, NULL);
-	local_irq_restore(flags);
-}
-
-void __cpuinit rtas_take_timebase(void)
-{
-	while (!timebase)
-		barrier();
-	__raw_spin_lock(&timebase_lock);
-	set_tb(timebase >> 32, timebase & 0xffffffff);
-	timebase = 0;
-	__raw_spin_unlock(&timebase_lock);
 }

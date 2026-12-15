@@ -1,0 +1,13 @@
+
+config IFX_IGMP_PROXY
+        tristate "IGMP Proxy & Snooping support"
+	depends on CONFIG_VR9 || CONFIG_AR9 || CONFIG_AMAZONE_S
+	default n
+        help
+          Infineon IGMP Proxy & Snooping support
+
+config IFX_IGMP_SNOOPING
+        tristate "IGMP Proxy & Snooping support"
+	default n
+        help
+          Lantiq IGMPv3 Proxy & Snooping support

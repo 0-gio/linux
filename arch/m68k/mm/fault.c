@@ -155,7 +155,7 @@ good_area:
 	 */
 
  survive:
-	fault = handle_mm_fault(mm, vma, address, write ? FAULT_FLAG_WRITE : 0);
+	fault = handle_mm_fault(mm, vma, address, write);
 #ifdef DEBUG
 	printk("handle_mm_fault returns %d\n",fault);
 #endif

@@ -622,6 +622,7 @@ static int lance_rx(struct net_device *dev)
 
 			skb->protocol = eth_type_trans(skb, dev);
 			netif_rx(skb);
+			dev->last_rx = jiffies;
 			dev->stats.rx_packets++;
 		}
 
@@ -895,7 +896,6 @@ static int lance_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct lance_private *lp = netdev_priv(dev);
 	volatile struct lance_regs *ll = lp->ll;
 	volatile u16 *ib = (volatile u16 *)dev->mem_start;
-	unsigned long flags;
 	int entry, len;
 
 	len = skb->len;
@@ -907,8 +907,6 @@ static int lance_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	}
 
 	dev->stats.tx_bytes += len;
-
-	spin_lock_irqsave(&lp->lock, flags);
 
 	entry = lp->tx_new;
 	*lib_ptr(ib, btx_ring[entry].length, lp->type) = (-len);
@@ -927,8 +925,6 @@ static int lance_start_xmit(struct sk_buff *skb, struct net_device *dev)
 
 	/* Kick the lance: transmit now */
 	writereg(&ll->rdp, LE_C0_INEA | LE_C0_TDMD);
-
-	spin_unlock_irqrestore(&lp->lock, flags);
 
 	dev->trans_start = jiffies;
 	dev_kfree_skb(skb);
@@ -1015,17 +1011,6 @@ static void lance_set_multicast_retry(unsigned long _opaque)
 	lance_set_multicast(dev);
 }
 
-static const struct net_device_ops lance_netdev_ops = {
-	.ndo_open		= lance_open,
-	.ndo_stop		= lance_close,
-	.ndo_start_xmit		= lance_start_xmit,
-	.ndo_tx_timeout		= lance_tx_timeout,
-	.ndo_set_multicast_list	= lance_set_multicast,
-	.ndo_change_mtu		= eth_change_mtu,
-	.ndo_validate_addr	= eth_validate_addr,
-	.ndo_set_mac_address	= eth_mac_addr,
-};
-
 static int __init dec_lance_probe(struct device *bdev, const int type)
 {
 	static unsigned version_printed;
@@ -1038,18 +1023,19 @@ static int __init dec_lance_probe(struct device *bdev, const int type)
 	int i, ret;
 	unsigned long esar_base;
 	unsigned char *esar;
+	DECLARE_MAC_BUF(mac);
 
 	if (dec_lance_debug && version_printed++ == 0)
 		printk(version);
 
 	if (bdev)
-		snprintf(name, sizeof(name), "%s", dev_name(bdev));
+		snprintf(name, sizeof(name), "%s", bdev->bus_id);
 	else {
 		i = 0;
 		dev = root_lance_dev;
 		while (dev) {
 			i++;
-			lp = netdev_priv(dev);
+			lp = (struct lance_private *)dev->priv;
 			dev = lp->next;
 		}
 		snprintf(name, sizeof(name), fmt, i);
@@ -1121,10 +1107,10 @@ static int __init dec_lance_probe(struct device *bdev, const int type)
 
 		start = to_tc_dev(bdev)->resource.start;
 		len = to_tc_dev(bdev)->resource.end - start + 1;
-		if (!request_mem_region(start, len, dev_name(bdev))) {
+		if (!request_mem_region(start, len, bdev->bus_id)) {
 			printk(KERN_ERR
 			       "%s: Unable to reserve MMIO resource\n",
-			       dev_name(bdev));
+			       bdev->bus_id);
 			ret = -EBUSY;
 			goto err_out_dev;
 		}
@@ -1237,10 +1223,15 @@ static int __init dec_lance_probe(struct device *bdev, const int type)
 	for (i = 0; i < 6; i++)
 		dev->dev_addr[i] = esar[i * 4];
 
-	printk(", addr = %pM, irq = %d\n", dev->dev_addr, dev->irq);
+	printk(", addr = %s, irq = %d\n",
+	       print_mac(mac, dev->dev_addr), dev->irq);
 
-	dev->netdev_ops = &lance_netdev_ops;
+	dev->open = &lance_open;
+	dev->stop = &lance_close;
+	dev->hard_start_xmit = &lance_start_xmit;
+	dev->tx_timeout = &lance_tx_timeout;
 	dev->watchdog_timeo = 5*HZ;
+	dev->set_multicast_list = &lance_set_multicast;
 
 	/* lp->ll is the location of the registers for lance card */
 	lp->ll = ll;

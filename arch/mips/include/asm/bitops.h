@@ -26,8 +26,13 @@
 #if _MIPS_SZLONG == 32
 #define SZLONG_LOG 5
 #define SZLONG_MASK 31UL
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+#define __LL		"lw	"
+#define __SC		"sw	"
+#else
 #define __LL		"ll	"
 #define __SC		"sc	"
+#endif
 #define __INS		"ins    "
 #define __EXT		"ext    "
 #elif _MIPS_SZLONG == 64
@@ -567,7 +572,7 @@ static inline unsigned long __fls(unsigned long word)
 	int num;
 
 	if (BITS_PER_LONG == 32 &&
-	    __builtin_constant_p(cpu_has_clo_clz) && cpu_has_clo_clz) {
+	    __builtin_constant_p(cpu_has_mips_r) && cpu_has_mips_r) {
 		__asm__(
 		"	.set	push					\n"
 		"	.set	mips32					\n"
@@ -644,7 +649,7 @@ static inline int fls(int x)
 {
 	int r;
 
-	if (__builtin_constant_p(cpu_has_clo_clz) && cpu_has_clo_clz) {
+	if (__builtin_constant_p(cpu_has_mips_r) && cpu_has_mips_r) {
 		__asm__("clz %0, %1" : "=r" (x) : "r" (x));
 
 		return 32 - x;

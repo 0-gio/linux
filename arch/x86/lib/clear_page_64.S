@@ -5,14 +5,15 @@
  * Zero a page. 	
  * rdi	page
  */			
-ENTRY(clear_page_c)
+	ALIGN
+clear_page_c:
 	CFI_STARTPROC
 	movl $4096/8,%ecx
 	xorl %eax,%eax
 	rep stosq
 	ret
 	CFI_ENDPROC
-ENDPROC(clear_page_c)
+ENDPROC(clear_page)
 
 ENTRY(clear_page)
 	CFI_STARTPROC

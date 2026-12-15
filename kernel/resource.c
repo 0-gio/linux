@@ -8,6 +8,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/sched.h>
 #include <linux/errno.h>
 #include <linux/ioport.h>
 #include <linux/init.h>
@@ -36,6 +37,35 @@ struct resource iomem_resource = {
 	.flags	= IORESOURCE_MEM,
 };
 EXPORT_SYMBOL(iomem_resource);
+
+struct resource sflash_resource = {
+	.name	= "SFLASH",
+	.start	= 0,
+	.end	= 1024*1024,
+	.flags	= IORESOURCE_MEM,
+};
+EXPORT_SYMBOL(sflash_resource);
+
+struct resource nand_flash_resource = {
+	.name	= "NAND",
+	.start	= 0,
+	.end	= 1024*1024, /*--- Angaben in MByte ---*/ 
+	.flags	= IORESOURCE_MEM,
+};
+EXPORT_SYMBOL(nand_flash_resource);
+
+struct resource gpio_resource = {
+    .name   = "gpio",
+    .start  = 0,
+#    if defined(CONFIG_MIPS_FUSIV)
+    .end    = 31,
+#   else /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+    .end    = 64,
+#   endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+	.flags	= IORESOURCE_IO
+};
+EXPORT_SYMBOL(gpio_resource);
+
 
 static DEFINE_RWLOCK(resource_lock);
 
@@ -130,15 +160,60 @@ static const struct file_operations proc_iomem_operations = {
 	.release	= seq_release,
 };
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int iogpio_open(struct inode *inode, struct file *file)
+{
+	int res = seq_open(file, &resource_op);
+	if (!res) {
+		struct seq_file *m = file->private_data;
+		m->private = &gpio_resource;
+	}
+	return res;
+}
+
+static struct file_operations proc_gpio_operations = {
+    .open		= iogpio_open,
+    .read		= seq_read,
+    .llseek		= seq_lseek,
+    .release	= seq_release,
+};
+
 static int __init ioresources_init(void)
 {
 	proc_create("ioports", 0, NULL, &proc_ioports_operations);
 	proc_create("iomem", 0, NULL, &proc_iomem_operations);
+	proc_create("gpio", 0, NULL, &proc_gpio_operations);
 	return 0;
 }
 __initcall(ioresources_init);
 
 #endif /* CONFIG_PROC_FS */
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void print_resource_tree(struct resource *root, unsigned int level) {
+    static const char *indent[] = {
+        "  ",
+        "    ",
+        "      ",
+        "        ",
+        "          ",
+        "            ",
+        "              ",
+        "                "
+    };
+    if(level == 0)
+        printk(KERN_ERR "[resource-tree] ");
+    while(root) {
+        printk(KERN_ERR "%d:%s[%s] (0x%x - 0x%x)\n", level, indent[level], root->name, root->start, root->end);
+        if(root->child) {
+            print_resource_tree(root->child, level + 1);
+        }
+        root = root->sibling;
+    }
+}
+
 
 /* Return the conflict entry if you can't request it */
 static struct resource * __request_resource(struct resource *root, struct resource *new)
@@ -147,24 +222,38 @@ static struct resource * __request_resource(struct resource *root, struct resour
 	resource_size_t end = new->end;
 	struct resource *tmp, **p;
 
-	if (end < start)
+	if (end < start) {
+        printk(KERN_ERR "[request_resource] %s: end 0x%x < start 0x%x\n", new->name, end, start);
 		return root;
-	if (start < root->start)
+    }
+	if (start < root->start) {
+        printk(KERN_ERR "[request_resource] %s: start 0x%x < root->start 0x%x\n", new->name, start, root->start);
 		return root;
-	if (end > root->end)
+    }
+	if (end > root->end) {
+        printk(KERN_ERR "[request_resource] %s: end 0x%x > root->end 0x%x\n", new->name, end, root->end);
 		return root;
+    }
 	p = &root->child;
 	for (;;) {
 		tmp = *p;
+        /*--- printk(KERN_ERR "[request_resource]: \"%s\": start(0x%x) - end(0x%x)\n", root && root->name ? root->name : "NULL", start, end); ---*/
 		if (!tmp || tmp->start > end) {
 			new->sibling = tmp;
 			*p = new;
 			new->parent = root;
+            /*--- printk("\n[request_resource] success (new child \"%s\")\n", new->name); ---*/
+            /*--- print_resource_tree(root, 0); ---*/
 			return NULL;
 		}
+        /*--- printk(KERN_ERR " tmp->start(0x%x) - tmp->end(0x%x) ", tmp->start, tmp->end); ---*/
 		p = &tmp->sibling;
-		if (tmp->end < start)
+		if (tmp->end < start) {
+            /*--- printk(KERN_ERR "tmp->start(0x%x) - tmp->end(0x%x): continue\n", tmp->start, tmp->end); ---*/
 			continue;
+        }
+        /*--- printk("\n[request_resource] %s (tmp->end(0x%x) < start(0x%x)\n", tmp ? "conflict" : "success", start); ---*/
+        /*--- if(tmp == NULL) print_resource_tree(root, 0); ---*/
 		return tmp;
 	}
 }
@@ -533,21 +622,43 @@ static void __init __reserve_region_with_split(struct resource *root,
 	res->end = end;
 	res->flags = IORESOURCE_BUSY;
 
-	conflict = __request_resource(parent, res);
-	if (!conflict)
-		return;
+	for (;;) {
+		conflict = __request_resource(parent, res);
+		if (!conflict)
+			break;
+		if (conflict != parent) {
+			parent = conflict;
+			if (!(conflict->flags & IORESOURCE_BUSY))
+				continue;
+		}
 
-	/* failed, split and try again */
-	kfree(res);
+		/* Uhhuh, that didn't work out.. */
+		kfree(res);
+		res = NULL;
+		break;
+	}
 
-	/* conflict covered whole area */
-	if (conflict->start <= start && conflict->end >= end)
-		return;
+	if (!res) {
+		/* failed, split and try again */
 
-	if (conflict->start > start)
-		__reserve_region_with_split(root, start, conflict->start-1, name);
-	if (conflict->end < end)
-		__reserve_region_with_split(root, conflict->end+1, end, name);
+		/* conflict covered whole area */
+		if (conflict->start <= start && conflict->end >= end)
+			return;
+
+		if (conflict->start > start)
+			__reserve_region_with_split(root, start, conflict->start-1, name);
+		if (!(conflict->flags & IORESOURCE_BUSY)) {
+			resource_size_t common_start, common_end;
+
+			common_start = max(conflict->start, start);
+			common_end = min(conflict->end, end);
+			if (common_start < common_end)
+				__reserve_region_with_split(root, common_start, common_end, name);
+		}
+		if (conflict->end < end)
+			__reserve_region_with_split(root, conflict->end+1, end, name);
+	}
+
 }
 
 void __init reserve_region_with_split(struct resource *root,
@@ -598,11 +709,10 @@ resource_size_t resource_alignment(struct resource *res)
  * @start: resource start address
  * @n: resource region size
  * @name: reserving caller's ID string
- * @flags: IO resource flags
  */
 struct resource * __request_region(struct resource *parent,
 				   resource_size_t start, resource_size_t n,
-				   const char *name, int flags)
+				   const char *name)
 {
 	struct resource *res = kzalloc(sizeof(*res), GFP_KERNEL);
 
@@ -613,7 +723,6 @@ struct resource * __request_region(struct resource *parent,
 	res->start = start;
 	res->end = start + n - 1;
 	res->flags = IORESOURCE_BUSY;
-	res->flags |= flags;
 
 	write_lock(&resource_lock);
 
@@ -659,7 +768,7 @@ int __check_region(struct resource *parent, resource_size_t start,
 {
 	struct resource * res;
 
-	res = __request_region(parent, start, n, "check-region", 0);
+	res = __request_region(parent, start, n, "check-region");
 	if (!res)
 		return -EBUSY;
 
@@ -756,7 +865,7 @@ struct resource * __devm_request_region(struct device *dev,
 	dr->start = start;
 	dr->n = n;
 
-	res = __request_region(parent, start, n, name, 0);
+	res = __request_region(parent, start, n, name);
 	if (res)
 		devres_add(dev, dr);
 	else
@@ -787,7 +896,7 @@ static int __init reserve_setup(char *str)
 	static struct resource reserve[MAXRESERVE];
 
 	for (;;) {
-		unsigned int io_start, io_num;
+		int io_start, io_num;
 		int x = reserved;
 
 		if (get_option (&str, &io_start) != 2)
@@ -856,57 +965,3 @@ int iomem_map_sanity_check(resource_size_t addr, unsigned long size)
 
 	return err;
 }
-
-#ifdef CONFIG_STRICT_DEVMEM
-static int strict_iomem_checks = 1;
-#else
-static int strict_iomem_checks;
-#endif
-
-/*
- * check if an address is reserved in the iomem resource tree
- * returns 1 if reserved, 0 if not reserved.
- */
-int iomem_is_exclusive(u64 addr)
-{
-	struct resource *p = &iomem_resource;
-	int err = 0;
-	loff_t l;
-	int size = PAGE_SIZE;
-
-	if (!strict_iomem_checks)
-		return 0;
-
-	addr = addr & PAGE_MASK;
-
-	read_lock(&resource_lock);
-	for (p = p->child; p ; p = r_next(NULL, p, &l)) {
-		/*
-		 * We can probably skip the resources without
-		 * IORESOURCE_IO attribute?
-		 */
-		if (p->start >= addr + size)
-			break;
-		if (p->end < addr)
-			continue;
-		if (p->flags & IORESOURCE_BUSY &&
-		     p->flags & IORESOURCE_EXCLUSIVE) {
-			err = 1;
-			break;
-		}
-	}
-	read_unlock(&resource_lock);
-
-	return err;
-}
-
-static int __init strict_iomem(char *str)
-{
-	if (strstr(str, "relaxed"))
-		strict_iomem_checks = 0;
-	if (strstr(str, "strict"))
-		strict_iomem_checks = 1;
-	return 1;
-}
-
-__setup("iomem=", strict_iomem);

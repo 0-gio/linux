@@ -241,7 +241,7 @@ static int __devexit hvc_vio_remove(struct vio_dev *vdev)
 static struct vio_driver hvc_vio_driver = {
 	.id_table	= hvc_driver_table,
 	.probe		= hvc_vio_probe,
-	.remove		= __devexit_p(hvc_vio_remove),
+	.remove		= hvc_vio_remove,
 	.driver		= {
 		.name	= hvc_driver_name,
 		.owner	= THIS_MODULE,
@@ -575,10 +575,8 @@ static int __init hvc_find_vtys(void)
 		 * of console adapters.
 		 */
 		if ((num_found >= MAX_NR_HVC_CONSOLES) ||
-				(num_found >= VTTY_PORTS)) {
-			of_node_put(vty);
+				(num_found >= VTTY_PORTS))
 			break;
-		}
 
 		vtermno = of_get_property(vty, "reg", NULL);
 		if (!vtermno)

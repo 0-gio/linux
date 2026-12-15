@@ -150,8 +150,6 @@ void arch_alloc_page(struct page *page, int order);
 				 VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC)
 
 #include <asm-generic/memory_model.h>
-#include <asm-generic/getorder.h>
-
-#define __HAVE_ARCH_GATE_AREA 1
+#include <asm-generic/page.h>
 
 #endif /* _S390_PAGE_H */

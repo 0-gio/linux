@@ -214,11 +214,9 @@ static struct bin_attribute rio_config_attr = {
  */
 int rio_create_sysfs_dev_files(struct rio_dev *rdev)
 {
-	int err = 0;
+	sysfs_create_bin_file(&rdev->dev.kobj, &rio_config_attr);
 
-	err = sysfs_create_bin_file(&rdev->dev.kobj, &rio_config_attr);
-
-	return err;
+	return 0;
 }
 
 /**

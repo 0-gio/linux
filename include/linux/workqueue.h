@@ -41,11 +41,6 @@ struct delayed_work {
 	struct timer_list timer;
 };
 
-static inline struct delayed_work *to_delayed_work(struct work_struct *work)
-{
-	return container_of(work, struct delayed_work, work);
-}
-
 struct execute_work {
 	struct work_struct work;
 };
@@ -123,22 +118,10 @@ struct execute_work {
 		init_timer(&(_work)->timer);			\
 	} while (0)
 
-#define INIT_DELAYED_WORK_ON_STACK(_work, _func)		\
-	do {							\
-		INIT_WORK(&(_work)->work, (_func));		\
-		init_timer_on_stack(&(_work)->timer);		\
-	} while (0)
-
 #define INIT_DELAYED_WORK_DEFERRABLE(_work, _func)			\
 	do {							\
 		INIT_WORK(&(_work)->work, (_func));		\
 		init_timer_deferrable(&(_work)->timer);		\
-	} while (0)
-
-#define INIT_DELAYED_WORK_ON_STACK(_work, _func)		\
-	do {							\
-		INIT_WORK(&(_work)->work, (_func));		\
-		init_timer_on_stack(&(_work)->timer);		\
 	} while (0)
 
 /**
@@ -240,26 +223,11 @@ static inline int cancel_delayed_work(struct delayed_work *work)
 	return ret;
 }
 
-/*
- * Like above, but uses del_timer() instead of del_timer_sync(). This means,
- * if it returns 0 the timer function may be running and the queueing is in
- * progress.
- */
-static inline int __cancel_delayed_work(struct delayed_work *work)
-{
-	int ret;
-
-	ret = del_timer(&work->timer);
-	if (ret)
-		work_clear_pending(&work->work);
-	return ret;
-}
-
 extern int cancel_delayed_work_sync(struct delayed_work *work);
 
 /* Obsolete. use cancel_delayed_work_sync() */
 static inline
-void cancel_rearming_delayed_workqueue(struct workqueue_struct *wq,
+void cancel_rearming_delayed_workqueue(struct workqueue_struct *wq __attribute__ ((unused)),
 					struct delayed_work *work)
 {
 	cancel_delayed_work_sync(work);
@@ -273,7 +241,7 @@ void cancel_rearming_delayed_work(struct delayed_work *work)
 }
 
 #ifndef CONFIG_SMP
-static inline long work_on_cpu(unsigned int cpu, long (*fn)(void *), void *arg)
+static inline long work_on_cpu(unsigned int cpu __attribute__ ((unused)), long (*fn)(void *), void *arg)
 {
 	return fn(arg);
 }

@@ -407,10 +407,10 @@ static int context_struct_compute_av(struct context *scontext,
 	 * Initialize the access vectors to the default values.
 	 */
 	avd->allowed = 0;
+	avd->decided = 0xffffffff;
 	avd->auditallow = 0;
 	avd->auditdeny = 0xffffffff;
 	avd->seqno = latest_granting;
-	avd->flags = 0;
 
 	/*
 	 * Check for all the invalid cases.
@@ -527,6 +527,31 @@ inval_class:
 	 * Handle as a denial (allowed is 0).
 	 */
 	return 0;
+}
+
+/*
+ * Given a sid find if the type has the permissive flag set
+ */
+int security_permissive_sid(u32 sid)
+{
+	struct context *context;
+	u32 type;
+	int rc;
+
+	read_lock(&policy_rwlock);
+
+	context = sidtab_search(&sidtab, sid);
+	BUG_ON(!context);
+
+	type = context->type;
+	/*
+	 * we are intentionally using type here, not type-1, the 0th bit may
+	 * someday indicate that we are globally setting permissive in policy.
+	 */
+	rc = ebitmap_get_bit(&policydb.permissive_map, type);
+
+	read_unlock(&policy_rwlock);
+	return rc;
 }
 
 static int security_validtrans_handle_fail(struct context *ocontext,
@@ -718,6 +743,7 @@ int security_compute_av(u32 ssid,
 
 	if (!ss_initialized) {
 		avd->allowed = 0xffffffff;
+		avd->decided = 0xffffffff;
 		avd->auditallow = 0;
 		avd->auditdeny = 0xffffffff;
 		avd->seqno = latest_granting;
@@ -743,10 +769,6 @@ int security_compute_av(u32 ssid,
 
 	rc = context_struct_compute_av(scontext, tcontext, tclass,
 				       requested, avd);
-
-	/* permissive domain? */
-	if (ebitmap_get_bit(&policydb.permissive_map, scontext->type))
-	    avd->flags |= AVD_FLAGS_PERMISSIVE;
 out:
 	read_unlock(&policy_rwlock);
 	return rc;
@@ -2580,7 +2602,7 @@ int selinux_audit_rule_init(u32 field, u32 op, char *rulestr, void **vrule)
 	case AUDIT_OBJ_ROLE:
 	case AUDIT_OBJ_TYPE:
 		/* only 'equals' and 'not equals' fit user, role, and type */
-		if (op != Audit_equal && op != Audit_not_equal)
+		if (op != AUDIT_EQUAL && op != AUDIT_NOT_EQUAL)
 			return -EINVAL;
 		break;
 	case AUDIT_SUBJ_SEN:
@@ -2714,10 +2736,10 @@ int selinux_audit_rule_match(u32 sid, u32 field, u32 op, void *vrule,
 	case AUDIT_SUBJ_USER:
 	case AUDIT_OBJ_USER:
 		switch (op) {
-		case Audit_equal:
+		case AUDIT_EQUAL:
 			match = (ctxt->user == rule->au_ctxt.user);
 			break;
-		case Audit_not_equal:
+		case AUDIT_NOT_EQUAL:
 			match = (ctxt->user != rule->au_ctxt.user);
 			break;
 		}
@@ -2725,10 +2747,10 @@ int selinux_audit_rule_match(u32 sid, u32 field, u32 op, void *vrule,
 	case AUDIT_SUBJ_ROLE:
 	case AUDIT_OBJ_ROLE:
 		switch (op) {
-		case Audit_equal:
+		case AUDIT_EQUAL:
 			match = (ctxt->role == rule->au_ctxt.role);
 			break;
-		case Audit_not_equal:
+		case AUDIT_NOT_EQUAL:
 			match = (ctxt->role != rule->au_ctxt.role);
 			break;
 		}
@@ -2736,10 +2758,10 @@ int selinux_audit_rule_match(u32 sid, u32 field, u32 op, void *vrule,
 	case AUDIT_SUBJ_TYPE:
 	case AUDIT_OBJ_TYPE:
 		switch (op) {
-		case Audit_equal:
+		case AUDIT_EQUAL:
 			match = (ctxt->type == rule->au_ctxt.type);
 			break;
-		case Audit_not_equal:
+		case AUDIT_NOT_EQUAL:
 			match = (ctxt->type != rule->au_ctxt.type);
 			break;
 		}
@@ -2752,31 +2774,31 @@ int selinux_audit_rule_match(u32 sid, u32 field, u32 op, void *vrule,
 			  field == AUDIT_OBJ_LEV_LOW) ?
 			 &ctxt->range.level[0] : &ctxt->range.level[1]);
 		switch (op) {
-		case Audit_equal:
+		case AUDIT_EQUAL:
 			match = mls_level_eq(&rule->au_ctxt.range.level[0],
 					     level);
 			break;
-		case Audit_not_equal:
+		case AUDIT_NOT_EQUAL:
 			match = !mls_level_eq(&rule->au_ctxt.range.level[0],
 					      level);
 			break;
-		case Audit_lt:
+		case AUDIT_LESS_THAN:
 			match = (mls_level_dom(&rule->au_ctxt.range.level[0],
 					       level) &&
 				 !mls_level_eq(&rule->au_ctxt.range.level[0],
 					       level));
 			break;
-		case Audit_le:
+		case AUDIT_LESS_THAN_OR_EQUAL:
 			match = mls_level_dom(&rule->au_ctxt.range.level[0],
 					      level);
 			break;
-		case Audit_gt:
+		case AUDIT_GREATER_THAN:
 			match = (mls_level_dom(level,
 					      &rule->au_ctxt.range.level[0]) &&
 				 !mls_level_eq(level,
 					       &rule->au_ctxt.range.level[0]));
 			break;
-		case Audit_ge:
+		case AUDIT_GREATER_THAN_OR_EQUAL:
 			match = mls_level_dom(level,
 					      &rule->au_ctxt.range.level[0]);
 			break;
