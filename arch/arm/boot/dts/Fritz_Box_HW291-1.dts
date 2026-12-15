@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include <arm64/qcom/Fritz_Box_HW291.dts>
+
+/ {
+
+	model = "FRITZ!Box 4690";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "291";
+		subrevision = "1";
+	};
+
+	avm-portinfo {
+		p1 {
+			description = "cux_10G_m8";
+		};
+		p2 {
+			description = "cux_10G_m0";
+		};
+	};
+};

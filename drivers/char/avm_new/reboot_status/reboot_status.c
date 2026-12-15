@@ -750,7 +750,7 @@ static int avm_reboot_handler(struct notifier_block *nb,
 }
 
 #if defined(CONFIG_AVM_FASTIRQ)
-#ifdef CONFIG_ARCH_QCOM
+#if defined(CONFIG_ARCH_QCOM) || defined(CONFIG_AVM_FASTIRQ_OPTEE)
 void avm_set_crashed_cpu(int cpu)
 {
 	SET_CRASHED_CPU(cpu);

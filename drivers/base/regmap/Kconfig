@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # Generic register map support.  There are no user servicable options here,
 # this is an API intended to be used by other kernel subsystems.  These
 # subsystems should select the appropriate symbols.
@@ -19,6 +20,11 @@ config REGMAP_I2C
 	select REGMAP
 	depends on I2C
 
+config REGMAP_SLIMBUS
+	tristate
+	select REGMAP
+	depends on SLIMBUS
+
 config REGMAP_SPI
 	tristate
 	select REGMAP
@@ -26,18 +32,38 @@ config REGMAP_SPI
 	depends on SPI
 
 config REGMAP_SPMI
-	select REGMAP
 	tristate
+	select REGMAP
 	depends on SPMI
+
+config REGMAP_W1
+	tristate
+	select REGMAP
+	depends on W1
 
 config REGMAP_MMIO
 	tristate
 	select REGMAP
 
 config REGMAP_IRQ
-	select REGMAP
 	bool
+	select REGMAP
 
-config REGMAP_ICC
-	tristate "regmap over ICC"
-	depends on LTQ_ICC
+config REGMAP_SOUNDWIRE
+	tristate
+	select REGMAP
+	depends on SOUNDWIRE
+
+config REGMAP_SCCB
+	tristate
+	select REGMAP
+	depends on I2C
+
+config REGMAP_I3C
+	tristate
+	select REGMAP
+	depends on I3C
+
+config REGMAP_ALLOW_WRITE_DEBUGFS
+	depends on REGMAP && DEBUG_FS
+	bool "Allow REGMAP debugfs write"
