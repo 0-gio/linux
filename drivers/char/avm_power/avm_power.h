@@ -127,6 +127,9 @@ struct _power_managment_cum_info {
     unsigned long rate_battcharge;
     unsigned long rate_usbhost;
     long messure_count; /*--- Anzahl der Messungen ---*/
+    signed long rate_temp;
+    signed char min_temp;
+    signed char max_temp;
 };
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
 
@@ -140,6 +143,7 @@ struct _power_managment_ressource_info {
     wait_queue_head_t wait_queue;
     void *event_handle;
     void  *temperature_eventhandle;
+    void  *cpu_idle_eventhandle;
     unsigned int Changes;
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     struct _avm_event_pm_info_stat stat;

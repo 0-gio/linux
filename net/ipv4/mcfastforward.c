@@ -69,6 +69,7 @@ struct mcgroupmember {
    int                    port;
    int                    checking;
    struct mcfilter        filter;
+   struct timer_list      timer;
 };
 
 struct mcroute {
@@ -93,7 +94,6 @@ struct mcgroup {
    struct mcgroup       *link; /* hashtab */
    u32                   group;
    u8                    groupmac[ETH_ALEN];
-   struct timer_list     timer;
    struct timer_list     checking_timer;
    unsigned long         group_interval; /* in jiffies */
    struct mcgroupmember *members;
@@ -381,6 +381,49 @@ static void calc_routes(struct mcgroup *grp)
 /* -------- struct mcgroupmember --------------------------------------- */
 /* --------------------------------------------------------------------- */
 
+static void mcgroupmember_free(struct mcgroup *grp,
+                               struct mcgroupmember *p, char *append)
+{
+   mcfilter_reset(&p->filter);
+   del_timer(&p->timer);
+   printk(KERN_DEBUG "mcfw: group %u.%u.%u.%u: %u.%u.%u.%u (%s:%d) %s\n",
+	                 NIPQUAD(grp->group), NIPQUAD(p->ipaddr),
+	                 p->drv->name, p->port, append);
+   kfree(p);
+}
+
+static void mcgroupmember_timer_handler(unsigned long arg)
+{
+   struct mcgroupmember *needle = (struct mcgroupmember *)arg;
+   unsigned long flags;
+   int i;
+
+   printk(KERN_DEBUG "mcfw: member %u.%u.%u.%u: timer elapsed\n",
+					NIPQUAD(needle->ipaddr));
+
+   spin_lock_irqsave(&mcfwglob.group_lock, flags);
+   for (i = 0; i < MCGROUP_HASHSIZ; i++) {
+	  struct mcgroup *grp;
+	  for (grp = mcfwglob.grouphashtab[i]; grp; grp = grp->link) {
+         struct mcgroupmember **pp = &grp->members;
+		 for (pp = &grp->members; *pp != 0; pp = &(*pp)->next) {
+			if (*pp == needle) {
+			   *pp = needle->next;
+               mcgroupmember_free(grp, needle, "timed out");
+			   if (grp->members == 0)
+				  mcgroup_del(grp->group, 0);
+		       else
+		          calc_routes(grp);
+			   goto out;
+			}
+		 }
+	  }
+   }
+out:
+   spin_unlock_irqrestore(&mcfwglob.group_lock, flags);
+}
+
+
 static int mcgroupmember_change(struct mcgroup *grp,
                                 struct mcfw_netdriver *drv,
 							    int port,
@@ -428,7 +471,7 @@ static int mcgroupmember_change(struct mcgroup *grp,
 			break;
 		 case IGMPV3_BLOCK_OLD_SOURCES:
 		 default:
-			return -1;
+            return -1;
 	  }
 
 	  if (mode == MCAST_INCLUDE && n == 0) {
@@ -450,11 +493,15 @@ static int mcgroupmember_change(struct mcgroup *grp,
       p->ipaddr = ipaddr;
 	  memcpy(p->ethaddr, ethaddr, ETH_ALEN);
 	  mcfilter_init(&p->filter, mode, n, slist);
+	  init_timer(&p->timer);
+	  p->timer.function = mcgroupmember_timer_handler;
+	  p->timer.data = (unsigned long)p;
 	  *pp = p;
 	  printk(KERN_DEBUG "mcfw: group %u.%u.%u.%u: %u.%u.%u.%u (%s:%d) added %s\n",
 			      NIPQUAD(grp->group), NIPQUAD(ipaddr), drv->name, port,
 				  mcfilter2str(&p->filter, buf, sizeof(buf)));
    } else {
+
 	  switch (subtype) {
 		 case IGMPV3_MODE_IS_INCLUDE:
 		 case IGMPV3_CHANGE_TO_INCLUDE:
@@ -483,24 +530,26 @@ static int mcgroupmember_change(struct mcgroup *grp,
 			      NIPQUAD(grp->group), NIPQUAD(ipaddr), drv->name, port,
 				  mcfilter2str(&p->filter, buf, sizeof(buf)));
    }
-   p->checking = 0;
+
    if (p->filter.mode == MCAST_INCLUDE && p->filter.n == 0) {
+
 	  *pp = p->next;
-	  mcfilter_reset(&p->filter);
-	  kfree(p);
-	  printk(KERN_DEBUG "mcfw: group %u.%u.%u.%u: %u.%u.%u.%u (%s:%d) deleted\n",
-			      NIPQUAD(grp->group), NIPQUAD(ipaddr), drv->name, port);
-	  if (grp->members == 0) {
+	  mcgroupmember_free(grp, p, "deleted");
+	  if (grp->members == 0)
          mcgroup_del(grp->group, 1);
-		 return 0;
-	  }
+	  else
+         calc_routes(grp);
+
+   } else {
+
+	  p->checking = 0;
+	  calc_routes(grp);
+	  grp->group_interval = mcfwglob.group_interval*HZ;
+	  mod_timer(&p->timer, jiffies + grp->group_interval);
+	  printk(KERN_DEBUG "mcfw: group %u.%u.%u.%u: %u.%u.%u.%u: setup timer (%lusecs)\n",
+				 NIPQUAD(grp->group), NIPQUAD(p->ipaddr),
+				 grp->group_interval/HZ);
    }
-
-   calc_routes(grp);
-
-   mod_timer(&grp->timer, jiffies + grp->group_interval);
-   printk(KERN_DEBUG "mcfw: group %u.%u.%u.%u: setup timer (%lusecs)\n",
-						  NIPQUAD(grp->group), grp->group_interval/HZ);
 
    return 0;
 }
@@ -510,8 +559,7 @@ static void mcgroupmember_delete_all(struct mcgroup *grp)
    struct mcgroupmember *p;
    while ((p = grp->members) != 0) {
 	  grp->members = p->next;
-      mcfilter_reset(&p->filter);
-	  kfree(p);
+	  mcgroupmember_free(grp, p, "deleted (all)");
    }
 }
 
@@ -687,17 +735,6 @@ static inline struct mcgroup **find_mcgroup(u32 group)
    return pp;
 }
 
-static void mcgroup_timer_handler(unsigned long arg)
-{
-   unsigned long flags;
-
-   printk(KERN_DEBUG "mcfw: group %u.%u.%u.%u: timer elapsed\n",
-					NIPQUAD(arg));
-   spin_lock_irqsave(&mcfwglob.group_lock, flags);
-   mcgroup_del((u32)arg, 0);
-   spin_unlock_irqrestore(&mcfwglob.group_lock, flags);
-}
-
 static void mcgroup_checking_timer_handler(unsigned long arg)
 {
    struct mcgroup *grp;
@@ -714,11 +751,8 @@ static void mcgroup_checking_timer_handler(unsigned long arg)
 	  while ((p = *pp) != 0) {
 		 if (p->checking) {
 			*pp = p->next;
+	        mcgroupmember_free(grp, p, "removed");
 			changed = 1;
-			printk(KERN_DEBUG "mcfw: group %u.%u.%u.%u: member %u.%u.%u.%u removed\n",
-						NIPQUAD(grp->group), NIPQUAD(p->ipaddr));
-            mcfilter_reset(&p->filter);
-	        kfree(p);
 		 } else {
 			pp = &p->next;
 		 }
@@ -760,9 +794,6 @@ static struct mcgroup *find_or_add_mcgroup(u32 group)
 	  p->groupmac[3] = (u8)(ntohl(group) >> 16) & 0x7f;
 	  p->groupmac[4] = (u8)(ntohl(group) >> 8) & 0xff;
 	  p->groupmac[5] = (u8)(ntohl(group)) % 0xff;
-	  init_timer(&p->timer);
-	  p->timer.function = mcgroup_timer_handler;
-	  p->timer.data = group;
 	  init_timer(&p->checking_timer);
 	  p->checking_timer.function = mcgroup_checking_timer_handler;
 	  p->checking_timer.data = group;
@@ -779,7 +810,6 @@ static void mcgroup_del(u32 group, int fast)
    pp = find_mcgroup(group);
    if ((grp = *pp) != 0) {
 	  *pp = grp->link;
-	  del_timer(&grp->timer);
 	  del_timer(&grp->checking_timer);
 	  mcgroupmember_delete_all(grp);
 	  mcgroupsource_delete_all(grp);
@@ -849,7 +879,7 @@ static void mcfw_query_sent(struct mcfw_netdriver *drv,
    struct mcgroup *grp;
    unsigned long flags;
 
-#if 0
+#if 1
    {
 	  char buf[128];
 	  printk(KERN_DEBUG "mcfw: group %u.%u.%u.%u: query %s:%s %lusec\n",
@@ -865,7 +895,7 @@ static void mcfw_query_sent(struct mcfw_netdriver *drv,
 		 struct mcgroupmember *p;
 		 for (p = grp->members; p; p = p->next)
 			p->checking = 1;
-		 mod_timer(&grp->checking_timer, jiffies + maxdelay);
+		 mod_timer(&grp->checking_timer, jiffies + maxdelay + 1);
 		 printk(KERN_DEBUG "mcfw: group %u.%u.%u.%u: setup checking timer (%lusecs)\n",
 						  NIPQUAD(group), maxdelay/HZ);
 	  }
@@ -908,11 +938,18 @@ void _mcfw_snoop_recv(struct mcfw_netdriver *drv,
 	  return;
    if ((iph = find_iph(skb)) == 0)
 	  return;
+   len = ((u8 *)iph) - skb->data;
+   if (skb->len < len + sizeof(struct iphdr))
+	  return;
+   iphlen = (iph->ihl<<2);
+   if (iphlen < sizeof(struct iphdr))
+	  return;
+   if (iph->version != 4)
+	  return;
    if (iph->protocol != IPPROTO_IGMP)
 	  return;
    if (ip_fast_csum((u8 *)iph, iph->ihl) != 0)
 	  return;
-   iphlen = (iph->ihl<<2);
    igmph = (struct igmphdr *)(((u8 *)iph)+iphlen);
    len = ((u8 *)iph) - skb->data + iphlen;
    if (skb->len < len + sizeof(struct igmphdr))
@@ -1007,11 +1044,18 @@ void _mcfw_snoop_send(struct mcfw_netdriver *drv,
 	  return;
    if ((iph = find_iph(skb)) == 0)
 	  return;
+   len = ((u8 *)iph) - skb->data;
+   if (skb->len < len + sizeof(struct iphdr))
+	  return;
+   iphlen = (iph->ihl<<2);
+   if (iphlen < sizeof(struct iphdr))
+	  return;
+   if (iph->version != 4)
+	  return;
    if (iph->protocol != IPPROTO_IGMP)
 	  return;
    if (ip_fast_csum((u8 *)iph, iph->ihl) != 0)
 	  return;
-   iphlen = (iph->ihl<<2);
    igmph = (struct igmphdr *)(((u8 *)iph)+iphlen);
    len = ((u8 *)iph) - skb->data + iphlen;
    if (skb->len < len + sizeof(struct igmphdr))
@@ -1054,7 +1098,7 @@ void _mcfw_snoop_send(struct mcfw_netdriver *drv,
 	     else
 	        qqic = IGMPV3_MRC(igmpv3h->qqic);
 
-         if (!suppress) {
+         if (!suppress && group == 0) {
 			if (qqic) {
 			   mcfwglob.query_interval = qqic;
 			} else {
@@ -1063,7 +1107,7 @@ void _mcfw_snoop_send(struct mcfw_netdriver *drv,
 			mcfwglob.robustness = robustness;
 		 }
 	  }
-	  if (!suppress) {
+	  if (!suppress && group == 0) {
 #ifdef GROUP_INTERVAL_IGNORES_ROBUSTNESS
 		 mcfwglob.group_interval = 
 			 (1 * mcfwglob.query_interval) + maxdelay/10 + 1;
@@ -1411,7 +1455,9 @@ drop:
    return 2;
 }
 
-int mcfw_multicast_forward_ethernet(int id, struct sk_buff *skb)
+static inline int _mcfw_multicast_forward_ethernet(int id, struct sk_buff *skb, 
+                                                   unsigned short *vlanid, 
+                                                   unsigned short *pppoesid)
 {
    struct mcsourcedata *dp;
    struct encapdesc *p;
@@ -1427,7 +1473,23 @@ int mcfw_multicast_forward_ethernet(int id, struct sk_buff *skb)
    }
    if (!iph)
 	  return 0;
+   if (vlanid) *vlanid = p->vlanid;
+   if (pppoesid) *pppoesid = p->pppoesid;
    return mcfw_multicast_forward(id, skb, iph);
+}
+
+int mcfw_multicast_forward_ethernet(int id, struct sk_buff *skb)
+{
+   return _mcfw_multicast_forward_ethernet(id, skb, 0, 0);
+}
+
+/* Attention: No declaration in mcastforward.h, we use
+   forward-Deklaration in kdsld.c because of the use of "weak"-declaration */
+int mcfw_multicast_forward_ethernet_adv(int id, struct sk_buff *skb, 
+                                        unsigned short *vlanid, 
+                                        unsigned short *pppoesid)
+{
+   return _mcfw_multicast_forward_ethernet(id, skb, vlanid, pppoesid);
 }
 
 int mcfw_multicast_forward_ip(int sourceid, struct sk_buff *skb)
@@ -1447,6 +1509,7 @@ EXPORT_SYMBOL(mcfw_multicast_forward_ethernet_del);
 EXPORT_SYMBOL(mcfw_multicast_get_statistic);
 EXPORT_SYMBOL(mcfw_multicast_forward_ethernet);
 EXPORT_SYMBOL(mcfw_multicast_forward_ip);
+EXPORT_SYMBOL(mcfw_multicast_forward_ethernet_adv);
 
 static int __init mcfw_init_module(void)
 {

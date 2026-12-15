@@ -147,6 +147,7 @@ static DEFINE_SPINLOCK(ptype_lock);
 static struct list_head ptype_base[16];	/* 16 way hashed list */
 static struct list_head ptype_all;		/* Taps */
 static int (*avm_recvhook)(struct sk_buff *skb);
+static int (*avm_early_recvhook)(struct sk_buff *skb);
 
 /*
  * The @dev_base list is protected by @dev_base_lock and the rtln
@@ -222,6 +223,13 @@ void set_avm_recvhook(int (*recvhook)(struct sk_buff *skb))
 {
 	spin_lock_bh(&ptype_lock);
 	avm_recvhook = recvhook;
+	spin_unlock_bh(&ptype_lock);
+}
+
+void set_avm_early_recvhook(int (*recvhook)(struct sk_buff *skb))
+{
+	spin_lock_bh(&ptype_lock);
+	avm_early_recvhook = recvhook;
 	spin_unlock_bh(&ptype_lock);
 }
 
@@ -1630,7 +1638,7 @@ int netif_receive_skb(struct sk_buff *skb)
 ncls:
 #endif
 
-	if (avm_recvhook && (*avm_recvhook)(skb)) {
+	if (avm_early_recvhook && (*avm_early_recvhook)(skb)) {
 		/*
 		 * paket consumed by hook
 		 */
@@ -1642,6 +1650,14 @@ ncls:
 
 	if (handle_bridge(&skb, &pt_prev, &ret))
 		goto out;
+
+	if (avm_recvhook && (*avm_recvhook)(skb)) {
+		/*
+		 * paket consumed by hook
+		 */
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
 
 	type = skb->protocol;
 	list_for_each_entry_rcu(ptype, &ptype_base[ntohs(type)&15], list) {
@@ -3306,3 +3322,4 @@ EXPORT_SYMBOL(dev_load);
 EXPORT_PER_CPU_SYMBOL(softnet_data);
 
 EXPORT_SYMBOL(set_avm_recvhook);
+EXPORT_SYMBOL(set_avm_early_recvhook);

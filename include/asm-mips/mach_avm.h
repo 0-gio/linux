@@ -21,7 +21,8 @@ enum _avm_clock_id {
     avm_clock_id_usb        = 0x04,
     avm_clock_id_dsp        = 0x08,
     avm_clock_id_vbus       = 0x10,
-    avm_clock_id_peripheral = 0x20
+    avm_clock_id_peripheral = 0x20,
+    avm_clock_id_vlynq      = 0x40
 };
 
 #include <asm/mips-boards/ohio_clk.h>

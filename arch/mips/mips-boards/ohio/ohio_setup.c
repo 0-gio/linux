@@ -220,3 +220,10 @@ void ohio_pre_init(void) {
     memset((char *)0xA0000000, 0, 4096);  /*--- internal ram loeschen ---*/
 }
 
+
+
+
+/*--- Kernel-Schnittstelle für das neue LED-Modul ---*/
+int (*led_event_action)(int, enum _led_event , unsigned int ) = NULL;
+EXPORT_SYMBOL(led_event_action);
+

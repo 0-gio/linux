@@ -102,14 +102,29 @@ MODULE_LICENSE("GPL");
 #define WE_CMD_MODE  "WE_MODE"
 #define PMINFO_MODE  "PMINFO_MODE"
 #define ETH_MODE     "ETH_MODE"
+#define IDLE_MODE    "IDLE_MODE"
+#define SEMTECH_MODE "SEMTECH_MODE"
 
 static volatile struct _power_managment_clients *PwClientAnker;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
 static spinlock_t avm_power_lock = SPIN_LOCK_UNLOCKED;
 #endif/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
 
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_FUSIV)
 static unsigned int WyattEarpMode = 0x1FFF;
 static int avm_power_dspboost;
+#if defined(CONFIG_AVM_SEMTECHFIX)
+static int avm_power_activate_semtechfix = 1;
+#else/*--- #if defined(CONFIG_AVM_SEMTECHFIX) ---*/
+static int avm_power_activate_semtechfix = 0;
+#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_SEMTECHFIX) ---*/
+
+#if defined(CONFIG_MIPS_OHIO)
+static void avm_power_semtechfix(void);
+#endif/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+
+static int avm_power_disp_loadrate;
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -182,6 +197,20 @@ static struct _power_managment_dest_entry dspnormalreset_entries[] =  {
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry powerup_wlan_entries[] =  {
+    { "wlanboost",  AVM_PM_CB_IGNORE, 0x01 },        /*--- DSP Spannung auf 1.2 V) 7212 ---*/
+    { NULL, 0, 0 }
+};
+
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry powerdown_wlan_entries[] =  {
+    { "wlanboost",  AVM_PM_CB_IGNORE, 0x00 },        /*--- DSP Spannung auf 1.2 V) 7212 ---*/
+    { NULL, 0, 0 }
+};
+
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry updatemode_entries[] =  {
     { "speedup", AVM_PM_CB_IGNORE, 0x80 },                    /*--- kein idleabhängiges Speedup-Control ---*/ 
     { NULL, 0, 0 }
@@ -225,10 +254,17 @@ static struct _power_managment_dest_entry slow_speed_entries[] =  {
 
 #if !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_MIPS_UR8)
 /*-------------------------------------------------------------------------------------*\
+ * Hiermit wird die Idle-abhängige Speedaänderung überhaupt erst aktiviert  (nur slow)
+\*-------------------------------------------------------------------------------------*/
+static struct _power_managment_dest_entry pd_speed_slow[] =  {
+    { "speedup", AVM_PM_CB_FAILED, 0x102 },    /*--- Speed-Aenderung unterstuetzten (nur slow!!!) ---*/
+    { NULL, 0, 0 }
+};
+/*-------------------------------------------------------------------------------------*\
  * Hiermit wird die Idle-abhängige Speedaänderung überhaupt erst aktiviert  
 \*-------------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry pd_speed_on[] =  {
-    { "speedup", AVM_PM_CB_FAILED, 0x103 },    /*--- Speed-Aenderung unterstuetzten ---*/
+static struct _power_managment_dest_entry pd_speed_slowandfast[] =  {
+    { "speedup", AVM_PM_CB_FAILED, 0x103 },    /*--- Speed-Aenderung unterstuetzten (fast + slow) ---*/
     { NULL, 0, 0 }
 };
 
@@ -275,10 +311,8 @@ static struct _power_managment_dest_entry atm_profile_off[] =  {
 };
 /*-------------------------------------------------------------------------------------*\
  * auf Normal schalten, maximal Hochtakten erlauben (da aber auch kein runtertakten mehr)
- * Nicht notwendig wenn Piglet-Clock unabhaengig von Systemtakt
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry atm_profile_on[] =  {
-    { "piglet",  AVM_PM_CB_FAILED, 0x10 },                  /*--- Piglet-Clock abfragen: unabhaengig von Systemclock: ja: profil ignorieren ---*/
     { "piglet",  AVM_PM_CB_FAILED | AVM_PM_LOCK,  0x80 },   /*--- Piglet-Clock abfragen + Codec-Stop, wenn nicht registriert: ignore ---*/
     { "speedup", AVM_PM_CB_UNINSTALLED_OR_FAILED, 0    },   /*--- Clocks auf normal ---*/
     { "piglet",  AVM_PM_CB_FAILED,                0    },   /*--- Piglet-Clock aendern ---*/
@@ -384,7 +418,8 @@ static struct _power_managment power[] = {
     { "slowspeed",              slow_speed_entries,     PM_ACESS_ALL},
     { "usb_profile_on",         usb_profile_on,         PM_ACESS_DRIVER},   /*--- schalte auf normalspeed - niemals takten ---*/ 
     { "usb_profile_off",        usb_profile_off,        PM_ACESS_DRIVER},   /*--- vorhergehendes Profil ---*/
-    { "pd_speed_on",            pd_speed_on,            PM_ACESS_ALL},
+    { "pd_speed_on",            pd_speed_slow,          PM_ACESS_ALL},
+    { "pd_speed_onfast",        pd_speed_slowandfast,   PM_ACESS_ALL},
     { "pd_speed_off",           pd_speed_off,           PM_ACESS_ALL},
     { "pd_speed_man",           pd_speed_man,           PM_ACESS_DRIVER},   /*--- nur intern, um manulles Switchen anzuschalten ---*/
     { "atm_profile_on",         atm_profile_on,         PM_ACESS_DRIVER},   /*--- schalte auf normalspeed - niemals takten ---*/ 
@@ -397,7 +432,7 @@ static struct _power_managment power[] = {
 #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7)
     { "dsp_normalreset",        dspnormalreset_entries, PM_ACESS_DRIVER},    /*--- nur vom ATM-Treiber aufrufen ---*/
     { "dsp_normal",             dspnormal_entries,      PM_ACESS_DRIVER},    /*--- nur vom ATM-Treiber aufrufen ---*/
-    { "dsp_boost",              dspboost_entries,       PM_ACESS_DRIVER},    /*--- nur vom ATM-Treiber aufrufen ---*/    
+    { "dsp_boost",              dspboost_entries,       PM_ACESS_ALL},
 #endif/*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) ---*/
 #if defined(CONFIG_MIPS_OHIO)
     { "dsp_maxboost",           dspmaxboost_entries,    PM_ACESS_ALL},
@@ -411,6 +446,8 @@ static struct _power_managment power[] = {
     { "powerup_slic1",          powerup_slic1_entries,    PM_ACESS_ALL},
     { "powerdown_slic2",        powerdown_slic2_entries,  PM_ACESS_ALL},
     { "powerup_slic2",          powerup_slic2_entries,    PM_ACESS_ALL},
+    { "wlan_booston",           powerup_wlan_entries,     PM_ACESS_ALL},    /*--- anheben der Spannung 7212 auf 1.2V ---*/
+    { "wlan_boostoff",          powerdown_wlan_entries,   PM_ACESS_ALL},
 #endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
     { NULL, NULL, 0}
 };
@@ -424,6 +461,7 @@ static int avm_power_dspboost_Callback(int state);
 static int avm_power_event_Callback(int state);
 #if defined(CONFIG_MIPS_UR8)
 static int avm_power_usb_Callback(int state);
+static int avm_power_wlan_Callback(int state);
 #endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
 static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *write_pos);
@@ -431,7 +469,9 @@ static struct _power_managment_dest_entry *find_powermode(char *powermode, unsig
 static void avm_power_writeformaterror(char *text);
 static struct _power_managment_clients *find_pwclient_by_name(char *client_name);
 static int powermode_action(struct _power_managment_dest_entry *powermodetab);
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 static int avm_power_boost_allowed(void);
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 static int powermode_action_nolist(char *client_name, int State);
 
 #ifdef CONFIG_AVM_POWERMETER
@@ -494,7 +534,7 @@ __inline static int avm_power_write_check_special_char(char **p, char check_char
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static __inline int avm_power_write_find_special_char(char **p, char check_char) {
-    while(*p && **p && **p != check_char) {
+    while(**p && **p != check_char) {
         (*p)++;
     }
     if(**p != check_char) 
@@ -670,19 +710,33 @@ int __init avm_power_init(void) {
         return -ENOMEM;
     }
 #endif
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     avm_power_dspboost = avm_power_boost_allowed();
     PowerManagmentRegister("dspboost", avm_power_dspboost_Callback);
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+
 
 #if defined(CONFIG_MIPS_UR8)
     avm_gpio_ctrl(GPIO_BIT_DRVVBUS, GPIO_PIN, GPIO_OUTPUT_PIN);
     PowerManagmentRegister("usbpower", avm_power_usb_Callback);
+
+    PowerManagmentRegister("wlanboost", avm_power_wlan_Callback);        /*--- für die 7212 ---*/
 #endif/*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
 #ifdef CONFIG_AVM_POWERMETER
     pm_ressourceinfo_init();
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
+#if defined(CONFIG_MIPS_FUSIV)
+    {
+        extern void Wyatt_Earp_Init_GPIO(void);
+        Wyatt_Earp_Init_GPIO();
+    }
+#endif /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     PowerManagmentRegister("avm_event", avm_power_event_Callback);
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     telefonevent.handle =  avm_event_source_register( "telefonprofile", (
                            (((unsigned long long) 1) << avm_event_id_telefonprofile)),
@@ -820,12 +874,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
             /*--- Umschalten auf manuelle Switching - Achtung Idleabheangiges Switchen bis zum pd_speed_on deaktiviert! ---*/
             PowerManagmentActivatePowerMode("pd_speed_man");
         }
-        if(powermodetab == NULL) {
-            avm_power_writeformaterror("[avm_power] cant find powermode");
-            /*--- return -EPERM; ---*/
-            return write_length;
-        }
-#if !defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_FUSIV)
     } else if(!strncmp(WE_CMD_MODE, p, sizeof(WE_CMD_MODE) - 1)) {
         p += sizeof(WE_CMD_MODE) - 1;
         if(avm_power_write_find_special_char(&p, '=')) {
@@ -842,7 +891,7 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
             Wyatt_Earp(Mask);
         }
         return write_length;
-#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 #ifdef CONFIG_AVM_POWERMETER
     } else if(!strncmp(PMINFO_MODE, p, sizeof(PMINFO_MODE) - 1)) {
         p += sizeof(PMINFO_MODE) - 1;
@@ -899,6 +948,30 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
         }
         return write_length;
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+    } else if(!strncmp(SEMTECH_MODE, p, sizeof(SEMTECH_MODE) - 1)) {
+        p += sizeof(SEMTECH_MODE) - 1;
+        if(avm_power_write_find_special_char(&p, '=')) {
+            DEB_ERR("[avm_power] format error: '%s'\n", p);
+            DEB_ERR("[avm_power] use: \""SEMTECH_MODE" = mode\"\n");
+            /*--- return -EPERM; ---*/
+            return write_length;
+        }
+        SKIP_SPACES(p);
+        sscanf(p, "%u", &avm_power_activate_semtechfix);
+        return write_length;
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+    } else if(!strncmp(IDLE_MODE, p, sizeof(IDLE_MODE) - 1)) {
+        p += sizeof(IDLE_MODE) - 1;
+        if(avm_power_write_find_special_char(&p, '=')) {
+            DEB_ERR("[avm_power] format error: '%s'\n", p);
+            DEB_ERR("[avm_power] use: \""IDLE_MODE" = mode\"\n");
+            /*--- return -EPERM; ---*/
+            return write_length;
+        }
+        SKIP_SPACES(p);
+        sscanf(p, "%u", &avm_power_disp_loadrate);
+        return write_length;
     } else {
         avm_power_writeformaterror("[avm_power] format error: \""CMD_MODE" = <powermode>\"");
         /*--- return -EPERM; ---*/
@@ -919,7 +992,9 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
 static int powermode_action(struct _power_managment_dest_entry *powermodetab) {
     struct _power_managment_clients *registered_client;
     int ret = 0, i = 0, flags = 0, locked = 0;
-
+    if(powermodetab == NULL) {
+        return 1;
+    }
     while(powermodetab[i].client_name) {
         registered_client = find_pwclient_by_name(powermodetab[i].client_name);
         if(registered_client == NULL) {
@@ -1080,14 +1155,14 @@ void *PowerManagmentRegister(char *client_name, int (*CallBackPowerManagmentCont
     struct _power_managment_clients *client;
     DEB_INFO("[avm_power] PowerManagmentRegister(\"%s\", 0x%p)\n", client_name, CallBackPowerManagmentControl);
 
-#if !defined(CONFIG_MIPS_UR8)
+#if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     if(client_name == NULL && CallBackPowerManagmentControl == NULL) {
         /*--- Dying gasp ---*/
         Wyatt_Earp(WyattEarpMode);
         /*--- hier kommt er nie mehr hin ---*/
         return NULL;
     }
-#endif/*--- #if !defined(CONFIG_MIPS_UR8) ---*/
+#endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
     if(client_name == NULL || CallBackPowerManagmentControl == NULL) {
         DEB_ERR("[avm_power]PowerManagmentRegister: invalid param %p %p\n", client_name, CallBackPowerManagmentControl);
         return NULL;
@@ -1119,10 +1194,6 @@ EXPORT_SYMBOL(PowerManagmentRelease);
 \*-------------------------------------------------------------------------------------*/
 int PowerManagmentActivatePowerMode(char *powermode_name){
     struct _power_managment_dest_entry *powermodetab = find_powermode(powermode_name, PM_ACESS_DRIVER);
-    if(powermodetab == NULL) {
-        DEB_ERR("[avm_power]PowerManagmentActivatePowerMode: cant find powermode: '%s'", powermode_name);
-        return 1;
-    }
     DEB_TRC_PT("[avm_power]PowerManagmentActivatePowerMode: '%s'\n", powermode_name);
     return powermode_action(powermodetab);
 }
@@ -1134,6 +1205,7 @@ EXPORT_SYMBOL(PowerManagmentActivatePowerMode);
  *  Input: unsigned int addr,  dsp memory address.
  *  oldvalue: beim Sangam alten Wert merken
 \*--------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 static unsigned int avm_power_hostDspAddressTranslate(unsigned int addr, unsigned int *oldvalue) {
     unsigned int addrMap;
     addrMap = addr & DSP_ADDRMASK;
@@ -1159,10 +1231,12 @@ static unsigned int avm_power_hostDspAddressTranslate(unsigned int addr, unsigne
 #endif
      return 0;
 }
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 /*--------------------------------------------------------------------------------*\
  *  beim Sangam alten Wert restaurieren
 \*--------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 __inline static void avm_power_hostDspAddressTranslate_End(unsigned int oldvalue) {
 #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_UR8)
 #elif defined(CONFIG_MIPS_AR7)
@@ -1175,9 +1249,11 @@ __inline static void avm_power_hostDspAddressTranslate_End(unsigned int oldvalue
 #error unknown CONFIG_MIPS_...
 #endif
 }
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 static int avm_power_boost_dspvoltage(int boost) {     
     unsigned int rc, oldvalue;
 
@@ -1238,11 +1314,48 @@ static int avm_power_boost_dspvoltage(int boost) {
     avm_power_hostDspAddressTranslate_End(oldvalue);
     return 0;
 }
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+#if defined(CONFIG_MIPS_OHIO)
+/*--------------------------------------------------------------------------------*\
+ * nur Speedport 701 fixing
+ * da die DSP-Firmware auch selber schreibend zugreift, wird im thread geschaut ob der 
+ * Wert nicht gefixt werden muss
+\*--------------------------------------------------------------------------------*/
+static void avm_power_semtechfix(void) {
+    unsigned int rc, oldvalue;
+    static unsigned int countdown;
+    volatile unsigned char uc2;
+    volatile unsigned char uc1 = 6; /*--- buckfreq = 2208 ---*/
 
+    if(countdown++ < 100) {
+        countdown++;
+        return;
+    }
+    countdown = 0;
+    /*--- rc = avm_power_hostDspAddressTranslate((unsigned int)0x02040000, &oldvalue); ---*/
+    rc = avm_power_hostDspAddressTranslate(DSP_DEV_CODEC_BASE, &oldvalue);
+
+    DSL_REG8(rc + 0x57/*DEV_CODEC_PASSWORD_ADDR_OFFSET*/) = 0xf;  /*--- Diese 0xf ist sticky im Register ---*/
+    uc2 = DSL_REG8(rc + 0x5F/*DEV_CODEC_PM_MODE4_ADDR_OFFSET*/);
+    if((uc2 & 0x7) != uc1) {
+        printk(KERN_INFO"[avm_power]SEMTECH-Fix active\n");
+        uc2 = (uc2&(~7))|uc1;
+        DSL_REG8(rc + 0x5F/*DEV_CODEC_PM_MODE4_ADDR_OFFSET*/)= uc2;
+        udelay(2);
+        uc2 = DSL_REG8(rc + 19);
+        uc2 |= 0xe2;
+        DSL_REG8(rc + 19)= uc2;
+    }
+    DSL_REG8(rc + 0x57/*DEV_CODEC_PASSWORD_ADDR_OFFSET*/)= 0;
+
+    avm_power_hostDspAddressTranslate_End(oldvalue);
+}
+#endif/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 /*--------------------------------------------------------------------------------*\
  * checkt ob ueberhaupt hochgetaktet werden darf!
  * beim OHIO wird dabei auch des DSP-Subsystem resetet!
 \*--------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 static int avm_power_boost_allowed(void) {
     union _chip_version ChipVersion;
     int  boostdsp = 0;
@@ -1310,7 +1423,41 @@ static int avm_power_boost_allowed(void) {
     }
     return boostdsp;
 }
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 #if defined(CONFIG_MIPS_UR8)
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static int avm_power_wlan_Callback(int state){
+
+    unsigned int value;
+
+#define DEV_SARAS_NM_PWDREG_ADDR       (0xA1018000 | 0x38)
+#define DEV_SARAS_PM_NM_REG1_ADDR      (0xA1018000 | 0x0c)
+
+#define DEV_SARAS_NM_PWD               (0xAB)
+
+    /*--- printk("avm_power_wlan_Callback: %d\n", state); ---*/
+    *(volatile unsigned int *)DEV_SARAS_NM_PWDREG_ADDR = DEV_SARAS_NM_PWD;
+
+    switch (state) {
+        case 1:     /*--- on ---*/
+            value = *(volatile unsigned int *)DEV_SARAS_PM_NM_REG1_ADDR;
+            /*--- printk("[wlan_booston] 0x%x 0x%x\n", DEV_SARAS_PM_NM_REG1_ADDR, value); ---*/
+            *(volatile unsigned int *)DEV_SARAS_PM_NM_REG1_ADDR = value | (1<<6);  /*--- set 1.2V ---*/ 
+            break;
+        case 0:     /*--- off ---*/
+            value = *(volatile unsigned int *)DEV_SARAS_PM_NM_REG1_ADDR;
+            /*--- printk("[wlan_boostoff] 0x%x 0x%x\n", DEV_SARAS_PM_NM_REG1_ADDR, value); ---*/
+            *(volatile unsigned int *)DEV_SARAS_PM_NM_REG1_ADDR = value & ~(1<<6);  /*--- set 1.1V ---*/ 
+            break;
+        default:
+            break;
+    }
+
+    *(volatile unsigned int *)DEV_SARAS_NM_PWDREG_ADDR = 0;
+
+    return 0;
+}
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static int avm_power_usb_Callback(int state){
@@ -1339,6 +1486,7 @@ static int avm_power_event_Callback(int state){
  *        0x8x  resete SubSystem
  * Achtung dies darf nur vom DSP-Treiber (mit Abgleich) erfolgen
 \*--------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
 static int avm_power_dspboost_Callback(int state) {
     static int lock_boost = 0;
     int  flags = LOCK();
@@ -1390,6 +1538,7 @@ static int avm_power_dspboost_Callback(int state) {
     UNLOCK(flags);
     return 0;
 }
+#endif /*--- #if defined(CONFIG_MIPS_UR8) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
 
 #ifdef CONFIG_AVM_POWERMETER
 /*--------------------------------------------------------------------------------*\
@@ -1457,7 +1606,33 @@ static void avmevent_temperature_notify(void *context, enum _avm_event_id id) {
     }
 	event->event_header.id = id;
 	event->temperature     = pm_info->deviceinfo[powerdevice_temperature].power_rate;
+    /*--- printk(KERN_ERR "[avm_power]temperature event: %d\n", event->temperature); ---*/
 	handled = avm_event_source_trigger(pm_info->temperature_eventhandle, id, sizeof(struct _avm_event_temperature), event);
+    if(handled == 0) {
+        printk(KERN_WARNING "[avm_power]event: %d not handled\n", id);
+    }
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id) {
+    struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)context;
+    struct _avm_event_cpu_idle *event;
+    int handled;
+
+	if(id != avm_event_id_cpu_idle){
+        printk(KERN_WARNING "[avm_power]unknown event: %d\n", id);
+        return;
+    }
+	event = (struct _avm_event_cpu_idle *)kmalloc(sizeof(struct _avm_event_cpu_idle), GFP_ATOMIC);
+    if(event == NULL) {
+        printk(KERN_WARNING "[avm_power]can't alloc event: %d\n", id);
+        return;
+    }
+	event->event_header.id = id;
+	event->cpu_idle       = pm_info->deviceinfo[powerdevice_loadrate].power_rate > 100 ? 0 : 100 - pm_info->deviceinfo[powerdevice_loadrate].power_rate;
+	event->dsl_dsp_idle   = 0; /*--- todo ---*/
+	event->voice_dsp_idle = 0; /*--- todo ---*/
+	handled = avm_event_source_trigger(pm_info->cpu_idle_eventhandle, id, sizeof(struct _avm_event_cpu_idle), event);
     if(handled == 0) {
         printk(KERN_WARNING "[avm_power]event: %d not handled\n", id);
     }
@@ -1503,6 +1678,8 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
     int rate_dectcum = 0;
     int rate_battcum = 0; 
     int rate_usbhostcum = 0; 
+    int rate_temp = 0;
+    signed char min_temp, max_temp; 
 
     MessureSamples = PM_TIME_DIFF((long)jiffies, (long)pm_info->LastMessureTimeStamp) / HZ;
     if(MessureSamples == 0) {
@@ -1525,22 +1702,32 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
             pcum->rate_eth          =  PM_CALC_SUM(pcum->rate_eth,    pm_info->stat.rate_ethact,    tail_messure);
             pcum->rate_ab           =  PM_CALC_SUM(pcum->rate_ab,     pm_info->stat.rate_abact,     tail_messure);
             pcum->rate_dect         =  PM_CALC_SUM(pcum->rate_dect,   pm_info->stat.rate_dectact,   tail_messure);
-            pcum->rate_battcharge   =  PM_CALC_SUM(pcum->rate_battcharge, pm_info->stat.rate_battchargeact,   tail_messure);
+            pcum->rate_battcharge   =  PM_CALC_SUM(pcum->rate_battcharge, pm_info->stat.rate_battchargeact, tail_messure);
             pcum->rate_usbhost      =  PM_CALC_SUM(pcum->rate_usbhost,    pm_info->stat.rate_usbhostact,   tail_messure);
+            pcum->rate_temp         =  PM_CALC_SUM(pcum->rate_temp, pm_info->stat.act_temperature,   tail_messure);
+
+            if(pcum->min_temp > pm_info->stat.act_temperature){
+                pcum->min_temp = pm_info->stat.act_temperature;
+            }
+            if(pcum->max_temp < pm_info->stat.act_temperature){
+                pcum->max_temp = pm_info->stat.act_temperature;
+            }
         }
         MessureSamples      -= tail_messure;
         pcum->messure_count += tail_messure;
         if(MessureSamples) {
-/*--- printk("ovr: %ld\n", MessureSamples); ---*/
             /*--- Überlauf in neues Teilzeitfenster  ---*/
             pm_info->ActTimeEntry++;
             if(pm_info->ActTimeEntry >= PM_TIME_ENTRIES) {
                 pm_info->ActTimeEntry = 0;
             }
-            memset(&pm_info->cum[pm_info->ActTimeEntry], 0 , sizeof(pm_info->cum[pm_info->ActTimeEntry]));
+            pcum = &pm_info->cum[pm_info->ActTimeEntry];
+            memset(pcum, 0 , sizeof(pm_info->cum[0]));
+            pcum->min_temp = pcum->max_temp = pm_info->stat.act_temperature;
         }
     } while(MessureSamples);
 
+    min_temp = max_temp = pm_info->stat.act_temperature; 
     for(i = 0; i < PM_TIME_ENTRIES; i++) {
         /*--- Mittelwert ueber komplettes TIMER_INTERVALL ---*/
         pcum = &pm_info->cum[i];
@@ -1555,6 +1742,13 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
             rate_dectcum    += pcum->rate_dect;
             rate_battcum    += pcum->rate_battcharge;
             rate_usbhostcum += pcum->rate_usbhost;
+            rate_temp       += pcum->rate_temp;
+            if(min_temp > pcum->min_temp){
+                min_temp = pcum->min_temp;
+            }
+            if(max_temp < pcum->max_temp) {
+                max_temp = pcum->max_temp;
+            }
             intervall += pcum->messure_count;
         }
     }
@@ -1569,6 +1763,9 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
         pm_info->stat.rate_dectcum       = (unsigned char)min(100, rate_dectcum    / intervall);  /*--- kumulierter Verbrauch DECT in Prozent ---*/
         pm_info->stat.rate_battchargecum = (unsigned char)min(100, rate_battcum    / intervall);  /*--- kumulierter Verbrauch Battery-Charge in Prozent ---*/
         pm_info->stat.rate_usbhostcum    = (unsigned char)min(100, rate_usbhostcum / intervall);  /*--- kumulierter Verbrauch USB-Host in Prozent ---*/
+        pm_info->stat.avg_temperature    = rate_temp / intervall;
+        pm_info->stat.min_temperature    = min_temp;
+        pm_info->stat.max_temperature    = max_temp;
     }
 }
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
@@ -1623,7 +1820,9 @@ static int pm_ressourceinfo_thread( void *data ) {
             /*--- Startphase ignorieren ---*/
             init = 0;
             pm_info->LastMessureTimeStamp = jiffies;
+            pm_info->ActTimeEntry = 0;
         }
+        pm_info->stat.act_temperature    = (signed char)pm_info->deviceinfo[powerdevice_temperature].power_rate;
         /*--- auf Grundlage der letzten Werte kummulierte Werte ermitteln ---*/
         pm_process_cum(pm_info);
         mWatt = 0;
@@ -1678,7 +1877,7 @@ static int pm_ressourceinfo_thread( void *data ) {
         pm_info->stat.rate_usbhostact    = (unsigned char)((PM_GET_MWATT(&pm_info->deviceinfo[powerdevice_usb_host]) * 100) / PM_MAX_USBHOSTINMWATT);             /*--- USB-Leistungsverbrauch in mWatt ---*/
         pm_info->stat.usb_status         = PM_GET_RATE(pm_info->deviceinfo[powerdevice_usb_client].power_rate) ? 1 : 0;  /*--- USB-Client connected ---*/
 #if 0
-        printk(KERN_DEBUG"SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x want:%d\n",
+        printk(KERN_DEBUG"SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x TEMP(%d, %d min %d max %d) want:%d\n",
                  pm_info->stat.rate_sumact,    pm_info->stat.rate_sumcum,
                  pm_info->stat.rate_systemact, pm_info->stat.rate_systemcum, pm_info->stat.system_status,
                  pm_info->stat.rate_dspact,    pm_info->stat.rate_dspcum,
@@ -1688,14 +1887,15 @@ static int pm_ressourceinfo_thread( void *data ) {
                  pm_info->stat.rate_abact,     pm_info->stat.rate_abcum,
                  pm_info->stat.rate_dectact,   pm_info->stat.rate_dectcum,
                  pm_info->stat.rate_usbhostact, pm_info->stat.rate_usbhostcum, pm_info->stat.usb_status,
+                 pm_info->stat.act_temperature, pm_info->stat.avg_temperature, pm_info->stat.min_temperature, pm_info->stat.max_temperature,
                  avm_event_source_check_id(pm_info->event_handle, avm_event_id_pm_ressourceinfo_status)
               );
 #endif
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
     }
     pm_info->thread_id = 0;
-    complete_and_exit(&pm_info->on_exit, 0 );
     DEB_ERR("[avm_power]pm_ressourceinfo_thread: exit\n");
+    complete_and_exit(&pm_info->on_exit, 0 );
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -1736,6 +1936,14 @@ static void pm_ressourceinfo_init(void) {
     if(pm_ressourceinfo.temperature_eventhandle == NULL) {
         printk("[avm_power] avm event register failed !\n");
 	}
+    pm_ressourceinfo.cpu_idle_eventhandle =  avm_event_source_register( "cpu_idle", (
+                                                   (((unsigned long long) 1) << avm_event_id_cpu_idle)),
+                                                   avmevent_cpu_idle_notify,
+                                                   &pm_ressourceinfo
+                                                   );
+    if(pm_ressourceinfo.cpu_idle_eventhandle == NULL) {
+        printk("[avm_power] avm event register failed !\n");
+	}
 #endif
 }
 #ifdef CONFIG_AVM_POWER_MODULE
@@ -1754,6 +1962,10 @@ static void pm_ressourceinfo_exit(void) {
     if(pm_ressourceinfo.temperature_eventhandle) {
       avm_event_source_release(pm_ressourceinfo.temperature_eventhandle);
       pm_ressourceinfo.temperature_eventhandle = NULL;
+    }
+    if(pm_ressourceinfo.cpu_idle_eventhandle) {
+      avm_event_source_release(pm_ressourceinfo.cpu_idle_eventhandle);
+      pm_ressourceinfo.cpu_idle_eventhandle = NULL;
     }
 #endif
 }
@@ -1859,14 +2071,23 @@ void PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_r
         } else {
             pm_ressourceinfo.deviceinfo[device].power_rate = power_rate;
         }
+        if(avm_power_disp_loadrate && (device == powerdevice_loadrate)) {
+            printk(KERN_ERR"idle: %d %%(%d %%)\n", 100 - power_rate, power_rate);
+        }
         changes = (ready && pm_ressourceinfo.NormP) ? 1 : 0;   /*--- nur wenn Thread existiert und script geladen ----*/
         pm_ressourceinfo.Changes += changes;
         /*--- if(device != powerdevice_loadrate) DEB_ERR("[avm_power]PowerManagmentRessourceInfo: device: %s value=(%x)%d changes=%d\n", pm_name_device(device), power_rate, power_rate, pm_ressourceinfo.Changes); ---*/
+
     }
     if(ready) UNLOCK(flags);
     if(changes) {
         wake_up_interruptible(&pm_ressourceinfo.wait_queue);
     }
+#if defined(CONFIG_MIPS_OHIO)
+    if(avm_power_activate_semtechfix) {
+        avm_power_semtechfix();
+    }
+#endif/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 }
 EXPORT_SYMBOL(PowerManagmentRessourceInfo);
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/

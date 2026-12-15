@@ -1024,6 +1024,13 @@ config AVM_POWERMETER
 	help
 	  This driver provides power managment ressource info function for AVMs own drivers.
 
+config AVM_SEMTECHFIX
+	bool "Semtech Fix for W701"
+    depends on AVM_POWER
+	default n
+	help
+	  This fix an hardwarebug for dsl
+
 config AVM_DECT_IO
 	tristate "AVM dect IO managment support"
 	default y
@@ -1055,6 +1062,16 @@ config AVM_PUSH_BUTTON
 	default n
 	help
 	  This driver provides push button support.
+
+config AVM_PUSH_BUTTON_TIME_1
+    int "Time to start push button event 2 [ms]"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON
+	default 2000
+
+config AVM_PUSH_BUTTON_TIME_2
+    int "Time to start push button event 3 [ms]"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON
+	default 6000
 
 config AVM_PUSH_BUTTON_GPIO 
 	int "Push button GPIO"
@@ -1088,6 +1105,31 @@ config AVM_PIGLET_NOEMIF
 	default n
 	help
 	  This driver provides the piglet load support (without Emif).
+
+config AVM_PIGLET_NOEMIF_PROG
+    int "GPIO pin used for PROG"
+    depends on AVM_PIGLET_NOEMIF
+    default 2
+
+config AVM_PIGLET_NOEMIF_DONE
+    int "GPIO pin used for DONE"
+    depends on AVM_PIGLET_NOEMIF
+    default 16
+
+config AVM_PIGLET_NOEMIF_DATA
+    int "GPIO pin used for DATA"
+    depends on AVM_PIGLET_NOEMIF
+    default 5
+
+config AVM_PIGLET_NOEMIF_CLK
+    int "GPIO pin used for CLK"
+    depends on AVM_PIGLET_NOEMIF
+    default 4
+
+config AVM_PIGLET_NOEMIF_FPGAOK
+    int "GPIO pin used for FPGAOK"
+    depends on AVM_PIGLET_NOEMIF
+    default 3
 
 config AVM_AUDIO
 	tristate "AVM audio support"

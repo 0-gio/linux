@@ -133,7 +133,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
             if(open_data->panic_mode) {
                 open_data->stream.workspace = kmalloc(workspacesize, GFP_ATOMIC);
                 if(open_data->stream.workspace == NULL) {
-                    printk("WARING: no memory (len=%d)\n", workspacesize);
+                    /*--- printk("WARING: no memory (len=%d)\n", workspacesize); ---*/
                     /*--- return -1; ---*/
                     open_data->stream.workspace = vmalloc(workspacesize);
                 }

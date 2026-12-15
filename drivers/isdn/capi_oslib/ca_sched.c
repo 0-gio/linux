@@ -5,14 +5,6 @@
 #include <linux/string.h>
 #include <linux/interrupt.h>
 #include <linux/timer.h>
-#if defined(CONFIG_MIPS_UR8)
-#include <linux/pcmlink_ul.h>
-#define ubik2_tasklet_control_enter_critical pcmlink_tasklet_control_enter_critical
-#define ubik2_tasklet_control_leave_critical pcmlink_tasklet_control_leave_critical
-#else/*--- #if defined(CONFIG_MIPS_UR8) ---*/
-#include <linux/ubik2_interface.h>
-
-#endif/*--- #else ---*//*--- #if defined(CONFIG_MIPS_UR8) ---*/
 #include <asm/atomic.h>
 #include <asm/semaphore.h>
 #include <linux/new_capi.h>
@@ -58,7 +50,11 @@ void capi_oslib_scheduler_timer_stop(void) {
 void capi_oslib_scheduler_timer_start(void) {
     capi_oslib_scheduler_timer.data = 0;
     capi_oslib_scheduler_timer.expires = jiffies + (HZ / 100); /*--- 10 ms ---*/
-    add_timer(&capi_oslib_scheduler_timer);
+    if (timer_pending(&capi_oslib_scheduler_timer)) {
+        mod_timer(&capi_oslib_scheduler_timer, capi_oslib_scheduler_timer.expires);
+    } else {
+        add_timer(&capi_oslib_scheduler_timer);
+    }
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -304,6 +300,20 @@ void capi_oslib_remove_card (struct _stack_init_params* card) {
         release_mem_region (card->io_addr, IO_RANGE);
     }
 } /* remove_card */
+/*--------------------------------------------------------------------------------*\
+ * not used: direct setting in isdn_fonx
+\*--------------------------------------------------------------------------------*/
+void  capi_oslib_init_tasklet_control(void (* tasklet_control)(enum _tasklet_control)){
+    if(capi_oslib_stack == NULL) {
+        DEB_ERR("capioslib: not initialized\n");
+    }
+    if(capi_oslib_stack->cm_ctrl_tasklet && tasklet_control) {
+        DEB_ERR("capioslib: cm_ctrl_tasklet already initialized, ignore reinit!\n");
+    }
+    capi_oslib_stack->cm_ctrl_tasklet = tasklet_control;
+    DEB_INFO("capioslib: cm_ctrl_tasklet with %p initialized\n", tasklet_control);
+}
+EXPORT_SYMBOL(capi_oslib_init_tasklet_control);
 
 /*---------------------------------------------------------------------------*\
 \*---------------------------------------------------------------------------*/
@@ -317,7 +327,7 @@ void EnterCritical (void) {
         tasklet_disable (p_delic_tasklet);
     /*--- printk("2"); ---*/
     if(capi_oslib_stack->cm_ctrl_tasklet)
-        (*capi_oslib_stack->cm_ctrl_tasklet)(ubik2_tasklet_control_enter_critical);
+        (*capi_oslib_stack->cm_ctrl_tasklet)(tasklet_control_enter_critical);
     /*--- printk("3"); ---*/
 	atomic_inc (&capi_oslib_crit_level);
     /*--- printk("4\n"); ---*/
@@ -346,7 +356,7 @@ void LeaveCritical (void) {
         tasklet_enable(p_delic_tasklet);
     /*--- printk("3"); ---*/
     if(capi_oslib_stack->cm_ctrl_tasklet)
-        (*capi_oslib_stack->cm_ctrl_tasklet)(ubik2_tasklet_control_leave_critical);
+        (*capi_oslib_stack->cm_ctrl_tasklet)(tasklet_control_leave_critical);
     /*--- printk("4\n"); ---*/
 } 
 EXPORT_SYMBOL(LeaveCritical);

@@ -153,6 +153,7 @@ static unsigned int ohio_get_system_clock(void);
 static unsigned int ohio_get_mips_clock(void);
 static unsigned int ohio_get_dsp_clock(void);
 static unsigned int ohio_get_usb_clock(void);
+static unsigned int ohio_get_vlynq_clock(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -562,13 +563,15 @@ int ohio_change_clock_read(char* buf, char **start, off_t offset, int count, int
     unsigned int system_clk = ohio_get_system_clock();
     unsigned int usb_clk    = ohio_get_usb_clock();
     unsigned int dsp_clk    = ohio_get_dsp_clock();
+    unsigned int v_clk      = ohio_get_vlynq_clock();
     unsigned int len;
 
-    sprintf(buf, "OHIO Clock: CPU: %u.%03ukHz System: %u.%03ukHz USB: %u.%03ukHz DSP: %u.%03ukHz\n",
+    sprintf(buf, "OHIO Clock: CPU: %u.%03ukHz System: %u.%03ukHz USB: %u.%03ukHz DSP: %u.%03ukHz VLYNQ: %u.%03ukHz\n",
             mips_clk / 1000000, (mips_clk % 1000000) / 1000,
             system_clk / 1000000, (system_clk % 1000000) / 1000,
             usb_clk / 1000000, (usb_clk % 1000000) / 1000,
-            dsp_clk / 1000000, (dsp_clk % 1000000) / 1000);
+            dsp_clk / 1000000, (dsp_clk % 1000000) / 1000,
+            v_clk / 1000000, (v_clk % 1000000) / 1000);
 
     len = strlen(buf);
     return len;
@@ -1031,6 +1034,7 @@ static unsigned int ohio_set_usb_clock(unsigned int clk) {
         case  48000000:
         case  50000000:
         case 100000000:
+        case 200000000:
             break;
         default:
             return 1;
@@ -1052,6 +1056,8 @@ static unsigned int ohio_set_usb_clock(unsigned int clk) {
                 pre_div = 6, post_div = 1, mul = 1;
             else if(clk == 100000000)
                 pre_div = 6, post_div = 1, mul = 4;
+            else if(clk == 200000000)
+                pre_div = 3, post_div = 1, mul = 4;
             else if(clk == 50000000)
                 pre_div = 3, post_div = 1, mul = 1;
             else
@@ -1062,6 +1068,8 @@ static unsigned int ohio_set_usb_clock(unsigned int clk) {
                 pre_div = 5, post_div = 1, mul = 1;
             else if(clk == 100000000)
                 pre_div = 5, post_div = 1, mul = 4;
+            else if(clk == 200000000)
+                pre_div = 5, post_div = 1, mul = 8;
             else if(clk == 50000000)
                 pre_div = 5, post_div = 1, mul = 2;
             else
@@ -1238,7 +1246,88 @@ static unsigned int ohio_get_usb_clock(void) {
 
     return clk;
 }
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static unsigned int ohio_set_vlynq_clock(unsigned int vbus_clk) {
+    struct _hw_clock *ohio_clock = (struct _hw_clock *)OHIO_CLOCK_BASE;
+    struct _hw_boot *hw_boot = (struct _hw_boot *)OHIO_DEVICE_CONFIG_BASE; 
+    struct _hw_reset *RESET = (struct _hw_reset *)OHIO_RESET_BASE;
+    struct _vlynq_registers_half *vlynq = (struct _vlynq_registers_half *)OHIO_VLYNQ0_CTRL_BASE;
 
+    if((RESET->non_reset.Bits.vlynq0_unreset == 0)  &&
+       (RESET->non_reset.Bits.vlynq1_unreset == 0)) {
+        /*--- Vlynq im reset ---*/
+        return 0;
+    }
+    if((ohio_clock->PDCR.Bits.vlynq0p  == 1) &&
+       (ohio_clock->PDCR.Bits.vlynq1p  == 1)) {
+        /*--- Vlynq im poerdown ---*/
+        return 0;
+    }
+    switch(vbus_clk) {
+        case 62500000:
+            hw_boot->hw_boot_adsl_vserclksel.Bits.vlync_clk_sel = 0;  /* 0: 125 MHz 1: 211 MHz */
+            vlynq->Control.Bits.clkdir = 1; /* 1 clk from divisor */
+            vlynq->Control.Bits.clkdiv = 1;
+            break;
+        case 125000000:
+            hw_boot->hw_boot_adsl_vserclksel.Bits.vlync_clk_sel = 0;  /* 0: 125 MHz 1: 211 MHz */
+            vlynq->Control.Bits.clkdir = 1; /* 1 clk from divisor */
+            vlynq->Control.Bits.clkdiv = 0;
+            break;
+        case 70656000:
+            vlynq->Control.Bits.clkdiv = 2;
+            vlynq->Control.Bits.clkdir = 1; /* 1 clk from divisor */
+            ohio_clk_set_pll(&ohio_clock->MIPS_PLL,
+                                 1, /*--- enable ---*/
+                                 6, /*--- mult ---*/
+                                 1, /*--- pre_div ---*/
+                                 1, /*--- post_div ---*/
+                                 1 /*--- post_div2 ---*/
+                        );
+            hw_boot->hw_boot_adsl_vserclksel.Bits.vlync_clk_sel = 1;  /* 0: 125 MHz 1: 211 MHz */
+            break;
+    }
+    return ohio_get_vlynq_clock() == vbus_clk;
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static unsigned int ohio_get_vlynq_clock(void) {
+    struct _hw_clock *ohio_clock = (struct _hw_clock *)OHIO_CLOCK_BASE;
+    struct _hw_boot *hw_boot = (struct _hw_boot *)OHIO_DEVICE_CONFIG_BASE; 
+    struct _hw_reset *RESET = (struct _hw_reset *)OHIO_RESET_BASE;
+    struct _vlynq_registers_half *vlynq = (struct _vlynq_registers_half *)OHIO_VLYNQ0_CTRL_BASE;
+    unsigned int base_clk, div = 0;
+
+    if((RESET->non_reset.Bits.vlynq0_unreset == 0)  &&
+       (RESET->non_reset.Bits.vlynq1_unreset == 0)) {
+        /*--- Vlynq im reset ---*/
+        return 0;
+    }
+    if((ohio_clock->PDCR.Bits.vlynq0p  == 1) &&
+       (ohio_clock->PDCR.Bits.vlynq1p  == 1)) {
+        /*--- Vlynq im powerdown ---*/
+        return 0;
+    }
+    /* baseclock is 0: 125 MHz 1: 211 MHz */
+    if(hw_boot->hw_boot_adsl_vserclksel.Bits.vlync_clk_sel == 0) {
+        base_clk = ohio_get_system_clock();
+    } else {
+        struct _hw_clock *ohio_clock = (struct _hw_clock *)OHIO_CLOCK_BASE;
+        struct _valid_clk *V = ohio_get_valid_mips_clk_table();
+        base_clk = ohio_clk_get_pll_factor(&(ohio_clock->MIPS_PLL), V->freq);
+    }
+    /*--- divider ---*/
+    if(vlynq->Control.Bits.clkdir) { /* 1 clk from divisor */
+        div = vlynq->Control.Bits.clkdiv;
+    } else {
+        /*--- vlynq-clk is input ---*/
+        return 0;
+    }
+    base_clk /= (div + 1);
+    /*--- printk("[ohio_get_vlynq_clock]: base_clk = %u div = %u\n", base_clk, div); ---*/
+    return base_clk;    
+}
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int ohio_get_clock(enum _avm_clock_id clock_id) {
@@ -1255,6 +1344,8 @@ unsigned int ohio_get_clock(enum _avm_clock_id clock_id) {
             return ohio_get_usb_clock();
         case avm_clock_id_dsp:
             return ohio_get_dsp_clock();
+        case avm_clock_id_vlynq:
+            return ohio_get_vlynq_clock();
         default:
             break;
     }
@@ -1271,6 +1362,7 @@ unsigned int ohio_set_clock(enum _avm_clock_id clock_id, unsigned int clk) {
                             clock_id == avm_clock_id_usb    ? "usb"     :
                             clock_id == avm_clock_id_dsp    ? "dsp"     :
                             clock_id == avm_clock_id_vbus   ? "vbus"    : "?",
+                            clock_id == avm_clock_id_vlynq  ? "vlynq"   : "?",
                             clk);
     switch(clock_id) {
         case avm_clock_id_cpu:
@@ -1281,6 +1373,8 @@ unsigned int ohio_set_clock(enum _avm_clock_id clock_id, unsigned int clk) {
             return ohio_set_usb_clock(clk);
         case avm_clock_id_dsp:
             return ohio_set_dsp_clock(clk);
+        case avm_clock_id_vlynq:
+            return ohio_set_vlynq_clock(clk);
         case avm_clock_id_vbus:
         default:
             break;

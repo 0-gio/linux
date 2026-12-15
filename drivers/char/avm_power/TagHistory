@@ -1,6 +1,99 @@
 
 
 +----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.54-r177-trunk-WyattEarpReboot
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+    "Dying Gasp" mit Wyatt Earp fÃ¼r Ikanos
+    DSL: Dying Gasp GPIO13 wird interrupt wird parallel zum DSL Prozessor und zum MIPS generiert
+    Wyatt Erap mit Reboot nach ein paar Sekunden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.53-r170-trunk-PowerVx180
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+    Anpassungen fÃ¼r vx180
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.52-r167-trunk-FIX_7170_ANNEXA_ATM_PROFILE_ON
+| Erzeugt mit SVN-Tagger Version 3.40.
++----------------------------------------------------------------------+
+GU_all: Ohio: Fix: 7170v2 und 7170-AnnexA: immer Hochtakten, wenn atm_profile_on (unabhaengig von FPGA-Abhaengigkeit Systemclock)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.51-r164-trunk-PROFIVOIP_8_G729
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+GU_all: Profi-VOIP: Zugriff auf MODE=dsp_boost von der Konsole erlauben (DSP der CPU2 auf 250 MHz)
+        Labor: Temperatur loeschen im init-Fall raus (evtl. Problem der "0" -Anzeige ?)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.50-r160-trunk-EVENT_CPU_IDLE
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+GU_all:     Event CPU-Idle
+            Tag gleichen Namens des avm_event-Treibers notwendig
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.49-r156-trunk-SEMTECHFIX_FOR_7150
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: nur OHIO: 
+        ... und dort nur 7150: echo SEMTECH_MODE=1 >/dev/avm_power um Semtechfix auch hier zu aktivieren
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.48-r153-trunk-SEMTECH_FIX_SPEEDPORT_701W
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: Speedport 701: Semtech-Fix fuer OHIO
+             benoetigt zusaetzlich  kernel mit gleichen Namen.
+             Falls fuer Telekom kein neuer Kernel erlaubt, so muessen die erfolgten Aenderungen in einem 
+             kernel-branch und avm_power-branch eingepflegt werden ...
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.47-r148-trunk-PD_SPEED_ON_SUPPORT_ONLY_SLOWSPEED
+| Erzeugt mit SVN-Tagger Version 3.26.
++----------------------------------------------------------------------+
+GU_RELEASE: aufgrund von RAM-Problemen: Profil pd_speed_on ermoeglicht nur noch Runtertakten
+            falls ins Spezialfaellen (Telekom 701) auch Hochtakten erwuenscht/notwendig: Verwendung von pd_speed_onfast
+           (Profile sind auch im Basis-Wiki beschrieben) 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.46-r145-trunk-TEMPERATURE_FOR_CTRLMGR
+| Erzeugt mit SVN-Tagger Version 3.24.
++----------------------------------------------------------------------+
+GU_RELEASE: speziell 7270: Temperaturwerte fuer ctrlmgr
+                            (Tag aber auch fuer alle anderen Anlagen verwenden)  
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.45-r142-trunk-TEMPERATURE_EVENT_QS1
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: all: Fix: Dateien waren nicht komplett eingecheckt, vorhergehnder Tag ungültig!
+                 Temperatur-Event (hardwaretechnisch allerdings nur für 7270)
+                 Dieser Treiber setzt avm_new-Treiber gleiche Namens voraus
+                 Dieser Treiber ist Vorraussetzung für avm_dect-Treiber: svn-revision >= 438
+
+
+
++----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.44-r138-trunk-TEMPERATUR_EVENT
 | Erzeugt mit SVN-Tagger Version 3.17.
 +----------------------------------------------------------------------+

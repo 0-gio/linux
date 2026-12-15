@@ -40,7 +40,7 @@ static int avm_idle_timestamp;
 #define TIME_DIFF(t1, t2) (((t2) > (t1)) ? (t2 - t1) : (t1 - t2))
 #define TIME_SLOWPOWER      (60 * HZ)      /*--- in Sekunden ---*/
 #define TIME_SPEEDPOWER     (10 * HZ)      /*--- in Sekunden ---*/
-#define LOW_SPEED_IDLE        75
+#define LOW_SPEED_IDLE        50
 #define NORMAL_SPEED_IDLE     25
 #define HIGH_SPEED_IDLE       10
 

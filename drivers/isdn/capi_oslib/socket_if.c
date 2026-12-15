@@ -24,6 +24,7 @@
 #include <linux/netdevice.h>
 #include <linux/utsname.h>
 #include <linux/init.h>
+#include "zugriff.h"
 
 
 struct _capi_connections {
@@ -213,7 +214,7 @@ static void capi_oslib_socket_put(void* arg)
                 buffer = (unsigned char*)skb->data;
             }
             C = (struct __attribute__ ((packed)) _capi_message *)buffer;
-            msg_len = C->capi_message_header.Length;
+            msg_len = copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.Length);
   
             switch (buffer[4])
             {
@@ -222,15 +223,15 @@ static void capi_oslib_socket_put(void* arg)
                         struct __attribute__ ((packed)) _capi_message *C = (struct __attribute__ ((packed)) _capi_message *)buffer;
                         unsigned char* data_buffer = NULL;
       
-                        if (conn->B3BlockSize >= C->capi_message_part.data_b3_req.DataLen) {
+                        if (conn->B3BlockSize >= copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen)) {
                             data_buffer = LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(SOURCE_SOCKET_CAPI, 
-                                    C->capi_message_header.ApplId, C->capi_message_part.data_b3_req.NCCI);
+                                    copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.ApplId), copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.NCCI));
                             if (data_buffer) {
-                                memcpy(data_buffer, &buffer[msg_len], C->capi_message_part.data_b3_req.DataLen);
+                                memcpy(data_buffer, &buffer[msg_len], copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen));
                                 C->capi_message_part.data_b3_req.Data = data_buffer;
                             }
                         } else {
-                            printk(KERN_ERR "capi_oslib: received B3Msg of len=%d too big, dropping.\n", C->capi_message_part.data_b3_req.DataLen);
+                            printk(KERN_ERR "capi_oslib: received B3Msg of len=%d too big, dropping.\n", copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen));
                             capi_oslib_send_too_big_conf(buffer, conn);
                             goto next_message;
                         }
@@ -394,24 +395,27 @@ static void capi_oslib_socket_get(void* arg)
         status = LOCAL_CAPI_GET_MESSAGE(SOURCE_SOCKET_CAPI, conn->ApplId, &buffer, CAPI_NO_SUSPEND);
         DEB_INFO("LOCAL_CAPI_GET_MESSAGE(%d, CAPI_NO_SUSPEND) -> %04x, %p\n", conn->ApplId, status, buffer);
         if (status == ERR_NoError) {
-            struct __attribute__ ((packed)) _capi_message *C = 
-                (struct __attribute__ ((packed)) _capi_message *)buffer;
+            struct __attribute__ ((packed)) _capi_message *C = (struct __attribute__ ((packed)) _capi_message *)buffer;
             unsigned total_msg_len;
             struct sk_buff *skb;
             u8 *data;
             int rc;
             struct net_device *dev;
             unsigned left;
-            unsigned done;
+            unsigned data_left;
+            unsigned msg_left;
 
             dev = capi_device();
             if (likely(dev)) {
-                total_msg_len = C->capi_message_header.Length + 1;
+                total_msg_len = copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.Length) + 1;
                 if (CA_IS_DATA_B3_IND(buffer)) {
-                    total_msg_len += C->capi_message_part.data_b3_ind.DataLen;
+                    total_msg_len += copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen);
+                    data_left = copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen);
+                } else {
+                    data_left = 0;
                 }
+                msg_left = copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.Length);
                 left = total_msg_len;
-                done = 0;
                 while (left) {
                     unsigned int thissize;
                     unsigned int tocopy = 0;
@@ -430,22 +434,27 @@ static void capi_oslib_socket_get(void* arg)
                         printk(KERN_ERR "capi_oslib: cannot allocate skb!\n");
                         break;
                     } else {
-                        if (left == total_msg_len) {
+                        left -= thissize;
+                        if (msg_left == copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.Length)) {
                             *data++ = 1;    /* normal CAPI Message */
+                            thissize -= 1;
                         }
 
-                        if (done < C->capi_message_header.Length) {
+                        if (msg_left) {
                             /* noch Message übrig */
-                            tocopy = min((unsigned int)thissize, (unsigned int)(C->capi_message_header.Length - done));
-                            memcpy(data, buffer, tocopy);
-                            done += tocopy;
+                            tocopy = min((unsigned int)thissize, msg_left);
+                            memcpy(data, &buffer[copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.Length) - msg_left], tocopy);
+                            msg_left -= tocopy;
+                            data += tocopy;
+                            thissize -= tocopy;
                         }
                         
                         if (CA_IS_DATA_B3_IND(buffer)) {
-                            if ((done >= C->capi_message_header.Length) && (thissize - tocopy > 0)) {
+                            if ((data_left) && (thissize > 0)) {
                                 /* Message komplett && noch Platz für Daten übrig */
-                                memcpy(&data[tocopy], C->capi_message_part.data_b3_ind.Data, thissize - tocopy);
-                                done += (thissize - tocopy);
+                                tocopy = min((unsigned int)thissize, data_left);
+                                memcpy(data, &C->capi_message_part.data_b3_ind.Data[copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen) - data_left], tocopy);
+                                data_left -= tocopy;
                             }
                         }
 
@@ -455,7 +464,6 @@ static void capi_oslib_socket_get(void* arg)
                             printk(KERN_ERR "capi_oslib: dev_queue_xmit()=%d\n", rc);
                         }
                         conn->send_seqnr++;
-                        left -= thissize;
                     }
                 }
             } else {

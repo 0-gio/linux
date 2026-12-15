@@ -1869,6 +1869,15 @@ got_driver:
 			filp->f_op = &tty_fops;
 		goto retry_open;
 	}
+    /*--- printk(KERN_ERR "tty_open() tty->name=%s noctty=%d current->signal->leader " ---*/
+                    /*--- "%x current->signal->tty %x tty->session %x\n", ---*/
+            /*--- tty->name, noctty, current->signal->leader, !current->signal->tty, tty->session); ---*/
+
+    if(!strcmp(tty->name, "ttyS0")) {
+        /*--- printk(KERN_ERR "[tty_open] disable \"no console tty\" on /dev/ttyS0\n"); ---*/
+        noctty = 0;
+    }
+
 	if (!noctty &&
 	    current->signal->leader &&
 	    !current->signal->tty &&

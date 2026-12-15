@@ -1,6 +1,47 @@
 
 
 +----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.36-r290-trunk-Sieben_Ports_im_Event
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+Andere Switches unterstuetzen bis zu sieben Ports.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.35-r264-trunk-MEMORY_ACCESS_FIX_OHIO_AR7
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: alle OHIO/AR7: Memory-Access-Fix
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.34-r251-trunk-ButtonConfig
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+    Pushbutton per Kernel Config
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.33-r229-trunk-SCHNITTSTELLEN_ABGLEICH_MIT_AVMPOWER
+| Erzeugt mit SVN-Tagger Version 3.26.
++----------------------------------------------------------------------+
+GU_RELEASE: Ohio(+Sangam)-Anlagen: nur mit diesem Tag ist der avm_power-Treiber ab Tag
+            svn://EmbeddedVM/home/SVN/drivers/power/tags/1.46-r145-trunk-TEMPERATURE_FOR_CTRLMGR 
+            uebersetzbar.
+            Fuer UR8 bereits alles ok, da dort avm_new auf eigenen Branch!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.32-r209-trunk-TEMPERATURE_EVENT_OHIO
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: Temperatur-Event auch fuer OHIO-Plattform (trunk!) - somit kann avm-power-Treiber ab Tag TEMPERATURE_EVENT_QS1
+            auch fuer Ohio-Plattform verwendet werden.
+
+
++----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.31-r200-trunk-SIMPLE_PROFILING_FOR_OHIO
 | Erzeugt mit SVN-Tagger Version 3.17.
 +----------------------------------------------------------------------+

@@ -190,7 +190,7 @@ void avm_event_push_button_timer_handler(unsigned long Data) {
                 TriggerEvent = 1;
             } else if(state == avm_event_push_button_gpio_high) {
                 unsigned int pressed = (unsigned int)(jiffies_64 - P->jiffies_64);
-                if(pressed > MSEC(9000)) {
+                if(pressed > MSEC(CONFIG_AVM_PUSH_BUTTON_TIME_2  + 100)) {
                     P->locked = 1;
                     state = avm_event_push_button_gpio_low;
                     TriggerEvent = 1;
@@ -209,9 +209,9 @@ void avm_event_push_button_timer_handler(unsigned long Data) {
                     event->pressed = 0;
                 } else {
                     event->pressed = (unsigned int)(jiffies_64 - P->jiffies_64);
-                    if(event->pressed < MSEC(2000)) {
+                    if(event->pressed < MSEC(CONFIG_AVM_PUSH_BUTTON_TIME_1)) {
                         event->key = P->key[0];
-                    } else if(event->pressed < MSEC(8000)) {
+                    } else if(event->pressed < MSEC(CONFIG_AVM_PUSH_BUTTON_TIME_2)) {
                         event->key = P->key[1];
                     } else {
                         event->key = P->key[2];
@@ -220,13 +220,13 @@ void avm_event_push_button_timer_handler(unsigned long Data) {
                 }
                 P->value   = state;
                 P->lastkey = event->key;
-                avm_event_source_trigger(Button.handle, avm_event_id_push_button, sizeof(struct _avm_event_push_button), event);
                 DBG_TRC("[avm_new]push_button '%s', released: GPIO=%u presses=%u key=%s\n",
                         P->name,
                         P->gpio,
                         (unsigned int)event->pressed,
                         P->names[event->key - P->key[0]]
-                    );
+                );
+                avm_event_source_trigger(Button.handle, avm_event_id_push_button, sizeof(struct _avm_event_push_button), event);
             }
         }
         P++;

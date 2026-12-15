@@ -1,6 +1,61 @@
 
 
 +----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/4.23.1-r138-be_ikanos-W722V_initial
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+
+    bereinigte version von zugriff.h
+    Debug wieder ueber Kernel Config Parameter
+    Capi-oslib DataReq/Ind geht
+    CAPI Treiber beginnt zu leben
+    Serial ok
+    Inkanos: BE intial
+    Branch fuer Ikanos wegen Bigendian-Anpassungen
+    BE Umstellung. Fehlerbeheung in der zugriff.h.
+    OSLIB: zugriff.h alle extract und set WORD, DWORD usw. Funktionen angepasst auf bigendian kompatabilität.
+    OSLIB: Anpassung an Big Endian fuer ikanos.
+    OSLIB Bigendian Problematik. Das h-file enthält die nötigen Konvertierungsfunktionen. Kompelierbar aber nicht getestet.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.22-r125-oslib_ohne_linux_capi_umgebung-CAPIOSLIB_GPL_KONFORM
+| Erzeugt mit SVN-Tagger Version 3.38.
++----------------------------------------------------------------------+
+GU_all: capi_oslib GPL-konform (pcmlink-include ... raus)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.21-r122-oslib_ohne_linux_capi_umgebung-Fehlerausgabefix
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+Intern: Korigierte Fehlerausgabe
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.20-r119-oslib_ohne_linux_capi_umgebung-mod_timer_wenn_timer_pending
+| Erzeugt mit SVN-Tagger Version 3.30.
++----------------------------------------------------------------------+
+Timer aufsetzen ge�ndert, wenn er schon lief, sonst gab's nen BUG()
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.19-r116-oslib_ohne_linux_capi_umgebung-capi_segmentierung
+| Erzeugt mit SVN-Tagger Version 3.24.
++----------------------------------------------------------------------+
+Profivoip: CAPI Segementierung gefixt
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.18-r113-oslib_ohne_linux_capi_umgebung-ioctl_pointer_check
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+Oslib Warning free
+ioctl: Nur copy_from/to_user aufrufen, wenn Pointer != 0
+
+
++----------------------------------------------------------------------+
 | TAG: svn://EmbeddedVM/home/SVN/drivers/capi_oslib/tags/1.1.1.17-r109-oslib_ohne_linux_capi_umgebung-ReleaseFix
 | Erzeugt mit SVN-Tagger Version 3.14.
 +----------------------------------------------------------------------+

@@ -1,6 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   
- *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -13,30 +12,27 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 struct cpmac_devinfo {
+    unsigned int             pseudo_device;
     int                      is_wan;
     unsigned short           VID;
     struct net_device       *real_dev;
     struct net_device_stats  stats;
     struct dev_mc_list      *old_mc_list;
     int                      old_allmulti;
-    int                      old_promiscuity; 
-	int                      nqos;  /* queue on eth0/wan not on cpmac0 */
+    int                      old_promiscuity;
 };
 
-struct net_device *
-cpmac_register_eth_device(char *name,
-                          struct net_device *real_dev,
-					      unsigned short VID, int nqos);
+struct net_device *cpmac_register_eth_device(char              *name,
+                                             struct net_device *real_dev,
+                                             unsigned short     VID);
 
-struct net_device *
-cpmac_register_wan_device(char *name,
-                          struct net_device *real_dev,
-					      unsigned short VID, int nqos);
+struct net_device *cpmac_register_wan_device(char              *name,
+                                             struct net_device *real_dev,
+                                             unsigned short     VID);
 
 void cpmac_unregister_device(struct net_device *dev);
 

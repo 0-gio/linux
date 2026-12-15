@@ -1,6 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   
- *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -13,8 +12,9 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
+
 #include <stdarg.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
@@ -25,9 +25,13 @@
 #define CONFIG_NETCHIP_ADM69961
 #endif
 #include <linux/avm_event.h>
+#if defined(CONFIG_MIPS_OHIO)
 #include <asm/mips-boards/ohio.h>
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 #include <asm/mips-boards/prom.h>
-#include <asm/mach-ohio/hw_gpio.h>
+#include <asm/mach_avm.h>
+#include <asm/mips-boards/ur8.h>
+#include <asm/mach-ur8/hw_nwss.h>
 
 #include "cpmac_if.h"
 #include "cpmac_const.h"
@@ -37,9 +41,10 @@
 #include "cpphy_main.h"
 #include "cpmac_main.h"
 #include "cpphy_adm6996.h"
+#include "cpgmac_f.h"
 
 MODULE_AUTHOR("Maintainer: AVM GmbH");
-MODULE_DESCRIPTION("Ethernet driver for FRITZ!Box)");
+MODULE_DESCRIPTION("Ethernet driver for FRITZ!Box");
 
 /*----------------------------------------------------------------------------------*\
   Zugriff auf cpmac_cpphy_global aus anderen Modulen ueber phy_handle
@@ -47,11 +52,14 @@ MODULE_DESCRIPTION("Ethernet driver for FRITZ!Box)");
 cpmac_global_t cpmac_global;
 
 
-/*----------------------------------------------------------------------------------*\
-\*----------------------------------------------------------------------------------*/
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static int __init cpphy_entry_probe(void) {
-    char           *hwrev, buff[20], *p;
+    char           *hwrev, buff[AVM_CPMAC_MAX_HWREV_LENGTH], *p;
     unsigned char   instance;
+
+    /* Print driver version */
+    DEB_ERR("Version: %s\n", AVM_CPMAC_VERSION);
 
     /* Initialize administrative array */
     for(instance = 0; instance < CPMAC_MAX_PHY; instance++) {
@@ -67,8 +75,11 @@ static int __init cpphy_entry_probe(void) {
         return ENODEV;
     }
 
-    strcpy(buff, hwrev);
-    strcat(buff, " ");
+    strncpy(buff, hwrev, 17);
+    buff[AVM_CPMAC_MAX_HWREV_LENGTH - 1] = 0;
+    assert(strlen(buff) < AVM_CPMAC_MAX_HWREV_LENGTH - 2); /* To ease Klocwork checking */
+    strncat(buff, " ", 1);
+    assert(strlen(buff) < AVM_CPMAC_MAX_HWREV_LENGTH); /* To ease Klocwork checking */
     /*----------------------------------------------------------------------------------*\
      * aus "94.0.0.1 "  -->   "94 " erzeugen
     \*----------------------------------------------------------------------------------*/
@@ -85,45 +96,44 @@ static int __init cpphy_entry_probe(void) {
         cpmac_global.cpphy[instance].instance = instance;
         cpmac_global.cpphy[instance].high_phy = 0;
 #       if defined(CONFIG_AVM_CPMAC_SWITCH)
-        cpmac_global.cpphy[instance].cpmac_switch = (strstr(AVM_CPMAC_SWITCH_HWREV_LIST, buff)) ? 1 : 0;
-        cpmac_global.cpphy[instance].is_vdsl = strstr(AVM_CPMAC_VDSL_HWREV_LIST, buff) != 0;
+        cpmac_global.cpphy[instance].cpmac_switch = (strstr(AVM_CPMAC_SWITCH_HWREV_LIST, buff)) ? AVM_CPMAC_SWITCH_ANY : 0;
+        cpmac_global.cpphy[instance].is_vinax = strstr(AVM_CPMAC_VINAX_HWREV_LIST, buff) != 0;
 #       else /*--- #if defined(CONFIG_AVM_CPMAC_SWITCH) ---*/
-        cpmac_global.cpphy[instance].cpmac_switch = 0;
+        cpmac_global.cpphy[instance].cpmac_switch = AVM_CPMAC_SWITCH_NONE;
 #       endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_CPMAC_SWITCH) ---*/
         instance++;
     }
 
-#   if defined(CONFIG_MIPS_AR7)
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
     cpmac_global.cpphy[instance].is_used = (strstr(AVM_CPMAC_NO_PHY1_HWREV_LIST, buff)) ? 0 : 1;
     if(cpmac_global.cpphy[instance].is_used != 0) {
         cpmac_global.cpphy[instance].instance = instance;
         cpmac_global.cpphy[instance].high_phy = 1;
 #       if defined(CONFIG_AVM_CPMAC_SWITCH)
-        cpmac_global.cpphy[instance].cpmac_switch = (strstr(AVM_CPMAC_SWITCH_HWREV_LIST, buff)) ? 1 : 0;
-        cpmac_global.cpphy[instance].is_vdsl = strstr(AVM_CPMAC_VDSL_HWREV_LIST, buff) != 0;
+        cpmac_global.cpphy[instance].cpmac_switch = (strstr(AVM_CPMAC_SWITCH_HWREV_LIST, buff)) ? AVM_CPMAC_SWITCH_ANY : 0;
+        cpmac_global.cpphy[instance].is_vinax = strstr(AVM_CPMAC_VINAX_HWREV_LIST, buff) != 0;
 #       else /*--- #if defined(CONFIG_AVM_CPMAC_SWITCH) ---*/
-        cpmac_global.cpphy[instance].cpmac_switch = 0;
+        cpmac_global.cpphy[instance].cpmac_switch = AVM_CPMAC_SWITCH_NONE;
 #       endif /*--- #else ---*/ /*--- #if defined(CONFIG_AVM_CPMAC_SWITCH) ---*/
         instance++;
     }
-#   endif /*--- #if defined(CONFIG_MIPS_AR7) ---*/
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
 
-    /* initialize the timers for the net device */
-    if(cpmac_main_timer_init() == -1) {
-        DEB_ERR("cpphy_entry_probe, failed to set timer(s).\n");
-    }
+    cpmac_global.workqueue = create_singlethread_workqueue("CPMAC");
+
+    /* Register all instances */
     for(instance = 0; instance < CPMAC_MAX_PHY; instance++) {
         if(cpmac_global.cpphy[instance].is_used) {
             DEB_INFO("cpphy_entry_probe, built-in, high: %u, switch: %u vdsl: %u\n",
                      cpmac_global.cpphy[instance].high_phy,
                      cpmac_global.cpphy[instance].cpmac_switch,
-                     cpmac_global.cpphy[instance].is_vdsl);
+                     cpmac_global.cpphy[instance].is_vinax);
             if(CPMAC_ERR_NOERR != cpphy_main_register(&cpmac_global.cpphy[instance])) {
                 return -ENODEV;
             }
         }
     }
-    cpmac_main_start_timer();
+    cpmac_main_probe();
 
     /* Continuation via callback in cpphy_if_init() */
     return 0;
@@ -139,6 +149,8 @@ static void cpphy_entry_exit(void) {
     for(instance = 0; instance < CPMAC_MAX_PHY; instance++) {
         cpmac_if_release(cpmac_global.cpphy[instance].cpmac_priv);
     }
+    flush_workqueue(cpmac_global.workqueue);
+    destroy_workqueue(cpmac_global.workqueue);
 }
 
 
@@ -147,12 +159,16 @@ static void cpphy_entry_exit(void) {
 int cpphy_entry_prepare_reboot(struct notifier_block *self, unsigned long kind, void *cmd) {
     unsigned char instance;
 
+    /* The arguments are not really needed here, but prescribed by the function interface */
+    self = self;
+    kind = kind;
+    cmd = cmd;
+
     /* We are neither interested in the kind of powerdown nor the command */
 
     for(instance = 0; instance < CPMAC_MAX_PHY; instance++) {
         if(cpmac_global.cpphy[instance].mdio.cpmac_switch) {
             DEB_INFO("System is going down. Resetting VLAN.\n");
-            DEB_ERR("System is going down. Resetting VLAN.\n");
             adm_prepare_reboot(&cpmac_global.cpphy[instance].mdio);
         }
     }

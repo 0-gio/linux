@@ -1,6 +1,6 @@
 /******************************************************************************
      Copyright (c) 2004, Infineon Technologies.  All rights reserved.
-     Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+     Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
 
                                No Warranty
    Because the program is licensed free of charge, there is no warranty for
@@ -109,46 +109,34 @@
   #define ADM_IE_PStatIE                   (1 << 0)
 
 #define REG_ADM_LC_ID                      0xa0
+#define REG_ADM_LC_ID2                     0xa1
 #define REG_ADM_LC_STATUS0                 0xa2
-  #define ADM_STATUS_LINKUP                (1 <<  0)
-  #define ADM_STATUS_SPEED                 (1 <<  1)
-  #define ADM_STATUS_DUPLEX                (1 <<  2)
-  #define ADM_STATUS_FLOWCONTROL           (1 <<  3)
-/* Shift bits for ports 0-4 */
-  #define ADM_STATUS_PORT0_SHIFT           0
-  #define ADM_STATUS_PORT1_SHIFT           8
-  #define ADM_STATUS_PORT2_SHIFT           16
-  #define ADM_STATUS_PORT3_SHIFT           24
-  #define ADM_STATUS_PORT4_SHIFT           28
-
-  #define ADM_STATUS0_PORT0_LINKUP         (ADM_STATUS_LINKUP      << ADM_STATUS_PORT0_SHIFT)
-  #define ADM_STATUS0_PORT0_SPEED          (ADM_STATUS_SPEED       << ADM_STATUS_PORT0_SHIFT)
-  #define ADM_STATUS0_PORT0_DUPLEX         (ADM_STATUS_DUPLEX      << ADM_STATUS_PORT0_SHIFT)
-  #define ADM_STATUS0_PORT0_FLOWCONTROL    (ADM_STATUS_FLOWCONTROL << ADM_STATUS_PORT0_SHIFT)
-  #define ADM_STATUS0_PORT1_LINKUP         (ADM_STATUS_LINKUP      << ADM_STATUS_PORT1_SHIFT)
-  #define ADM_STATUS0_PORT1_SPEED          (ADM_STATUS_SPEED       << ADM_STATUS_PORT1_SHIFT)
-  #define ADM_STATUS0_PORT1_DUPLEX         (ADM_STATUS_DUPLEX      << ADM_STATUS_PORT1_SHIFT)
-  #define ADM_STATUS0_PORT1_FLOWCONTROL    (ADM_STATUS_FLOWCONTROL << ADM_STATUS_PORT1_SHIFT)
-  #define ADM_STATUS0_PORT2_LINKUP         (ADM_STATUS_LINKUP      << ADM_STATUS_PORT2_SHIFT)
-  #define ADM_STATUS0_PORT2_SPEED          (ADM_STATUS_SPEED       << ADM_STATUS_PORT2_SHIFT)
-  #define ADM_STATUS0_PORT2_DUPLEX         (ADM_STATUS_DUPLEX      << ADM_STATUS_PORT2_SHIFT)
-  #define ADM_STATUS0_PORT2_FLOWCONTROL    (ADM_STATUS_FLOWCONTROL << ADM_STATUS_PORT2_SHIFT)
-  #define ADM_STATUS0_PORT3_LINKUP         (ADM_STATUS_LINKUP      << ADM_STATUS_PORT3_SHIFT)
-  #define ADM_STATUS0_PORT3_SPEED          (ADM_STATUS_SPEED       << ADM_STATUS_PORT3_SHIFT)
-  #define ADM_STATUS0_PORT3_DUPLEX         (ADM_STATUS_DUPLEX      << ADM_STATUS_PORT3_SHIFT)
-  #define ADM_STATUS0_PORT3_FLOWCONTROL    (ADM_STATUS_FLOWCONTROL << ADM_STATUS_PORT3_SHIFT)
-  #define ADM_STATUS0_PORT4_LINKUP         (ADM_STATUS_LINKUP      << ADM_STATUS_PORT4_SHIFT)
-  #define ADM_STATUS0_PORT4_SPEED          (ADM_STATUS_SPEED       << ADM_STATUS_PORT4_SHIFT)
-  #define ADM_STATUS0_PORT4_DUPLEX         (ADM_STATUS_DUPLEX      << ADM_STATUS_PORT4_SHIFT)
-  #define ADM_STATUS0_PORT4_FLOWCONTROL    (ADM_STATUS_FLOWCONTROL << ADM_STATUS_PORT4_SHIFT)
-
-#define REG_ADM_LC_STATUS2                    0xa4
-  #define ADM_STATUS2_PORT5_SHIFT           0
-
-  #define ADM_STATUS_PORT5_LINKUP          (ADM_STATUS_LINKUP      << ADM_STATUS2_PORT5_SHIFT)
-  #define ADM_STATUS_PORT5_SPEED           (ADM_STATUS_SPEED       << ADM_STATUS2_PORT5_SHIFT)
-  #define ADM_STATUS_PORT5_DUPLEX          (ADM_STATUS_DUPLEX      << ADM_STATUS2_PORT5_SHIFT)
-  #define ADM_STATUS_PORT5_FLOWCONTROL     (ADM_STATUS_FLOWCONTROL << ADM_STATUS2_PORT5_SHIFT)
+  #define ADM_LC_STATUS0_PORT0_LINKUP      (1 <<  0)
+  #define ADM_LC_STATUS0_PORT0_SPEED       (1 <<  1)
+  #define ADM_LC_STATUS0_PORT0_DUPLEX      (1 <<  2)
+  #define ADM_LC_STATUS0_PORT0_FLOWCONTROL (1 <<  3)
+  #define ADM_LC_STATUS0_PORT1_LINKUP      (1 <<  8)
+  #define ADM_LC_STATUS0_PORT1_SPEED       (1 <<  9)
+  #define ADM_LC_STATUS0_PORT1_DUPLEX      (1 << 10)
+  #define ADM_LC_STATUS0_PORT1_FLOWCONTROL (1 << 11)
+#define REG_ADM_LC_STATUS1                 0xa3
+  #define ADM_LC_STATUS1_PORT2_LINKUP      (1 <<  0)
+  #define ADM_LC_STATUS1_PORT2_SPEED       (1 <<  1)
+  #define ADM_LC_STATUS1_PORT2_DUPLEX      (1 <<  2)
+  #define ADM_LC_STATUS1_PORT2_FLOWCONTROL (1 <<  3)
+  #define ADM_LC_STATUS1_PORT3_LINKUP      (1 <<  8)
+  #define ADM_LC_STATUS1_PORT3_SPEED       (1 <<  9)
+  #define ADM_LC_STATUS1_PORT3_DUPLEX      (1 << 10)
+  #define ADM_LC_STATUS1_PORT3_FLOWCONTROL (1 << 11)
+  #define ADM_LC_STATUS1_PORT4_LINKUP      (1 << 12)
+  #define ADM_LC_STATUS1_PORT4_SPEED       (1 << 13)
+  #define ADM_LC_STATUS1_PORT4_DUPLEX      (1 << 14)
+  #define ADM_LC_STATUS1_PORT4_FLOWCONTROL (1 << 15)
+#define REG_ADM_LC_STATUS2                 0xa4
+  #define ADM_LC_STATUS2_PORT5_LINKUP      (1 <<  0)
+  #define ADM_LC_STATUS2_PORT5_SPEED       (1 <<  1)
+  #define ADM_LC_STATUS2_PORT5_DUPLEX      (1 <<  3)
+  #define ADM_LC_STATUS2_PORT5_FLOWCONTROL (1 <<  4)
 
 #define REG_ADM_LC_RXPKTCNT0                  0xa8
 #define REG_ADM_LC_RXPKTCNT1                  0xac
@@ -216,6 +204,59 @@
   #define ADM_OVERFLOW_ERRCNT_PORT4        (1 << 16)
   #define ADM_OVERFLOW_ERRCNT_PORT5        (1 << 17)
 
+
+/* MAC Table management is the same as for the Tantos. Only offsets differ */
+
+#define REG_ADM_LC_ATC0                       0x11A /* Addr 15 -  0 */
+#define REG_ADM_LC_ATC1                       0x11B /* Addr 31 - 16 */
+#define REG_ADM_LC_ATC2                       0x11C /* Addr 47 - 32 */
+#define REG_ADM_LC_ATC3                       0x11D
+  #define ADM_ATC3_FID_SHIFT                0 
+  #define ADM_ATC3_FID_MASK                 (0x3  << ADM_ATC3_FID_SHIFT)
+  #define ADM_ATC3_PMAP_SHIFT               4 
+  #define ADM_ATC3_PMAP_MASK                (0x7f << ADM_ATC3_PMAP_SHIFT)
+
+#define REG_ADM_LC_ATC4                       0x11E
+  #define ADM_ATC4_ITAT_SHIFT               0 
+  #define ADM_ATC4_ITAT_MASK                (0x7ff << ADM_ATC4_ITAT_SHIFT)
+  #define ADM_ATC4_INFOT_SHIFT              12
+  #define ADM_ATC4_INFOT_MASK               (0x1 << ADM_ATC4_INFOT_SHIFT)
+
+#define REG_ADM_LC_ATC5                       0x11F
+  #define ADM_ATC5_AC_CMD_SHIFT             0
+  #define ADM_ATC5_AC_CMD_MASK              (0x7f << ADM_ATC5_AC_CMD_SHIFT) /* AC_CMD defines are used from Tantos */
+  #define ADM_ATC5_FCE_SHIFT                7
+  #define ADM_ATC5_FCE_MASK                 (0x1 << ADM_ATC5_FCE_SHIFT)
+
+#define REG_ADM_LC_ATS0                       0x120 /* Addr 15 -  0 */
+#define REG_ADM_LC_ATS1                       0x121 /* Addr 31 - 16 */
+#define REG_ADM_LC_ATS2                       0x122 /* Addr 47 - 32 */
+#define REG_ADM_LC_ATS3                       0x123
+  #define ADM_ATS3_FIDS_SHIFT               0 
+  #define ADM_ATS3_FIDS_MASK                (0x3  << ADM_ATS3_FIDS_SHIFT)
+  #define ADM_ATS3_PMAPS_SHIFT              4 
+  #define ADM_ATS3_PMAPS_MASK               (0x7f << ADM_ATS3_PMAPS_SHIFT)
+
+#define REG_ADM_LC_ATS4                       0x124
+  #define ADM_ATS4_ITATS_SHIFT               0 
+  #define ADM_ATS4_ITATS_MASK                (0x7ff << ADM_ATS4_ITATS_SHIFT)
+  #define ADM_ATS4_INFOTS_SHIFT              12
+  #define ADM_ATS4_INFOTS_MASK               (0x1 << ADM_ATS4_INFOTS_SHIFT)
+  #define ADM_ATS4_OCP_SHIFT                 13
+  #define ADM_ATS4_OCP_MASK                  (0x1 << ADM_ATS4_OCP_SHIFT)
+  #define ADM_ATS4_BAD_SHIFT                 14
+  #define ADM_ATS4_BAD_MASK                  (0x1 << ADM_ATS4_BAD_SHIFT)
+
+#define REG_ADM_LC_ATS5                       0x125
+  #define ADM_ATS5_AC_CMD_SHIFT             0
+  #define ADM_ATS5_AC_CMD_MASK              (0x7f << ADM_ATS5_AC_CMD_SHIFT) /* AC_CMD defines are used from Tantos */
+  #define ADM_ATS5_FCE_SHIFT                7
+  #define ADM_ATS5_FCE_MASK                 (0x1 << ADM_ATS5_FCE_SHIFT)
+  #define ADM_ATS5_RSLT_SHIFT               12
+  #define ADM_ATS5_RSLT_MASK                (0x1 << ADM_ATS5_RSLT_SHIFT)
+  #define ADM_ATS5_BUSY_SHIFT               15
+  #define ADM_ATS5_BUSY_MASK                (0x1 << ADM_ATS5_BUSY_SHIFT)
+
 #define REG_ADM_LC_PHY_CONTROL_PORT0          0x200
 #define REG_ADM_LC_PHY_CONTROL_PORT1          0x220
 #define REG_ADM_LC_PHY_CONTROL_PORT2          0x240
@@ -252,5 +293,86 @@
 #define ADM_SW_VLAN_PORT3   (1 << 6)
 #define ADM_SW_VLAN_PORT4   (1 << 7)
 #define ADM_SW_VLAN_PORT5   (1 << 8)
+
+
+typedef struct {
+    unsigned short SIG;
+    struct {
+        unsigned short FCE       :  1;
+        unsigned short ANE       :  1;
+        unsigned short SA        :  1;
+        unsigned short DA        :  1;
+        unsigned short OPTE      :  1;
+        unsigned short PD        :  1;
+        unsigned short IPVLAN    :  1;
+        unsigned short PPE       :  1;
+        unsigned short PP        :  2;
+        unsigned short PVID3_0   :  1;
+        unsigned short SELFX_EE  :  1;
+        unsigned short reserved0 :  1;
+        unsigned short reserved1;
+    } PBC[6];
+    struct {
+        unsigned short reserved0 : 3;
+        unsigned short DFID      : 4;
+        unsigned short RVIDFFF   : 1;
+        unsigned short reserved1 : 1;
+        unsigned short RVID      : 1;
+        unsigned short reserved2 : 2;
+        unsigned short ERCMPTH   : 4;
+    } SC0;
+    struct {
+        unsigned short NE        : 1;
+        unsigned short reserved0 : 5;
+        unsigned short TSIE      : 1;
+        unsigned short TE        : 1;
+        unsigned short CMS       : 1;
+        unsigned short reserved1 : 6;
+        unsigned short DFEFD     : 1;
+    } SC1;
+    unsigned short           to_be_corrected0[0x011 - 0x0e]; /* FIXME */
+    struct {
+        unsigned short ATS       : 2;
+        unsigned short IPI       : 1;
+        unsigned short QO        : 1;
+        unsigned short MCE       : 1;
+        unsigned short TBV       : 1;
+        unsigned short NSE       : 1;
+        unsigned short MPL       : 3;
+        unsigned short reserved0 : 6;
+    } SC3;
+    struct {
+        unsigned short O0FL          : 1;
+        unsigned short LED_ENABLE    : 1;
+        unsigned short O1FL          : 1;
+        unsigned short DUAL_COLOR_EE : 1;
+        unsigned short O2FL          : 1;
+        unsigned short PI            : 1;
+        unsigned short O3FL          : 1;
+        unsigned short O4FL          : 1;
+        unsigned short O5FL          : 1;
+        unsigned short reserved0     : 2;
+        unsigned short TLE           : 1;
+        unsigned short reserved1     : 2;
+        unsigned short DCS           : 1;
+        unsigned short DP            : 1;
+    } SC4;
+    struct {
+        unsigned short P0        : 1;
+        unsigned short reserved0 : 1;
+        unsigned short P1        : 1;
+        unsigned short reserved1 : 1;
+        unsigned short P2        : 1;
+        unsigned short reserved2 : 1;
+        unsigned short P3        : 1;
+        unsigned short reserved3 : 1;
+        unsigned short P4        : 1;
+        unsigned short P5        : 1;
+        unsigned short reserved4 : 7;
+    } FORWARD_GROUP[16];
+    unsigned short           to_be_corrected1[0x028 - 0x25]; /* FIXME */
+
+    unsigned short           to_be_corrected2[0x286 - 0x28]; /* FIXME */
+} adm6996_switch_struct;
 
 #endif

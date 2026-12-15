@@ -40,6 +40,7 @@
 #define MAX_EVENT_SOURCE_NAME_LEN   32
 #define MAX_AVM_EVENT_SOURCES       32
 
+#define AVM_EVENT_HAVE_CPU_TEMPERATURE      1
 /*------------------------------------------------------------------------------------------*\
  * Aufteilung der Event typen (vorlaeufig in 8er Gruppen):
  *
@@ -78,6 +79,7 @@ enum _avm_event_id {
 
     avm_event_id_telefonprofile          = 27,
     avm_event_id_temperature             = 28,
+    avm_event_id_cpu_idle                = 29,
 
     /*--- avm_event_id_ethernet_status         = 32, ---*/
     avm_event_id_ethernet_connect_status = 33,
@@ -342,7 +344,7 @@ struct cpmac_port {
 struct cpmac_event_struct {
     struct _avm_event_header event_header; /* Header for the event structure */
     unsigned int ports;         /* Number of ports */
-    struct cpmac_port port[5];  /* Data for the given port */
+    struct cpmac_port port[7];  /* Data for the given port */
 };
 
 /* Derzeit keine Detailinfos notwendig */
@@ -405,6 +407,14 @@ struct _avm_event_temperature {
     struct _avm_event_header      event_header;
     int temperature;   
 };
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+struct _avm_event_cpu_idle {
+    struct _avm_event_header      event_header;
+    unsigned char cpu_idle;            /*--- 0 - 100 %  ---*/
+    unsigned char dsl_dsp_idle;        /*--- 0 - 100 % ---*/
+    unsigned char voice_dsp_idle;      /*--- 0 - 100 % ---*/
+};
 
 /*--------------------------------------------------------------------------------*\
  * aktueller "Power"-Zustand der Box
@@ -437,6 +447,10 @@ struct _avm_event_pm_info_stat {
 	unsigned char   rate_usbhostact;  /*--- USB-Host-Leistungsverbrauch in Prozent ---*/
 	unsigned char   rate_usbhostcum;  /*--- kumulierter USB-Host-Leistungsverbrauch in Prozent ---*/
 	unsigned char   usb_status;       /*--- USB-Status 1= USB-Client angeschlossen ---*/
+    signed char     act_temperature;  /*--- aktuelle Temperatur ---*/
+    signed char     min_temperature;  /*--- minimale Temperatur (24 h Fenster) ---*/
+    signed char     max_temperature;  /*--- maximale Temperatur (24 h Fenster) ---*/
+    signed char     avg_temperature;  /*--- Durchschnitts Temperatur (24 h Fenster) ---*/
 };
 
 #endif /*--- #ifndef _avm_linux_event_h_ ---*/

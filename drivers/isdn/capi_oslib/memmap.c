@@ -15,6 +15,7 @@
 #include "capi_oslib.h"
 #include "local_capi.h"
 #include "ca.h"
+#include "zugriff.h"
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -288,22 +289,22 @@ void capi_oslib_map_addr(struct _capi_oslib_open_data *open_data, void *msg) {
 
     switch(C->capi_message_header.SubCommand) {
         /*----------------------------------------------------------------------------------*\
-         * map from USER to KERNEL
+         * map from USER to KERNEL                    
         \*----------------------------------------------------------------------------------*/
         case CAPI_REQ:
             switch(C->capi_message_header.Command) {
                 case CAPI_DATA_B3: /* DATA_B3_REQ */
                     user_ptr = C->capi_message_part.data_b3_req.Data;
-                    kernel_ptr = capi_oslib_map_data_b3_req(user_ptr, C->capi_message_part.data_b3_req.DataLen, _do_nothing_);
-                    /*--- DEB_INFO("[b3_req]: hdl=%u msg=0x%p data=0x%p\n", C->capi_message_part.data_b3_req.Handle, C, user_ptr); ---*/
+                    kernel_ptr = capi_oslib_map_data_b3_req(user_ptr, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen), _do_nothing_);
+                    /*--- DEB_INFO("[b3_req]: hdl=%u msg=0x%p data=0x%p\n", copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.Handle), C, user_ptr); ---*/
                     DEB_INFO("[%u] DATA_B3_REQ: NCCI 0x%x Data 0x%p/0x%p Len %u Handle 0x%x\n",
-                            C->capi_message_header.ApplId,
-                            C->capi_message_part.data_b3_req.NCCI, C->capi_message_part.data_b3_req.Data, kernel_ptr,
-                            C->capi_message_part.data_b3_req.DataLen, C->capi_message_part.data_b3_req.Handle);
+                            copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.ApplId),
+                            copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.NCCI), C->capi_message_part.data_b3_req.Data, kernel_ptr,
+                            copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen), copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.Handle));
                     C->capi_message_part.data_b3_req.Data = kernel_ptr;
 #if defined(NEED_PAGE_LOCK)
-                    capi_oslib_lock_memory(kernel_ptr, C->capi_message_part.data_b3_req.DataLen);
-                    capi_oslib_register_handle(open_data, USER_TO_KERNEL, C->capi_message_part.data_b3_req.Handle, user_ptr, kernel_ptr, C->capi_message_part.data_b3_req.DataLen);
+                    capi_oslib_lock_memory(kernel_ptr, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen));
+                    capi_oslib_register_handle(open_data, USER_TO_KERNEL, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.Handle), user_ptr, kernel_ptr, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen));
 #endif /*--- #if defined(NEED_PAGE_LOCK) ---*/
                     break;
                 default:
@@ -317,10 +318,10 @@ void capi_oslib_map_addr(struct _capi_oslib_open_data *open_data, void *msg) {
             switch(C->capi_message_header.Command) {
                 case CAPI_DATA_B3: /* DATA_B3_RESP */
                     DEB_INFO("[%u] DATA_B3_RESP: NCCI 0x%x Handle 0x%x\n",
-                            C->capi_message_header.ApplId,
-                            C->capi_message_part.data_b3_resp.NCCI, C->capi_message_part.data_b3_resp.Handle);
+                            copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.ApplId),
+                            copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_resp.NCCI), copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_resp.Handle));
 #if defined(NEED_PAGE_LOCK)
-                    DataLen = capi_oslib_release_handle(open_data, KERNEL_TO_USER, C->capi_message_part.data_b3_resp.Handle, &user_ptr, &kernel_ptr);
+                    DataLen = capi_oslib_release_handle(open_data, KERNEL_TO_USER, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_resp.Handle), &user_ptr, &kernel_ptr);
                     capi_oslib_unlock_memory(kernel_ptr, DataLen);
 #endif /*--- #if defined(NEED_PAGE_LOCK) ---*/
                     break;
@@ -338,15 +339,15 @@ void capi_oslib_map_addr(struct _capi_oslib_open_data *open_data, void *msg) {
                     kernel_ptr = C->capi_message_part.data_b3_ind.Data;
                     user_ptr   = capi_oslib_map_kernel_space_block(open_data, kernel_ptr);
                     DEB_INFO("[%u] DATA_B3_IND: NCCI 0x%x Data 0x%p/0x%p Len %u Handle 0x%x\n",
-                            C->capi_message_header.ApplId,
-                            C->capi_message_part.data_b3_ind.NCCI, 
+                            copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.ApplId),
+                            copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.NCCI), 
                             kernel_ptr, user_ptr,
-                            C->capi_message_part.data_b3_ind.DataLen, C->capi_message_part.data_b3_ind.Handle);
+                            copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen), copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.Handle));
                     if(user_ptr) {
                         C->capi_message_part.data_b3_ind.Data = user_ptr;
 #if defined(NEED_PAGE_LOCK)
-                        capi_oslib_lock_memory(kernel_ptr, C->capi_message_part.data_b3_ind.DataLen);
-                        capi_oslib_register_handle(open_data, KERNEL_TO_USER, C->capi_message_part.data_b3_ind.Handle, user_ptr, kernel_ptr, C->capi_message_part.data_b3_ind.DataLen);
+                        capi_oslib_lock_memory(kernel_ptr, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen));
+                        capi_oslib_register_handle(open_data, KERNEL_TO_USER, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.Handle), user_ptr, kernel_ptr, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen));
 #endif /*--- #if defined(NEED_PAGE_LOCK) ---*/
                     }
                     break;
@@ -362,10 +363,10 @@ void capi_oslib_map_addr(struct _capi_oslib_open_data *open_data, void *msg) {
             switch(C->capi_message_header.Command) {
                 case CAPI_DATA_B3: /* DATA_B3_CONF */
                     DEB_INFO("[%u] DATA_B3_CONF: NCCI 0x%x Handle 0x%x\n",
-                            C->capi_message_header.ApplId,
-                            C->capi_message_part.data_b3_conf.NCCI, C->capi_message_part.data_b3_conf.Handle);
+                            copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.ApplId),
+                            copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_conf.NCCI), copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_conf.Handle));
 #if defined(NEED_PAGE_LOCK)
-                    DataLen = capi_oslib_release_handle(open_data, USER_TO_KERNEL, C->capi_message_part.data_b3_conf.Handle, &user_ptr, &kernel_ptr);
+                    DataLen = capi_oslib_release_handle(open_data, USER_TO_KERNEL, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_conf.Handle), &user_ptr, &kernel_ptr);
                     capi_oslib_unlock_memmory(kernel_ptr, DataLen);
 #endif /*--- #if defined(NEED_PAGE_LOCK) ---*/
                     break;
