@@ -15,7 +15,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
-
 #ifndef _CPPHY_IF_H_
 #define _CPPHY_IF_H_
 
@@ -30,12 +29,11 @@ void cpphy_if_deinit (cpmac_phy_handle_t phy_handle);
 void cpphy_if_free_tcb(cpphy_cppi_t *cppi, cpphy_tcb_t *tcb);
 void cpphy_if_isr_end(cpmac_phy_handle_t phy_handle);
 void cpphy_if_isr_tasklet (unsigned long context);
-void cpphy_if_tcb_enqueue(cpphy_tcb_queue_t *queue, cpphy_tcb_t *tcb);
+void cpphy_if_tcb_enqueue(cpphy_cppi_t *cppi, unsigned char priority, cpphy_tcb_t *tcb);
 void cpphy_if_tick (cpmac_phy_handle_t phy_handle);
 void cpphy_if_tx_complete(cpphy_cppi_t *cppi,
                           struct sk_buff *skb,
                           unsigned int status);
 
 #endif /*--- #ifndef _CPPHY_IF_H_ ---*/
-
 

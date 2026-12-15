@@ -26,8 +26,8 @@ if(-e "$ENV{FRITZ_BOX_BUILD_DIR}/Generate/shell/read_config.pm") {
 my $KERNEL_CLASS = $ARGV[0];
 my $DRIVER_NAME = $ARGV[1];
 
-#print "KERNEL_CLASS = '$KERNEL_CLASS'\n"; # FIXME
-#print "DRIVER_NAME  = '$DRIVER_NAME'\n";  # FIXME
+print "KERNEL_CLASS = '$KERNEL_CLASS'\n"; # FIXME
+print "DRIVER_NAME  = '$DRIVER_NAME'\n";  # FIXME
 
 if($KERNEL_CLASS eq "") {
     $KERNEL_CLASS = 26;
@@ -37,7 +37,7 @@ unless(-e "./Makefile.$KERNEL_CLASS") {
     exit 0; # No architecture specific Makefile available
 }
 unlink("./Makefile");
-system("cp ./Makefile.$KERNEL_CLASS ./Makefile");
+system("ln -sf ./Makefile.$KERNEL_CLASS ./Makefile");
 system("ln -fs `pwd`/linux_avm_cpmac.h ../../../include/linux/avm_cpmac.h");
 system("ln -fs `pwd`/linux_adm_reg.h ../../../include/linux/adm_reg.h");
 system("ln -fs `pwd`/linux_ar_reg.h ../../../include/linux/ar_reg.h");
@@ -48,7 +48,6 @@ system("ln -fs `pwd`/linux_ar_reg.h ../../../include/linux/ar_reg.h");
 ##########################################################################################
 my %product_data = ();
 my $max_hwrev_length;
-my $max_instances;
 my $max_phys;
 
 
@@ -76,13 +75,10 @@ sub check_configuration {
         # Read the numeral constants
         if(/\/\* init_cpmac defines \*\//) {
             $_ = <HEADER>;
-            $_ =~ s/\#define AVM_CPMAC_MAX_HWREV_LENGTH ([0-9]*)/$1/;
+            $_ =~ s/\#define AVM_CPMAC_MAX_HWREV_LENGTH ([0-9]*.*)/$1/;
             $max_hwrev_length = $_;
             $_ = <HEADER>;
-            $_ =~ s/\#define AVM_CPMAC_MAX_INSTANCES ([0-9]*)/$1/;
-            $max_instances = $_;
-            $_ = <HEADER>;
-            $_ =~ s/\#define AVM_CPMAC_MAX_PHYS ([0-9]*)/$1/;
+            $_ =~ s/\#define AVM_CPMAC_MAX_PHYS ([0-9]*).*/$1/;
             $max_phys = $_;
         }
         # Read the possible PHY types
@@ -119,7 +115,6 @@ sub check_configuration {
     HWREV: foreach my $hwrev (sort { (($a =~ /^\d+$/) && ($b =~ /^\d+$/)) ? $a <=> $b : $a cmp $b } keys %product_data) {
 #        print "Checking HWrev $hwrev\n"; # FIXME
         $product_data{$hwrev}{"valid"} = 1;
-        my $instances = 0;
         PHYS: foreach my $phy (sort keys %{$product_data{$hwrev}{"phys"}}) {
             if(exists $product_data{$hwrev}{"phys"}{$phy}{"type"}) {
 #                print "Type: '" . $product_data{$hwrev}{"phys"}{$phy}{"type"} . "'\n"; # FIXME
@@ -166,24 +161,6 @@ sub check_configuration {
                         $product_data{$hwrev}{"phys"}{$phy}{"rst"} = 0xffff;
                     }
                 }
-                if(!exists $product_data{$hwrev}{"phys"}{$phy}{"ext"}) {
-                    $instances++;
-                }
-            }
-        }
-        if($instances > $max_instances) {
-            $product_data{$hwrev}{"valid"} = 0;
-            print "init_cpmac.pl: Too many instances ($instances, max. $max_instances) given for " . $product_data{$hwrev}{"name"} . " ($hwrev)!\n";
-            next HWREV;
-        }
-        foreach my $phy (sort keys %{$product_data{$hwrev}{"phys"}}) {
-            if(exists $product_data{$hwrev}{"phys"}{$phy}{"ext"}) {
-                my $instance = $product_data{$hwrev}{"phys"}{$phy}{"ext"};
-                if($instance > ($instances - 1)) {
-                    $product_data{$hwrev}{"valid"} = 0;
-                    print "init_cpmac.pl: PHY $phy refers to non existant instance $instance for " . $product_data{$hwrev}{"name"} . " ($hwrev)!\n";
-                    next HWREV;
-                }
             }
         }
     }
@@ -208,9 +185,8 @@ sub write_configuration {
         next unless($product_data{$hwrev}{"valid"});
         print CONF ",\n" if($hwrevkomma);
         print CONF "        { /* " . $product_data{$hwrev}{"name"} . " */\n";
-        print CONF "            .hwrev = \"$hwrev \",\n";
-        print CONF "            .phys  = " . scalar (keys %{$product_data{$hwrev}{"phys"}}) . ",\n";
-        my $count = 0;
+        print CONF "            \"$hwrev \",\n";
+        print CONF "            " . scalar (keys %{$product_data{$hwrev}{"phys"}}) . ",\n";
 
 #        printf "HWRev = % 3s: '%-28s'   ", $hwrev, $product_data{$hwrev}{"name"};
 #        foreach $phy (sort keys %{$product_data{$hwrev}{"phys"}}) {
@@ -224,6 +200,7 @@ sub write_configuration {
 #        print "\n";
 
         $phykomma = 0;
+        print CONF "            {\n";
         for($phy = 0; $phy < $max_phys; $phy++) {
             print CONF ",\n" if($phykomma);
             if(exists $product_data{$hwrev}{"phys"}{$phy}{"type"}) {
@@ -239,22 +216,17 @@ sub write_configuration {
             $product_data{$hwrev}{"phys"}{$phy}{"ports"} = "0x1" unless(exists $product_data{$hwrev}{"phys"}{$phy}{"ports"});
             $product_data{$hwrev}{"phys"}{$phy}{"rst"} = "0xffff" unless(exists $product_data{$hwrev}{"phys"}{$phy}{"rst"});
             $product_data{$hwrev}{"phys"}{$phy}{"mii"} = "0x0" unless(exists $product_data{$hwrev}{"phys"}{$phy}{"mii"});
-            my $is_an_instance = (exists $product_data{$hwrev}{"phys"}{$phy}{"ext"}) ? 0 : 1;
-            $product_data{$hwrev}{"phys"}{$phy}{"ext"} = "0x0" unless(exists $product_data{$hwrev}{"phys"}{$phy}{"ext"});
-            $product_data{$hwrev}{"phys"}{$phy}{"mdio"} = "0x0" unless(exists $product_data{$hwrev}{"phys"}{$phy}{"mdio"});
-            print CONF "                .phy[" . $count . "] = {\n";
-            print CONF "                    .type                  = " . $product_data{$hwrev}{"phys"}{$phy}{"type"} . ",\n";
-            print CONF "                    .config                = " . $product_data{$hwrev}{"phys"}{$phy}{"config"} . ",\n";
-            print CONF "                    .ports                 = " . $product_data{$hwrev}{"phys"}{$phy}{"ports"} . ",\n";
-            print CONF "                    .reset_pin             = " . $product_data{$hwrev}{"phys"}{$phy}{"rst"} . ",\n";
-            print CONF "                    .mii_portmask          = " . $product_data{$hwrev}{"phys"}{$phy}{"mii"} . ",\n";
-            print CONF "                    .is_an_instance        = " . $is_an_instance . ",\n";
-            print CONF "                    .connected_to_instance = " . $product_data{$hwrev}{"phys"}{$phy}{"ext"} . ",\n";
-            print CONF "                    .mdio_address          = " . $product_data{$hwrev}{"phys"}{$phy}{"mdio"} . "\n";
+            print CONF "                {\n";
+            print CONF "                    " . $product_data{$hwrev}{"phys"}{$phy}{"type"} . ",\n";
+            print CONF "                    " . $product_data{$hwrev}{"phys"}{$phy}{"config"} . ",\n";
+            print CONF "                    " . $product_data{$hwrev}{"phys"}{$phy}{"ports"} . ",\n";
+            print CONF "                    " . $product_data{$hwrev}{"phys"}{$phy}{"rst"} . ",\n";
+            print CONF "                    " . $product_data{$hwrev}{"phys"}{$phy}{"mii"} . "\n";
             print CONF "                }";
-            $phykomma = 1; $count++;
+            $phykomma = 1;
         }
         print CONF "\n            }\n";
+        print CONF "        }";
         $hwrevkomma = 1;
     }
     print CONF "\n    }\n";
@@ -286,7 +258,15 @@ sub init {
             write_configuration();
             return; # No CPMAC_INIT yet, therefor the old configuration is needed
         }
+
         $hwrev = $config_data{produkte}{$box}{params}{"HWREV"};
+        if(exists $product_data{$hwrev}) {
+            print "\n*******************************************************************************\n";
+            print "***** ATTENTION! The HWRev $hwrev is not unique! Ignoring the later entries! *****\n";
+            print "*******************************************************************************\n\n";
+            next;
+        }
+
         $product_data{$hwrev}{"name"} = $box;
         $product_data{$hwrev}{"init"} = $config_data{produkte}{$box}{params}{"CPMAC_INIT"};
         $product_data{$hwrev}{"valid"} = 0;
@@ -301,13 +281,7 @@ sub init {
                 delete $product_data{$hwrev};
                 next;
             }
-            if($entry =~ /^p([0-9]*)_(.*)\((.*)\)/) {
-                $product_data{$hwrev}{"phys"}{lc($1)}{lc($2)} = lc($3);
-#                print "Found $1 $2 $3\n";
-#            } else {
-#                print "***** Attention! No ethernet configuration for '$box' (HWRev $hwrev) *****\n";
-            }
-            if($entry =~ /^phy([0-9]*)_(.*)\((.*)\)/) {
+            if($entry =~ /phy([0-9]*)_(.*)\((.*)\)/) {
                 $product_data{$hwrev}{"phys"}{lc($1)}{lc($2)} = lc($3);
 #                print "Found $1 $2 $3\n";
 #            } else {
