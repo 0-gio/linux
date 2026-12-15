@@ -17,29 +17,10 @@
 /* Bias and regulator Setup Register */
 #define DCDC_BIAS_VREG1	0xb
 
-/* Interrupt Enable Register for TEMPSENSOR and DCDC2V5ERR */
-#define IRNEN		0x4e8
-
-#define dcdc_w8(x, y)		ltq_w8((x), dcdc_membase + (y))
-#define dcdc_r8(x)		ltq_r8(dcdc_membase + (x))
-#define dcdc_w32(x, y)		ltq_w32((x), dcdc_membase + (y))
-#define dcdc_r32(x)		ltq_r32(dcdc_membase + (x))
+#define dcdc_w8(x, y)	ltq_w8((x), dcdc_membase + (y))
+#define dcdc_r8(x)	ltq_r8(dcdc_membase + (x))
 
 static void __iomem *dcdc_membase;
-
-
-void ltq_xrx300_ena_tempsensor_irq(int ena)
-{
-	unsigned int val;
-	
-	val = dcdc_r32(IRNEN);
-	val &= ~0x2;
-	if(ena == 1){
-		val |= 0x2;
-	}
-	dcdc_w32(val, IRNEN);
-}
-EXPORT_SYMBOL_GPL(ltq_xrx300_ena_tempsensor_irq);
 
 static int dcdc_probe(struct platform_device *pdev)
 {
@@ -65,7 +46,6 @@ static struct platform_driver dcdc_driver = {
 	.probe = dcdc_probe,
 	.driver = {
 		.name = "dcdc-xrx200",
-		.owner = THIS_MODULE,
 		.of_match_table = dcdc_match,
 	},
 };

@@ -8,16 +8,16 @@
 #include <ifx_gptu.h>
 
 #ifndef YIELD_TC_SCHED_PRIORITY_MAX
-	#define YIELD_TC_SCHED_PRIORITY_MAX     3
+    #define YIELD_TC_SCHED_PRIORITY_MAX     3
 #endif
 #ifndef YIELD_TC_SCHED_PRIORITY_MED
-	#define YIELD_TC_SCHED_PRIORITY_MED     2
+    #define YIELD_TC_SCHED_PRIORITY_MED     2
 #endif
 #ifndef YIELD_TC_SCHED_PRIORITY_LOW
-	#define YIELD_TC_SCHED_PRIORITY_LOW     1
+    #define YIELD_TC_SCHED_PRIORITY_LOW     1
 #endif
 #ifndef YIELD_TC_SCHED_GROUP_MASK
-	#define YIELD_TC_SCHED_GROUP_MASK       0x3
+    #define YIELD_TC_SCHED_GROUP_MASK       0x3
 #endif
 
 #define PROFILING_IN_YIELD
@@ -29,33 +29,33 @@
 
 #if defined(ARCH_MIPS_PROFILE_C)
 static const struct _cpucore_profile mips_cpu_config[1] = {
-	{ cpu_nr_offset: 0, vpe_nr: 2, linux_os_mask: (0x1 << 0) | (0x1 << 1), next_core: NULL },
+    { cpu_nr_offset: 0, vpe_nr: 2, linux_os_mask: (0x1 << 0) | (0x1 << 1), next_core: NULL },
 };
 
 static int yield_timer_no = -1;
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static inline void arch_init_mips_cpu_config(void) {
-	cpu_nr_to_tc_and_core[0].core = 0;
-	cpu_nr_to_tc_and_core[1].core = 0;
-	cpu_nr_to_tc_and_core[0].tc   = 0;
-	cpu_nr_to_tc_and_core[1].tc   = 1;
+    cpu_nr_to_tc_and_core[0].core = 0;
+    cpu_nr_to_tc_and_core[1].core = 0;
+    cpu_nr_to_tc_and_core[0].tc   = 0;
+    cpu_nr_to_tc_and_core[1].tc   = 1;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static inline void arch_set_next_trigger(unsigned int next_cnt) {
-	ifx_gptu_timer_yield_ack(yield_timer_no, next_cnt);
+    ifx_gptu_timer_yield_ack(yield_timer_no, next_cnt);
 }
 /*--------------------------------------------------------------------------------*\
  * nur dummy
 \*--------------------------------------------------------------------------------*/
 int arch_trigger_valid(void) {
-	return 1;
+    return 1;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static inline void arch_next_trigger_for_cpu(int cpu __maybe_unused, unsigned int next_cnt){
-	arch_set_next_trigger(next_cnt);
+    arch_set_next_trigger(next_cnt);
 }
 
 #define YIELD_PROFILE_IPI_ID(core)  0                       /*--- dummy ---*/
@@ -71,46 +71,44 @@ static inline void arch_next_trigger_for_cpu(int cpu __maybe_unused, unsigned in
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static inline int arch_yield_map_setup(unsigned int cpu __maybe_unused,
-					unsigned int irq __maybe_unused,
-					unsigned int mode, unsigned int pin __maybe_unused) {
-	if((mode == 2) && (yield_timer_no < 0)) {
-		/*--- printk(KERN_ERR "%s: setup timer\n", __func__); ---*/
-		yield_timer_no = ifx_gptu_timer_set( 0, 1000, 1, 0, TIMER_FLAG_YIELD_MODE , 0, 0 );
+static inline int arch_yield_map_setup(unsigned int cpu __maybe_unused, unsigned int irq __maybe_unused, unsigned int mode, unsigned int pin __maybe_unused) {
+    if((mode == 2) && (yield_timer_no < 0)) {
+        /*--- printk(KERN_ERR "%s: setup timer\n", __func__); ---*/
+        yield_timer_no = ifx_gptu_timer_set( 0, 1000, 1, 0, TIMER_FLAG_YIELD_MODE , 0, 0 );
 
-		switch(yield_timer_no) {
-			case TIMER1A: YIELDEN_GPCT_1A(1); break;
-			case TIMER1B: YIELDEN_GPCT_1B(1); break;
-			case TIMER2A: YIELDEN_GPCT_2A(1); break;
-			case TIMER2B: YIELDEN_GPCT_2B(1); break;
-			case TIMER3A: YIELDEN_GPCT_3A(1); break;
-			case TIMER3B: YIELDEN_GPCT_3B(1); break;
-			default:
-				printk(KERN_ERR "%s: could not reserve valid HW Timer: %d\n", __func__, yield_timer_no);
-				return -EBUSY;
-		}
-		ifx_gptu_timer_start(yield_timer_no, 0 );
-		/*--- printk(KERN_ERR "%s: request_yield_handler successful timer_no= %d\n", __func__, yield_timer_no); ---*/
-	} else if(yield_timer_no >= 0) {
-		switch(yield_timer_no ) {
-			case TIMER1A: YIELDEN_GPCT_1A(0); break;
-			case TIMER1B: YIELDEN_GPCT_1B(0); break;
-			case TIMER2A: YIELDEN_GPCT_2A(0); break;
-			case TIMER2B: YIELDEN_GPCT_2B(0); break;
-			case TIMER3A: YIELDEN_GPCT_3A(0); break;
-			case TIMER3B: YIELDEN_GPCT_3B(0); break;
-		}
-		ifx_gptu_timer_stop(yield_timer_no);
-		ifx_gptu_timer_free(yield_timer_no);
-		yield_timer_no = -1;
-	}
-	return 0;
+        switch(yield_timer_no) {
+            case TIMER1A: YIELDEN_GPCT_1A(1); break;
+            case TIMER1B: YIELDEN_GPCT_1B(1); break;
+            case TIMER2A: YIELDEN_GPCT_2A(1); break;
+            case TIMER2B: YIELDEN_GPCT_2B(1); break;
+            case TIMER3A: YIELDEN_GPCT_3A(1); break;
+            case TIMER3B: YIELDEN_GPCT_3B(1); break;
+            default:
+                printk(KERN_ERR "%s: could not reserve valid HW Timer: %d\n", __func__, yield_timer_no);
+                return -EBUSY;
+        }
+        ifx_gptu_timer_start(yield_timer_no, 0 );
+        /*--- printk(KERN_ERR "%s: request_yield_handler successful timer_no= %d\n", __func__, yield_timer_no); ---*/
+    } else if(yield_timer_no >= 0) {
+        switch(yield_timer_no ) {
+            case TIMER1A: YIELDEN_GPCT_1A(0); break;
+            case TIMER1B: YIELDEN_GPCT_1B(0); break;
+            case TIMER2A: YIELDEN_GPCT_2A(0); break;
+            case TIMER2B: YIELDEN_GPCT_2B(0); break;
+            case TIMER3A: YIELDEN_GPCT_3A(0); break;
+            case TIMER3B: YIELDEN_GPCT_3B(0); break;
+        }
+        ifx_gptu_timer_stop(yield_timer_no);
+        ifx_gptu_timer_free(yield_timer_no);
+        yield_timer_no = -1;
+    }
+    return 0;
 }
 /*--------------------------------------------------------------------------------*\
  * dummy
 \*--------------------------------------------------------------------------------*/
 static inline int arch_uart_init(unsigned int core __maybe_unused, unsigned int baud __maybe_unused) {
-	return 1;
+    return 1;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -122,24 +120,23 @@ static inline void arch_uart_send_word(unsigned int core __maybe_unused, unsigne
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static inline int request_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal,
-						int (*yield_handler)(int signal, void *ref), void *ref){
-	return request_yield_handler(signal, yield_handler, ref);
+static inline int request_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal, int (*yield_handler)(int signal, void *ref), void *ref){
+    return request_yield_handler(signal, yield_handler, ref);
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static inline int free_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal, void *ref){
-	 return free_yield_handler(signal, ref);
+     return free_yield_handler(signal, ref);
 }
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 void enable_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal){
-	enable_yield_handler(signal);
+    enable_yield_handler(signal);
 }
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 void disable_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal){
-	disable_yield_handler(signal);
+    disable_yield_handler(signal);
 }
 #endif/*--- #if defined(ARCH_MIPS_PROFILE_C) ---*/
 

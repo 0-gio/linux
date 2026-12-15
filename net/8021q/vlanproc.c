@@ -130,9 +130,6 @@ void vlan_proc_cleanup(struct net *net)
 	if (IS_ENABLED(CONFIG_PROC_STRIPPED))
 		return;
 
-	if (IS_ENABLED(CONFIG_PROC_STRIPPED))
-		return;
-
 	if (vn->proc_vlan_conf)
 		remove_proc_entry(name_conf, vn->proc_vlan_dir);
 
@@ -151,9 +148,6 @@ void vlan_proc_cleanup(struct net *net)
 int __net_init vlan_proc_init(struct net *net)
 {
 	struct vlan_net *vn = net_generic(net, vlan_net_id);
-
-	if (IS_ENABLED(CONFIG_PROC_STRIPPED))
-		return 0;
 
 	if (IS_ENABLED(CONFIG_PROC_STRIPPED))
 		return 0;
@@ -183,6 +177,8 @@ int vlan_proc_add_dev(struct net_device *vlandev)
 	struct vlan_dev_priv *vlan = vlan_dev_priv(vlandev);
 	struct vlan_net *vn = net_generic(dev_net(vlandev), vlan_net_id);
 
+	if (!strcmp(vlandev->name, name_conf))
+		return -EINVAL;
 	vlan->dent =
 		proc_create_data(vlandev->name, S_IFREG|S_IRUSR|S_IWUSR,
 				 vn->proc_vlan_dir, &vlandev_fops, vlandev);

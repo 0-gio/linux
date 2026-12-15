@@ -17,8 +17,6 @@
 struct user_namespace;
 extern struct user_namespace init_user_ns;
 
-#ifdef CONFIG_UIDGID_STRICT_TYPE_CHECKS
-
 typedef struct {
 	uid_t val;
 } kuid_t;
@@ -31,6 +29,7 @@ typedef struct {
 #define KUIDT_INIT(value) (kuid_t){ value }
 #define KGIDT_INIT(value) (kgid_t){ value }
 
+#ifdef CONFIG_MULTIUSER
 static inline uid_t __kuid_val(kuid_t uid)
 {
 	return uid.val;
@@ -40,25 +39,16 @@ static inline gid_t __kgid_val(kgid_t gid)
 {
 	return gid.val;
 }
-
 #else
-
-typedef uid_t kuid_t;
-typedef gid_t kgid_t;
-
 static inline uid_t __kuid_val(kuid_t uid)
 {
-	return uid;
+	return 0;
 }
 
 static inline gid_t __kgid_val(kgid_t gid)
 {
-	return gid;
+	return 0;
 }
-
-#define KUIDT_INIT(value) ((kuid_t) value )
-#define KGIDT_INIT(value) ((kgid_t) value )
-
 #endif
 
 #define GLOBAL_ROOT_UID KUIDT_INIT(0)
@@ -119,12 +109,12 @@ static inline bool gid_lte(kgid_t left, kgid_t right)
 
 static inline bool uid_valid(kuid_t uid)
 {
-	return !uid_eq(uid, INVALID_UID);
+	return __kuid_val(uid) != (uid_t) -1;
 }
 
 static inline bool gid_valid(kgid_t gid)
 {
-	return !gid_eq(gid, INVALID_GID);
+	return __kgid_val(gid) != (gid_t) -1;
 }
 
 #ifdef CONFIG_USER_NS
@@ -149,22 +139,22 @@ static inline bool kgid_has_mapping(struct user_namespace *ns, kgid_t gid)
 
 #else
 
-static inline kuid_t make_kuid(struct user_namespace *from __maybe_unused, uid_t uid __maybe_unused)
+static inline kuid_t make_kuid(struct user_namespace *from, uid_t uid)
 {
 	return KUIDT_INIT(uid);
 }
 
-static inline kgid_t make_kgid(struct user_namespace *from __maybe_unused, gid_t gid __maybe_unused)
+static inline kgid_t make_kgid(struct user_namespace *from, gid_t gid)
 {
 	return KGIDT_INIT(gid);
 }
 
-static inline uid_t from_kuid(struct user_namespace *to __maybe_unused, kuid_t kuid)
+static inline uid_t from_kuid(struct user_namespace *to, kuid_t kuid)
 {
 	return __kuid_val(kuid);
 }
 
-static inline gid_t from_kgid(struct user_namespace *to __maybe_unused, kgid_t kgid)
+static inline gid_t from_kgid(struct user_namespace *to, kgid_t kgid)
 {
 	return __kgid_val(kgid);
 }
@@ -185,12 +175,12 @@ static inline gid_t from_kgid_munged(struct user_namespace *to, kgid_t kgid)
 	return gid;
 }
 
-static inline bool kuid_has_mapping(struct user_namespace *ns __maybe_unused, kuid_t uid __maybe_unused)
+static inline bool kuid_has_mapping(struct user_namespace *ns, kuid_t uid)
 {
 	return true;
 }
 
-static inline bool kgid_has_mapping(struct user_namespace *ns __maybe_unused, kgid_t gid __maybe_unused)
+static inline bool kgid_has_mapping(struct user_namespace *ns, kgid_t gid)
 {
 	return true;
 }

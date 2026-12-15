@@ -291,14 +291,6 @@ static void aer_remove(struct pcie_device *dev)
 	}
 }
 
-struct pci_dev *aer_dev_to_pci_dev(void *context)
-{
-	struct pcie_device *dev = (struct pcie_device *)context;
-
-	return dev->port;
-}
-EXPORT_SYMBOL_GPL(aer_dev_to_pci_dev);
-
 /**
  * aer_probe - initialize resources
  * @dev: pointer to the pcie_dev data structure
@@ -325,13 +317,6 @@ static int aer_probe(struct pcie_device *dev)
 		return -ENOMEM;
 	}
 
-#if defined(CONFIG_PCIE_LANTIQ)
-	{
-		extern int pcie_rc_aer_irq_register(struct pci_dev *dev,
-			void *context);
-		pcie_rc_aer_irq_register(dev->port, dev);
-	}
-#else
 	/* Request IRQ ISR */
 	status = request_irq(dev->irq, aer_irq, IRQF_SHARED, "aerdrv", dev);
 	if (status) {
@@ -339,7 +324,7 @@ static int aer_probe(struct pcie_device *dev)
 		aer_remove(dev);
 		return status;
 	}
-#endif
+
 	rpc->isr = 1;
 
 	aer_enable_rootport(rpc);
@@ -365,7 +350,7 @@ static pci_ers_result_t aer_root_reset(struct pci_dev *dev)
 	reg32 &= ~ROOT_PORT_INTR_ON_MESG_MASK;
 	pci_write_config_dword(dev, pos + PCI_ERR_ROOT_COMMAND, reg32);
 
-	aer_do_secondary_bus_reset(dev);
+	pci_reset_bridge_secondary_bus(dev);
 	dev_printk(KERN_DEBUG, &dev->dev, "Root Port link has been reset\n");
 
 	/* Clear Root Error Status */

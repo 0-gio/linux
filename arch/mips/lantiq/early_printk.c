@@ -30,23 +30,3 @@ void prom_putchar(char c)
 	ltq_w8(c, LTQ_ASC_TBUF);
 	local_irq_restore(flags);
 }
-#define PROM_PRINTF_BUF_SIZE 1024
-void prom_printf(const char * fmt, ...)
-{
-    static char buf[PROM_PRINTF_BUF_SIZE];
-
-    va_list args;
-    int l;
-    char *p, *buf_end;
-
-    /*--- Low level, brute force, not SMP safe... ---*/
-    va_start(args, fmt);
-    l = vsnprintf(buf, PROM_PRINTF_BUF_SIZE, fmt, args); /* hopefully i < sizeof(buf) */
-    va_end(args);
-    buf_end = buf + l;
-
-    for ( p = buf; p < buf_end; p++ ) {
-        prom_putchar(*p);
-    }
-}
-EXPORT_SYMBOL(prom_printf);

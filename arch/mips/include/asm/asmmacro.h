@@ -60,8 +60,6 @@
 	.set	push
 	SET_HARDFLOAT
 	cfc1	\tmp, fcr31
-#if (defined(CONFIG_64BIT) || defined(CONFIG_CPU_MIPS32_R2) || \
-		defined(CONFIG_CPU_MIPS32_R6)) && !defined(CONFIG_AVM_ENHANCED)
 	sdc1	$f0,  THREAD_FPR0(\thread)
 	sdc1	$f2,  THREAD_FPR2(\thread)
 	sdc1	$f4,  THREAD_FPR4(\thread)
@@ -78,7 +76,6 @@
 	sdc1	$f26, THREAD_FPR26(\thread)
 	sdc1	$f28, THREAD_FPR28(\thread)
 	sdc1	$f30, THREAD_FPR30(\thread)
-#endif
 	sw	\tmp, THREAD_FCR31(\thread)
 	.set	pop
 	.endm
@@ -87,8 +84,6 @@
 	.set	push
 	.set	mips64r2
 	SET_HARDFLOAT
-#if (defined(CONFIG_64BIT) || defined(CONFIG_CPU_MIPS32_R2) || \
-		defined(CONFIG_CPU_MIPS32_R6)) && !defined(CONFIG_AVM_ENHANCED)
 	sdc1	$f1,  THREAD_FPR1(\thread)
 	sdc1	$f3,  THREAD_FPR3(\thread)
 	sdc1	$f5,  THREAD_FPR5(\thread)
@@ -105,13 +100,12 @@
 	sdc1	$f27, THREAD_FPR27(\thread)
 	sdc1	$f29, THREAD_FPR29(\thread)
 	sdc1	$f31, THREAD_FPR31(\thread)
-#endif
 	.set	pop
 	.endm
 
 	.macro	fpu_save_double thread status tmp
-#if (defined(CONFIG_64BIT) || defined(CONFIG_CPU_MIPS32_R2) || \
-		defined(CONFIG_CPU_MIPS32_R6)) && !defined(CONFIG_AVM_ENHANCED)
+#if defined(CONFIG_64BIT) || defined(CONFIG_CPU_MIPS32_R2) || \
+		defined(CONFIG_CPU_MIPS32_R6)
 	sll	\tmp, \status, 5
 	bgez	\tmp, 10f
 	fpu_save_16odd \thread
@@ -124,8 +118,6 @@
 	.set	push
 	SET_HARDFLOAT
 	lw	\tmp, THREAD_FCR31(\thread)
-#if (defined(CONFIG_64BIT) || defined(CONFIG_CPU_MIPS32_R2) || \
-		defined(CONFIG_CPU_MIPS32_R6)) && !defined(CONFIG_AVM_ENHANCED)
 	ldc1	$f0,  THREAD_FPR0(\thread)
 	ldc1	$f2,  THREAD_FPR2(\thread)
 	ldc1	$f4,  THREAD_FPR4(\thread)
@@ -142,7 +134,6 @@
 	ldc1	$f26, THREAD_FPR26(\thread)
 	ldc1	$f28, THREAD_FPR28(\thread)
 	ldc1	$f30, THREAD_FPR30(\thread)
-#endif
 	ctc1	\tmp, fcr31
 	.set	pop
 	.endm
@@ -151,8 +142,6 @@
 	.set	push
 	.set	mips64r2
 	SET_HARDFLOAT
-#if (defined(CONFIG_64BIT) || defined(CONFIG_CPU_MIPS32_R2) || \
-		defined(CONFIG_CPU_MIPS32_R6)) && !defined(CONFIG_AVM_ENHANCED)
 	ldc1	$f1,  THREAD_FPR1(\thread)
 	ldc1	$f3,  THREAD_FPR3(\thread)
 	ldc1	$f5,  THREAD_FPR5(\thread)
@@ -169,13 +158,12 @@
 	ldc1	$f27, THREAD_FPR27(\thread)
 	ldc1	$f29, THREAD_FPR29(\thread)
 	ldc1	$f31, THREAD_FPR31(\thread)
-#endif
 	.set	pop
 	.endm
 
 	.macro	fpu_restore_double thread status tmp
-#if (defined(CONFIG_64BIT) || defined(CONFIG_CPU_MIPS32_R2) || \
-		defined(CONFIG_CPU_MIPS32_R6)) && !defined(CONFIG_AVM_ENHANCED)
+#if defined(CONFIG_64BIT) || defined(CONFIG_CPU_MIPS32_R2) || \
+		defined(CONFIG_CPU_MIPS32_R6)
 	sll	\tmp, \status, 5
 	bgez	\tmp, 10f				# 16 register mode?
 
@@ -248,7 +236,6 @@
 	.macro	ld_b	wd, off, base
 	.set	push
 	.set	mips32r2
-	.set	fp=64
 	.set	msa
 	ld.b	$w\wd, \off(\base)
 	.set	pop
@@ -257,7 +244,6 @@
 	.macro	ld_h	wd, off, base
 	.set	push
 	.set	mips32r2
-	.set	fp=64
 	.set	msa
 	ld.h	$w\wd, \off(\base)
 	.set	pop
@@ -266,7 +252,6 @@
 	.macro	ld_w	wd, off, base
 	.set	push
 	.set	mips32r2
-	.set	fp=64
 	.set	msa
 	ld.w	$w\wd, \off(\base)
 	.set	pop
@@ -284,7 +269,6 @@
 	.macro	st_b	wd, off, base
 	.set	push
 	.set	mips32r2
-	.set	fp=64
 	.set	msa
 	st.b	$w\wd, \off(\base)
 	.set	pop
@@ -293,7 +277,6 @@
 	.macro	st_h	wd, off, base
 	.set	push
 	.set	mips32r2
-	.set	fp=64
 	.set	msa
 	st.h	$w\wd, \off(\base)
 	.set	pop
@@ -302,7 +285,6 @@
 	.macro	st_w	wd, off, base
 	.set	push
 	.set	mips32r2
-	.set	fp=64
 	.set	msa
 	st.w	$w\wd, \off(\base)
 	.set	pop

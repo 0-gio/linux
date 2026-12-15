@@ -319,7 +319,6 @@ ssize_t avm_pa_parse_selector_user(struct list_head *selector_list,
 #endif
 
 
-#ifdef CONFIG_L2TP
 /**
  * @internal
  * Cache entry for l2tp sessions
@@ -333,7 +332,6 @@ struct avm_pa_l2tp {
    __be32 peer_session_id;
    u16 hdr_len; /* includes optional cookie, l2specific length and pad (all optional) */
 };
-#endif
 
 #define EGRESS_POOL_SIZE (CONFIG_AVM_PA_MAX_SESSION > 64 ? 20 : 10)
 

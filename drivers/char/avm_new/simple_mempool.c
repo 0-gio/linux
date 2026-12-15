@@ -38,7 +38,7 @@
 #define yield_spin_lock_irqsave(a,b)		b = 0, b = b
 #define yield_spin_unlock_irqrestore(a,b)   
 #define yield_spin_lock_init(a)
-#define yield_is_avm_rte()      0
+#define yield_is_linux_context()      1
 #define yield_panic(args...)
 #define __BUILD_AVM_CONTEXT_FUNC(func) yield_##func
 #define dump_stack()
@@ -137,9 +137,7 @@ static inline void check_memory_init(struct _memory_list *mem_entry __attribute_
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static inline int check_memory(const char *prefix __attribute__((unused)),
-				struct _memory_list *mem_entry __attribute__((unused)),
-				int dump __attribute__((unused))) {
+static inline int check_memory(const char *prefix __attribute__((unused)), struct _memory_list *mem_entry __attribute__((unused)), int dump __attribute__((unused))) {
 #if defined(MEMORY_CORRUPT_DEBUG)
 	unsigned int i;
 	unsigned char *p = (unsigned char *)mem_entry;
@@ -158,9 +156,7 @@ static inline int check_memory(const char *prefix __attribute__((unused)),
 				if(len >= txt_len) break;
 				txt_len -= len, ptxt += len;
 			}
-			printk(KERN_ERR"%s Memory-Entry %p(ptr=%p)(%pS) size=%u(%u) corrupt %p:%s\n", prefix,
-				mem_entry, mem_entry + 1, pcaller, mem_entry->demand_size,
-				mem_entry->size,  &p[i], txt);
+			printk(KERN_ERR"%s Memory-Entry %p(ptr=%p)(%pS) size=%u(%u) corrupt %p:%s\n", prefix, mem_entry, mem_entry + 1, pcaller, mem_entry->demand_size, mem_entry->size,  &p[i], txt);
 			if(dump) dump_stack();
 			return 1;
 		}
@@ -236,7 +232,7 @@ static void register_memory_pool(struct _memory_pool *pmp) {
 		mempoolprocdir = proc_mkdir(PROC_MEMPOOLDIR, NULL);
 	}
 	if(mempoolprocdir) {
-		proc_create(pmp->poolname, 0440, mempoolprocdir, &mempoolstat_fops);
+		proc_create(pmp->poolname, 0444, mempoolprocdir, &mempoolstat_fops);
 	}
 	up(&mempool_list_sema);
 #endif/*--- #if defined(CONFIG_PROC_FS) ---*/
@@ -317,7 +313,7 @@ static int dump_memory_pool(const char *prefix, struct _memory_pool *pmp, struct
 	unsigned long table_elements = pmp->act_entries + 100;
 
 	check_complete_memory_pool(pmp);
-	if(!__BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
+	if(__BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {
 		pmp_proc = kzalloc(sizeof(struct _memorypool_proc) + sizeof(struct _memory_list) * table_elements, 
 				GFP_ATOMIC);
 		if(pmp_proc == NULL) {
@@ -332,15 +328,15 @@ static int dump_memory_pool(const char *prefix, struct _memory_pool *pmp, struct
 		unsigned int use = atomic_read(&memlist->used);
 		if(CHECK_MEMORY_ENTRY(use) == 0) {
 			DBG_ERR("%s error: invalid memorypool(%s)-entry %lx(size=%u(%u) next-entry %lx is invalid\n", __func__, 
-				pmp->poolname, MEMLIST_OFFSET(pmp, memlist), 
-				memlist->demand_size, memlist->size, MEMLIST_OFFSET(pmp, memlist->u.next));
+									pmp->poolname, MEMLIST_OFFSET(pmp, memlist), 
+									memlist->demand_size, memlist->size, MEMLIST_OFFSET(pmp, memlist->u.next));
 			pmp->poolerror = 1;
 			break;
 		}
 		if(memprev != memlist->prev) {
 			DBG_ERR("%s error: invalid memorypool(%s)-entry %lx(size=%u(%u) prev-entry %lx != %lx (soll) is invalid\n",
-				__func__, pmp->poolname, MEMLIST_OFFSET(pmp, memlist), memlist->demand_size, memlist->size, 
-				MEMLIST_OFFSET(pmp, memlist->prev), MEMLIST_OFFSET(pmp, memprev));
+						__func__, pmp->poolname, MEMLIST_OFFSET(pmp, memlist), memlist->demand_size, memlist->size, 
+									MEMLIST_OFFSET(pmp, memlist->prev), MEMLIST_OFFSET(pmp, memprev));
 		}
 		if(CHECK_MEMORY_USED(use)) {
 			used++;
@@ -388,7 +384,7 @@ static int dump_memory_pool(const char *prefix, struct _memory_pool *pmp, struct
 	 * Kernelausgabe
 	\*--------------------------------------------------------------------------------*/
 	if(prefix) printk(KERN_ERR"%s: %s(%lu) %s\n", prefix, pmp->poolname, pmp->pool_size, 
-							pmp->poolerror ? "corrupt memory-list" : "");
+														  pmp->poolerror ? "corrupt memory-list" : "");
 	for(i = 0; i < min(table_elements, entry_idx) && memtable; i++) {
 		char *comm = "";
 		unsigned int use;
@@ -558,7 +554,7 @@ static struct _memory_list *get_memory(struct _memory_pool *pmp, struct _memory_
 			memlist->caller = caller;
 #endif/*--- #if defined(DEBUG_MEMORYPOOL_TRACE) ---*/
 #if defined(MY_TESTMEMPOOL)
-			if(!__BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
+			if(__BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {
 				snprintf(memlist->comm_name, sizeof(memlist->comm_name), "[%s]", current->comm);
 			} else {
 				memlist->comm_name[0] = 0;
@@ -607,7 +603,7 @@ static int put_memory(struct _memory_pool *pmp, struct _memory_list *entry) {
 	DBG_TRC("%s(%p)\n", __func__, entry);
 	if(CHECK_MEMORY_ENTRY(use) == 0) {
 		char *name = NULL;
-		if(!__BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
+		if(__BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {
 			name = current->comm;
 		}
 		DBG_ERR("%s error: invalid memorypool(%s)-entry %p [%s]\n", __func__, 
@@ -665,7 +661,7 @@ void *simplemempool_alloc_init(char *name, unsigned int pool_size) {
 	struct _memory_list *anchor;
 	struct _memory_pool *pmp = NULL;
 
-	if(__BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
+	if(!__BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {
 		printk(KERN_ERR"\n%s GREAT-ERROR: do not use in Yield-Context\n", __func__);
 		return NULL;
 	}
@@ -702,16 +698,16 @@ EXPORT_SYMBOL(simplemempool_alloc_init);
 void simplemempool_alloc_exit(void *_pmp) {
 	struct _memory_pool *pmp = (struct _memory_pool *)_pmp;
 	int try_cnt = 5;
-	if(__BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
-		printk(KERN_ERR"\n%s GREAT-ERROR: do not use in Yield-Context\n", __func__);
-		return;
+	if(!__BUILD_AVM_CONTEXT_FUNC(is_linux_context)()) {
+	    printk(KERN_ERR"\n%s GREAT-ERROR: do not use in Yield-Context\n", __func__);
+	    return;
 	}
 	if(pmp) {
-		release_memory_pool(pmp);
-		atomic_sub(1, &pmp->linkcount);
-		while((atomic_read(&pmp->linkcount) > 0) && try_cnt--) {
+	    release_memory_pool(pmp);
+	    atomic_sub(1, &pmp->linkcount);
+	    while((atomic_read(&pmp->linkcount) > 0) && try_cnt--) {
 		schedule_timeout(HZ / 10);
-		}
+	    }
 		if(atomic_read(&pmp->linkcount)) {
 			dump_memory_pool("Error - further reference on Memorypool exist", pmp, NULL, 0);
 		}
@@ -724,7 +720,7 @@ EXPORT_SYMBOL(simplemempool_alloc_exit);
 static void simplemempool_dump(void *_pmp) {
 	struct _memory_pool *pmp = (struct _memory_pool *)_pmp;
 
-	if(!__BUILD_AVM_CONTEXT_FUNC(is_avm_rte)() && pmp) {
+	if(__BUILD_AVM_CONTEXT_FUNC(is_linux_context)() && pmp) {
 		dump_memory_pool("Memorypool", pmp, NULL, 0);
 	}
 }

@@ -146,22 +146,20 @@ symbol		=	value
 
 #define PREF(hint,addr)					\
 		.set	push;				\
-		.set	mips4;				\
+		.set	arch=r5000;			\
 		pref	hint, addr;			\
 		.set	pop
 
-#ifdef CONFIG_EVA
-#define PREFE(hint,addr)                                \
+#define PREFE(hint, addr)				\
 		.set	push;				\
-		.set	mips4;				\
-		.set    eva;                            \
-		prefe   hint, addr;                     \
+		.set	mips0;				\
+		.set	eva;				\
+		prefe	hint, addr;			\
 		.set	pop
-#endif
 
-#define PREFX(hint,addr)                                \
+#define PREFX(hint,addr)				\
 		.set	push;				\
-		.set	mips4;				\
+		.set	arch=r5000;			\
 		prefx	hint, addr;			\
 		.set	pop
 

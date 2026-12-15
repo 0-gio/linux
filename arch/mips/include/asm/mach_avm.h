@@ -6,9 +6,9 @@
 #if !defined(CONFIG_SOC_GRX500_BOOTCORE)
 #include <linux/avm_reboot_status.h>
 #endif
-#include <lantiq_gptc.h>
 
 #if defined(CONFIG_LANTIQ)
+#include <lantiq_gptc.h>
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -51,6 +51,7 @@ static inline unsigned long avm_get_cycles(void) {
  * nur channel 0 und channel 1
  * ret: Fixpoint (2 Bit Nachkomma)
 \*--------------------------------------------------------------------------------*/
+extern int grx_get_chip_temperature(int channel);
 extern unsigned int lantiq_get_clock(enum _avm_clock_id clock_id);
 
 #define avm_get_clock               lantiq_get_clock
@@ -200,10 +201,9 @@ int get_mt_by_cpuid(unsigned int cpu_id, unsigned int *core, unsigned int *tc);
 /*------------------------------------------------------------------------------------------*\
  * VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN VIRIAN 
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_SOC_AR724X) || defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCA953X) || defined(CONFIG_SOC_QCA956X)
+#if defined(CONFIG_SOC_AR724X) || defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCA953X) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
 
-#include <atheros.h>
-#include <atheros_gpio.h>
+#include <avm_atheros_gpio.h>
 #define avm_gpio_init           ath_avm_gpio_init			/*--- init ath_avm_gpio_init(void) ---*/ 
 #define avm_gpio_ctrl           ath_avm_gpio_ctrl			/*--- int ath_avm_gpio_ctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum _hw_gpio_direction pin_dir) ---*/
 #define avm_gpio_out_bit        ath_avm_gpio_out_bit		/*--- int ath_avm_gpio_out_bit(unsigned int gpio_pin, int value)  ---*/
@@ -222,15 +222,24 @@ enum _avm_clock_id {
     avm_clock_id_ddr        = 0x02,
     avm_clock_id_ahb        = 0x04,
     avm_clock_id_ref        = 0x08,
-    avm_clock_id_peripheral = 0x10  /*--- Uart ---*/
+    avm_clock_id_peripheral = 0x10,  /*--- Uart ---*/
+    avm_clock_id_wdt        = 0x20
 };
-extern unsigned int ath_get_clock(enum _avm_clock_id id);
-#define avm_get_clock           ath_get_clock
+
+extern unsigned int ath79_get_clock(enum _avm_clock_id id);
+
+#define avm_get_cycles()             get_cycles()
+#define avm_get_cyclefreq()          (avm_get_clock(avm_clock_id_cpu) / 2 )
+#define avm_cycles_cpuclock_depend() (1)
+#define avm_get_clock                ath79_get_clock
 
 extern void ath_avm_gpio_dump_registers(const char *prefix);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define MAX_ENV_ENTRY               256
+#ifdef FLASH_ENV_ENTRY_SIZE
+#undef FLASH_ENV_ENTRY_SIZE
+#endif
 #define FLASH_ENV_ENTRY_SIZE        64
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -240,6 +249,12 @@ char *avm_urlader_env_get_value(char *var);
 int avm_urlader_env_set_variable(char *var, char *val);
 int avm_urlader_env_unset_variable(char *var);
 int avm_urlader_env_defrag(void);
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA955X)
+void ath79_set_boot_mdio_regs(unsigned int num_vals, uint16_t *vals);
+#endif
 
 /*------------------------------------------------------------------------------------------*\
  * 240-254 char	LOCAL/EXPERIMENTAL USE

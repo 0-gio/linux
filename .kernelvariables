@@ -1,12 +1,12 @@
 # vim: set autoread filetype=make:
 #
-# Auto-generated at build-71794-dirty
-# while generating for Fritz_Box_HW221
+# Auto-generated at _VCS_INFO_
+# while generating for _PRODUCT_INFO_
 #
 ARCH = mips
 export ARCH
 
-ADD_FILE_PID = Fritz_Box_HW221
+ADD_FILE_PID = Fritz_Box_HW238
 export ADD_FILE_PID
 
 CROSS_COMPILE = mips-buildroot-linux-uclibc-
@@ -27,15 +27,16 @@ override INSTALL_MOD_PATH := $(INSTALL_MOD_PATH)
 override INSTALL_MOD_STRIP := $(INSTALL_MOD_STRIP)
 export INSTALL_HDR_PATH INSTALL_MOD_PATH INSTALL_MOD_STRIP
 
-EXTRA_CFLAGS = 
+EXTRA_CFLAGS =   
 
-ECHO ?= /bin/echo -e
+ECHO ?=   /bin/echo -e
 export ECHO
 
-CP ?= /bin/cp
+CP ?=   /bin/cp
 export CP
 
-export KCONFIG_CONFIG = avm/conf/linux-3.10.grx5
+export KCONFIG_CONFIG = avm/conf/linux-4.4.scrpn
 
 # No variables exported via $(kernelvariables_extra)
+
 

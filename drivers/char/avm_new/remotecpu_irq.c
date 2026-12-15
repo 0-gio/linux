@@ -96,21 +96,21 @@ static struct _remotecpu_irq {
 int request_remotecpu_irqhandler(int irq, int (*remotecpu_handler)(int irq, void *ref), void *ref){
 	struct _remotecpu_irq *prcirq;
 
-	   /*---	printk(KERN_ERR"%s: irq=%d\n", __func__, irq); ---*/
-	if(((unsigned int)irq >= hweight32(INT_REMOTECPU_TO_HOSTCPU_MASK))) {
+       /*---	printk(KERN_ERR"%s: irq=%d\n", __func__, irq); ---*/
+    if(((unsigned int)irq >= hweight32(INT_REMOTECPU_TO_HOSTCPU_MASK))) {
 		printk(KERN_ERR "%s remote-irq %d exceed range\n", __func__, irq);
-		return -EINVAL;
-	}
-	if((remotecpu_handler == NULL) || (ref == NULL)) {
+        return -EINVAL;
+    }
+    if((remotecpu_handler == NULL) || (ref == NULL)) {
 		printk(KERN_ERR "%s invalid handler/ref\n", __func__);
-		return -EINVAL;
-	}
+        return -EINVAL;
+    }
 	prcirq = &remotecpu_irq[irq];
 	down(&remotecpuirq_sema);
 	if(atomic_read(&prcirq->used)) {
 		printk(KERN_ERR "%s remote-irq %d already installed\n", __func__, irq);
 		up(&remotecpuirq_sema);
-		return -EBUSY;
+        return -EBUSY;
 	}
 	prcirq->ref				  = ref;
 	prcirq->remotecpu_handler = remotecpu_handler;
@@ -118,63 +118,63 @@ int request_remotecpu_irqhandler(int irq, int (*remotecpu_handler)(int irq, void
 	wmb();
 	up(&remotecpuirq_sema);
 	atomic_set(&prcirq->enable, 1);
-	return irq;
+    return irq;
 }
 EXPORT_SYMBOL(request_remotecpu_irqhandler);
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int free_remotecpu_irqhandler(int irq, void *ref){
 	struct _remotecpu_irq *prcirq;
-	if(((unsigned int)irq >= hweight32(INT_REMOTECPU_TO_HOSTCPU_MASK))) {
+    if(((unsigned int)irq >= hweight32(INT_REMOTECPU_TO_HOSTCPU_MASK))) {
 		printk(KERN_ERR "%s remote-irq %d exceed range\n", __func__, irq);
-		return -EINVAL;
-	}
+        return -EINVAL;
+    }
 	prcirq = &remotecpu_irq[irq];
 	down(&remotecpuirq_sema);
 	if(atomic_read(&prcirq->used) == 0) {
 		up(&remotecpuirq_sema);
-		return -ERANGE;
+        return -ERANGE;
 	}
-	if(prcirq->ref == ref) {
+    if(prcirq->ref == ref) {
 		atomic_set(&prcirq->used, 0);
 		while(atomic_read(&prcirq->pending)) {
 			schedule();
 		}
-		prcirq->remotecpu_handler	= NULL;
-		prcirq->ref			        = NULL;
+        prcirq->remotecpu_handler	= NULL;
+        prcirq->ref			        = NULL;
 		up(&remotecpuirq_sema);
-	} else {
+    } else {
 		printk(KERN_ERR "%s false ref\n", __func__);
 	}
 	up(&remotecpuirq_sema);
-	return -ERANGE;
+    return -ERANGE;
 }
 EXPORT_SYMBOL(free_remotecpu_irqhandler);
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 void disable_remotecpu_irqhandler(int irq){
 	struct _remotecpu_irq *prcirq;
-	if(((unsigned int)irq >= hweight32(INT_REMOTECPU_TO_HOSTCPU_MASK))) {
+    if(((unsigned int)irq >= hweight32(INT_REMOTECPU_TO_HOSTCPU_MASK))) {
 		printk(KERN_ERR "%s remote-irq %d exceed range\n", __func__, irq);
-		return;
-	}
+        return;
+    }
 	prcirq = &remotecpu_irq[irq];
-	if(atomic_sub_return(1, &prcirq->enable) < 0){
+    if(atomic_sub_return(1, &prcirq->enable) < 0){
 		printk(KERN_ERR "%s warning unbalanced disable\n", __func__);
-		dump_stack();
-	}
+        dump_stack();
+    }
 }
 EXPORT_SYMBOL(disable_remotecpu_irqhandler);
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 void enable_remotecpu_irqhandler(int irq){
 	struct _remotecpu_irq *prcirq;
-	if(((unsigned int)irq >= hweight32(INT_REMOTECPU_TO_HOSTCPU_MASK))) {
+    if(((unsigned int)irq >= hweight32(INT_REMOTECPU_TO_HOSTCPU_MASK))) {
 		printk(KERN_ERR "%s remote-irq %d exceed range\n", __func__, irq);
-		return;
-	}
+        return;
+    }
 	prcirq = &remotecpu_irq[irq];
-	atomic_add(1, &prcirq->enable);
+    atomic_add(1, &prcirq->enable);
 }
 EXPORT_SYMBOL(enable_remotecpu_irqhandler);
 /*--------------------------------------------------------------------------------*\
@@ -226,19 +226,19 @@ static void trigger_remotecpu_from_wq_context(struct work_struct *wq __maybe_unu
 	unsigned int shift, val, irq;
 	shift = ffs(INT_HOSTCPU_TO_REMOTECPU_MASK) - 1;
 
-	for(irq = 0; irq < hweight32(INT_HOSTCPU_TO_REMOTECPU_MASK); irq++) {
-		if(test_and_clear_bit(irq, &irq_bits)) {
-			val	= VAL_ENDIAN16(1U << (irq)) << shift;
+    for(irq = 0; irq < hweight32(INT_HOSTCPU_TO_REMOTECPU_MASK); irq++) {
+        if(test_and_clear_bit(irq, &irq_bits)) {
+            val	= VAL_ENDIAN16(1U << (irq)) << shift;
 #if defined(REMOTE_EVENT_PUMA7_X86)
-			//send the irq as normal event-> hw mailbox will take care of irq
-			/*--- printk(KERN_ERR"[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
-			npcpu_appcpu_mbx_send_notification(BOOTCFG_REG_SW_INT_SET, &val);
+            //send the irq as normal event-> hw mailbox will take care of irq
+            /*--- printk(KERN_ERR"[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
+            npcpu_appcpu_mbx_send_notification(BOOTCFG_REG_SW_INT_SET, &val);
 #elif defined(REMOTE_EVENT_PUMA7_ARM)
-			/*--- printk(KERN_ERR"[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
-			arm_atom_mbx_send_notification_over_hw_mbox(BOOTCFG_REG_SW_INT1_SET, &val);
+            /*--- printk(KERN_ERR"[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
+            arm_atom_mbx_send_notification_over_hw_mbox(BOOTCFG_REG_SW_INT1_SET, &val);
 #endif
-		}
-	}
+        }
+    }
 }
 static DECLARE_WORK(wq_trigger_remotecpu, trigger_remotecpu_from_wq_context);
 #endif/*--- #if defined(CONFIG_AVM_EVENTNODE_PUMA7) ---*/
@@ -252,10 +252,10 @@ void trigger_remotecpuirq(unsigned int irq) {
 	unsigned long flags;
 #endif
 
-	if((irq >= hweight32(INT_HOSTCPU_TO_REMOTECPU_MASK))) {
+    if((irq >= hweight32(INT_HOSTCPU_TO_REMOTECPU_MASK))) {
 		printk(KERN_ERR "%s remote-irq %d exceed range\n", __func__, irq);
-		return;
-	}
+        return;
+    }
 	shift = ffs(INT_HOSTCPU_TO_REMOTECPU_MASK) - 1;
 	val	  = VAL_ENDIAN16(1U << (irq)) << shift;
 
@@ -263,29 +263,29 @@ void trigger_remotecpuirq(unsigned int irq) {
 #if defined(CONFIG_AVM_EVENTNODE_PUMA7)  
 	if(in_atomic()){
 		/* im irq-context/ausgeschalteten irqs workqueue zum triggern verwenden */
-		if(test_and_set_bit(irq, &irq_bits) == 0) {
-			schedule_work(&wq_trigger_remotecpu);
-		}
+        if(test_and_set_bit(irq, &irq_bits) == 0) {
+            schedule_work(&wq_trigger_remotecpu);
+        }
 		return;
 	}
 #if defined(REMOTE_EVENT_PUMA7_X86)
-		/*---printk(KERN_ERR"[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift);---*/
-		//send the irq as normal event-> hw mailbox will take care of irq
+    	/*---printk(KERN_ERR"[%s]: sending irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift);---*/
+    	//send the irq as normal event-> hw mailbox will take care of irq
 		npcpu_appcpu_mbx_send_notification(BOOTCFG_REG_SW_INT_SET, &val);
 #elif defined(REMOTE_EVENT_PUMA7_ARM)
-			arm_atom_mbx_send_notification_over_hw_mbox(BOOTCFG_REG_SW_INT1_SET, &val);
+    		arm_atom_mbx_send_notification_over_hw_mbox(BOOTCFG_REG_SW_INT1_SET, &val);
 #endif
 #else 
 	spin_lock_irqsave(&trigger_lock, flags);
 /*---	printk(KERN_ERR"%s: irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
 #if defined(REMOTE_EVENT_PUMA6_X86)
-	npcpu_bootcfg_ctrl_write_reg(BOOTCFG_REG_SW_INT_CLR, val);
-	wmb();
-	npcpu_bootcfg_ctrl_write_reg(BOOTCFG_REG_SW_INT_SET, val);
+    npcpu_bootcfg_ctrl_write_reg(BOOTCFG_REG_SW_INT_CLR, val);
+    wmb();
+    npcpu_bootcfg_ctrl_write_reg(BOOTCFG_REG_SW_INT_SET, val);
 #elif defined(REMOTE_EVENT_PUMA6_ARM)
-	PAL_sysBootCfgCtrl_WriteReg(BOOTCFG_REG_SW_INT1_CLR, val);
-	wmb();
-	PAL_sysBootCfgCtrl_WriteReg(BOOTCFG_REG_SW_INT1_SET, val);
+    PAL_sysBootCfgCtrl_WriteReg(BOOTCFG_REG_SW_INT1_CLR, val);
+    wmb();
+    PAL_sysBootCfgCtrl_WriteReg(BOOTCFG_REG_SW_INT1_SET, val);
 #else
 #warning REMOTE_... not defined
 #endif/*--- #else ---*//*--- #if defined(CONFIG_X86) ---*/

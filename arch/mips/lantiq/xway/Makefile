@@ -1,7 +1,5 @@
-obj-y := prom.o sysctrl.o clk.o reset.o ltq_dma.o timer.o mtlk_init.o dcdc.o
+obj-y := prom.o sysctrl.o clk.o reset.o dma.o gptu.o dcdc.o
 
-obj-y += vmmc.o mtd_split.o
-
-obj-$(CONFIG_PCI) += ath_eep.o rt_eep.o pci-ath-fixup.o
+obj-y += vmmc.o
 
 obj-$(CONFIG_XRX200_PHY_FW) += xrx200_phy_fw.o

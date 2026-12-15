@@ -367,8 +367,7 @@ struct avm_pa_pkt_info {
    u8                          vpid_counted_slow;
    /* Use bits field for less used fields to save space */
    u8                          shaped : 1,
-                               use_protocol_specific : 1,
-                               no_hw : 1;
+                               use_protocol_specific : 1;
    struct avm_pa_pkt_match     match;
    u32                         session_uniq_id;
    unsigned int                hstart;
@@ -545,9 +544,8 @@ struct avm_pa_session {
                                    in_hw:1,
                                    realtime:1,
                                    prioack_check:1,
-                                   flushed:1,
-                                   no_hw:1;
-   /* 1 bit hole */
+                                   flushed:1;
+   /* 2 bits hole */
    u8                              on_list;
    u8                              needed_headroom;
    u8                              ingress_priority;
@@ -1082,13 +1080,6 @@ void avm_pa_mark_routed(PKT *pkt);
  */
 void avm_pa_mark_shaped(PKT *pkt);
 #define AVM_PA_MARK_SHAPED
-
-/*
- * avm_pa_mark_no_hw()
- *   mark packet to forbid creating hw accelerated sessions from it
- */
-void avm_pa_mark_no_hw(PKT *pkt);
-#define AVM_PA_MARK_NO_HW
 
 /*
  * avm_pa_use_protocol_specific_session()

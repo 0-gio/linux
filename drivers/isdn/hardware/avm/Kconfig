@@ -62,5 +62,4 @@ config ISDN_DRV_AVMB1_C4
 	  These cards handle 4/2 BRI ISDN lines (8/4 channels).
 
 source "drivers/isdn/isdn_fon5/Kconfig"
-
 endif # CAPI_AVM

@@ -22,36 +22,15 @@ struct sk_buff;
 struct sock;
 struct sockaddr;
 
-extern int inet6_csk_bind_conflict(const struct sock *sk,
-				   const struct inet_bind_bucket *tb, bool relax);
+int inet6_csk_bind_conflict(const struct sock *sk,
+			    const struct inet_bind_bucket *tb, bool relax);
 
-extern struct dst_entry* inet6_csk_route_req(struct sock *sk,
-					     struct flowi6 *fl6,
-					     const struct request_sock *req);
+struct dst_entry *inet6_csk_route_req(const struct sock *sk, struct flowi6 *fl6,
+				      const struct request_sock *req, u8 proto);
 
-u32 inet6_synq_hash(const struct in6_addr *raddr, const __be16 rport,
-		    const u32 rnd, const u32 synq_hsize);
+void inet6_csk_addr2sockaddr(struct sock *sk, struct sockaddr *uaddr);
 
-u32 inet6_synq_hash(const struct in6_addr *raddr, const __be16 rport,
-		    const u32 rnd, const u32 synq_hsize);
+int inet6_csk_xmit(struct sock *sk, struct sk_buff *skb, struct flowi *fl);
 
-u32 inet6_synq_hash(const struct in6_addr *raddr, const __be16 rport,
-		    const u32 rnd, const u32 synq_hsize);
-
-extern struct request_sock *inet6_csk_search_req(const struct sock *sk,
-						 struct request_sock ***prevp,
-						 const __be16 rport,
-						 const struct in6_addr *raddr,
-						 const struct in6_addr *laddr,
-						 const int iif);
-
-extern void inet6_csk_reqsk_queue_hash_add(struct sock *sk,
-					   struct request_sock *req,
-					   const unsigned long timeout);
-
-extern void inet6_csk_addr2sockaddr(struct sock *sk, struct sockaddr *uaddr);
-
-extern int inet6_csk_xmit(struct sk_buff *skb, struct flowi *fl);
-
-extern struct dst_entry *inet6_csk_update_pmtu(struct sock *sk, u32 mtu);
+struct dst_entry *inet6_csk_update_pmtu(struct sock *sk, u32 mtu);
 #endif /* _INET6_CONNECTION_SOCK_H */
