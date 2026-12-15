@@ -10,7 +10,6 @@
 #include <linux/clockchips.h>
 #include <linux/interrupt.h>
 #include <linux/percpu.h>
-#include <linux/smp.h>
 
 #include <asm/smtc_ipi.h>
 #include <asm/time.h>
@@ -173,12 +172,11 @@ void smtc_distribute_timer(int vpe)
 	unsigned int mtflags;
 	int cpu;
 	struct clock_event_device *cd;
-	unsigned long nextstamp;
+	unsigned long nextstamp = 0L;
 	unsigned long reference;
 
 
 repeat:
-	nextstamp = 0L;
 	for_each_online_cpu(cpu) {
 	    /*
 	     * Find virtual CPUs within the current VPE who have
@@ -312,10 +310,10 @@ int __cpuinit smtc_clockevent_init(void)
 	 * vector to be initialized.
 	 */
 	irq_hwmask[irq] = (0x100 << cp0_compare_irq);
-	if (cp0_timer_irq_installed[cpu])
+	if (cp0_timer_irq_installed)
 		return 0;
 
-	cp0_timer_irq_installed[cpu] = 1;
+	cp0_timer_irq_installed = 1;
 
 	setup_irq(irq, &c0_compare_irqaction);
 

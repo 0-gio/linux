@@ -21,7 +21,6 @@
 #include <linux/list.h>
 #include <linux/wait.h>
 #include <linux/percpu.h>
-#include <linux/timer.h>
 
 
 struct hrtimer_clock_base;
@@ -31,11 +30,8 @@ struct hrtimer_cpu_base;
  * Mode arguments of xxx_hrtimer functions:
  */
 enum hrtimer_mode {
-	HRTIMER_MODE_ABS = 0x0,		/* Time value is absolute */
-	HRTIMER_MODE_REL = 0x1,		/* Time value is relative to now */
-	HRTIMER_MODE_PINNED = 0x02,	/* Timer is bound to CPU */
-	HRTIMER_MODE_ABS_PINNED = 0x02,
-	HRTIMER_MODE_REL_PINNED = 0x03,
+	HRTIMER_MODE_ABS,	/* Time value is absolute */
+	HRTIMER_MODE_REL,	/* Time value is relative to now */
 };
 
 /*
@@ -91,6 +87,7 @@ enum hrtimer_restart {
  * @function:	timer expiry callback function
  * @base:	pointer to the timer base (per cpu and per clock)
  * @state:	state information (See bit values above)
+ * @cb_entry:	list head to enqueue an expired timer into the callback list
  * @start_site:	timer statistics field to store the site where the timer
  *		was started
  * @start_comm: timer statistics field to store the name of the process which
@@ -107,6 +104,7 @@ struct hrtimer {
 	enum hrtimer_restart		(*function)(struct hrtimer *);
 	struct hrtimer_clock_base	*base;
 	unsigned long			state;
+	struct list_head		cb_entry;
 #ifdef CONFIG_TIMER_STATS
 	int				start_pid;
 	void				*start_site;
@@ -162,11 +160,10 @@ struct hrtimer_clock_base {
  * @expires_next:	absolute time of the next event which was scheduled
  *			via clock_set_next_event()
  * @hres_active:	State of high resolution mode
- * @hang_detected:	The last hrtimer interrupt detected a hang
- * @nr_events:		Total number of hrtimer interrupt events
- * @nr_retries:		Total number of hrtimer interrupt retries
- * @nr_hangs:		Total number of hrtimer interrupt hangs
- * @max_hang_time:	Maximum time spent in hrtimer_interrupt
+ * @check_clocks:	Indictator, when set evaluate time source and clock
+ *			event devices whether high resolution mode can be
+ *			activated.
+ * @nr_events:		Total number of timer interrupt events
  */
 struct hrtimer_cpu_base {
 	spinlock_t			lock;
@@ -174,11 +171,7 @@ struct hrtimer_cpu_base {
 #ifdef CONFIG_HIGH_RES_TIMERS
 	ktime_t				expires_next;
 	int				hres_active;
-	int				hang_detected;
 	unsigned long			nr_events;
-	unsigned long			nr_retries;
-	unsigned long			nr_hangs;
-	ktime_t				max_hang_time;
 #endif
 };
 
@@ -335,7 +328,7 @@ static inline void hrtimer_init_on_stack(struct hrtimer *timer,
 {
 	hrtimer_init(timer, which_clock, mode);
 }
-static inline void destroy_hrtimer_on_stack(struct hrtimer *timer __attribute__ ((unused))) { }
+static inline void destroy_hrtimer_on_stack(struct hrtimer *timer) { }
 #endif
 
 /* Basic timer operations: */
@@ -451,8 +444,6 @@ extern void timer_stats_update_stats(void *timer, pid_t pid, void *startf,
 
 static inline void timer_stats_account_hrtimer(struct hrtimer *timer)
 {
-	if (likely(!timer_stats_active))
-		return;
 	timer_stats_update_stats(timer, timer->start_pid, timer->start_site,
 				 timer->function, timer->start_comm, 0);
 }
@@ -470,15 +461,15 @@ static inline void timer_stats_hrtimer_clear_start_info(struct hrtimer *timer)
 	timer->start_site = NULL;
 }
 #else
-static inline void timer_stats_account_hrtimer(struct hrtimer *timer __attribute__ ((unused)))
+static inline void timer_stats_account_hrtimer(struct hrtimer *timer)
 {
 }
 
-static inline void timer_stats_hrtimer_set_start_info(struct hrtimer *timer __attribute__ ((unused)))
+static inline void timer_stats_hrtimer_set_start_info(struct hrtimer *timer)
 {
 }
 
-static inline void timer_stats_hrtimer_clear_start_info(struct hrtimer *timer __attribute__ ((unused)))
+static inline void timer_stats_hrtimer_clear_start_info(struct hrtimer *timer)
 {
 }
 #endif

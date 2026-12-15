@@ -5,14 +5,12 @@
  */
 
 #include <linux/sched.h>
-#include <linux/smp_lock.h>
 #include <linux/errno.h>
 #include <linux/freezer.h>
 #include <linux/kthread.h>
 #include <net/sock.h>
 #include <linux/sunrpc/stats.h>
 #include <linux/sunrpc/svc_xprt.h>
-#include <linux/sunrpc/svcsock.h>
 
 #define RPCDBG_FACILITY	RPCDBG_SVCXPRT
 
@@ -160,7 +158,6 @@ void svc_xprt_init(struct svc_xprt_class *xcl, struct svc_xprt *xprt,
 	mutex_init(&xprt->xpt_mutex);
 	spin_lock_init(&xprt->xpt_lock);
 	set_bit(XPT_BUSY, &xprt->xpt_flags);
-	rpc_init_wait_queue(&xprt->xpt_bc_pending, "xpt_bc_pending");
 }
 EXPORT_SYMBOL_GPL(svc_xprt_init);
 
@@ -209,7 +206,6 @@ int svc_create_xprt(struct svc_serv *serv, const char *xprt_name,
 	spin_lock(&svc_xprt_class_lock);
 	list_for_each_entry(xcl, &svc_xprt_class_list, xcl_list) {
 		struct svc_xprt *newxprt;
-		unsigned short newport;
 
 		if (strcmp(xprt_name, xcl->xcl_name))
 			continue;
@@ -228,9 +224,8 @@ int svc_create_xprt(struct svc_serv *serv, const char *xprt_name,
 		spin_lock_bh(&serv->sv_lock);
 		list_add(&newxprt->xpt_list, &serv->sv_permsocks);
 		spin_unlock_bh(&serv->sv_lock);
-		newport = svc_xprt_local_port(newxprt);
 		clear_bit(XPT_BUSY, &newxprt->xpt_flags);
-		return newport;
+		return svc_xprt_local_port(newxprt);
 	}
  err:
 	spin_unlock(&svc_xprt_class_lock);
@@ -432,13 +427,8 @@ void svc_xprt_received(struct svc_xprt *xprt)
 {
 	BUG_ON(!test_bit(XPT_BUSY, &xprt->xpt_flags));
 	xprt->xpt_pool = NULL;
-	/* As soon as we clear busy, the xprt could be closed and
-	 * 'put', so we need a reference to call svc_xprt_enqueue with:
-	 */
-	svc_xprt_get(xprt);
 	clear_bit(XPT_BUSY, &xprt->xpt_flags);
 	svc_xprt_enqueue(xprt);
-	svc_xprt_put(xprt);
 }
 EXPORT_SYMBOL_GPL(svc_xprt_received);
 
@@ -816,7 +806,6 @@ int svc_send(struct svc_rqst *rqstp)
 	else
 		len = xprt->xpt_ops->xpo_sendto(rqstp);
 	mutex_unlock(&xprt->xpt_mutex);
-	rpc_wake_up(&xprt->xpt_bc_pending);
 	svc_xprt_release(rqstp);
 
 	if (len == -ECONNREFUSED || len == -ENOTCONN || len == -EAGAIN)
@@ -905,8 +894,11 @@ void svc_delete_xprt(struct svc_xprt *xprt)
 	if (test_bit(XPT_TEMP, &xprt->xpt_flags))
 		serv->sv_tmpcnt--;
 
-	while ((dr = svc_deferred_dequeue(xprt)) != NULL)
+	for (dr = svc_deferred_dequeue(xprt); dr;
+	     dr = svc_deferred_dequeue(xprt)) {
+		svc_xprt_put(xprt);
 		kfree(dr);
+	}
 
 	svc_xprt_put(xprt);
 	spin_unlock_bh(&serv->sv_lock);
@@ -1105,58 +1097,36 @@ struct svc_xprt *svc_find_xprt(struct svc_serv *serv, const char *xcl_name,
 }
 EXPORT_SYMBOL_GPL(svc_find_xprt);
 
-static int svc_one_xprt_name(const struct svc_xprt *xprt,
-			     char *pos, int remaining)
-{
-	int len;
-
-	len = snprintf(pos, remaining, "%s %u\n",
-			xprt->xpt_class->xcl_name,
-			svc_xprt_local_port(xprt));
-	if (len >= remaining)
-		return -ENAMETOOLONG;
-	return len;
-}
-
-/**
- * svc_xprt_names - format a buffer with a list of transport names
- * @serv: pointer to an RPC service
- * @buf: pointer to a buffer to be filled in
- * @buflen: length of buffer to be filled in
- *
- * Fills in @buf with a string containing a list of transport names,
- * each name terminated with '\n'.
- *
- * Returns positive length of the filled-in string on success; otherwise
- * a negative errno value is returned if an error occurs.
+/*
+ * Format a buffer with a list of the active transports. A zero for
+ * the buflen parameter disables target buffer overflow checking.
  */
-int svc_xprt_names(struct svc_serv *serv, char *buf, const int buflen)
+int svc_xprt_names(struct svc_serv *serv, char *buf, int buflen)
 {
 	struct svc_xprt *xprt;
-	int len, totlen;
-	char *pos;
+	char xprt_str[64];
+	int totlen = 0;
+	int len;
 
 	/* Sanity check args */
 	if (!serv)
 		return 0;
 
 	spin_lock_bh(&serv->sv_lock);
-
-	pos = buf;
-	totlen = 0;
 	list_for_each_entry(xprt, &serv->sv_permsocks, xpt_list) {
-		len = svc_one_xprt_name(xprt, pos, buflen - totlen);
-		if (len < 0) {
-			*buf = '\0';
-			totlen = len;
-		}
-		if (len <= 0)
+		len = snprintf(xprt_str, sizeof(xprt_str),
+			       "%s %d\n", xprt->xpt_class->xcl_name,
+			       svc_xprt_local_port(xprt));
+		/* If the string was truncated, replace with error string */
+		if (len >= sizeof(xprt_str))
+			strcpy(xprt_str, "name-too-long\n");
+		/* Don't overflow buffer */
+		len = strlen(xprt_str);
+		if (buflen && (len + totlen >= buflen))
 			break;
-
-		pos += len;
+		strcpy(buf+totlen, xprt_str);
 		totlen += len;
 	}
-
 	spin_unlock_bh(&serv->sv_lock);
 	return totlen;
 }
@@ -1171,6 +1141,11 @@ static void *svc_pool_stats_start(struct seq_file *m, loff_t *pos)
 	struct svc_serv *serv = m->private;
 
 	dprintk("svc_pool_stats_start, *pidx=%u\n", pidx);
+
+	lock_kernel();
+	/* bump up the pseudo refcount while traversing */
+	svc_get(serv);
+	unlock_kernel();
 
 	if (!pidx)
 		return SEQ_START_TOKEN;
@@ -1199,6 +1174,12 @@ static void *svc_pool_stats_next(struct seq_file *m, void *p, loff_t *pos)
 
 static void svc_pool_stats_stop(struct seq_file *m, void *p)
 {
+	struct svc_serv *serv = m->private;
+
+	lock_kernel();
+	/* this function really, really should have been called svc_put() */
+	svc_destroy(serv);
+	unlock_kernel();
 }
 
 static int svc_pool_stats_show(struct seq_file *m, void *p)

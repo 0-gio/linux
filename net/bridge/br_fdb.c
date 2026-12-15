@@ -24,16 +24,6 @@
 #include <asm/unaligned.h>
 #include "br_private.h"
 
-#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
-  #include <net/ifx_ppa_api.h>
-#endif
-
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-void (*ap2apBridgeFlowDelete_ptr)(void *) = NULL;
-int (*Isap2apBridgeTraffic_ptr)(void *) = NULL;
-short (*apAddBridgePortNewHWaddr_ptr)( struct net_bridge_port* p) = NULL;
-#endif
-
 static struct kmem_cache *br_fdb_cache __read_mostly;
 static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 		      const unsigned char *addr);
@@ -81,21 +71,10 @@ static inline int br_mac_hash(const unsigned char *mac)
 	return jhash_1word(key, fdb_salt) & (BR_HASH_SIZE - 1);
 }
 
-static void fdb_rcu_free(struct rcu_head *head)
-{
-	struct net_bridge_fdb_entry *ent
-		= container_of(head, struct net_bridge_fdb_entry, rcu);
-	kmem_cache_free(br_fdb_cache, ent);
-}
-
 static inline void fdb_delete(struct net_bridge_fdb_entry *f)
 {
-#if !defined(CONFIG_IFX_PPA_AVM_USAGE) && ( defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
-    if ( ppa_hook_bridge_entry_delete_fn != NULL )
-        ppa_hook_bridge_entry_delete_fn(f->addr.addr, 0);
-#endif
 	hlist_del_rcu(&f->hlist);
-	call_rcu(&f->rcu, fdb_rcu_free);
+	br_fdb_put(f);
 }
 
 void br_fdb_changeaddr(struct net_bridge_port *p, const unsigned char *newaddr)
@@ -134,13 +113,6 @@ void br_fdb_changeaddr(struct net_bridge_port *p, const unsigned char *newaddr)
 	/* insert new address,  may fail if invalid address or dup. */
 	fdb_insert(br, p, newaddr);
 
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-	if(apAddBridgePortNewHWaddr_ptr != NULL)
-	{
-		(*apAddBridgePortNewHWaddr_ptr)(p);
-	}
-#endif
-
 	spin_unlock_bh(&br->hash_lock);
 }
 
@@ -158,23 +130,6 @@ void br_fdb_cleanup(unsigned long _data)
 
 		hlist_for_each_entry_safe(f, h, n, &br->hash[i], hlist) {
 			unsigned long this_timer;
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-			if(Isap2apBridgeTraffic_ptr != NULL)
-			{
-				if (!(*Isap2apBridgeTraffic_ptr)((void *)f))
-					continue;
-			} else
-				printk("\n ap2ap module must required\n");
-#endif
-#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
-            if ( ppa_hook_bridge_entry_hit_time_fn != NULL && !f->is_local )
-            {
-                uint32_t last_hit_time;
-
-                if ( ppa_hook_bridge_entry_hit_time_fn(f->addr.addr, &last_hit_time) == IFX_PPA_HIT )
-                f->ageing_timer = last_hit_time * HZ;
-            }
-#endif
 			if (f->is_static)
 				continue;
 			this_timer = f->ageing_timer + delay;
@@ -253,29 +208,6 @@ void br_fdb_delete_by_port(struct net_bridge *br,
 	spin_unlock_bh(&br->hash_lock);
 }
 
-void br_fdb_delete_by_mac_if_local_without_port(struct net_bridge *br, unsigned char *addr)
-{
-	int i;
-
-	spin_lock_bh(&br->hash_lock);
-	for (i = 0; i < BR_HASH_SIZE; i++) {
-		struct hlist_node *h, *g;
-		
-		hlist_for_each_safe(h, g, &br->hash[i]) {
-			struct net_bridge_fdb_entry *f
-				= hlist_entry(h, struct net_bridge_fdb_entry, hlist);
-			if (0 == f->dst && f->is_local && !compare_ether_addr(f->addr.addr,	addr)) {
-				fdb_delete(f);
-				goto end;
-			}
-		}
-	}
-end:
-	spin_unlock_bh(&br->hash_lock);
-}
-
-
-
 /* No locking or refcounting, assumes caller has no preempt (rcu_read_lock) */
 struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 					  const unsigned char *addr)
@@ -294,26 +226,33 @@ struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 	return NULL;
 }
 
-#if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
-/* Interface used by ATM LANE hook to test
- * if an addr is on some other bridge port */
-int br_fdb_test_addr(struct net_device *dev, unsigned char *addr)
+/* Interface used by ATM hook that keeps a ref count */
+struct net_bridge_fdb_entry *br_fdb_get(struct net_bridge *br,
+					unsigned char *addr)
 {
 	struct net_bridge_fdb_entry *fdb;
-	int ret;
-
-	if (!dev->br_port)
-		return 0;
 
 	rcu_read_lock();
-	fdb = __br_fdb_get(dev->br_port->br, addr);
-	ret = fdb && fdb->dst->dev != dev &&
-		fdb->dst->state == BR_STATE_FORWARDING;
+	fdb = __br_fdb_get(br, addr);
+	if (fdb && !atomic_inc_not_zero(&fdb->use_count))
+		fdb = NULL;
 	rcu_read_unlock();
-
-	return ret;
+	return fdb;
 }
-#endif /* CONFIG_ATM_LANE */
+
+static void fdb_rcu_free(struct rcu_head *head)
+{
+	struct net_bridge_fdb_entry *ent
+		= container_of(head, struct net_bridge_fdb_entry, rcu);
+	kmem_cache_free(br_fdb_cache, ent);
+}
+
+/* Set entry up for deletion with RCU  */
+void br_fdb_put(struct net_bridge_fdb_entry *ent)
+{
+	if (atomic_dec_and_test(&ent->use_count))
+		call_rcu(&ent->rcu, fdb_rcu_free);
+}
 
 /*
  * Fill buffer with forwarding table records in
@@ -386,13 +325,11 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 
 	fdb = kmem_cache_alloc(br_fdb_cache, GFP_ATOMIC);
 	if (fdb) {
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-		memset(fdb, 0, sizeof(*fdb));
-#endif
 		memcpy(fdb->addr.addr, addr, ETH_ALEN);
+		atomic_set(&fdb->use_count, 1);
 		hlist_add_head_rcu(&fdb->hlist, head);
 
-		fdb->dst = source; /* AVM: note that source may be 0 if is_local */
+		fdb->dst = source;
 		fdb->is_local = is_local;
 		fdb->is_static = is_local;
 		fdb->ageing_timer = jiffies;
@@ -419,7 +356,7 @@ static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 
 		printk(KERN_WARNING "%s adding interface with same address "
 		       "as a received packet\n",
-			   source ? source->dev->name : "<null>");
+		       source->dev->name);
 		fdb_delete(fdb);
 	}
 
@@ -461,7 +398,7 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		if (unlikely(fdb->is_local)) {
 			if (net_ratelimit())
 				printk(KERN_WARNING "%s: received packet with "
-				       "own address as source address\n",
+				       " own address as source address\n",
 				       source->dev->name);
 		} else {
 			/* fastpath: update of existing entry */
@@ -475,14 +412,6 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		/* else  we lose race and someone else inserts
 		 * it first, don't bother updating
 		 */
-#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
-        if ( ppa_hook_bridge_entry_add_fn != NULL && source->dev )
-            ppa_hook_bridge_entry_add_fn((unsigned char *)addr, source->dev, 0);
-#endif
 		spin_unlock(&br->hash_lock);
 	}
 }
-#if defined(CONFIG_IFX_PPA_API_MODULE)
-  EXPORT_SYMBOL(__br_fdb_get);
-  EXPORT_SYMBOL(br_dev_xmit);
-#endif

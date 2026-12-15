@@ -31,6 +31,7 @@
  ****************************************************************/
 
 /* TODO:
+ * Fix in_interrupt() problem
  * Develop test procedures for USB net interfaces
  * Run test procedures
  * Fix bugs from previous two steps
@@ -263,7 +264,6 @@ static int kaweth_control(struct kaweth_device *kaweth,
 			  int timeout)
 {
 	struct usb_ctrlrequest *dr;
-	int retval;
 
 	dbg("kaweth_control()");
 
@@ -279,21 +279,18 @@ static int kaweth_control(struct kaweth_device *kaweth,
 		return -ENOMEM;
 	}
 
-	dr->bRequestType = requesttype;
+	dr->bRequestType= requesttype;
 	dr->bRequest = request;
 	dr->wValue = cpu_to_le16(value);
 	dr->wIndex = cpu_to_le16(index);
 	dr->wLength = cpu_to_le16(size);
 
-	retval = kaweth_internal_control_msg(kaweth->dev,
-					     pipe,
-					     dr,
-					     data,
-					     size,
-					     timeout);
-
-	kfree(dr);
-	return retval;
+	return kaweth_internal_control_msg(kaweth->dev,
+					pipe,
+					dr,
+					data,
+					size,
+					timeout);
 }
 
 /****************************************************************
@@ -609,30 +606,14 @@ static void kaweth_usb_receive(struct urb *urb)
 
 	struct sk_buff *skb;
 
-	if (unlikely(status == -EPIPE)) {
-		kaweth->stats.rx_errors++;
+	if(unlikely(status == -ECONNRESET || status == -ESHUTDOWN))
+	/* we are killed - set a flag and wake the disconnect handler */
+	{
 		kaweth->end = 1;
 		wake_up(&kaweth->term_wait);
-		dbg("Status was -EPIPE.");
 		return;
 	}
-	if (unlikely(status == -ECONNRESET || status == -ESHUTDOWN)) {
-		/* we are killed - set a flag and wake the disconnect handler */
-		kaweth->end = 1;
-		wake_up(&kaweth->term_wait);
-		dbg("Status was -ECONNRESET or -ESHUTDOWN.");
-		return;
-	}
-	if (unlikely(status == -EPROTO || status == -ETIME ||
-		     status == -EILSEQ)) {
-		kaweth->stats.rx_errors++;
-		dbg("Status was -EPROTO, -ETIME, or -EILSEQ.");
-		return;
-	}
-	if (unlikely(status == -EOVERFLOW)) {
-		kaweth->stats.rx_errors++;
-		dbg("Status was -EOVERFLOW.");
-	}
+
 	spin_lock(&kaweth->device_lock);
 	if (IS_BLOCKED(kaweth->status)) {
 		spin_unlock(&kaweth->device_lock);
@@ -782,7 +763,7 @@ static u32 kaweth_get_link(struct net_device *dev)
 	return kaweth->linkstate;
 }
 
-static const struct ethtool_ops ops = {
+static struct ethtool_ops ops = {
 	.get_drvinfo	= kaweth_get_drvinfo,
 	.get_link	= kaweth_get_link
 };
@@ -807,8 +788,7 @@ static void kaweth_usb_transmit_complete(struct urb *urb)
 /****************************************************************
  *     kaweth_start_xmit
  ****************************************************************/
-static netdev_tx_t kaweth_start_xmit(struct sk_buff *skb,
-					   struct net_device *net)
+static int kaweth_start_xmit(struct sk_buff *skb, struct net_device *net)
 {
 	struct kaweth_device *kaweth = netdev_priv(net);
 	__le16 *private_header;
@@ -834,7 +814,7 @@ static netdev_tx_t kaweth_start_xmit(struct sk_buff *skb,
 			kaweth->stats.tx_errors++;
 			netif_start_queue(net);
 			spin_unlock_irq(&kaweth->device_lock);
-			return NETDEV_TX_OK;
+			return 0;
 		}
 	}
 
@@ -869,7 +849,7 @@ skip:
 
 	spin_unlock_irq(&kaweth->device_lock);
 
-	return NETDEV_TX_OK;
+	return 0;
 }
 
 /****************************************************************
@@ -903,16 +883,13 @@ static void kaweth_set_rx_mode(struct net_device *net)
  ****************************************************************/
 static void kaweth_async_set_rx_mode(struct kaweth_device *kaweth)
 {
-	int result;
 	__u16 packet_filter_bitmap = kaweth->packet_filter_bitmap;
-
 	kaweth->packet_filter_bitmap = 0;
 	if (packet_filter_bitmap == 0)
 		return;
 
-	if (in_interrupt())
-		return;
-
+	{
+	int result;
 	result = kaweth_control(kaweth,
 				usb_sndctrlpipe(kaweth->dev, 0),
 				KAWETH_COMMAND_SET_PACKET_FILTER,
@@ -928,6 +905,7 @@ static void kaweth_async_set_rx_mode(struct kaweth_device *kaweth)
 	}
 	else {
 		dbg("Set Rx mode to %d", packet_filter_bitmap);
+	}
 	}
 }
 

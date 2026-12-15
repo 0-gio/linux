@@ -255,14 +255,14 @@ static void status(struct seq_file *seq, mddev_t *mddev)
 }
 
 
-static int reshape(mddev_t *mddev)
+static int reconfig(mddev_t *mddev, int layout, int chunk_size)
 {
-	int mode = mddev->new_layout & ModeMask;
-	int count = mddev->new_layout >> ModeShift;
+	int mode = layout & ModeMask;
+	int count = layout >> ModeShift;
 	conf_t *conf = mddev->private;
 
-	if (mddev->new_layout < 0)
-		return 0;
+	if (chunk_size != -1)
+		return -EINVAL;
 
 	/* new layout */
 	if (mode == ClearFaults)
@@ -279,7 +279,6 @@ static int reshape(mddev_t *mddev)
 		atomic_set(&conf->counters[mode], count);
 	} else
 		return -EINVAL;
-	mddev->new_layout = -1;
 	mddev->layout = -1; /* makes sure further changes come through */
 	return 0;
 }
@@ -299,12 +298,8 @@ static int run(mddev_t *mddev)
 {
 	mdk_rdev_t *rdev;
 	int i;
-	conf_t *conf;
 
-	if (md_check_no_bitmap(mddev))
-		return -EINVAL;
-
-	conf = kmalloc(sizeof(*conf), GFP_KERNEL);
+	conf_t *conf = kmalloc(sizeof(*conf), GFP_KERNEL);
 	if (!conf)
 		return -ENOMEM;
 
@@ -320,7 +315,7 @@ static int run(mddev_t *mddev)
 	md_set_array_sectors(mddev, faulty_size(mddev, 0, 0));
 	mddev->private = conf;
 
-	reshape(mddev);
+	reconfig(mddev, mddev->layout, -1);
 
 	return 0;
 }
@@ -343,7 +338,7 @@ static struct mdk_personality faulty_personality =
 	.run		= run,
 	.stop		= stop,
 	.status		= status,
-	.check_reshape	= reshape,
+	.reconfig	= reconfig,
 	.size		= faulty_size,
 };
 

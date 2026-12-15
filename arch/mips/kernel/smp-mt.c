@@ -70,7 +70,7 @@ static unsigned int __init smvp_vpe_init(unsigned int tc, unsigned int mvpconf0,
 		write_vpe_c0_vpeconf0(tmp);
 
 		/* Record this as available CPU */
-		set_cpu_possible(tc, true);
+		cpu_set(tc, cpu_possible_map);
 		__cpu_number_map[tc]	= ++ncpu;
 		__cpu_logical_map[ncpu]	= tc;
 	}
@@ -141,11 +141,11 @@ static void vsmp_send_ipi_single(int cpu, unsigned int action)
 	local_irq_restore(flags);
 }
 
-static void vsmp_send_ipi_mask(const struct cpumask *mask, unsigned int action)
+static void vsmp_send_ipi_mask(cpumask_t mask, unsigned int action)
 {
 	unsigned int i;
 
-	for_each_cpu(i, mask)
+	for_each_cpu_mask(i, mask)
 		vsmp_send_ipi_single(i, action);
 }
 
@@ -157,20 +157,9 @@ static void __cpuinit vsmp_init_secondary(void)
 	if (gic_present)
 		change_c0_status(ST0_IM, STATUSF_IP3 | STATUSF_IP4 |
 					 STATUSF_IP6 | STATUSF_IP7);
-	else {
-#if defined(CONFIG_LANTIQ) || defined(CONFIG_HN1)
-		/*
-         * hbl: im 28er Kernel (an leicht anderer Stelle)
-         *  change_c0_status(ST0_IM, STATUSF_IP0 | 
-         *            STATUSF_IP1 | STATUSF_IP2 | STATUSF_IP3 | STATUSF_IP4 | STATUSF_IP5 |
-		 *			 STATUSF_IP6 | STATUSF_IP7);
-         */
-		set_c0_status(ST0_IM); //enable all the interrupt lines.
-#else
+	else
 		change_c0_status(ST0_IM, STATUSF_IP0 | STATUSF_IP1 |
 					 STATUSF_IP6 | STATUSF_IP7);
-#endif
-	}
 }
 
 static void __cpuinit vsmp_smp_finish(void)
@@ -203,7 +192,7 @@ static void __cpuinit vsmp_boot_secondary(int cpu, struct task_struct *idle)
 {
 	struct thread_info *gp = task_thread_info(idle);
 	dvpe();
-	set_c0_mvpcontrol(MVPCONTROL_VPC);  /*--- make configuration registers writeable ---*/
+	set_c0_mvpcontrol(MVPCONTROL_VPC);
 
 	settc(cpu);
 
@@ -228,24 +217,8 @@ static void __cpuinit vsmp_boot_secondary(int cpu, struct task_struct *idle)
 	                   (unsigned long)(gp + sizeof(struct thread_info)));
 
 	/* finally out of configuration and into chaos */
-	clear_c0_mvpcontrol(MVPCONTROL_VPC); /*--- make configuration registers readonly ---*/
-#if 1
-	printk(KERN_INFO "<<<<<<<<<< Start SMP now >>>>>>>>>>\n"
-	                 "[%d]MVPEControl %08x MVPEConf0 %08x VPEControl %08x VPEConf0: %08lx\n"
-                     "TCStatus %08lx TCBind %08lx TCHalt %08lx\n"
-                     "TCRestart %08lx TCGPR %08lx(%p) TCSP %08lx(%08lx)\n", cpu,
-                                                                    read_c0_mvpcontrol(),
-                                                                    read_c0_mvpconf0(),
-                                                                    read_c0_vpecontrol(),
-                                                                    read_vpe_c0_vpeconf0(), 
-                                                                    read_tc_c0_tcstatus(),
-                                                                    read_tc_c0_tcbind(),
-                                                                    read_tc_c0_tchalt(),
-                                                                    read_tc_c0_tcrestart(),
-                                                                    read_tc_gpr_gp(), gp,
-                                                                    read_tc_gpr_sp(), __KSTK_TOS(idle)
-            );
-#endif
+	clear_c0_mvpcontrol(MVPCONTROL_VPC);
+
 	evpe(EVPE_ENABLE);
 }
 
