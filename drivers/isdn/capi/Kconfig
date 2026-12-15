@@ -30,3 +30,5 @@ config ISDN_CAPI_MIDDLEWARE
 	  established via the usual /dev/capi20 interface to a special tty
 	  device.  If you want to use pppd with pppdcapiplugin to dial up to
 	  your ISP, say Y here.
+
+source "drivers/isdn/capi_oslib/Kconfig"

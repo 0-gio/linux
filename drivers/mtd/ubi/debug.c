@@ -5,11 +5,6 @@
  * Author: Artem Bityutskiy (Битюцкий Артём)
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #include "ubi.h"
 #include <linux/debugfs.h>
 #include <linux/uaccess.h>
@@ -577,8 +572,6 @@ void ubi_debugfs_exit_dev(struct ubi_device *ubi)
 		debugfs_remove_recursive(ubi->dbg.dfs_dir);
 }
 
-#endif /* CONFIG_MTD_UBI_DEBUG */
-
 /**
  * ubi_dbg_power_cut - emulate a power cut if it is time to do so
  * @ubi: UBI device description object
@@ -611,3 +604,4 @@ int ubi_dbg_power_cut(struct ubi_device *ubi, int caller)
 	ubi_ro_mode(ubi);
 	return 1;
 }
+#endif /* CONFIG_MTD_UBI_DEBUG */

@@ -61,6 +61,7 @@
 #include <asm/cpu_device_id.h>
 #include <asm/intel-family.h>
 #include <asm/irq_regs.h>
+#include <avm/profile/profile.h>
 
 unsigned int num_processors;
 
@@ -1111,7 +1112,9 @@ DEFINE_IDTENTRY_SYSVEC(sysvec_apic_timer_interrupt)
 
 	ack_APIC_irq();
 	trace_local_timer_entry(LOCAL_TIMER_VECTOR);
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)sysvec_apic_timer_interrupt, 0x105);
 	local_apic_timer_interrupt();
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)sysvec_apic_timer_interrupt, 0x105);
 	trace_local_timer_exit(LOCAL_TIMER_VECTOR);
 
 	set_irq_regs(old_regs);

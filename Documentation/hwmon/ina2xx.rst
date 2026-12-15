@@ -111,6 +111,8 @@ power1_crit		Critical high power
 power1_crit_alarm	Power critical high alarm
 update_interval		data conversion time; affects number of samples used
 			to average results for shunt and bus voltages.
+alarm_latch		Time to latch an alarm before resetting it
+
 ======================= ====================================================
 
 .. note::
