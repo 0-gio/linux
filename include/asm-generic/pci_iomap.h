@@ -15,13 +15,6 @@ struct pci_dev;
 #ifdef CONFIG_PCI
 /* Create a virtual mapping cookie for a PCI BAR (memory or IO) */
 extern void __iomem *pci_iomap(struct pci_dev *dev, int bar, unsigned long max);
-extern void __iomem *pci_iomap_wc(struct pci_dev *dev, int bar, unsigned long max);
-extern void __iomem *pci_iomap_range(struct pci_dev *dev, int bar,
-				     unsigned long offset,
-				     unsigned long maxlen);
-extern void __iomem *pci_iomap_wc_range(struct pci_dev *dev, int bar,
-					unsigned long offset,
-					unsigned long maxlen);
 /* Create a virtual mapping cookie for a port on a given PCI device.
  * Do not call this directly, it exists to make it easier for architectures
  * to override */
@@ -33,24 +26,9 @@ extern void __iomem *__pci_ioport_map(struct pci_dev *dev, unsigned long port,
 #endif
 
 #elif defined(CONFIG_GENERIC_PCI_IOMAP)
-static inline void __iomem *pci_iomap(struct pci_dev *dev, int bar, unsigned long max)
-{
-	return NULL;
-}
-
-static inline void __iomem *pci_iomap_wc(struct pci_dev *dev, int bar, unsigned long max)
-{
-	return NULL;
-}
-static inline void __iomem *pci_iomap_range(struct pci_dev *dev, int bar,
-					    unsigned long offset,
-					    unsigned long maxlen)
-{
-	return NULL;
-}
-static inline void __iomem *pci_iomap_wc_range(struct pci_dev *dev, int bar,
-					       unsigned long offset,
-					       unsigned long maxlen)
+static inline void __iomem *pci_iomap(struct pci_dev *dev __maybe_unused,
+				      int bar __maybe_unused,
+				      unsigned long max __maybe_unused)
 {
 	return NULL;
 }

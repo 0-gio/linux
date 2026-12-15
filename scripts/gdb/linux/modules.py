@@ -13,26 +13,34 @@
 
 import gdb
 
-from linux import cpus, utils, lists
+from linux import cpus, utils
 
 
 module_type = utils.CachedType("struct module")
 
 
-def module_list():
-    global module_type
-    modules = utils.gdb_eval_or_none("modules")
-    if modules is None:
-        return
+class ModuleList:
+    def __init__(self):
+        global module_type
+        self.module_ptr_type = module_type.get_type().pointer()
+        modules = gdb.parse_and_eval("modules")
+        self.curr_entry = modules['next']
+        self.end_of_list = modules.address
 
-    module_ptr_type = module_type.get_type().pointer()
+    def __iter__(self):
+        return self
 
-    for module in lists.list_for_each_entry(modules, module_ptr_type, "list"):
-        yield module
+    def next(self):
+        entry = self.curr_entry
+        if entry != self.end_of_list:
+            self.curr_entry = entry['next']
+            return utils.container_of(entry, self.module_ptr_type, "list")
+        else:
+            raise StopIteration
 
 
 def find_module_by_name(name):
-    for module in module_list():
+    for module in ModuleList():
         if module['name'].string() == name:
             return module
     return None
@@ -72,23 +80,31 @@ class LxLsmod(gdb.Command):
             "Address{0}    Module                  Size  Used by\n".format(
                 "        " if utils.get_long_type().sizeof == 8 else ""))
 
-        for module in module_list():
-            layout = module['core_layout']
-            gdb.write("{address} {name:<19} {size:>8}  {ref}".format(
-                address=str(layout['base']).split()[0],
-                name=module['name'].string(),
-                size=str(layout['size']),
-                ref=str(module['refcnt']['counter'] - 1)))
+        for module in ModuleList():
+            ref = 0
+            module_refptr = module['refptr']
+            for cpu in cpus.CpuList("cpu_possible_mask"):
+                refptr = cpus.per_cpu(module_refptr, cpu)
+                ref += refptr['incs']
+                ref -= refptr['decs']
 
+            gdb.write("{address} {name:<19} {size:>8}  {ref}".format(
+                address=str(module['module_core']).split()[0],
+                name=module['name'].string(),
+                size=module['core_size'],
+                ref=ref))
+
+            source_list = module['source_list']
             t = self._module_use_type.get_type().pointer()
+            entry = source_list['next']
             first = True
-            sources = module['source_list']
-            for use in lists.list_for_each_entry(sources, t, "source_list"):
+            while entry != source_list.address:
+                use = utils.container_of(entry, t, "source_list")
                 gdb.write("{separator}{name}".format(
                     separator=" " if first else ",",
                     name=use['source']['name'].string()))
                 first = False
-
+                entry = entry['next']
             gdb.write("\n")
 
 

@@ -13,26 +13,61 @@ config AVM_ENHANCED
 	  Be aware: For compatibility reasons AVM_ENHANCED currently selects a
 	  list of other (smaller) AVM kernel enhancements.
 
-config AVM_PRINTK
-	bool "AVM printk basic bending support"
-	default y
+config THREAD_SIZE_ORDER
+	int "Kernel stack size order (2^n)"
+	default 2
 	help
-	  This controls enabling of basic AVM printk bending support in the
-	  main kernel required for AVM Sammeltreiber's /dev/debug
-	  implementation.
+	  Kernel stack size order (usually 1)
+	  On 4K page size:
+	    1 ==>  8K stack
+	    2 ==> 16K stack
+	    3 ==> 32K stack
 
-config AVM_WORKAROUND_DATAPIPE_PROBLEM
-	bool "Workaround for Intel Datapipe Driver problems"
-	default y
+config AVM_PROM_ENVIRONMENT
+	bool "Enable AVM EVA prom environment support"
 	help
-	  When transfering local pakets from ATOM to ARM, packets with
-	  skb->sk != 0 (pushed to High Priority Queue) arrive on ARM,
-	  with cookie_desc->hw_nextBDPtr == 0. Also there are crashes
-	  on ATOM in "Invalidate Cache" because of illegal values in
-	  cookie_desc->hw_nextBDPtr (0x8.....).
+	  Adds support to access AVM's EVA environment variables.
 
-	  Solution is the use of __GFP_ZERO in __alloc_skb_intel_cookie().
+config AVM_PROM_ENVIRONMENT_IPQ806X_DUMMY
+	bool "Use dummy PROM environment"
+	depends on AVM_PROM_ENVIRONMENT && ARCH_QCOM
+	default n
+	help
+	  As long as no EVA is available for IPQ806x, this dummy environment
+	  can be used for debugging purposes.
+
+config OF_AVM_DT
+	bool "AVM Device Tree support (avm_hw_config table conversion and dtb build)"
+	help
+	  This option enables the generation of the avm_hw_config_table out of
+	  the device tree and generation of AVM device tree blobs.
+
+config OF_AVM_DT_ENV
+   	bool "prom_getenv reads environment from the chosen node of the device tree"
+	depends on OF_AVM_DT 
+	default n   	
+	help
+     	  This option enables the reading of the environment via prom_getenv from the 
+	  device tree. This option may only be enabled if the environment is passed via
+	  the device tree. (e.g. 4080)
+
+config AVM_RTNETLINK_ENHANCEMENT
+	bool "Enable AVM rtnetlink enhancement"
+	help
+	  This enables functions like: rtnl_offload_read_lock,
+	  rtnl_offload_read_unlock, rtnl_offload_write_lock,
+	  rtnl_offload_write_unlock, wait_for_link_to_offload_cpu.
+
+config AVM_SIMPLE_PROFILING
+	bool "Enable AVM Simple Profiling"
+	depends on AVM_ENHANCED
+	default n
+
+config AVM_WIRELESS_REQUIREMENTS
+	bool "Enable requirements for AVM wireless support"
+	select WIRELESS_EXT
+	select WEXT_PRIV
+
+source "arch/mips/avm_enh/Kconfig"
 
 endif # AVM_KERNEL
-
-# vim: set ts=8 sw=8 ft=kconfig:
