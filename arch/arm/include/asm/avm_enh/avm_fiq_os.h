@@ -1,28 +1,12 @@
-/**
- *
- *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
- *
- *   This program is free software; you can redistribute it and/or modify
- *   it under the terms of the GNU General Public License as published by
- *   the Free Software Foundation; either version 2 of the License, or
- *   (at your option) any later version.
- *
- *   This program is distributed in the hope that it will be useful,
- *   but WITHOUT ANY WARRANTY; without even the implied warranty of
- *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *   GNU General Public License for more details.
- *
- *   You should have received a copy of the GNU General Public License
- *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
- */
+// SPDX-License-Identifier: GPL-2.0+
 
 #ifndef _AVM_FIQ_OS_H_
 #define _AVM_FIQ_OS_H_
 
 #include <linux/interrupt.h>
 #include <linux/spinlock.h>
-#include <linux/sched.h>
+#include <linux/sched/task.h>
+#include <linux/sched/clock.h>
 #include <linux/semaphore.h>
 #include <linux/module.h>
 #include <asm/avm_enh/avm_fiq.h>
@@ -52,9 +36,9 @@ static inline void __arch_spin_lock(arch_spinlock_t *lock)
 	unsigned int count = 0;
 
 	while (!arch_spin_trylock(lock)) {
-		if ((avm_get_cycles() - tstart) > limit) {
-			//printk("%s: %x %x %x\n", __func__, avm_get_cycles(), tstart, count);
-		}
+		if ((avm_get_cycles() - tstart) > limit)
+			pr_debug("%s: %x %x %x\n", __func__, avm_get_cycles(), tstart, count);
+
 		count++;
 	}
 }
@@ -162,11 +146,11 @@ static inline void firq_spin_unlock_bh(spinlock_t *lock)
  */
 static inline void firq_spin_unlock_irqrestore(spinlock_t *lock, unsigned long flags)
 {
-	if (firq_is_avm_rte()) {
+	if (firq_is_avm_rte())
 		arch_spin_unlock(&lock->rlock.raw_lock);
-	} else {
+	else
 		spin_unlock(lock);
-	}
+
 	avm_arch_local_fiq_restore(flags);
 }
 
@@ -280,11 +264,11 @@ static inline void firq_raw_spin_unlock_irq(raw_spinlock_t *lock)
  */
 static inline void firq_raw_spin_unlock_irqrestore(raw_spinlock_t *lock, unsigned long flags)
 {
-	if (firq_is_avm_rte()) {
+	if (firq_is_avm_rte())
 		arch_spin_unlock(&lock->raw_lock);
-	} else {
+	else
 		raw_spin_unlock(lock);
-	}
+
 	avm_arch_local_fiq_restore(flags);
 }
 
@@ -422,7 +406,8 @@ extern int firq_trigger_linux_ipi(int cpu, struct _firq_to_linux_ipi *obj);
  * aus beliebigen Kontext verwendbar
  * raw_smp_processor_id() funktioniert auch im FASTIRQ-Thread (gp in thread_info mit initialisierter cpu)
  */
-static inline void __firq_wake_up(wait_queue_head_t *q, unsigned int mode, int nr_exclusive, void *key)
+static inline void __firq_wake_up(wait_queue_head_t *q, unsigned int mode,
+				    int nr_exclusive, void *key)
 {
 	struct _firq_to_linux_ipi params;
 
@@ -464,9 +449,9 @@ static inline bool firq_schedule_work(struct work_struct *work)
 {
 	struct _firq_to_linux_ipi params;
 
-	if (!firq_is_avm_rte()) {
+	if (!firq_is_avm_rte())
 		return schedule_work(work);
-	}
+
 	params.ipi_func_type               = schedule_work_type;
 	params.u.schedule_work_param.work  = work;
 	firq_trigger_linux_ipi(raw_smp_processor_id(), &params);
@@ -476,13 +461,14 @@ static inline bool firq_schedule_work(struct work_struct *work)
 /**
  * aus beliebigen Kontext verwendbar
  */
-static inline bool firq_queue_work_on(int cpu, struct workqueue_struct *wq, struct work_struct *work)
+static inline bool firq_queue_work_on(int cpu, struct workqueue_struct *wq,
+					struct work_struct *work)
 {
 	struct _firq_to_linux_ipi params;
 
-	if (!firq_is_avm_rte()) {
+	if (!firq_is_avm_rte())
 		return queue_work_on(cpu, wq, work);
-	}
+
 	params.ipi_func_type               = queue_work_on_type;
 	params.u.queue_work_on_param.cpu   = cpu;
 	params.u.queue_work_on_param.wq    = wq;
@@ -495,15 +481,16 @@ static inline bool firq_queue_work_on(int cpu, struct workqueue_struct *wq, stru
 
 /**
  * aus beliebigen Kontext verwendbar
- * raw_smp_processor_id() funktioniert auch im FASTIRQ-Kontext (gp in thread_info mit initialisierter cpu)
+ * raw_smp_processor_id() funktioniert auch im FASTIRQ-Kontext
+ * (gp in thread_info mit initialisierter cpu)
  */
 static inline bool firq_schedule_delayed_work(struct delayed_work *dwork, unsigned long delay)
 {
 	struct _firq_to_linux_ipi params;
 
-	if (!firq_is_avm_rte()) {
+	if (!firq_is_avm_rte())
 		return schedule_delayed_work(dwork, delay);
-	}
+
 	params.ipi_func_type                       = schedule_delayed_work_type;
 	params.u.schedule_delayed_work_param.dwork = dwork;
 	params.u.schedule_delayed_work_param.delay = delay;
@@ -518,9 +505,9 @@ static inline bool firq_try_module_get(struct module *module)
 {
 	struct _firq_to_linux_ipi params;
 
-	if (!firq_is_avm_rte()) {
+	if (!firq_is_avm_rte())
 		return try_module_get(module);
-	}
+
 	params.ipi_func_type         = try_module_get_type;
 	params.u.module_param.module = module;
 	/*--- gleiche CPU wie firq_module_put() um Nebenlaeufigkeiten zu verhindern! ---*/
@@ -547,15 +534,16 @@ static inline void firq_module_put(struct module *module)
 
 /**
  * aus beliebigen Kontext verwendbar
- * raw_smp_processor_id() funktioniert auch im FASTIRQ-Thread (gp in thread_info mit initialisierter cpu)
+ * raw_smp_processor_id() funktioniert auch im FASTIRQ-Thread
+ * (gp in thread_info mit initialisierter cpu)
  */
 static inline void firq_tasklet_hi_schedule(struct tasklet_struct *t)
 {
 	struct _firq_to_linux_ipi params;
 
-	if (!firq_is_avm_rte()) {
+	if (!firq_is_avm_rte())
 		tasklet_hi_schedule(t);
-	}
+
 	if ((t->state & (1 << TASKLET_STATE_SCHED)) == 0) {
 		params.ipi_func_type                 = tasklet_hi_schedule_type;
 		params.u.tasklet_hi_schedule_param.t = t;
@@ -565,7 +553,8 @@ static inline void firq_tasklet_hi_schedule(struct tasklet_struct *t)
 
 /**
  * aus beliebigen Kontext verwendbar
- * raw_smp_processor_id() funktioniert auch im FASTIRQ-Thread (gp in thread_info mit initialisierter cpu)
+ * raw_smp_processor_id() funktioniert auch im FASTIRQ-Thread
+ * (gp in thread_info mit initialisierter cpu)
  */
 static inline void firq_panic(const char *debugstr)
 {
@@ -579,7 +568,7 @@ static inline void firq_panic(const char *debugstr)
 	params.ipi_func_type          = panic_type;
 	params.u.panic_param.debugstr = debugstr;
 	for_each_online_cpu(cpu) {
-		firq_trigger_linux_ipi(cpu, &params);  /*--- trigger other cpus and hold on irq ---*/
+		firq_trigger_linux_ipi(cpu, &params);  /* trigger other cpus and hold on irq */
 	}
 	for (;;)
 		;
@@ -606,9 +595,9 @@ static inline int firq_wake_up_state(struct task_struct *p, unsigned int state)
 {
 	struct _firq_to_linux_ipi params;
 
-	if (!firq_is_avm_rte()) {
+	if (!firq_is_avm_rte())
 		return wake_up_state(p, state);
-	}
+
 	params.ipi_func_type               = wake_up_state_type;
 	params.u.wake_up_state_param.tsk   = p;
 	params.u.wake_up_state_param.state = state;

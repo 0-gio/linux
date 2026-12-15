@@ -2,9 +2,8 @@
 
 /dts-v1/;
 
-#include "qcom-ipq5018.dtsi"
-#include "qcom-ipq5018-avm-common.dtsi"
-#include "../../../../include/linux/avm_hw_config_def.h"
+#include "ipq5018.dtsi"
+#include "ipq5018-avm-common.dtsi"
 #include <dt-bindings/pwm/pwm.h>
 
 / {
@@ -18,20 +17,46 @@
 	/delete-property/ MP_256;
 	MP_512;
 
-	avm_netdev_map {
-		compatible = "avm,port_netdev";
+	dect_gpio: dect-gpio {
+		compatible = "avm,gpio-aggregator";
+		gpios = <&tlmm 44 GPIO_ACTIVE_HIGH>,
+				<&tlmm 12 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "DECT_RST", "DECT_RD";
+	};
+	/* measure clock and fs from tdm-interface (piglet, pcmlink) */
+	tdmclkfs_gpio: tdmclkfs-gpio {
+		compatible = "avm,gpio-aggregator";
+		gpios = <&tlmm 25 GPIO_ACTIVE_HIGH>,
+			<&tlmm 24 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "TDM_FS", "TDM_CLK";
+	};
 
-		lan1 {
-			netdev = "wan";
+	avm-portinfo {
+		p1 {
+			ifname = "wan";
+			case_label = "WAN";
+			wanport;
+			wan-capable;
+			description = "scomphy_1G_m7";
 		};
-		lan2 {
-			netdev = "eth0";
+		p2 {
+			ifname = "eth0";
+			case_label = "LAN1";
+			wan-capable;
+			description = "qca8337_1G_p1";
 		};
-		lan3 {
-			netdev = "eth1";
+		p3 {
+			ifname = "eth1";
+			case_label = "LAN2";
+			wan-capable;
+			description = "qca8337_1G_p3";
 		};
-		lan4 {
-			netdev = "eth2";
+		p4 {
+			ifname = "eth2";
+			case_label = "LAN3";
+			guestport;
+			wan-capable;
+			description = "qca8337_1G_p5";
 		};
 	};
 
@@ -48,7 +73,7 @@
 	};
 
 	chosen {
-		bootargs-append = " swiotlb=1";
+		bootargs-prepend = " swiotlb=1 slub_debug=- ";
 		stdout-path = "serial0";
 	};
 
@@ -62,7 +87,7 @@
 
 		q6_mem_regions: q6_mem_regions@4b000000 {
 			no-map;
-			reg = <0x0 0x4b000000 0x0 0x3900000>;
+			reg = <0x0 0x4b000000 0x0 0x3500000>;
 		};
 
 		q6_code_data: q6_code_data@4b000000 {
@@ -72,42 +97,42 @@
 
 		q6_ipq5018_data: q6_ipq5018_data@4c000000 {
 			no-map;
-			reg = <0x0 0x4c000000 0x0 0xE00000>;
+			reg = <0x0 0x4c000000 0x0 0xd00000>;
 		};
 
-		m3_dump: m3_dump@4CE00000 {
+		m3_dump: m3_dump@4cd00000 {
 			no-map;
-			reg = <0x0 0x4CE00000 0x0 0x100000>;
+			reg = <0x0 0x4cd00000 0x0 0x100000>;
 		};
 
-		q6_etr_region:q6_etr_dump@4CF00000 {
+		q6_etr_region: q6_etr_dump@4ce00000 {
 			no-map;
-			reg = <0x0 0x4CF00000 0x0 0x100000>;
+			reg = <0x0 0x4ce00000 0x0 0x100000>;
 		};
 
-		q6_caldb_region: q6_caldb_region@4d000000 {
+		q6_caldb_region: q6_caldb_region@4cf00000 {
 			no-map;
-			reg = <0x0 0x4d000000 0x0 0x200000>;
+			reg = <0x0 0x4cf00000 0x0 0x200000>;
 		};
 
-		q6_qcn6122_data1: q6_qcn6122_data1@4d200000 {
+		q6_qcn6122_data1: q6_qcn6122_data1@4d100000 {
 			no-map;
-			reg = <0x0 0x4d200000 0x0 0x1000000>;
+			reg = <0x0 0x4d100000 0x0 0xd00000>;
 		};
 
-		m3_dump_qcn6122_1: m3_dump_qcn6122_1@4e200000 {
+		m3_dump_qcn6122_1: m3_dump_qcn6122_1@4de00000 {
 			no-map;
-			reg = <0x0 0x4e200000 0x0 0x100000>;
+			reg = <0x0 0x4de00000 0x0 0x100000>;
 		};
 
-		q6_qcn6122_etr_1: q6_qcn6122_etr_1@4e300000 {
+		q6_qcn6122_etr_1: q6_qcn6122_etr_1@4df00000 {
 			no-map;
-			reg = <0x0 0x4e300000 0x0 0x100000>;
+			reg = <0x0 0x4df00000 0x0 0x100000>;
 		};
 
-		q6_qcn6122_caldb_1: q6_qcn6122_caldb_1@4e400000 {
+		q6_qcn6122_caldb_1: q6_qcn6122_caldb_1@4e000000 {
 			no-map;
-			reg = <0x0 0x4e400000 0x0 0x500000>;
+			reg = <0x0 0x4e000000 0x0 0x500000>;
 		};
 	};
 
@@ -120,6 +145,77 @@
 			ds-gpios = <&tlmm 18 GPIO_ACTIVE_LOW>;
 			stcp-gpios = <&tlmm 40 GPIO_ACTIVE_LOW>;
 			num-registers = <1>;
+	};
+
+	avm-hui {
+		compatible = "avm,hui";
+		pinctrl-0 = <&avm_led_pins>;
+		pinctrl-names = "default";
+		status = "ok";
+
+
+		dim_leds: dim-leds {
+			brightness-range = <0>, <255>;
+			compatible = "avm,hui-generic-led-pwm";
+			led-type = "always-on";
+			/* GPIO 10 is channel 0 */
+			pwms = <&pwm 0 100000>;
+			dimmable;
+		};
+
+		box-power@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&avm_gpio_74hc595 5 GPIO_ACTIVE_LOW>;
+			location = <1>;
+		};
+
+		box-wlan@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&avm_gpio_74hc595 4 GPIO_ACTIVE_LOW>;
+			location = <2>;
+		};
+
+		box-fon-dect@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&avm_gpio_74hc595 3 GPIO_ACTIVE_LOW>;
+			location = <3>;
+		};
+
+		connect@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&avm_gpio_74hc595 2 GPIO_ACTIVE_LOW>;
+			location = <4>;
+		};
+
+		box_info: info {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&avm_gpio_74hc595 0 GPIO_ACTIVE_LOW>,
+					<&avm_gpio_74hc595 1 GPIO_ACTIVE_LOW>;
+			location = <5>;
+			colors {
+					normal = <0x00>, <0xFF>, <0x00>;
+					error  = <0xFF>, <0x00>, <0x00>;
+			};
+		};
+
+		box-wlan@1 {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&tlmm 13 GPIO_ACTIVE_LOW>;
+		};
+
+		box-fon@1 {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&tlmm 17 GPIO_ACTIVE_LOW>;
+		};
+
+		box-connect@1 {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&tlmm 39 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	pmuv8: pmu {
+		compatible = "arm,cortex-a7-pmu";
 	};
 
 	soc {
@@ -159,7 +255,7 @@
 			status = "ok";
 			pinctrl-0 = <&mdio1_pins>;
 			pinctrl-names = "default";
-			phy-reset-gpio = <&tlmm 1 GPIO_ACTIVE_HIGH>;
+			phy-reset-gpio = <&tlmm 1 GPIO_ACTIVE_LOW>;
 			avm,phy-early-reset;
 
 			ethernet-phy@0 {
@@ -253,10 +349,6 @@
 			};
 		};
 
-		qcom_q6v5_wcss@CD00000 {
-			memory-region = <&q6_mem_regions>;
-		};
-
 		nss-common {
 			avm,mem-profile-medium;
 		};
@@ -342,15 +434,30 @@
 			status = "ok";
 		};
 
-		audio_mclk {
-			compatible = "avm,gpio-aggregator";
-			pinctrl-names = "default";
-			pinctrl-0 = <&audio_mclk_pins>;
-
-			gpios = <&tlmm 23 GPIO_ACTIVE_HIGH>,
-					<&tlmm 27 GPIO_ACTIVE_HIGH>;
-			gpio-line-names = "rxmclk_disabled", "txmclk_disabled";
+		lpass: lpass@0xA000000 {
+			status = "ok";
 		};
+
+		audio_mclk {
+			status = "ok";
+		};
+
+		pcm_avm: pcm_avm@0xA3C0000 {
+			status = "ok";
+		};
+
+		pcm_lb: pcm_lb@0 {
+			status = "ok";
+		};
+	};
+
+	avm-usb-en-gpio {
+		compatible = "avm,gpio-aggregator";
+		pinctrl-0 = <&usb_pw_en_pins>;
+		pinctrl-names = "default";
+
+		gpios = <&tlmm 45 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "usb-pwr-en";
 	};
 };
 
@@ -385,84 +492,58 @@
 		};
 	};
 
-	audio_mclk_pins: audio_mclk_pins {
-		audio_rxmclk {
-			pins = "gpio23";
-			function = "gpio";
-			output-low;
-			drive-strength = <2>;
-			bias-disable;
-		};
-		audio_txmclk {
-			pins = "gpio27";
-			function = "gpio";
-			output-low;
-			drive-strength = <2>;
-			bias-disable;
-		};
-	};
-
 	qspi_nand_pins: qspi_nand_pins {
 		qspi_clock {
-				pins = "gpio9";
-				function = "qspi_clk";
-				drive-strength = <8>;
-				bias-disable;
-			};
+			pins = "gpio9";
+			function = "qspi_clk";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
 		qspi_cs {
-				pins = "gpio8";
-				function = "qspi_cs";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_data_0 {
-				pins = "gpio7";
-				function = "qspi0";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_data_1 {
-				pins = "gpio6";
-				function = "qspi1";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_data_2 {
-				pins = "gpio5";
-				function = "qspi2";
-				drive-strength = <8>;
-				bias-disable;
-			};
-		qspi_data_3 {
-				pins = "gpio4";
-				function = "qspi3";
-				drive-strength = <8>;
-				bias-disable;
-			};
+			pins = "gpio8";
+			function = "qspi_cs";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		qspi_data {
+			pins = "gpio4", "gpio5", "gpio6", "gpio7";
+			function = "qspi_data";
+			drive-strength = <8>;
+			bias-disable;
+		};
 	};
 
 	mdio1_pins: mdio_pinmux {
 		mux_0 {
 			pins = "gpio36";
 			function = "mdc";
-			drive-strength = <8>;
+			drive-strength = <2>;
 			bias-pull-up;
 		};
 
 		mux_1 {
 			pins = "gpio37";
 			function = "mdio";
-			drive-strength = <8>;
+			drive-strength = <2>;
 			bias-pull-up;
 		};
 	};
 
 	pwm_pins: pwm_pinmux {
-			mux_1 {
-					pins = "gpio10";
-					function = "pwm0";
-					drive-strength = <16>;
-			};
+		mux_1 {
+			pins = "gpio10";
+			function = "pwm0";
+			drive-strength = <16>;
+		};
+	};
+
+	usb_pw_en_pins: usb_pwr_en_pinmux {
+		pins = "gpio45";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
 	};
 
 	avm_led_pins: avm_led_pins {
@@ -480,7 +561,7 @@
 	pinctrl-names = "default";
 	used-pwm-indices = <1>, <0>, <0>, <0>;
 	status = "ok";
-	#pwm-cells = <3>;
+	#pwm-cells = <2>;
 };
 
 &pcie_x1phy {
@@ -497,6 +578,7 @@
 
 &pcie_x2 {
 	status = "disabled";
+	perst-gpio = <&tlmm 0 GPIO_ACTIVE_LOW>;
 };
 
 &eud {
@@ -533,6 +615,7 @@
 	status = "ok";
 };
 
+/*
 &qgic_msi_0 {
 	status = "ok";
 };
@@ -540,57 +623,107 @@
 &qgic_msi_1 {
 	status = "ok";
 };
+*/
 
-&qcom_q6v5_wcss {
-	qcom,nosecure;
-	qcom,multipd_arch;
-	memory-region = <&q6_mem_regions>;
-	qcom,share_bootargs;
+&q6v5_wcss {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	ranges;
+	compatible = "qcom,ipq5018-q6-mpd";
+	firmware = "IPQ5018/q6_fw.mdt";
+	reg = <0x0cd00000 0x4040>,
+	      <0x1938000 0x8>,
+	      <0x193d204 0x4>;
+	reg-names = "qdsp6",
+		    "tcsr-msip",
+		    "tcsr-q6";
+	resets = <&gcc GCC_WCSSAON_RESET>,
+		 <&gcc GCC_WCSS_Q6_BCR>;
+
+	reset-names = "wcss_aon_reset",
+		      "wcss_q6_reset";
+
+	clocks = <&gcc GCC_Q6_AXIS_CLK>,
+		 <&gcc GCC_WCSS_ECAHB_CLK>,
+		 <&gcc GCC_Q6_AXIM_CLK>,
+		 <&gcc GCC_Q6_AXIM2_CLK>,
+		 <&gcc GCC_Q6_AHB_CLK>,
+		 <&gcc GCC_Q6_AHB_S_CLK>,
+		 <&gcc GCC_WCSS_AXI_S_CLK>;
+	clock-names = "gcc_q6_axis_clk",
+		      "gcc_wcss_ecahb_clk",
+		      "gcc_q6_axim_clk",
+		      "gcc_q6_axim2_clk",
+		      "gcc_q6_ahb_clk",
+		      "gcc_q6_ahb_s_clk",
+		      "gcc_wcss_axi_s_clk";
+	memory-region = <&q6_mem_regions>, <&q6_etr_region>,
+			<&q6_caldb_region>;
+	qcom,rproc = <&q6v5_wcss>;
 	qcom,bootargs_smem = <507>;
 	boot-args = <0x2 0x4 0x2 0xf 0x0 0x0>;
+	status = "ok";
 	/* IPQ5018 */
-	q6v5_wcss_userpd1 {
+	q6_wcss_pd1: remoteproc_pd1@4ab000 {
+		compatible = "qcom,ipq5018-wcss-ahb-mpd";
+		reg = <0x4ab000 0x20>;
+		reg-names = "rmb";
+		firmware = "IPQ5018/q6_fw.mdt";
 		m3_firmware = "IPQ5018/m3_fw.mdt";
 		interrupts-extended = <&wcss_smp2p_in 8 0>,
-			<&wcss_smp2p_in 9 0>,
-			<&wcss_smp2p_in 12 0>,
-			<&wcss_smp2p_in 11 0>;
-		interrupt-names ="fatal",
-			"ready",
-			"spawn_ack",
-			"stop-ack";
+				      <&wcss_smp2p_in 9 0>,
+				      <&wcss_smp2p_in 12 0>,
+				      <&wcss_smp2p_in 11 0>;
+		interrupt-names = "fatal",
+				  "ready",
+				  "spawn-ack",
+				  "stop-ack";
+
+		resets = <&gcc GCC_WCSSAON_RESET>,
+			 <&gcc GCC_WCSS_BCR>,
+			 <&gcc GCC_CE_BCR>;
+		reset-names = "wcss_aon_reset",
+			      "wcss_reset",
+			      "ce_reset";
+
+		clocks = <&gcc GCC_WCSS_AHB_S_CLK>,
+			 <&gcc GCC_WCSS_ACMT_CLK>,
+			 <&gcc GCC_WCSS_AXI_M_CLK>;
+		clock-names = "gcc_wcss_ahb_s_clk",
+			      "gcc_wcss_acmt_clk",
+			      "gcc_wcss_axi_m_clk";
+
+		qcom,halt-regs = <&tcsr_q6_block 0xa000 0xd000 0x0>;
+
 		qcom,smem-states = <&wcss_smp2p_out 8>,
-			<&wcss_smp2p_out 9>,
-			<&wcss_smp2p_out 10>;
+				   <&wcss_smp2p_out 9>,
+				   <&wcss_smp2p_out 10>;
 		qcom,smem-state-names = "shutdown",
-			"stop",
-			"spawn";
-		qca,asid = <1>;
-		qca,auto-restart;
-		qca,int_radio;
+					"stop",
+					"spawn";
 		memory-region = <&q6_ipq5018_data>, <&m3_dump>,
 				<&q6_etr_region>, <&q6_caldb_region>;
 	};
 
-	/* QCN6122 5G */
-	q6v5_wcss_userpd2 {
+	q6_wcss_pd2: remoteproc_pd2 {
+		compatible = "qcom,ipq5018-wcss-pcie-mpd";
+		firmware = "IPQ5018/q6_fw.mdt";
 		m3_firmware = "qcn6122/m3_fw.mdt";
 		interrupts-extended = <&wcss_smp2p_in 16 0>,
-			<&wcss_smp2p_in 17 0>,
-			<&wcss_smp2p_in 20 0>,
-			<&wcss_smp2p_in 19 0>;
-		interrupt-names ="fatal",
-			"ready",
-			"spawn_ack",
-			"stop-ack";
+				      <&wcss_smp2p_in 17 0>,
+				      <&wcss_smp2p_in 20 0>,
+				      <&wcss_smp2p_in 19 0>;
+		interrupt-names = "fatal",
+				  "ready",
+				  "spawn-ack",
+				  "stop-ack";
+
 		qcom,smem-states = <&wcss_smp2p_out 16>,
-			<&wcss_smp2p_out 17>,
-			<&wcss_smp2p_out 18>;
+				   <&wcss_smp2p_out 17>,
+				   <&wcss_smp2p_out 18>;
 		qcom,smem-state-names = "shutdown",
-			"stop",
-			"spawn";
-		qca,asid = <2>;
-		qca,auto-restart;
+					"stop",
+					"spawn";
 		memory-region = <&q6_qcn6122_data1>, <&m3_dump_qcn6122_1>,
 				<&q6_qcn6122_etr_1>, <&q6_qcn6122_caldb_1>;
 	};
@@ -599,12 +732,14 @@
 &wifi0 {
 	/* IPQ5018 */
 	qcom,multipd_arch;
+	qcom,userpd-subsys-name = "q6v5_wcss_userpd1";
+	qcom,rproc = <&q6_wcss_pd1>;
 	qcom,tgt-mem-mode = <1>;
 	qcom,board_id = <0x24>;
-	qcom,bdf-addr = <0x0 0x4c000000 0x4c000000 0x0 0x0>;
-	qcom,caldb-addr = <0x0 0x4D000000 0 0 0>;
+	qcom,bdf-addr = <0x0 0x4c000000 0x4c000000 0x0 0x0 0x0>;
+	qcom,caldb-addr = <0x0 0x4cf00000 0 0 0 0>;
+	mem-region = <&q6_ipq5018_data>;
 	qcom,caldb-size = <0x200000>;
-	qcom,userpd-subsys-name = "q6v5_wcss_userpd1";
 	status = "ok";
 };
 
@@ -615,18 +750,15 @@
 &wifi1 {
 	/* QCN6122 5G */
 	qcom,multipd_arch;
+	qcom,userpd-subsys-name = "q6v5_wcss_userpd2";
+	qcom,rproc = <&q6_wcss_pd2>;
 	qcom,tgt-mem-mode = <1>;
 	qcom,board_id = <0x60>;
-	/*
-	 * once wifi driver changes are in place to
-	 * qcn6122 compatible string, remove qcn9100 here
-	 */
-	compatible = "qcom,cnss-qcn9100", "qcom,cnss-qcn6122";
 	memory-region = <&wlan_cma_5G_0>;
-	qcom,bdf-addr = <0x0 0x4d200000 0x4cf00000 0x0 0x0>;
-	qcom,caldb-addr = <0x0 0x4E400000 0 0 0>;
+	mem-region = <&q6_qcn6122_data1>;
+	qcom,bdf-addr = <0x0 0x4d100000 0x4cf00000 0x0 0x0 0x0>;
+	qcom,caldb-addr = <0x0 0x4e000000 0 0 0 0>;
 	qcom,caldb-size = <0x500000>;
-	qcom,userpd-subsys-name = "q6v5_wcss_userpd2";
 	status = "ok";
 };
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2017, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2015, 2017-2018, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -19,6 +19,7 @@
 #include <linux/of.h>
 #include <linux/blkdev.h>
 #include <crypto/ice.h>
+#include "sdhci-pltfm.h"
 
 #include "sdhci-msm.h"
 
@@ -105,6 +106,9 @@ int sdhci_msm_ice_init(struct sdhci_host *host);
 void sdhci_msm_ice_cfg_reset(struct sdhci_host *host, u32 slot);
 int sdhci_msm_ice_cfg(struct sdhci_host *host, struct mmc_request *mrq,
 			u32 slot);
+int sdhci_msm_ice_cmdq_cfg(struct sdhci_host *host,
+			struct mmc_request *mrq, u32 slot, u64 *ice_ctx);
+int sdhci_msm_ice_cfg_end(struct sdhci_host *host, struct mmc_request *mrq);
 int sdhci_msm_ice_reset(struct sdhci_host *host);
 int sdhci_msm_ice_resume(struct sdhci_host *host);
 int sdhci_msm_ice_suspend(struct sdhci_host *host);
@@ -114,7 +118,7 @@ void sdhci_msm_ice_print_regs(struct sdhci_host *host);
 inline int sdhci_msm_ice_get_dev(struct sdhci_host *host)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = pltfm_host->priv;
+	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
 
 	if (msm_host) {
 		msm_host->ice.pdev = NULL;
@@ -133,6 +137,16 @@ inline void sdhci_msm_ice_cfg_reset(struct sdhci_host *host, u32 slot)
 
 inline int sdhci_msm_ice_cfg(struct sdhci_host *host,
 		struct mmc_request *mrq, u32 slot)
+{
+	return 0;
+}
+static inline int sdhci_msm_ice_cmdq_cfg(struct sdhci_host *host,
+		struct mmc_request *mrq, u32 slot, u64 *ice_ctx)
+{
+	return 0;
+}
+static inline int sdhci_msm_ice_cfg_end(struct sdhci_host *host,
+			struct mmc_request *mrq)
 {
 	return 0;
 }
@@ -155,7 +169,6 @@ inline int sdhci_msm_ice_get_status(struct sdhci_host *host,
 }
 inline void sdhci_msm_ice_print_regs(struct sdhci_host *host)
 {
-	return;
 }
 #endif /* CONFIG_MMC_SDHCI_MSM_ICE */
 #endif /* __SDHCI_MSM_ICE_H__ */

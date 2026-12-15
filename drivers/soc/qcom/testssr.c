@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2019, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019, 2021 The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -21,58 +21,35 @@
 #include <linux/pm_wakeup.h>
 #include <linux/rwsem.h>
 #include <linux/suspend.h>
-#include <soc/qcom/ramdump.h>
-#include <soc/qcom/subsystem_notif.h>
-#include <soc/qcom/subsystem_restart.h>
 #include <linux/platform_device.h>
 #include <linux/remoteproc.h>
 #include <linux/debugfs.h>
 
+#include "../../remoteproc/remoteproc_internal.h"
 /*
- * To call subsystem get & put for WCSS alone,
+ * To call rproc boot and shutdown of WCSS alone,
  * 1) insmod testssr.ko (test_id by default is set to 1)
  * 2) rmmod testssr
- * To call subsystem get & put for LPASS alone,
- * 1) insmod testssr.ko test_id=2
- * 2) rmmod testssr
- * To call subsystem get & put for both WCSS and LPASS,
- * 1) insmod testssr.ko test_id=3
- * 2) rmmod testssr
- * Same as default case, just directly using rproc APIs
- * used for open source/profile
- * 1)insmod testssr.ko test_id=4
+ * In case if multipd architectire used in WCSS/QDSP6
+ * 1)insmod testssr.ko test_id=1 mpd=1
  * 2)rmmod testssr.ko
  */
-
-static void *wcss_notif_handle;
-static void *wcss_subsys_handle;
-static void *adsp_notif_handle;
-static void *adsp_subsys_handle;
-static void *subsys_handle;
 
 static struct notifier_block nb;
 static struct notifier_block atomic_nb;
 
-#define TEST_SSR_WCSS "qcom_q6v5_wcss"
-#define TEST_SSR_LPASS "q6v6-adsp"
-#define WCSS_RPROC	"cd00000.qcom_q6v5_wcss"
+#define WCSS_RPROC	"cd00000.remoteproc"
 static int test_id = 1;
 module_param(test_id, int, S_IRUGO | S_IWUSR | S_IWGRP);
-static ulong  user_pd;
-module_param(user_pd, ulong, S_IRUGO | S_IWUSR | S_IWGRP);
+static ulong mpd;
+module_param(mpd, ulong, S_IRUGO | S_IWUSR | S_IWGRP);
 
 #define MAX_USERPD_CNT	3
 
 struct userpd_info {
-	char name[20];
 	struct rproc *rproc;
 	/*0-stop, 1-start*/
 	bool pd_curr_state;
-	int pd_id;
-	void *subsys_hdl;
-	void *notif_hdl;
-	struct notifier_block nb;
-	struct notifier_block atomic_nb;
 };
 
 struct userpd_dbgfs_info {
@@ -127,83 +104,43 @@ static const char *action_to_string(enum subsys_notif_type action)
 static int tssr_notifier(struct notifier_block *nb, unsigned long action,
 								void *data)
 {
-	struct notif_data *notif = (struct notif_data *)data;
+	struct platform_device *pdev = data;
 
 	pr_emerg("%s:\tReceived [%s] notification from [%s]subsystem\n",
-		THIS_MODULE->name, action_to_string(action), notif->pdev->name);
+		THIS_MODULE->name, action_to_string(action), pdev->name);
 
 	return NOTIFY_DONE;
 }
 
-static void *test_subsys_notif_register(const char *subsys_name)
+static int test_rproc_notif_register(const char *rproc_name)
 {
 	int ret;
 
-	subsys_handle = subsys_notif_register_notifier(subsys_name, &nb);
-	if (IS_ERR_OR_NULL(subsys_handle)) {
-		pr_emerg("Subsystem notif reg failed\n");
-		return NULL;
-	}
+	ret = rproc_register_subsys_notifier(rproc_name, &nb, &atomic_nb);
+	if (ret)
+		pr_emerg("rproc notif reg failed\n");
 
-	ret = subsys_notif_register_atomic_notifier(subsys_handle, &atomic_nb);
-	if (ret < 0) {
-		pr_emerg("Subsystem atomic notif reg failed\n");
-
-		ret = subsys_notif_unregister_notifier(subsys_handle, &nb);
-		if (ret < 0)
-			pr_emerg("Can't unregister subsys notifier\n");
-
-		return NULL;
-	}
-	return subsys_handle;
+	return ret;
 }
 
-static void *test_subsystem_get(const char *subsys_name)
+#if defined(CONFIG_QCOM_Q6V5_WCSS) || defined(CONFIG_QCOM_Q6V5_MPD)
+static struct rproc *get_rproc_from_phandle(void)
 {
-	int ret;
-
-	pr_info("%s: invoking subsystem_get for %s\n", __func__, subsys_name);
-	subsys_handle = subsystem_get(subsys_name);
-	if (IS_ERR_OR_NULL(subsys_handle)) {
-		pr_emerg("Subsystem get failed\n");
-
-		subsys_handle = subsys_notif_add_subsys(subsys_name);
-		if (IS_ERR_OR_NULL(subsys_handle)) {
-			pr_err("Subsystem not found\n");
-			return subsys_handle;
-		}
-
-		ret = subsys_notif_unregister_notifier(subsys_handle, &nb);
-		if (ret < 0)
-			pr_emerg("Can't unregister subsys notifier\n");
-
-		ret = subsys_notif_unregister_atomic_notifier(subsys_handle,
-								&atomic_nb);
-		if (ret < 0)
-			pr_emerg("Can't unregister subsys notifier\n");
-
-		return NULL;
-	}
-	return subsys_handle;
-}
-
-#if defined(CONFIG_QCOM_Q6V5_WCSS)
-static struct rproc * get_rproc_from_phandle(void) {
 		struct device_node *of_np;
 		phandle rproc_phandle;
 		struct rproc *q6rproc;
 
-       of_np = of_find_node_with_property(NULL, "qcom,rproc");
+		of_np = of_find_node_with_property(NULL, "qcom,rproc");
 		if (!of_np) {
 			pr_err("no node with qcom,rproc NULLi\n");
 			return NULL;
 		}
 		if (of_property_read_u32(of_np, "qcom,rproc", &rproc_phandle)) {
-			printk("could not get rproc phandle\n");
+			pr_err("could not get rproc phandle\n");
 			return  NULL;
 		}
 		q6rproc  = rproc_get_by_phandle(rproc_phandle);
-		if(!q6rproc) {
+		if (!q6rproc) {
 			pr_err("could not get the rproc handle\n");
 			return NULL;
 		}
@@ -231,9 +168,6 @@ static ssize_t store_start_stop(struct file *file, const char __user *user_buf,
 	bool state;
 	int ret;
 
-	hdl->userpd_hdl.nb.notifier_call = tssr_notifier;
-	hdl->userpd_hdl.atomic_nb.notifier_call = tssr_notifier;
-
 	ret = kstrtobool_from_user(user_buf, count, &state);
 	if (ret) {
 		pr_err("Failed to retrieve userbuf value\n");
@@ -244,66 +178,15 @@ static ssize_t store_start_stop(struct file *file, const char __user *user_buf,
 		return -EINVAL;
 
 	if (state) {
-		if (test_id == 1) { /*subsys framework*/
-			/*Register notifier*/
-			hdl->userpd_hdl.notif_hdl =
-				subsys_notif_register_notifier(
-						hdl->userpd_hdl.name,
-						&hdl->userpd_hdl.nb);
-			if (IS_ERR_OR_NULL(hdl->userpd_hdl.notif_hdl)) {
-				pr_emerg("Subsystem notif reg failed\n");
-				return PTR_ERR(hdl->userpd_hdl.notif_hdl);
-			}
-			/*Register atomic notifier*/
-			ret = subsys_notif_register_atomic_notifier(
-					hdl->userpd_hdl.notif_hdl,
-					&hdl->userpd_hdl.atomic_nb);
-			if (ret < 0) {
-				pr_emerg("Subsystem %s atomic notif reg failed\n",
-						hdl->userpd_hdl.name);
-				ret = subsys_notif_unregister_notifier(
-						hdl->userpd_hdl.notif_hdl,
-						&hdl->userpd_hdl.nb);
-				if (ret < 0)
-					pr_emerg("Can't unregister subsys notifier\n");
-
-				return ret;
-			}
-
-			hdl->userpd_hdl.subsys_hdl =
-				subsystem_get(hdl->userpd_hdl.name);
-			if (IS_ERR_OR_NULL(hdl->userpd_hdl.subsys_hdl)) {
-				pr_err("could not get %s subsys handle\n",
-						hdl->userpd_hdl.name);
-				return PTR_ERR(hdl->userpd_hdl.subsys_hdl);
-			}
-		} else if (test_id == 4) { /*rproc framework*/
-			hdl->userpd_hdl.rproc =
-				rproc_get_by_name(hdl->userpd_hdl.name);
-			if (IS_ERR_OR_NULL(hdl->userpd_hdl.rproc)) {
-				pr_err("could not get %s rproc..\n",
-						hdl->userpd_hdl.name);
-				return PTR_ERR(hdl->userpd_hdl.rproc);
-			}
-			ret = rproc_boot(hdl->userpd_hdl.rproc);
-			if (ret) {
-				pr_err("couldn't boot q6v5: %d\n", ret);
-				return ret;
-			}
+		ret = rproc_boot(hdl->userpd_hdl.rproc);
+		if (ret) {
+			pr_err("couldn't boot q6v5: %d\n", ret);
+			return ret;
 		}
 		/*userpd started*/
 		hdl->userpd_hdl.pd_curr_state = true;
 	} else {
-		if (test_id == 1) /*subsys framework*/ {
-			subsystem_put(hdl->userpd_hdl.subsys_hdl);
-			subsys_notif_unregister_notifier(
-					hdl->userpd_hdl.notif_hdl,
-					&hdl->userpd_hdl.nb);
-			subsys_notif_unregister_atomic_notifier(
-					hdl->userpd_hdl.notif_hdl,
-					&hdl->userpd_hdl.atomic_nb);
-		} else if (test_id == 4) /*rproc framework*/
-			rproc_shutdown(hdl->userpd_hdl.rproc);
+		rproc_shutdown(hdl->userpd_hdl.rproc);
 		/*userpd stopped*/
 		hdl->userpd_hdl.pd_curr_state = false;
 	}
@@ -316,13 +199,92 @@ static const struct file_operations userpd_ops = {
 	.read = show_start_stop,
 };
 
-static int create_userpd_debugfs(void)
+static int get_userpd_cnt(struct rproc *q6rproc)
+{
+	struct device_node *upd_np;
+	int cnt = 0;
+
+	for_each_available_child_of_node(q6rproc->dev.parent->of_node, upd_np)
+		cnt += strstr(upd_np->name, "pd") ? 1 : 0;
+
+	return cnt;
+}
+
+struct rproc *get_userpd_rproc(struct rproc *q6rproc, int pd_asid)
+{
+	struct device_node *upd_np;
+	int cnt = 0;
+	struct platform_device *upd_pdev;
+	struct rproc *rproc;
+
+	for_each_available_child_of_node(q6rproc->dev.parent->of_node, upd_np) {
+		if (!strstr(upd_np->name, "pd"))
+			continue;
+
+		if (pd_asid == ++cnt) {
+			upd_pdev = of_find_device_by_node(upd_np);
+			if (!upd_pdev) {
+				pr_info("upd pdev is null\n");
+				return NULL;
+			}
+			rproc = platform_get_drvdata(upd_pdev);
+			return rproc;
+		}
+	}
+	return NULL;
+}
+
+static int register_userpd_rproc_notif(struct rproc *q6rproc)
+{
+	struct device_node *upd_np;
+
+	for_each_available_child_of_node(q6rproc->dev.parent->of_node, upd_np) {
+		struct platform_device *upd_pdev;
+		struct rproc *upd_rproc; int ret;
+
+		if (!strstr(upd_np->name, "pd"))
+			continue;
+
+		upd_pdev = of_find_device_by_node(upd_np);
+		if (!upd_pdev) {
+			pr_info("upd pdev is null\n");
+			return -1;
+		}
+		upd_rproc = platform_get_drvdata(upd_pdev);
+
+		ret = test_rproc_notif_register(upd_rproc->name);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+static void unregister_userpd_rproc_notif(struct rproc *q6rproc)
+{
+	struct device_node *upd_np;
+
+	for_each_available_child_of_node(q6rproc->dev.parent->of_node, upd_np) {
+		struct platform_device *upd_pdev;
+		struct rproc *upd_rproc;
+
+		if (!strstr(upd_np->name, "pd"))
+			continue;
+
+		upd_pdev = of_find_device_by_node(upd_np);
+		upd_rproc = platform_get_drvdata(upd_pdev);
+
+		rproc_unregister_subsys_notifier(upd_rproc->name, &nb,
+&atomic_nb);
+	}
+}
+
+static int create_userpd_debugfs(struct rproc *q6rproc)
 {
 	int ret, cnt, tmp;
-	char name[20];
+	char name[40];
 
 	/*Get userpd count*/
-	cnt = rproc_get_child_cnt(WCSS_RPROC);
+	cnt = get_userpd_cnt(q6rproc);
 	if (cnt > MAX_USERPD_CNT) {
 		pr_err("Current implementation don't support %d userpd's\n",
 			cnt);
@@ -334,6 +296,7 @@ static int create_userpd_debugfs(void)
 		return -EINVAL;
 	}
 
+
 	/*create a sysfs entry to start/stop registered user pd's*/
 	q6_userpd_debug = debugfs_create_dir("q6v5_userpd_debug", NULL);
 	if (IS_ERR(q6_userpd_debug)) {
@@ -342,28 +305,34 @@ static int create_userpd_debugfs(void)
 	}
 
 	for (tmp = 0; tmp < cnt; tmp++) {
+
 		userpd_dbgfs_hdl[tmp] = kzalloc(sizeof(*userpd_dbgfs_hdl[tmp]),
-					GFP_KERNEL);
+				GFP_KERNEL);
 		if (!userpd_dbgfs_hdl[tmp]) {
 			pr_err("Failed to allocate memory\n");
 			ret = PTR_ERR(userpd_dbgfs_hdl[tmp]);
 			goto err_free_mem;
 		}
+
+		/*get rproc handle*/
+		userpd_dbgfs_hdl[tmp]->userpd_hdl.rproc =
+			get_userpd_rproc(q6rproc, tmp+1);
+		if (!userpd_dbgfs_hdl[tmp]->userpd_hdl.rproc) {
+			pr_err("failed to get rproc handle\n");
+			return -1;
+		}
+
 		snprintf(name, sizeof(name), "q6v5_wcss_userpd%d", (tmp + 1));
 
 		/*sysfs entry for each userpd*/
 		userpd_dbgfs_hdl[tmp]->userpd = debugfs_create_dir(name,
-							q6_userpd_debug);
+				q6_userpd_debug);
 		if (IS_ERR(userpd_dbgfs_hdl[tmp]->userpd)) {
 			pr_err("Failed to create q6v5 userpd%d debug directory\n",
 					(tmp + 1));
 			ret = PTR_ERR(userpd_dbgfs_hdl[tmp]->userpd);
 			goto err_release_userpd;
 		}
-		userpd_dbgfs_hdl[tmp]->userpd_hdl.pd_id = (tmp + 1);
-		strlcpy(userpd_dbgfs_hdl[tmp]->userpd_hdl.name, name,
-			sizeof(userpd_dbgfs_hdl[tmp]->userpd_hdl.name));
-
 		/*sysfs entry for userpd start/stop*/
 		userpd_dbgfs_hdl[tmp]->start_stop =
 			debugfs_create_file("start_stop",
@@ -372,11 +341,16 @@ static int create_userpd_debugfs(void)
 					&userpd_ops);
 		if (IS_ERR(userpd_dbgfs_hdl[tmp]->start_stop)) {
 			pr_err("Failed to create q6v5\
-				userpd%d start/stop\n", (tmp + 1));
+					userpd%d start/stop\n", (tmp + 1));
 			ret = PTR_ERR(userpd_dbgfs_hdl[tmp]->start_stop);
 			goto err_release_userpd_start_stop;
 		}
+
 	}
+	/* register call back for every userpd*/
+	ret = register_userpd_rproc_notif(q6rproc);
+	if (ret)
+		return ret;
 	return 0;
 
 	for (; tmp >= 0; tmp--) {
@@ -391,12 +365,12 @@ err_free_mem:
 	return ret;
 }
 
-static int remove_userpd_debugfs(void)
+static int remove_userpd_debugfs(struct rproc *q6rproc)
 {
 	int tmp, cnt;
 
 	/*Get userpd count*/
-	cnt = rproc_get_child_cnt(WCSS_RPROC);
+	cnt = get_userpd_cnt(q6rproc);
 	if (cnt > MAX_USERPD_CNT) {
 		pr_err("Current implementation don't support %d userpd's\n",
 			cnt);
@@ -409,21 +383,11 @@ static int remove_userpd_debugfs(void)
 	}
 
 	/*shutdown any userpd's subsequently rootpd
-	* also will be shutted down
-	*/
+	 * also will be shutted down
+	 */
 	for (tmp = 0; tmp < cnt; tmp++) {
 		if (userpd_dbgfs_hdl[tmp]->userpd_hdl.pd_curr_state) {
-			if (test_id == 1) {
-				subsystem_put(userpd_dbgfs_hdl[tmp]->
-						userpd_hdl.subsys_hdl);
-				subsys_notif_unregister_notifier(
-					userpd_dbgfs_hdl[tmp]->userpd_hdl.notif_hdl,
-					&userpd_dbgfs_hdl[tmp]->userpd_hdl.nb);
-				subsys_notif_unregister_atomic_notifier(
-					userpd_dbgfs_hdl[tmp]->userpd_hdl.notif_hdl,
-					&userpd_dbgfs_hdl[tmp]->userpd_hdl.atomic_nb);
-			} else if (test_id == 4)
-				rproc_shutdown(userpd_dbgfs_hdl[tmp]->
+			rproc_shutdown(userpd_dbgfs_hdl[tmp]->
 					userpd_hdl.rproc);
 		}
 	}
@@ -434,143 +398,76 @@ static int remove_userpd_debugfs(void)
 		kfree(userpd_dbgfs_hdl[tmp]);
 	}
 	debugfs_remove(q6_userpd_debug);
+	unregister_userpd_rproc_notif(q6rproc);
 	return 0;
 }
 
 static int __init testssr_init(void)
 {
-#if defined(CONFIG_QCOM_Q6V5_WCSS)
 	struct rproc *q6rproc;
 	int ret;
-#endif
+
 	nb.notifier_call = tssr_notifier;
 	atomic_nb.notifier_call = tssr_notifier;
 
 	switch (test_id) {
 	case 1:
-		if (user_pd) {
-			ret = create_userpd_debugfs();
-			if (ret) {
-				pr_err("Failed to create sysfs entry for\
-						userpd\n");
-				return ret;
-			}
-			return 0;
-		}
-		wcss_notif_handle = test_subsys_notif_register(TEST_SSR_WCSS);
-		if (!wcss_notif_handle)
-			goto err;
-		wcss_subsys_handle = test_subsystem_get(TEST_SSR_WCSS);
-		if (!wcss_subsys_handle)
-			goto err;
-		break;
-	case 2:
-		adsp_notif_handle = test_subsys_notif_register(TEST_SSR_LPASS);
-		if (!adsp_notif_handle)
-			goto err;
-		adsp_subsys_handle = test_subsystem_get(TEST_SSR_LPASS);
-		if (!adsp_subsys_handle)
-			goto err;
-		break;
-	case 3:
-		wcss_notif_handle = test_subsys_notif_register(TEST_SSR_WCSS);
-		if (!wcss_notif_handle)
-			goto err;
-		wcss_subsys_handle = test_subsystem_get(TEST_SSR_WCSS);
-		if (!wcss_subsys_handle)
-			goto err;
-		adsp_notif_handle = test_subsys_notif_register(TEST_SSR_LPASS);
-		if (!adsp_notif_handle)
-			goto err;
-		adsp_subsys_handle = test_subsystem_get(TEST_SSR_LPASS);
-		if (!adsp_subsys_handle)
-			goto err;
-		break;
-#if defined(CONFIG_QCOM_Q6V5_WCSS)
-	case 4:
-		if (user_pd) {
-#ifndef CONFIG_CNSS2
-			ret = create_userpd_debugfs();
-			if (ret) {
-				pr_err("Failed to create sysfs entry for\
-						userpd\n");
-				return ret;
-			}
-#endif
-			return 0;
-		}
 		q6rproc = get_rproc_from_phandle();
-		if(!q6rproc) {
+		if (!q6rproc) {
 			pr_err("could not get rproc..\n");
 			return -ENODEV;
 		}
+
+		if (mpd) {
+			ret = create_userpd_debugfs(q6rproc);
+			if (ret) {
+				pr_err("Failed to create sysfs entry for\
+						userpd\n");
+				return ret;
+			}
+			return 0;
+		}
+
+		ret = test_rproc_notif_register(q6rproc->name);
+		if (ret)
+			return ret;
+
 		ret = rproc_boot(q6rproc);
 		if (ret) {
 			pr_err("couldn't boot q6v5: %d\n", ret);
+			ret = rproc_unregister_subsys_notifier(q6rproc->name,
+							&nb, &atomic_nb);
 			return ret;
 		}
 		break;
-#endif
 	default:
 		pr_err("Enter a valid test case id\n");
 	}
 
 	return 0;
-err:
-	return -EIO;
-}
-
-static void wcss_test_exit(void)
-{
-	subsystem_put(wcss_subsys_handle);
-	subsys_notif_unregister_notifier(wcss_notif_handle, &nb);
-	subsys_notif_unregister_atomic_notifier(wcss_notif_handle,
-			&atomic_nb);
-}
-
-static void adsp_test_exit(void)
-{
-	subsystem_put(adsp_subsys_handle);
-	subsys_notif_unregister_notifier(adsp_notif_handle, &nb);
-	subsys_notif_unregister_atomic_notifier(adsp_notif_handle,
-			&atomic_nb);
 }
 
 static void __exit testssr_exit(void)
 {
-#if defined(CONFIG_QCOM_Q6V5_WCSS)
 	struct rproc *q6rproc;
-#endif
+	int ret;
+
 	switch (test_id) {
 	case 1:
-		if (user_pd)
-			remove_userpd_debugfs();
-		else
-			wcss_test_exit();
-		break;
-	case 2:
-		adsp_test_exit();
-		break;
-	case 3:
-		wcss_test_exit();
-		adsp_test_exit();
-		break;
-#if defined(CONFIG_QCOM_Q6V5_WCSS)
-	case 4:
-		if (user_pd) {
-#ifndef CONFIG_CNSS2
-			remove_userpd_debugfs();
-#endif
-			return;
-		}
 		q6rproc = get_rproc_from_phandle();
 		if (!q6rproc) {
 			pr_err("could not get rproc..\n");
 				return;
 		}
+
+		if (mpd) {
+			remove_userpd_debugfs(q6rproc);
+			return;
+		}
 		rproc_shutdown(q6rproc);
+		ret = rproc_unregister_subsys_notifier(q6rproc->name,
+							&nb, &atomic_nb);
 		break;
-#endif
 	default:
 		break;
 	}

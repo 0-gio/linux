@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 #
 # Network configuration
 #
@@ -12,7 +13,7 @@ menuconfig NET
 	  The reason is that some programs need kernel networking support even
 	  when running on a stand-alone machine that isn't connected to any
 	  other computer.
-	  
+
 	  If you are upgrading from an older kernel, you
 	  should consider updating your networking tools too because changes
 	  in the kernel and the tools often go hand in hand. The tools are
@@ -54,47 +55,37 @@ config COMPAT_NETLINK_MESSAGES
 config NET_INGRESS
 	bool
 
+config NET_EGRESS
+	bool
+
+config NET_REDIRECT
+	bool
+
+config SKB_EXTENSIONS
+	bool
+
 menu "Networking options"
 
 source "net/avm_pa/Kconfig"
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
+source "net/tls/Kconfig"
 source "net/xfrm/Kconfig"
 source "net/iucv/Kconfig"
-
-config NET_DEBUG_SKBUFF_LEAK
-	bool "SKB leak debugging"
-	default n
-	help
-		Track last user of the SKBs, by looking into /proc/skbuff_last_user
+source "net/smc/Kconfig"
+source "net/xdp/Kconfig"
 
 config AVM_RECV_HOOKS
 	bool "Module hooks in for received packets (AVM)"
 	depends on AVM_ENHANCED
-
-config AVM_NET_SKB_INPUT_DEV
-	bool "Store input device in skb"
-	depends on AVM_ENHANCED
 	default y
-	---help---
-	  AVM extension
-
-	  Stores the lowest-level input device in skb, because iif gets overwritten as
-	  the skb travels through the networking stack
-
-config AVM_SKB_RECYCLER
-	bool "Recycling mechanism for skbs (AVM)"
-	depends on !SKB_RECYCLER
-	default n
 	help
-	  This options adds a mechanism, which allows to recycle skbs. Recycling
-	  skbs can be much more efficient than allocating and freeing skbs over
-	  and over again, leading to higher network througput rates.
+	  This option enables the receive and early receive hooks for incoming
+	  packets (in netif_receive_skb()). These are required for kdsldsmod to
+	  do anything useful.
 
 config INET
 	bool "TCP/IP networking"
-	select CRYPTO
-	select CRYPTO_AES
 	---help---
 	  These are the protocols used on the Internet and on most local
 	  Ethernets. It is highly recommended to say Y here (this will enlarge
@@ -144,7 +135,6 @@ config NETWORK_PHY_TIMESTAMPING
 	  overhead in the transmit and receive paths.
 
 	  If you are unsure how to answer this question, answer N.
-
 
 menuconfig NETFILTER
 	bool "Network packet filtering framework (Netfilter)"
@@ -201,13 +191,6 @@ menuconfig NETFILTER
 
 if NETFILTER
 
-config NETFILTER_DEBUG
-	bool "Network packet filtering debugging"
-	depends on NETFILTER
-	help
-	  You can say Y here if you want to get additional messages useful in
-	  debugging the netfilter code.
-
 config NETFILTER_ADVANCED
 	bool "Advanced netfilter configuration"
 	depends on NETFILTER
@@ -224,6 +207,8 @@ config BRIDGE_NETFILTER
 	depends on BRIDGE
 	depends on NETFILTER && INET
 	depends on NETFILTER_ADVANCED
+	select NETFILTER_FAMILY_BRIDGE
+	select SKB_EXTENSIONS
 	default m
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
@@ -242,6 +227,8 @@ source "net/bridge/netfilter/Kconfig"
 
 endif
 
+source "net/bpfilter/Kconfig"
+
 source "net/dccp/Kconfig"
 source "net/sctp/Kconfig"
 source "net/rds/Kconfig"
@@ -254,7 +241,6 @@ source "net/dsa/Kconfig"
 source "net/8021q/Kconfig"
 source "net/decnet/Kconfig"
 source "net/llc/Kconfig"
-source "net/ipx/Kconfig"
 source "drivers/net/appletalk/Kconfig"
 source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
@@ -270,11 +256,12 @@ source "net/openvswitch/Kconfig"
 source "net/vmw_vsock/Kconfig"
 source "net/netlink/Kconfig"
 source "net/mpls/Kconfig"
+source "net/nsh/Kconfig"
 source "net/hsr/Kconfig"
 source "net/switchdev/Kconfig"
 source "net/l3mdev/Kconfig"
-source "net/rmnet_data/Kconfig"
 source "net/qrtr/Kconfig"
+source "net/ncsi/Kconfig"
 
 config RPS
 	bool
@@ -292,9 +279,13 @@ config XPS
 	depends on SMP
 	default y
 
+config HWBM
+       bool
+
 config CGROUP_NET_PRIO
 	bool "Network priority cgroup"
 	depends on CGROUPS
+	select SOCK_CGROUP_DATA
 	---help---
 	  Cgroup subsystem for use in assigning processes to network priorities on
 	  a per-interface basis.
@@ -302,6 +293,7 @@ config CGROUP_NET_PRIO
 config CGROUP_NET_CLASSID
 	bool "Network classid cgroup"
 	depends on CGROUPS
+	select SOCK_CGROUP_DATA
 	---help---
 	  Cgroup subsystem for use as general purpose socket classid marker that is
 	  being used in cls_cgroup and for netfilter matching.
@@ -318,14 +310,33 @@ config BQL
 
 config BPF_JIT
 	bool "enable BPF Just In Time compiler"
-	depends on HAVE_BPF_JIT
+	depends on HAVE_CBPF_JIT || HAVE_EBPF_JIT
 	depends on MODULES
 	---help---
 	  Berkeley Packet Filter filtering capabilities are normally handled
 	  by an interpreter. This option allows kernel to generate a native
 	  code when filter is loaded in memory. This should speedup
-	  packet sniffing (libpcap/tcpdump). Note : Admin should enable
-	  this feature changing /proc/sys/net/core/bpf_jit_enable
+	  packet sniffing (libpcap/tcpdump).
+
+	  Note, admin should enable this feature changing:
+	  /proc/sys/net/core/bpf_jit_enable
+	  /proc/sys/net/core/bpf_jit_harden   (optional)
+	  /proc/sys/net/core/bpf_jit_kallsyms (optional)
+
+config BPF_STREAM_PARSER
+	bool "enable BPF STREAM_PARSER"
+	depends on INET
+	depends on BPF_SYSCALL
+	depends on CGROUP_BPF
+	select STREAM_PARSER
+	select NET_SOCK_MSG
+	---help---
+	 Enabling this allows a stream parser to be used with
+	 BPF_MAP_TYPE_SOCKMAP.
+
+	 BPF_MAP_TYPE_SOCKMAP provides a map type to use with network sockets.
+	 It can be used to enforce socket policy, implement socket redirects,
+	 etc.
 
 config NET_FLOW_LIMIT
 	bool
@@ -371,12 +382,30 @@ config SKB_RECYCLE_MAX_PREALLOC_SKBS
 	---help---
 	 Number of SKBs each of 4K size to be preallocated for recycling
 
+config SKB_RECYCLE_SIZE
+	int "Minimum size for a recycled buffer"
+	depends on SKB_RECYCLER
+	default 2304
+	---help---
+	Minimum size for a recycled buffer
+
 config ALLOC_SKB_PAGE_FRAG_DISABLE
 	bool "Disable page fragment based skbuff payload allocations"
 	depends on !SKB_RECYCLER
 	default n
 	---help---
 	 Disable page fragment based allocations for skbuff payloads.
+
+config SKB_FAST_RECYCLABLE_DEBUG_ENABLE
+	bool "Enable debug API for fast recycled skbs"
+	depends on SKB_RECYCLER
+	default n
+	---help---
+	Enable debug API for fast recycled skbs.
+
+config SKB_TIMESTAMP
+	bool "Timestamp storage enablement in the packet"
+	default n
 
 menu "Network testing"
 
@@ -395,23 +424,6 @@ config NET_PKTGEN
 	  To compile this code as a module, choose M here: the
 	  module will be called pktgen.
 
-config NET_TCPPROBE
-	tristate "TCP connection probing"
-	depends on INET && PROC_FS && KPROBES
-	---help---
-	This module allows for capturing the changes to TCP connection
-	state in response to incoming packets. It is used for debugging
-	TCP congestion avoidance modules. If you don't understand
-	what was just said, you don't need it: say N.
-
-	Documentation on how to use TCP connection probing can be found
-	at:
-	
-	  http://www.linuxfoundation.org/collaborate/workgroups/networking/tcpprobe
-
-	To compile this code as a module, choose M here: the
-	module will be called tcp_probe.
-
 config NET_DROP_MONITOR
 	tristate "Network packet drop alerting service"
 	depends on INET && TRACEPOINTS
@@ -423,15 +435,22 @@ config NET_DROP_MONITOR
 	just checking the various proc files and other utilities for
 	drop statistics, say N here.
 
+config DEFAULT_QDISC_DISABLE
+	bool "Diable default qdisc configuration"
+	---help---
+	  Use this config to disable default qdisc configuration on network
+	  devices.
+
 endmenu
 
 endmenu
 
 source "net/ax25/Kconfig"
 source "net/can/Kconfig"
-source "net/irda/Kconfig"
 source "net/bluetooth/Kconfig"
 source "net/rxrpc/Kconfig"
+source "net/kcm/Kconfig"
+source "net/strparser/Kconfig"
 
 config FIB_RULES
 	bool
@@ -455,6 +474,8 @@ source "net/9p/Kconfig"
 source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
 source "net/nfc/Kconfig"
+source "net/psample/Kconfig"
+source "net/ife/Kconfig"
 
 config LWTUNNEL
 	bool "Network light weight tunnels"
@@ -464,28 +485,76 @@ config LWTUNNEL
 	  weight tunnel endpoint. Tunnel encapsulation parameters are stored
 	  with light weight tunnel state associated with fib routes.
 
-source "drivers/soc/qcom/ipc_router/Kconfig"
-
-config AVM_SK_TC_INDEX
-	bool "Store tc_index in struct sock"
-	depends on AVM_ENHANCED
-	default y
+config LWTUNNEL_BPF
+	bool "Execute BPF program as route nexthop action"
+	depends on LWTUNNEL && INET
+	default y if LWTUNNEL=y
 	---help---
-	This allows applications to store a tc_index in the socket via SIOCSET_TC_INDEX.
-	SKBs arriving on this socket will inherit this.
-	We need this to automatically give voice traffic better priority.
-
-	Say y
+	  Allows to run BPF programs as a nexthop action following a route
+	  lookup for incoming and outgoing packets.
 
 config DST_CACHE
 	bool
 	default n
 
-endif   # if NET
+config GRO_CELLS
+	bool
+	default n
 
-# Used by archs to tell that they support BPF_JIT
-config HAVE_BPF_JIT
+config SOCK_VALIDATE_XMIT
 	bool
 
+config NET_SOCK_MSG
+	bool
+	default n
+	help
+	  The NET_SOCK_MSG provides a framework for plain sockets (e.g. TCP) or
+	  ULPs (upper layer modules, e.g. TLS) to process L7 application data
+	  with the help of BPF programs.
+
+config NET_DEVLINK
+	bool
+	default n
+	imply NET_DROP_MONITOR
+
+config PAGE_POOL
+       bool
+
+config FAILOVER
+	tristate "Generic failover module"
+	help
+	  The failover module provides a generic interface for paravirtual
+	  drivers to register a netdev and a set of ops with a failover
+	  instance. The ops are used as event handlers that get called to
+	  handle netdev register/unregister/link change/name change events
+	  on slave pci ethernet devices with the same mac address as the
+	  failover netdev. This enables paravirtual drivers to use a
+	  VF as an accelerated low latency datapath. It also allows live
+	  migration of VMs with direct attached VFs by failing over to the
+	  paravirtual datapath when the VF is unplugged.
+
+config AVM_SK_TC_INDEX
+	bool "Store tc_index in struct sock"
+	depends on AVM_ENHANCED
+	depends on NET_SCHED
+	default y
+	help
+	  This allows application to store a tc_index in the socket via
+	  SIOCSET_TC_INDEX. Packets arriving on this socket will inherit this.
+	  We need this to automatically give voice traffic better priority.
+
+	  Say y
+
+endif   # if NET
+
+# Used by archs to tell that they support BPF JIT compiler plus which flavour.
+# Only one of the two can be selected for a specific arch since eBPF JIT supersedes
+# the cBPF JIT.
+
+# Classic BPF JIT (cBPF)
+config HAVE_CBPF_JIT
+	bool
+
+# Extended BPF JIT (eBPF)
 config HAVE_EBPF_JIT
 	bool

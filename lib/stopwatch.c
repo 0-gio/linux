@@ -58,9 +58,6 @@ static struct stopwatch *stopwatch_find(const char *name)
 		 * Trying to find a match.
 		 */
 		struct stopwatch *sw = &stopwatches[idx];
-		if (!sw->name) {
-			continue;
-		}
 		if (strcmp(sw->name, name)) {
 			continue;
 		}
@@ -327,6 +324,7 @@ unsigned int stopwatch_register(const char *name, int count,
 {
 	unsigned long flags;
 	struct stopwatch *sw;
+	struct proc_dir_entry *pfe;
 
 	/*
 	 * If we try to register before the stopwatch init, just do
@@ -349,7 +347,9 @@ unsigned int stopwatch_register(const char *name, int count,
 	/*
 	 * Create a node in the stop watch directory.
 	 */
-	proc_create_data(name, 0, stopwatch_root, &stopwatch_fops, (void *)sw);
+	pfe = proc_create_data(name, 0, stopwatch_root, &stopwatch_fops, (void *)sw);
+	if(pfe == NULL)
+
 
 	spin_lock_irqsave(&stopwatch_lock, flags);
 	sw->count = count;
