@@ -19,7 +19,7 @@
 
 #if defined(CONFIG_AVM_FASTIRQ)
 #include <asm/avm_enh/avm_fiq_groups.h>
-#define CLIENT_FIQ_PRIO FIQ_PRIO_MONITOR
+#define CLIENT_FIQ_PRIO FIQ_PRIO_WATCHDOG
 #endif
 
 #include <linux/cpu.h>

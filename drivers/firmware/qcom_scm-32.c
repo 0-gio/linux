@@ -16,11 +16,6 @@
  * 02110-1301, USA.
  */
 
-#ifdef CONFIG_AVM_FASTIRQ
-#include <asm/avm_enh/avm_fiq_groups.h>
-#define CLIENT_FIQ_PRIO FIQ_PRIO_MONITOR
-#endif
-
 #include <linux/slab.h>
 #include <linux/io.h>
 #include <linux/module.h>
@@ -32,13 +27,6 @@
 #include <linux/delay.h>
 
 #include "qcom_scm.h"
-
-#if defined(CONFIG_AVM_FASTIRQ)
-#include <asm/avm_enh/avm_fiq_os.h>
-#define _BUILD_AVM_CONTEXT_FUNC(func) firq_##func
-#else
-#define _BUILD_AVM_CONTEXT_FUNC(func) func
-#endif
 
 #define QCOM_SCM_FLAG_COLDBOOT_CPU0	0x00
 #define QCOM_SCM_FLAG_COLDBOOT_CPU1	0x01
@@ -62,7 +50,7 @@ static struct qcom_scm_entry qcom_scm_wb[] = {
 	{ .flag = QCOM_SCM_FLAG_WARMBOOT_CPU3 },
 };
 
-static DEFINE_RAW_SPINLOCK(qcom_scm_lock);
+static DEFINE_SPINLOCK(qcom_scm_lock);
 
 /**
  * struct qcom_scm_command - one SCM command buffer
@@ -189,29 +177,21 @@ static int qcom_scm_call(struct device *dev, u32 svc_id, u32 cmd_id,
 			 const void *cmd_buf, size_t cmd_len, void *resp_buf,
 			 size_t resp_len)
 {
-	unsigned long flags;
 	int ret;
 	struct qcom_scm_command *cmd;
 	struct qcom_scm_response *rsp;
 	size_t alloc_len = sizeof(*cmd) + cmd_len + sizeof(*rsp) + resp_len;
 	dma_addr_t cmd_phys;
-	const u32 svc_cmd_id = (svc_id << 10) | cmd_id;
 
-	/* This function may be called from a firq context where calling malloc
-	 * is not possible because it is not guarded against firq interrupts.
-	 * Thus it uses a VLA, which is not yet deprecated in v4.4
-	 */
-	u8 cmdbuf[alloc_len + L1_CACHE_BYTES];
-
-	/* Cache align. */
-	cmd = ALIGN((int)&cmdbuf[0], L1_CACHE_BYTES);
-	memset(cmd, 0, alloc_len);
+	cmd = kzalloc(PAGE_ALIGN(alloc_len), GFP_ATOMIC);
+	if (!cmd)
+		return -ENOMEM;
 
 	cmd->len = cpu_to_le32(alloc_len);
 	cmd->buf_offset = cpu_to_le32(sizeof(*cmd));
 	cmd->resp_hdr_offset = cpu_to_le32(sizeof(*cmd) + cmd_len);
 
-	cmd->id = cpu_to_le32(svc_cmd_id);
+	cmd->id = cpu_to_le32((svc_id << 10) | cmd_id);
 	if (cmd_buf)
 		memcpy(qcom_scm_get_command_buffer(cmd), cmd_buf, cmd_len);
 
@@ -223,28 +203,29 @@ static int qcom_scm_call(struct device *dev, u32 svc_id, u32 cmd_id,
 		return -ENOMEM;
 	}
 
-	_BUILD_AVM_CONTEXT_FUNC(raw_spin_lock_irqsave(&qcom_scm_lock, flags));
+	spin_lock(&qcom_scm_lock);
 	ret = smc(cmd_phys);
 	if (ret < 0)
 		ret = qcom_scm_remap_error(ret);
-	_BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore(&qcom_scm_lock, flags));
+	spin_unlock(&qcom_scm_lock);
 	if (ret)
 		goto out;
 
 	do {
 		dma_sync_single_for_cpu(dev, cmd_phys + sizeof(*cmd) + cmd_len,
-				sizeof(*rsp), DMA_FROM_DEVICE);
+					sizeof(*rsp), DMA_FROM_DEVICE);
 	} while (!rsp->is_complete);
 
 	if (resp_buf) {
 		dma_sync_single_for_cpu(dev, cmd_phys + sizeof(*cmd) + cmd_len +
-				le32_to_cpu(rsp->buf_offset),
-				resp_len, DMA_FROM_DEVICE);
+					le32_to_cpu(rsp->buf_offset),
+					resp_len, DMA_FROM_DEVICE);
 		memcpy(resp_buf, qcom_scm_get_response_buffer(rsp),
-				resp_len);
+		       resp_len);
 	}
 out:
 	dma_unmap_single(dev, cmd_phys, alloc_len, DMA_TO_DEVICE);
+	kfree(cmd);
 	return ret;
 }
 
@@ -421,7 +402,6 @@ static bool is_scm_armv8(void)
  */
 static int qcom_scm_call2(u32 fn_id, struct scm_desc *desc)
 {
-        unsigned long flags;
 	int ret, retry_count = 0;
 	u64 x0;
 
@@ -431,7 +411,7 @@ static int qcom_scm_call2(u32 fn_id, struct scm_desc *desc)
 	x0 = fn_id;
 
 	do {
-		_BUILD_AVM_CONTEXT_FUNC(raw_spin_lock_irqsave(&qcom_scm_lock, flags));
+		spin_lock(&qcom_scm_lock);
 
 		desc->ret[0] = desc->ret[1] = desc->ret[2] = 0;
 
@@ -440,7 +420,7 @@ static int qcom_scm_call2(u32 fn_id, struct scm_desc *desc)
 					  desc->args[2], desc->x5,
 					  &desc->ret[0], &desc->ret[1],
 					  &desc->ret[2]);
-		_BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore(&qcom_scm_lock, flags));
+		spin_unlock(&qcom_scm_lock);
 
 		if (ret == QCOM_SCM_V2_EBUSY)
 			msleep(QCOM_SCM_EBUSY_WAIT_MS);
@@ -460,7 +440,6 @@ static int qcom_scm_call2(u32 fn_id, struct scm_desc *desc)
 
 u32 qcom_scm_get_version(void)
 {
-        unsigned long flags;
 	int context_id;
 	static u32 version = -1;
 	register u32 r0 asm("r0");
@@ -469,7 +448,7 @@ u32 qcom_scm_get_version(void)
 	if (version != -1)
 		return version;
 
-	_BUILD_AVM_CONTEXT_FUNC(raw_spin_lock_irqsave(&qcom_scm_lock, flags));
+	spin_lock(&qcom_scm_lock);
 
 	r0 = 0x1 << 8;
 	r1 = (u32)&context_id;
@@ -489,7 +468,7 @@ u32 qcom_scm_get_version(void)
 	} while (r0 == QCOM_SCM_INTERRUPTED);
 
 	version = r1;
-	_BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore(&qcom_scm_lock, flags));
+	spin_unlock(&qcom_scm_lock);
 
 	return version;
 }
@@ -587,46 +566,19 @@ void __qcom_scm_cpu_power_down(u32 flags)
 			flags & QCOM_SCM_FLUSH_FLAG_MASK);
 }
 
-int __qcom_scm_tls_hardening(struct device *dev,
-			struct scm_cmd_buf_t *scm_cmd_buf, size_t buf_size)
-{
-	int ret = 0;
-
-	ret = qcom_scm_call(dev, TZ_SVC_CRYPTO, TZ_CRYPTO_SERVICE_SYM_ID,
-		(void *)scm_cmd_buf, buf_size, NULL, 0);
-
-	return ret;
-}
-
 int __qcom_scm_is_call_available(struct device *dev, u32 svc_id, u32 cmd_id)
 {
 	int ret;
-
-	if (!is_scm_armv8()) {
 	__le32 svc_cmd = cpu_to_le32((svc_id << 10) | cmd_id);
 	__le32 ret_val = 0;
 
-		ret = qcom_scm_call(dev, QCOM_SCM_SVC_INFO,
-				QCOM_IS_CALL_AVAIL_CMD, &svc_cmd,
-				sizeof(svc_cmd), &ret_val, sizeof(ret_val));
+	ret = qcom_scm_call(dev, QCOM_SCM_SVC_INFO, QCOM_IS_CALL_AVAIL_CMD,
+			    &svc_cmd, sizeof(svc_cmd), &ret_val,
+			    sizeof(ret_val));
+	if (ret)
+		return ret;
 
-		if (!ret)
 	return le32_to_cpu(ret_val);
-	} else {
-		__le32 scm_ret;
-		struct scm_desc desc = {0};
-
-		desc.args[0] = SCM_SIP_FNID(svc_id, cmd_id);
-		desc.arginfo = SCM_ARGS(1);
-		ret = qcom_scm_call2(SCM_SIP_FNID(QCOM_SCM_SVC_INFO,
-					QCOM_IS_CALL_AVAIL_CMD), &desc);
-		scm_ret = desc.ret[0];
-
-		if (!ret)
-			return le32_to_cpu(scm_ret);
-	}
-
-	return ret;
 }
 
 int __qcom_qfprom_show_authenticate(struct device *dev, char *buf)
@@ -657,42 +609,6 @@ int __qcom_qfprom_show_authenticate(struct device *dev, char *buf)
 		scm_ret = desc.ret[0];
 		memcpy(buf, auth_buf, sizeof(char));
 		dma_free_coherent(dev, sizeof(*buf), auth_buf, auth_phys);
-
-		if (!ret)
-			return le32_to_cpu(scm_ret);
-	}
-
-	return ret;
-}
-
-int __qcom_sec_upgrade_auth(struct device *dev, unsigned int sw_type,
-				unsigned int img_size, unsigned int load_addr)
-{
-	int ret;
-	struct {
-		unsigned type;
-		unsigned size;
-		unsigned addr;
-	} cmd_buf;
-
-	if (!is_scm_armv8()) {
-		cmd_buf.type = sw_type;
-		cmd_buf.size = img_size;
-		cmd_buf.addr = load_addr;
-		ret = qcom_scm_call(dev, QCOM_SCM_SVC_BOOT,
-					QCOM_KERNEL_AUTH_CMD, &cmd_buf,
-					sizeof(cmd_buf), NULL, 0);
-	} else {
-		__le32 scm_ret;
-		struct scm_desc desc = {0};
-
-		desc.args[0] = sw_type;
-		desc.args[1] = img_size;
-		desc.args[2] = (u64)load_addr;
-		desc.arginfo = SCM_ARGS(3, SCM_VAL, SCM_VAL, SCM_RW);
-		ret = qcom_scm_call2(SCM_SIP_FNID(QCOM_SCM_SVC_BOOT,
-				QCOM_KERNEL_AUTH_CMD), &desc);
-		scm_ret = desc.ret[0];
 
 		if (!ret)
 			return le32_to_cpu(scm_ret);
@@ -975,18 +891,6 @@ static int __qcom_scm_dload_v8(struct device *dev, void *cmd_buf)
 	return le32_to_cpu(desc.ret[0]);
 }
 
-int __qcom_scm_pshold(struct device *dev)
-{
-	long ret;
-
-	if (is_scm_armv8())
-		return -ENOTSUPP;
-
-	ret = qcom_scm_call(dev, QCOM_SCM_SVC_BOOT, SCM_CMD_PSHOLD, NULL, 0, NULL, 0);
-
-	return ret;
-}
-
 int __qcom_scm_dload(struct device *dev, u32 svc_id, u32 cmd_id, void *cmd_buf)
 {
 	long ret;
@@ -1093,7 +997,7 @@ int __qcom_scm_send_cache_dump_addr(struct device *dev, u32 cmd_id,
 	return ret;
 }
 
-static int __qcom_scm_tz_hvc_log_v8(struct device *dev, u32 svc_id, u32 cmd_id,
+static int __qcom_scm_tz_log_v8(struct device *dev, u32 svc_id, u32 cmd_id,
 						u32 log_buf, u32 buf_size)
 {
 	struct scm_desc desc = {0};
@@ -1111,36 +1015,19 @@ static int __qcom_scm_tz_hvc_log_v8(struct device *dev, u32 svc_id, u32 cmd_id,
 	return le32_to_cpu(desc.ret[0]);
 }
 
-int __qcom_scm_hvc_log(struct device *dev, u32 svc_id, u32 cmd_id,
-				void *ker_buf, u32 buf_len)
-{
-	int ret;
-	dma_addr_t log_buf;
-
-	log_buf = dma_map_single(dev, ker_buf, buf_len, DMA_FROM_DEVICE);
-	ret = dma_mapping_error(dev, log_buf);
-
-	if (ret != 0) {
-		pr_err("DMA Mapping Error : %d\n", ret);
-		return -EINVAL;
-	}
-
-	ret = __qcom_scm_tz_hvc_log_v8(dev, svc_id, cmd_id, log_buf, buf_len);
-	dma_unmap_single(dev, log_buf, buf_len, DMA_FROM_DEVICE);
-
-	return ret;
-}
-
 int __qcom_scm_tz_log(struct device *dev, u32 svc_id, u32 cmd_id,
-				void *ker_buf, u32 buf_len)
+				void *ker_buf, u32 *buf_len, u32 **ring_off,
+				struct tzbsp_diag_log_t **log)
 {
 	int ret;
 	struct log_read rdip;
+	struct tzbsp_diag_t *tz_diag;
+	struct tzbsp_diag_t_v8 *tz_diag_v8;
 	dma_addr_t log_buf;
 
 	if (is_scm_armv8()) {
 
-		log_buf = dma_map_single(dev, ker_buf, buf_len,
+		log_buf = dma_map_single(dev, ker_buf, BUF_LEN_V8,
 						DMA_FROM_DEVICE);
 		ret = dma_mapping_error(dev, log_buf);
 
@@ -1149,14 +1036,20 @@ int __qcom_scm_tz_log(struct device *dev, u32 svc_id, u32 cmd_id,
 			return -EINVAL;
 		}
 
-		ret = __qcom_scm_tz_hvc_log_v8(dev, svc_id, cmd_id,
-						log_buf, buf_len);
-		dma_unmap_single(dev, log_buf, buf_len, DMA_FROM_DEVICE);
+		ret = __qcom_scm_tz_log_v8(dev, svc_id, cmd_id,
+						log_buf, BUF_LEN_V8);
+		dma_unmap_single(dev, log_buf, BUF_LEN_V8, DMA_FROM_DEVICE);
 
+		if (ret == 0) {
+			tz_diag_v8 = (struct tzbsp_diag_t_v8 *) ker_buf;
+			*ring_off = (uint32_t *)&(tz_diag_v8->ring_off);
+			*log = (struct tzbsp_diag_log_t *) &tz_diag_v8->log;
+			*buf_len = BUF_LEN_V8;
+		}
 	} else {
 
-		rdip.buf_size = buf_len;
-		rdip.log_buf = dma_map_single(dev, ker_buf, buf_len,
+		rdip.buf_size = BUF_LEN_V7;
+		rdip.log_buf = dma_map_single(dev, ker_buf, BUF_LEN_V7,
 						DMA_FROM_DEVICE);
 		ret = dma_mapping_error(dev, rdip.log_buf);
 
@@ -1167,9 +1060,15 @@ int __qcom_scm_tz_log(struct device *dev, u32 svc_id, u32 cmd_id,
 
 		ret = qcom_scm_call(dev, svc_id, cmd_id, &rdip,
 					sizeof(struct log_read), NULL, 0);
-		dma_unmap_single(dev, rdip.log_buf, buf_len,
+		dma_unmap_single(dev, rdip.log_buf, BUF_LEN_V7,
 						DMA_FROM_DEVICE);
 
+		if (ret == 0) {
+			tz_diag = (struct tzbsp_diag_t *) ker_buf;
+			*ring_off = (uint32_t *) &(tz_diag->ring_off);
+			*log = (struct tzbsp_diag_log_t *) &tz_diag->log;
+			*buf_len = BUF_LEN_V7;
+		}
 	}
 
 	return ret;

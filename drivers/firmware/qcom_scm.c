@@ -80,17 +80,6 @@ static void qcom_scm_clk_disable(void)
 	clk_disable_unprepare(__scm->bus_clk);
 }
 
-int qcom_scm_tls_hardening(struct scm_cmd_buf_t *scm_cmd_buf,
-							size_t buf_size)
-{
-	int ret = 0;
-
-	ret = __qcom_scm_tls_hardening(__scm->dev, scm_cmd_buf, buf_size);
-
-	return ret;
-}
-EXPORT_SYMBOL(qcom_scm_tls_hardening);
-
 /**
  * qcom_qfprom_show_authenticate() - Authenticate the signed image
  */
@@ -214,30 +203,6 @@ int qcom_scm_regsave(u32 svc_id, u32 cmd_id, void *scm_regsave,
 
 }
 EXPORT_SYMBOL(qcom_scm_regsave);
-
-int qcom_sec_upgrade_auth(unsigned int sw_type, unsigned int img_size,
-				 unsigned int load_addr)
-{
-	return __qcom_sec_upgrade_auth(__scm->dev, sw_type,
-						img_size, load_addr);
-}
-EXPORT_SYMBOL(qcom_sec_upgrade_auth);
-
-/**
- * qcom_scm_sec_auth_available() - Check if SEC_AUTH is supported.
- *
- * Return true if SEC_AUTH is supported, false if not.
- */
-bool qcom_scm_sec_auth_available(void)
-{
-	int ret;
-
-	ret = __qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_SEC_AUTH,
-						QCOM_SCM_CMD_SEC_AUTH);
-
-	return ret > 0 ? true : false;
-}
-EXPORT_SYMBOL(qcom_scm_sec_auth_available);
 
 /**
  * qcom_scm_pas_supported() - Check if the peripheral authentication service is
@@ -552,22 +517,6 @@ int qcom_scm_dload(u32 svc_id, u32 cmd_id, void *cmd_buf)
 }
 EXPORT_SYMBOL(qcom_scm_dload);
 
-int qcom_scm_pshold(void)
-{
-	int ret;
-
-	ret = qcom_scm_clk_enable();
-	if (ret)
-		return ret;
-	ret = __qcom_scm_pshold(__scm->dev);
-
-	qcom_scm_clk_disable();
-
-	return ret;
-}
-
-EXPORT_SYMBOL(qcom_scm_pshold);
-
 int qcom_scm_sdi(u32 svc_id, u32 cmd_id)
 {
 	int ret;
@@ -633,30 +582,24 @@ int qcom_scm_send_cache_dump_addr(u32 cmd_id, void *cmd_buf, u32 size)
 }
 EXPORT_SYMBOL(qcom_scm_send_cache_dump_addr);
 
-int qcom_scm_tz_log(u32 svc_id, u32 cmd_id, void *ker_buf, u32 buf_len)
+int qcom_scm_tz_log(u32 svc_id, u32 cmd_id, void *ker_buf, u32 *buf_len,
+			u32 **ring_off,	struct tzbsp_diag_log_t **log)
 {
-	return __qcom_scm_tz_log(__scm->dev, SCM_SVC_INFO, TZ_INFO_GET_DIAG_ID,
-					ker_buf, buf_len);
+	return __qcom_scm_tz_log(__scm->dev, svc_id, cmd_id, ker_buf, buf_len,
+					ring_off, log);
 }
 EXPORT_SYMBOL(qcom_scm_tz_log);
 
-int qcom_scm_hvc_log(void *ker_buf, u32 buf_len)
-{
-	return __qcom_scm_hvc_log(__scm->dev, SCM_SVC_INFO,
-			HVC_INFO_GET_DIAG_ID, ker_buf, buf_len);
-}
-EXPORT_SYMBOL(qcom_scm_hvc_log);
-
-#ifdef CONFIG_AVM_FASTIRQ
+#if CONFIG_AVM_FASTIRQ
 int qcom_scm_avm_wdt_config(u32 enable, u32 bark_ms, u32 bite_ms)
 {
-	return __qcom_scm_avm_wdt_config(__scm->dev, enable,
-					bark_ms, bite_ms);
+			return __qcom_scm_avm_wdt_config(__scm->dev, enable,
+												bark_ms, bite_ms);
 }
 EXPORT_SYMBOL(qcom_scm_avm_wdt_config);
 int qcom_scm_avm_wdt_pet(void)
 {
-	return __qcom_scm_avm_wdt_pet(__scm->dev);
+			return __qcom_scm_avm_wdt_pet(__scm->dev);
 }
 EXPORT_SYMBOL(qcom_scm_avm_wdt_pet);
 #endif /* CONFIG_AVM_FASTIRQ */

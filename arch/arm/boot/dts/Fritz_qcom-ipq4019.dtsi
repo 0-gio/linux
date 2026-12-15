@@ -123,10 +123,6 @@
 			wdt_secure_irq = <213>;
 		};
 
-		qca,tzlog {
-			compatible = "qca,tzlog";
-		};
-
 		tcsr: tcsr@194b000 {
 			status = "ok";
 		};
@@ -170,56 +166,5 @@
 			>;
 		};
 
-		edma@c080000 {
-			/* The interrupts 217..226 are not connected to any
-			 * hardware. They are used for AVM interrupts
-			 * AVM_IRQ_MESSAGING_START and below.
-			 * TODO: Remove this block if we have a more generic
-			 * solution for installing these interrupts in the
-			 * kernel.
-			 */
-			interrupts = <0 65 1>,
-					<0 66 1>,
-					<0 67 1>,
-					<0 68 1>,
-					<0 69 1>,
-					<0 70 1>,
-					<0 71 1>,
-					<0 72 1>,
-					<0 73 1>,
-					<0 74 1>,
-					<0 75 1>,
-					<0 76 1>,
-					<0 77 1>,
-					<0 78 1>,
-					<0 79 1>,
-					<0 80 1>,
-					<0 240 1>,
-					<0 241 1>,
-					<0 242 1>,
-					<0 243 1>,
-					<0 244 1>,
-					<0 245 1>,
-					<0 246 1>,
-					<0 247 1>,
-					<0 248 1>,
-					<0 249 1>,
-					<0 250 1>,
-					<0 251 1>,
-					<0 252 1>,
-					<0 253 1>,
-					<0 254 1>,
-					<0 255 1>,
-					<0 217 1>,
-					<0 218 1>,
-					<0 219 1>,
-					<0 220 1>,
-					<0 221 1>,
-					<0 222 1>,
-					<0 223 1>,
-					<0 224 1>,
-					<0 225 1>,
-					<0 226 1>;
-		};
 	};
 };

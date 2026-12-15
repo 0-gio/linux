@@ -49,49 +49,44 @@
 	};
 };
 
-&tlmm {
-	pinctrl-0 = <&btcoex_pins>;
-	pinctrl-names = "default";
+&CPU0 {
+	operating-points-v2 = <&cpu0_opp_table>;
+	voltage-tolerance = <1>;
+	cpu0-supply = <&s3>;
+};
 
-	btcoex_pins: btcoex_pins {
-		mux_0 {
-			pins = "gpio64";
-			function = "pta1_1";
-			drive-strength = <6>;
-			bias-pull-down;
-		};
-		mux_1 {
-			pins = "gpio65";
-			function = "pta1_2";
-			drive-strength = <6>;
-			bias-pull-down;
-		};
-		mux_2 {
-			pins = "gpio66";
-			function = "pta1_0";
-			drive-strength = <6>;
-			bias-pull-down;
-		};
-		mux_3 {
-			pins = "gpio54";
-			function = "pta2_0";
-			drive-strength = <6>;
-			bias-pull-down;
-		};
-		 mux_4 {
-			pins = "gpio55";
-			function = "pta2_1";
-			drive-strength = <6>;
-			bias-pull-down;
-		};
-		 mux_5 {
-			pins = "gpio56";
-			function = "pta2_2";
-			drive-strength = <6>;
-			bias-pull-down;
+&CPU1 {
+	operating-points-v2 = <&cpu0_opp_table>;
+	voltage-tolerance = <1>;
+	cpu-supply = <&s3>;
+};
+
+&CPU2 {
+	operating-points-v2 = <&cpu0_opp_table>;
+	voltage-tolerance = <1>;
+	cpu-supply = <&s3>;
+};
+
+&CPU3 {
+	operating-points-v2 = <&cpu0_opp_table>;
+	voltage-tolerance = <1>;
+	cpu-supply = <&s3>;
+};
+
+&cpus {
+	cpu0_opp_table: opp_table0 {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp00 {
+			opp-hz = /bits/ 64 <1689600000>;
+			opp-microvolt = <864000>;
+			clock-latency-ns = <200000>;
 		};
 	};
+};
 
+&tlmm {
 	mdio_pins: mdio_pinmux {
 		mux_0 {
 			pins = "gpio68";
@@ -105,6 +100,13 @@
 			drive-strength = <8>;
 			bias-pull-up;
 		};
+		mux_2 {
+			pins = "gpio44";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+
 	};
 
 	uart_pins: uart_pins {
@@ -237,15 +239,6 @@
 		};
 	};
 
-	button_pins: button_pins {
-		wps_button {
-			pins = "gpio57";
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-up;
-		};
-	};
-
 	uniphy_pins: uniphy_pinmux {
 		mux {
 			pins = "gpio60";
@@ -264,24 +257,10 @@
 };
 
 &soc {
-	gpio_keys {
-		compatible = "gpio-keys";
-		pinctrl-0 = <&button_pins>;
-		pinctrl-names = "default";
-
-		button@1 {
-			label = "wps";
-			linux,code = <KEY_WPS_BUTTON>;
-			gpios = <&tlmm 57 GPIO_ACTIVE_LOW>;
-			linux,input-type = <1>;
-			debounce-interval = <60>;
-		};
-	};
-
 	mdio@90000 {
 		pinctrl-0 = <&mdio_pins>;
 		pinctrl-names = "default";
-		phy-reset-gpio = <&tlmm 37 0>;
+		phy-reset-gpio = <&tlmm 37 0 &tlmm 44 1>;
 		phy0: ethernet-phy@0 {
 			reg = <0>;
 		};
@@ -439,17 +418,11 @@
 						sp = <36>;
 						cfg = <0 8 0 8>;
 					};
-					group@1 {
-						sp = <37>;
-						cfg = <1 9 1 9>;
-					};
 				};
 				l0scheduler {
 					group@0 {
 						ucast_queue = <144>;
-						ucast_loop_pri = <16>;
 						mcast_queue = <272>;
-						mcast_loop_pri = <4>;
 						cfg = <36 0 48 0 48>;
 					};
 				};
@@ -461,17 +434,11 @@
 						sp = <40>;
 						cfg = <0 12 0 12>;
 					};
-					group@1 {
-						sp = <41>;
-						cfg = <1 13 1 13>;
-					};
 				};
 				l0scheduler {
 					group@0 {
 						ucast_queue = <160>;
-						ucast_loop_pri = <16>;
 						mcast_queue = <276>;
-						mcast_loop_pri = <4>;
 						cfg = <40 0 64 0 64>;
 					};
 				};
@@ -483,17 +450,11 @@
 						sp = <44>;
 						cfg = <0 16 0 16>;
 					};
-					group@1 {
-						sp = <45>;
-						cfg = <1 17 1 17>;
-					};
 				};
 				l0scheduler {
 					group@0 {
 						ucast_queue = <176>;
-						ucast_loop_pri = <16>;
 						mcast_queue = <280>;
-						mcast_loop_pri = <4>;
 						cfg = <44 0 80 0 80>;
 					};
 				};
@@ -505,17 +466,11 @@
 						sp = <48>;
 						cfg = <0 20 0 20>;
 					};
-					group@1 {
-						sp = <49>;
-						cfg = <1 21 1 21>;
-					};
 				};
 				l0scheduler {
 					group@0 {
 						ucast_queue = <192>;
-						ucast_loop_pri = <16>;
 						mcast_queue = <284>;
-						mcast_loop_pri = <4>;
 						cfg = <48 0 96 0 96>;
 					};
 				};
@@ -527,17 +482,11 @@
 						sp = <52>;
 						cfg = <0 24 0 24>;
 					};
-					group@1 {
-						sp = <53>;
-						cfg = <1 25 1 25>;
-					};
 				};
 				l0scheduler {
 					group@0 {
 						ucast_queue = <208>;
-						ucast_loop_pri = <16>;
 						mcast_queue = <288>;
-						mcast_loop_pri = <4>;
 						cfg = <52 0 112 0 112>;
 					};
 				};
@@ -549,17 +498,11 @@
 						sp = <56>;
 						cfg = <0 28 0 28>;
 					};
-					group@1 {
-						sp = <57>;
-						cfg = <1 29 1 29>;
-					};
 				};
 				l0scheduler {
 					group@0 {
 						ucast_queue = <224>;
-						ucast_loop_pri = <16>;
 						mcast_queue = <292>;
-						mcast_loop_pri = <4>;
 						cfg = <56 0 128 0 128>;
 					};
 				};
@@ -737,8 +680,8 @@
 
 &sdhc_1 {
 	qcom,clk-rates = <400000 25000000 50000000 100000000 \
-			 192000000 384000000>;
-	qcom,bus-speed-mode = "HS400_1p8v", "HS200_1p8v", "DDR_1p8v";
+			 192000000>;
+	qcom,bus-speed-mode = "HS200_1p8v", "DDR_1p8v";
 	qcom,nonremovable;
 	status = "ok";
 };

@@ -1292,37 +1292,38 @@ int __isolate_lru_page(struct page *page, isolate_mode_t mode)
 	ret = -EBUSY;
 
 #if defined(CONFIG_AVM_LOW_MEMORY_STRATEGY)
-	/*
-	 * ACHTUNG:
-	 *
-	 * Dynamischer Speicherfreigabe Hack zum Verhindern der Freigabe mehrfach
-	 * belegter Blöcke
-	 */
-	{
-		static unsigned int busy_level = 1 << 2;
-		const unsigned int MAX_BUSY_LEVEL = 10 << 2;
-		const unsigned int MIN_BUSY_LEVEL = 1 << 2;
+    /*--------------------------------------------------------------------------------------*\
+     * ACHTUNG:
+     *
+     * Dynamischer Speicherfreigabe Hack zum Verhindern der Freigabe mehrfach 
+     * belegter Blöcke
+    \*--------------------------------------------------------------------------------------*/
+    {
+        static unsigned int busy_level = 1 << 2;
+        const unsigned int MAX_BUSY_LEVEL = 10 << 2;
+        const unsigned int MIN_BUSY_LEVEL = 1 << 2;
+        if(unlikely(atomic_read(&(page->_count)) > (busy_level >> 2))) {
+            /*------------------------------------------------------------------------------*\
+             * wir haben einen Block nicht freigegeben. Der countwert dieses Blockes war
+             * größer als busylevel/4. Der Busylevel soll etwas gesenkt werden um die 
+             * Wahrscheinlichkeit start belegt Blöcke freizugeben zu erhöhen
+            \*------------------------------------------------------------------------------*/
+            busy_level--;
 
-		if (unlikely(atomic_read(&(page->_count)) > (busy_level >> 2))) {
-			/*
-			 * wir haben einen Block nicht freigegeben. Der countwert dieses Blockes war
-			 * größer als busylevel/4. Der Busylevel soll etwas gesenkt werden um die
-			 * Wahrscheinlichkeit start belegt Blöcke freizugeben zu erhöhen
-			 */
-			busy_level--;
+            if(busy_level < MIN_BUSY_LEVEL) {
+                busy_level = MIN_BUSY_LEVEL;
+            }
 
-			if (busy_level < MIN_BUSY_LEVEL) {
-				busy_level = MIN_BUSY_LEVEL;
-			}
+            return ret;
+        }
+        busy_level++;
 
-			return ret;
-		}
-		busy_level++;
-
-		if (busy_level > MAX_BUSY_LEVEL) {
-			busy_level = MAX_BUSY_LEVEL;
-		}
-	}
+        if(busy_level > MAX_BUSY_LEVEL) {
+            busy_level = MAX_BUSY_LEVEL;
+        }
+    }
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
 #endif /*--- #if defined(CONFIG_AVM_LOW_MEMORY_STRATEGY) ---*/
 
 	/*

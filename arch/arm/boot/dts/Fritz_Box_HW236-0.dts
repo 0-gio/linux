@@ -19,15 +19,17 @@
 #include "../../../../include/linux/avm_hw_config_def.h"
 
 / {
+
 	model = "AVM FRITZ!Box 7530";
+	compatible = "qcom,ipq4019";
 
-	avm-hw-revision{
-		compatible = "avm,avm_hw_revision";
-		revision = "236";
-		subrevision = "0";
-	};
+    avm-hw-revision{
+        compatible = "avm,avm_hw_revision";
+        revision = "236";
+        subrevision = "0";
+    };
 
-	soc {
+    soc {
 		#address-cells = <1>;
 		#size-cells = <1>;
 		vccq_sd0: regulator@0 {
@@ -116,29 +118,29 @@
 			status = "ok";
 
 			nandcs@0 {
-				compatible = "qcom,nandcs", "avm,nand_partitions";
+					compatible = "qcom,nandcs", "avm,nand_partitions";
 			};
 			/* Partitionen werden vom Urlader eingetragen */
 			/*
 			kernel {
-				label = "kernel";
-				reg = <0x00B00000 0x00400000>;
+					label = "kernel";
+					reg = <0x00B00000 0x00400000>;
 			};
 			urlader {
-				label = "urlader";
-				reg = <0x00000000 0x002C0000>;
+					label = "urlader";
+					reg = <0x00000000 0x002C0000>;
 			};
 			nand-tffs {
-				label = "nand-tffs";
-				reg = <0x002C0000 0x00840000>;
+					label = "nand-tffs";
+					reg = <0x002C0000 0x00840000>;
 			};
 			reserved-kernel {
-				label = "reserved-kernel";
-				reg = <0x00F00000 0x00400000>;
+					label = "reserved-kernel";
+					reg = <0x00F00000 0x00400000>;
 			};
 			ubi {
-				label = "ubi";
-				reg = <0x01300000 0x06D00000>;
+					label = "ubi";
+					reg = <0x01300000 0x06D00000>;
 			};
 			*/
 		};
@@ -225,7 +227,7 @@
 		};
 
 		clock-controller@7700038 {
-			status = "ok";
+				status = "ok";
 		};
 
 		pwm {
@@ -235,174 +237,157 @@
 		};
 		/* start of pcmlink */
 		tdm@0 {
-			status = "ok";
+				status = "ok";
 		};
 		qca-pcm-tdm@7709000 {
-			status = "ok";
+				status = "ok";
 		};
 		audio: audio@7700000 {
-			status = "ok";
+				status = "ok";
 		};
 		pcm: pcm@7704000 {
-			status = "ok";
+				status = "ok";
 		};
 		mbox0: mbox@7708000 {
-			status = "ok";
+				status = "ok";
 		};
 		mbox1: mbox@770a000 {
-			status = "ok";
+				status = "ok";
 		};
 		mbox2: mbox@770c000 {
-			status = "ok";
+				status = "ok";
 		};
 		mbox3: mbox@770e000 {
-			status = "ok";
+				status = "ok";
 		};
 		mbox4: mbox@7706000 {
-			status = "ok";
+				status = "ok";
 		};
 		stereo0: stereo@7709000 {
-			status = "ok";
+				status = "ok";
 		};
 		stereo1: stereo@770b000 {
-			status = "ok";
+				status = "ok";
 		};
 		stereo2: stereo@770d000 {
-			status = "ok";
+				status = "ok";
 		};
 		stereo3: stereo@770f000 {
-			status = "ok";
+				status = "ok";
 		};
 		/* end of pcmlink */
 
-		cpu_freq_ipq40xx {
-			compatible = "qca,ipq40xx_freq";
-			clock-latency = <100000>;
-			qcom,cpufreq-table =
-				< 200000 >,
-				< 500000 >,
-				< 710000 >;
-		};
-		/* 20180302 AVM/VGJ USB2 not present on this board */
-		usb2: usb2@6000000 {
-			status = "disable";
-		};
-	};
-
-	avm_gpio {
-		compatible = "avm,avm_gpio_generic";
-
-		gpio_avm_led_info {
-			value = <633>;  /* LED2 */
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
-			value_overwrite = <178>;
-		};
-		gpio_avm_led_info_red {
-			value = <632>;  /* LED3 */
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
-			value_overwrite = <178>;
-		};
-		gpio_avm_led_wlan {
-			value = <34>;  /* LED1 */
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
-		};
-		gpio_avm_led_fon {
-			value = <35>;  /* LED3 */
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
-		};
-		gpio_avm_led_power {
-			value = <39>;  /* LED4 */
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
-		};
-		gpio_avm_led_connect {
-			value = <45>;  /* LED4 */
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
-		};
-		gpio_avm_button_wlan {
-			value = <42>;
-			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
-		};
-		gpio_avm_button_connect {
-			value = <41>;
-			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
-		};
-		gpio_avm_button_dect {
-			value = <43>;
-			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
-		};
-		gpio_avm_dim_leds {
-			value = <630>;
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
-		};
-		gpio_avm_dect_reset{
-			value = <40>;
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
-		};
-		gpio_avm_dect_rd {
-			value = <16>;
-			param = <AVM_DEF_HW_PARAM_NO_PARAM>;
-		};
-		gpio_avm_pcmlink_fsc {
-			value    = <22>;
-			param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
-			function = <AVM_DEF_HW_FUNCTION_PINMUX2>;
-		};
-		gpio_avm_pcmlink_fsc_2 {
-			value    = <26>;
-			param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
-			function = <AVM_DEF_HW_FUNCTION_PINMUX3>;
-		};
-		gpio_avm_pcmlink_dcl {
-			value = <21>;
-			param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
-			function = <AVM_DEF_HW_FUNCTION_PINMUX2>;
-		};
-		gpio_avm_pcmlink_dcl_2 {
-			value = <25>;
-			param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
-			function = <AVM_DEF_HW_FUNCTION_PINMUX3>;
-		};
-		gpio_avm_pcmlink_mcl {
-			value = <20>;
-			param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
-			function = <AVM_DEF_HW_FUNCTION_PINMUX2>;
-		};
-		gpio_avm_pcmlink_mcl_2 {
-			value = <24>;
-			param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
-			function = <AVM_DEF_HW_FUNCTION_PINMUX3>;
-		};
-		gpio_avm_pcmlink_di {
-			value = <23>;
-			param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
-			function = <AVM_DEF_HW_FUNCTION_PINMUX3>;
-		};
-		gpio_avm_pcmlink_do {
-			value = <27>;
-			param    = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
-			function = <AVM_DEF_HW_FUNCTION_PINMUX3>;
-		};
-		gpio_avm_usb_power_enable {
-			value = <49>;
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
-		};
-	};
-
-	avm_netdev_map {
-		compatible = "avm,port_netdev";
-
-		lan1 {
-			netdev = "eth0";
-		};
-		lan2 {
-			netdev = "eth1";
-		};
-		lan3 {
-			netdev = "eth2";
-		};
-		lan4 {
-			netdev = "eth3";
-		};
+       avm_gpio {
+           compatible = "avm,avm_gpio_generic";
+           gpio_avm_led_info {
+               value = <633>;  /* LED2 */
+               param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+           };
+           gpio_avm_led_info_red {
+               value = <632>;  /* LED3 */
+               param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+           };
+           gpio_avm_led_wlan {
+               value = <34>;  /* LED1 */
+               param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+           };
+           gpio_avm_led_fon {
+               value = <35>;  /* LED3 */
+               param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+           };
+           gpio_avm_led_power {
+               value = <39>;  /* LED4 */
+               param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+           };
+           gpio_avm_led_connect {
+               value = <45>;  /* LED4 */
+               param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+           };
+           gpio_avm_button_wlan {
+               value = <42>;
+               param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+           };
+           gpio_avm_button_connect {
+               value = <41>;
+               param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+           };
+           gpio_avm_button_dect {
+               value = <43>;
+               param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+           };
+           gpio_avm_led_high1 {
+               value = <30>;
+               param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+           };
+           gpio_avm_led_high2 {
+               value = <31>;
+               param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+           };
+           gpio_avm_dect_reset{
+               value = <40>;
+               param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+           };
+           gpio_avm_dect_rd {
+               value = <16>;
+               param = <AVM_DEF_HW_PARAM_NO_PARAM>;
+           };
+           gpio_avm_pcmlink_fsc {
+               value    = <22>;
+               param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+               function = <AVM_DEF_HW_FUNCTION_PINMUX2>;
+           };
+           gpio_avm_pcmlink_fsc_2 {
+               value    = <26>;
+               param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+               function = <AVM_DEF_HW_FUNCTION_PINMUX3>;
+           };
+           gpio_avm_pcmlink_dcl {
+               value = <21>;
+               param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+               function = <AVM_DEF_HW_FUNCTION_PINMUX2>;
+           };
+           gpio_avm_pcmlink_dcl_2 {
+               value = <25>;
+               param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+               function = <AVM_DEF_HW_FUNCTION_PINMUX3>;
+           };
+           gpio_avm_pcmlink_mcl {
+               value = <20>;
+               param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+               function = <AVM_DEF_HW_FUNCTION_PINMUX2>;
+           };
+           gpio_avm_pcmlink_mcl_2 {
+               value = <24>;
+               param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+               function = <AVM_DEF_HW_FUNCTION_PINMUX3>;
+           };
+           gpio_avm_pcmlink_di {
+               value = <23>;
+               param    = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+               function = <AVM_DEF_HW_FUNCTION_PINMUX3>;
+           };
+           gpio_avm_pcmlink_do {
+               value = <27>;
+               param    = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+               function = <AVM_DEF_HW_FUNCTION_PINMUX3>;
+           };
+           gpio_avm_usb_power_enable {
+               value = <49>;
+               param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+           };
+       };
+       cpu_freq_ipq40xx {
+           compatible = "qca,ipq40xx_freq";
+           clock-latency = <100000>;
+           qcom,cpufreq-table =
+               < 200000 >,
+               < 500000 >,
+               < 710000 >;
+       };
+       /* 20180302 AVM/VGJ USB2 not present on this board */
+       usb2: usb2@6000000 {
+               status = "disable";
+       };
 	};
 };
 

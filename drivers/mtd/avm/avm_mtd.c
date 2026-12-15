@@ -7,14 +7,12 @@
 #include <linux/root_dev.h>
 #if defined(CONFIG_TFFS)
 #include <linux/tffs.h>
-#include "../../char/tffs/tffs_local.h"
 #endif
 #if defined(CONFIG_MTD_UBI)
 #include <linux/moduleparam.h>
 #include <linux/mtd/ubi.h>
 #endif
 #include <linux/slab.h>
-#include <linux/avm_mtd.h>
 
 struct mtd_info *urlader_mtd __attribute__((weak));
 
@@ -145,11 +143,6 @@ void __init mtd_add_handler(struct mtd_info *mtd)
 {
 
 	char root_dev[64];
-	/* TODO: Remove the arch dependend CONFIG from TFFS and from here! */
-#if defined(CONFIG_TFFS_DEV_LEGACY) && TFFS3_VERSION >= TFFS_VERSION(3, 1) && \
-	defined(CONFIG_ARCH_IPQ807x)
-	static int tffs_mtds_found;
-#endif
 
 #if defined(CONFIG_MTD_UBI)
 	unsigned char *recover = NULL, *p = prom_getenv("firmware_info");
@@ -187,27 +180,16 @@ void __init mtd_add_handler(struct mtd_info *mtd)
 		pr_debug("[%s] mtd%d[%s] set urlader_mtd.\n", __func__, mtd->index,
 				mtd->name);
 #if defined(CONFIG_TFFS)
-#if defined(CONFIG_TFFS_DEV_LEGACY)
 	} else if (strcmp(mtd->name, "tffs (1)") == 0) {
 		tffs_mtd[0] = mtd->index;
-#if TFFS_VERSION(3, 1) <= TFFS3_VERSION && defined(CONFIG_ARCH_IPQ807x)
-		tffs_mtds_found |= 1;
-#endif
 		pr_debug("[%s] mtd%d[%s] set tffs mtd 0\n", __func__, mtd->index,
 				mtd->name);
 	} else if (strcmp(mtd->name, "tffs (2)") == 0) {
 		tffs_mtd[1] = mtd->index;
-#if TFFS_VERSION(3, 1) <= TFFS3_VERSION && defined(CONFIG_ARCH_IPQ807x)
-		tffs_mtds_found |= 2;
-#endif
 		pr_debug("[%s] mtd%d[%s] set tffs mtd 1\n", __func__, mtd->index,
 				mtd->name);
-#endif
 	} else if(!strcmp(mtd->name, "nand-tffs")) {
 		TFFS3_Register_NAND(mtd);
-#if TFFS_VERSION(3, 1) <= TFFS3_VERSION && defined(CONFIG_ARCH_IPQ807x)
-		TFFS3_Backend_Ready();
-#endif
 		pr_debug("[%s] tffs3 on MTD %s\n", __func__, mtd->name);
 #endif
 #if defined(CONFIG_MTD_UBI)
@@ -231,11 +213,6 @@ void __init mtd_add_handler(struct mtd_info *mtd)
 		ROOT_DEV = MKDEV(MTD_BLOCK_MAJOR, mtd->index);
 	}
 
-#if defined(CONFIG_TFFS_DEV_LEGACY) && TFFS_VERSION(3, 1) <= TFFS3_VERSION && \
-	defined(CONFIG_ARCH_IPQ807x)
-	if (tffs_mtds_found == 3)
-		TFFS3_Backend_Ready();
-#endif
 }
 
 void mtd_rm_handler(struct mtd_info *mtd)

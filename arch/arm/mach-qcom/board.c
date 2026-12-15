@@ -20,7 +20,6 @@
 #include <linux/clocksource.h>
 #include <linux/clk-provider.h>
 
-#include <asm/mach/map.h>
 #include <asm/mach/arch.h>
 
 static const char * const qcom_dt_match[] __initconst = {

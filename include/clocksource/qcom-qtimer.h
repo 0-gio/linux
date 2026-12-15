@@ -19,7 +19,7 @@ void qtimer_ipq40xx_set_next_event(qtimer_ipq40xx qtim, unsigned int cycles);
 
 void qtimer_ipq40xx_enable(qtimer_ipq40xx qtim, uint8_t enable, uint8_t mask_irq);
 
-extern const void* __iomem apcs_qtmr_base ;
+extern void* __iomem apcs_qtmr_base ;
 
 #define APCS_QTMR_AC_CNTFRQ          apcs_qtmr_base + 0x0
 #define APCS_QTMR_AC_CNTSR           apcs_qtmr_base + 0x4

@@ -20,16 +20,14 @@
 #include <dt-bindings/clock/qca,apss-ipq807x.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/gpio/gpio.h>
-#include "qcom-ipq807x-mhi.dtsi"
 
 / {
-/* Not allowed for AVM TZ BF2.10
-    psci {
+	psci {
 		compatible = "arm,psci-1.0";
 		method = "smc";
 		status = "ok";
 	};
-*/
+
 	cpus: cpus {
 		#address-cells = <0x1>;
 		#size-cells = <0x0>;
@@ -40,7 +38,7 @@
 			reg = <0x0>;
 			clocks = <&apss_clk APCS_ALIAS0_CORE_CLK>;
 			clock-names = "cpu";
-			enable-method = "qcom,arm-cortex-acc";
+			enable-method = "psci";
 			qcom,acc = <&acc0>;
 			next-level-cache = <&L2_0>;
 			cpu-idle-states = <>;
@@ -54,7 +52,7 @@
 		CPU1: cpu@1 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a53";
-			enable-method = "qcom,arm-cortex-acc";
+			enable-method = "psci";
 			reg = <0x1>;
 			clocks = <&apss_clk APCS_ALIAS0_CORE_CLK>;
 			clock-names = "cpu";
@@ -66,7 +64,7 @@
 		CPU2: cpu@2 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a53";
-			enable-method = "qcom,arm-cortex-acc";
+			enable-method = "psci";
 			reg = <0x2>;
 			clocks = <&apss_clk APCS_ALIAS0_CORE_CLK>;
 			clock-names = "cpu";
@@ -78,7 +76,7 @@
 		CPU3: cpu@3 {
 			device_type = "cpu";
 			compatible = "arm,cortex-a53";
-			enable-method = "qcom,arm-cortex-acc";
+			enable-method = "psci";
 			reg = <0x3>;
 			clocks = <&apss_clk APCS_ALIAS0_CORE_CLK>;
 			clock-names = "cpu";
@@ -111,7 +109,7 @@
 
 	memory {
 		device_type = "memory";
-		/*reg = <0x0 0x40000000 0x0 0x20000000>;*/ /*Will be inserted by bootloader */
+		reg = <0x0 0x40000000 0x0 0x20000000>;
 	};
 
 	/*
@@ -149,13 +147,13 @@
 	 * |        |              |                         |
 	 * |        |              |                         |
 	 * |        |              |                         |
-	 * |   Q6   |  0x4B000000  |          85MB           |
+	 * |   Q6   |  0x4B000000  |          80MB           |
 	 * |        |              |                         |
 	 * |        |              |                         |
 	 * |        |              |                         |
 	 * +--------+--------------+-------------------------+
 	 * |                                                 |
-	 * |      Rest of the memory for Linux               |
+	 * |      Linux Memory for variants above 256MB      |
 	 * |                                                 |
 	 * +=================================================+
 	 */
@@ -192,7 +190,7 @@
 
 		wcnss@4b000000 {
 			no-map;
-			reg = <0x0 0x4b000000 0x0 0x05500000>;
+			reg = <0x0 0x4b000000 0x0 0x05000000>;
 		};
 	};
 
@@ -202,8 +200,6 @@
 		};
 		qfprom {
 			compatible = "qcom,qfprom-sec";
-			img-addr = <0x40000000>;
-			img-size = <0x01000000>;
 		};
 	};
 
@@ -231,11 +227,6 @@
 		acc3:clock-controller@b1b8000 {
 			compatible = "qcom,arm-cortex-acc";
 			reg = <0x0b1b8000 0x1000>;
-		};
-
-		restart@4ab000 {
-			compatible = "qcom,pshold";
-			reg = <0x4ab000 0x4>;
 		};
 
 		tlmm: pinctrl@1000000 {
@@ -394,11 +385,6 @@
 			qcom,offset-page-indices = <56>;
 		};
 
-		tlmm_csr: syscon@1100000 {
-			compatible = "syscon";
-			reg = <0x1100000 0xAFFF>;
-		};
-
 		sdhc_1: sdhci@7824900 {
 			compatible = "qcom,sdhci-msm";
 			reg = <0x7824900 0x500>, <0x7824000 0x800>;
@@ -408,9 +394,7 @@
 			interrupt-names = "hc_irq", "pwr_irq";
 
 			qcom,bus-width = <8>;
-			qcom,max_clk = <384000000>;
-
-			syscon = <&tlmm_csr 0xA000 0xFFFFFE7F>;
+			qcom,max_clk = <192000000>;
 
 			qcom,dedicated-io = <1>;
 
@@ -538,11 +522,6 @@
 			hwlocks = <&tcsr_mutex 0>;
 		};
 
-		tzlog: qca,tzlog {
-			compatible = "qca,tz64-hv-log";
-			interrupts = <0 244 1>;
-		};
-
 		tcsr_mutex_block: syscon@1905000 {
 			compatible = "syscon";
 			reg = <0x1905000 0x8000>;
@@ -562,7 +541,7 @@
 		};
 
 		ess-switch@3a000000 {
-			compatible = "qcom,ess-switch-ipq807x";
+			compatible = "qcom,ess-switch";
 			reg = <0x3a000000 0x1000000>;
 			switch_access_mode = "local bus";
 			clocks = <&gcc GCC_CMN_12GPLL_AHB_CLK>,
@@ -756,14 +735,11 @@
 			qcom,max-frequency = <1689600000>;
 			qcom,bridge-enabled;
 			qcom,ipv4-enabled;
-			qcom,ipv4-reasm-enabled;
 			qcom,ipv6-enabled;
-			qcom,ipv6-reasm-enabled;
 			qcom,wlanredirect-enabled;
 			qcom,tun6rd-enabled;
 			qcom,l2tpv2-enabled;
 			qcom,gre-enabled;
-			qcom,gre-redir-enabled;
 			qcom,map-t-enabled;
 			qcom,portid-enabled;
 			qcom,ppe-enabled;
@@ -774,7 +750,6 @@
 			qcom,wlan-dataplane-offload-enabled;
 			qcom,vlan-enabled;
 			npu-supply = <&npu_vreg>;
-			mx-supply = <&ipq807x_s5_corner>;
 		};
 
 		nss1: nss@40800000 {
@@ -830,7 +805,7 @@
 
 		nss_crypto: qcom,nss_crypto {
 			compatible = "qcom,nss-crypto";
-			qcom,max-contexts = <64>;
+			qcom,max-contexts = <16>;
 			qcom,max-context-size = <32>;
 			ranges;
 
@@ -844,6 +819,7 @@
 				clock-names = "crypto_clk", "crypto_nocclk",
 						"crypto_ppeclk";
 				clock-frequency = /bits/ 64 <600000000 600000000 300000000>;
+				qcom,dma-queue-depth = <256>;
 				qcom,dma-mask = <0xff>;
 				qcom,transform-enabled;
 				qcom,aes128-cbc;
@@ -852,24 +828,15 @@
 				qcom,aes128-ctr;
 				qcom,aes192-ctr;
 				qcom,aes256-ctr;
-				qcom,aes128-ecb;
-				qcom,aes192-ecb;
-				qcom,aes256-ecb;
 				qcom,3des-cbc;
-				qcom,sha160-hash;
-				qcom,sha224-hash;
-				qcom,sha256-hash;
-				qcom,sha160-hmac;
-				qcom,sha256-hmac;
-				qcom,sha384-hmac;
-				qcom,sha512-hmac;
-				qcom,aes128-cbc-sha160-hmac;
-				qcom,aes192-cbc-sha160-hmac;
-				qcom,aes256-cbc-sha160-hmac;
-				qcom,aes128-ctr-sha160-hmac;
-				qcom,aes192-ctr-sha160-hmac;
-				qcom,aes256-ctr-sha160-hmac;
-				qcom,3des-cbc-sha160-hmac;
+				qcom,sha1-hmac;
+				qcom,aes128-cbc-sha1-hmac;
+				qcom,aes192-cbc-sha1-hmac;
+				qcom,aes256-cbc-sha1-hmac;
+				qcom,aes128-ctr-sha1-hmac;
+				qcom,aes192-ctr-sha1-hmac;
+				qcom,aes256-ctr-sha1-hmac;
+				qcom,3des-cbc-sha1-hmac;
 				qcom,aes128-cbc-sha256-hmac;
 				qcom,aes192-cbc-sha256-hmac;
 				qcom,aes256-cbc-sha256-hmac;
@@ -919,23 +886,12 @@
 			smem-entry-names = "ch", "tx_fifo", "rx_fifo";
 		};
 
-		glink_rpm: qcom,glink-rpm-native-xprt@60000 {
-			compatible = "qcom,glink-rpm-native-xprt";
-			reg = <0x60000 0x6000>, <0x0b111008 0x4>;
-			reg-names = "msgram", "irq-reg-base";
-			qcom,irq-mask = <0x1>;
-			interrupts = <0 168 1>;
-			label = "rpm";
-			qcom,subsys-id = <6>;
-			status = "ok";
-		};
-
 		rpm_bus: qcom,rpm-glink {
 			compatible = "qcom,rpm-glink";
 			qcom,glink-edge = "rpm";
 			rpm-channel-name = "rpm_requests";
 			qcom,rpm-channel-type = <15>; // SMD_APPS_RPM
-			status = "ok";
+			status = "disabled";
 		};
 
 		ipc_router: qcom,ipc_router {
@@ -1588,20 +1544,19 @@
 			compatible = "qca,ledc";
 			reg = <0x191E000 0x20070>;
 			reg-names = "ledc_base_addr";
-			qcom,tcsr_ledc_values = <0x0320193 0x00000000 \
-						0x00000000 0x00000000 \
-						0x00000000 0xFFFFFFFF \
+			qcom,tcsr_ledc_values = <0x0320193 0x2739CE60 \
+						0x2739CE73 0x2739CE73 \
+						0x0139CE73 0xFFFFFFFF \
 						0x00000000 0xFFFFFFFF \
 						0x007D0820 0x00000000 \
 						0x10482094 0x03FFFFE1>;
 			qcom,ledc_blink_indices_cnt = <13>;
 			qcom,ledc_blink_indices = <5 6 7 14 13 1 9 10 2 11 12 3 4>;
-			qcom,ledc_blink_idx_src_pair = <3 20>, <4 21>, <5 22>;
 			status = "disabled";
 		};
 
 		wifi0: wifi@c0000000 {
-			compatible = "qcom,cnss-qca8074";
+			compatible = "qca,wifi-ipq807x";
 			reg = <0xc000000 0x2000000>;
 			qcom,hw-mode-id = <1>;
 			interrupts = <0 320 1>, /* o_wcss_apps_intr[0] =  */
@@ -1716,6 +1671,11 @@
 			status = "ok";
 		};
 
+		wifi3: wifi3@f00000 {
+			compatible  = "qcom,cnss-qca8074";
+			status = "ok";
+		};
+
 		spmi_bus: qcom,spmi@200f000 {
 			compatible = "qcom,spmi-pmic-arb";
 			reg = <0x200f000 0x1000>,
@@ -1748,14 +1708,7 @@
 			dmas = <&blsp_dma 17>, <&blsp_dma 16>;
 			dma-names = "rx", "tx";
 		};
-		pwm {
-			compatible = "qca,ipq4019-pwm";
-			clocks = <&gcc GCC_ADSS_PWM_CLK>;
-			clock-names = "core";
-			pwm-base-index = <0>;
-			used-pwm-indices = <1>, <1>, <1>, <1>;
-			status = "disabled";
-		};
+
 	};
 
 	clocks {

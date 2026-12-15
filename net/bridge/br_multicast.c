@@ -35,6 +35,20 @@
 
 #include "br_private.h"
 
+#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST_NO_SSDP
+#define NETORDER_IS_IPV4_SSDP_MULTICAST(i) ((u32) (i) == __constant_htonl(0xeffffffaL))
+
+static u8 ssdp_multicast_ipv6_glob[16] = { /* "FF0E::C" */
+       0xFF, 0x0E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C
+};
+static u8 ssdp_multicast_ipv6_local[16] = { /* "FF05::C" */
+       0xFF, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C
+};
+static u8 ssdp_multicast_ipv6_linklocal[16] = { /* "FF02::C" */
+	0xFF, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C
+};
+#endif
+
 static void br_multicast_start_querier(struct net_bridge *br,
 				       struct bridge_mcast_own_query *query);
 static void br_multicast_add_router(struct net_bridge *br,
@@ -831,8 +845,22 @@ static int br_multicast_add_group(struct net_bridge *br,
 
 found:
 #ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
+#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST_NO_SSDP
+if (group->proto == __constant_htons(ETH_P_IP)) {
+		if (!NETORDER_IS_IPV4_SSDP_MULTICAST(group->u.ip4)) {
+			add_group_recipient(br, p, eth);
+		}
+	} else if (group->proto == __constant_htons(ETH_P_IPV6)) {
+		if (   memcmp(&group->u.ip6.s6_addr, &ssdp_multicast_ipv6_glob, sizeof(ssdp_multicast_ipv6_glob)) != 0
+		    && memcmp(&group->u.ip6.s6_addr, &ssdp_multicast_ipv6_local, sizeof(ssdp_multicast_ipv6_local)) != 0
+		    && memcmp(&group->u.ip6.s6_addr, &ssdp_multicast_ipv6_linklocal, sizeof(ssdp_multicast_ipv6_linklocal)) != 0) {
+			add_group_recipient(br, p, eth);
+		}
+	}
+#else
 	add_group_recipient(br, p, eth);
 #endif
+#endif /* CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST */
 #ifdef CONFIG_AVM_PA
 	/* Must re-learn multicast sessions because of newly added port group,
 	 * otherwise avm_pa continues to forward only to existing egress ports and

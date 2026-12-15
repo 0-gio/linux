@@ -23,7 +23,7 @@
 
 #ifdef CONFIG_AVM_FASTIRQ
 #include <asm/avm_enh/avm_fiq_groups.h>
-#define CLIENT_FIQ_PRIO FIQ_PRIO_MONITOR
+#define CLIENT_FIQ_PRIO FIQ_PRIO_WATCHDOG
 #endif
 
 #include <linux/init.h>
@@ -184,13 +184,6 @@ void __iomem * get_cpu_base( unsigned int gic_nr )
 }
 #endif
 
-struct irq_domain *get_irq_domain( void )
-{
-	struct gic_chip_data *gic = &gic_data[0];
-	return( gic->domain );
-}
-
-
 static inline void __iomem *gic_dist_base(struct irq_data *d)
 {
 	struct gic_chip_data *gic_data = irq_data_get_irq_chip_data(d);
@@ -262,16 +255,9 @@ static void gic_unmask_irq(struct irq_data *d)
 	gic_poke_irq(d, GIC_DIST_ENABLE_SET);
 }
 
-#if defined(CONFIG_AVM_FASTIRQ) && !defined(CONFIG_AVM_FASTIRQ_TZ)
-unsigned int avm_secmon_gate(unsigned int wr, unsigned int addr, unsigned int val);
-#endif
 static void gic_eoi_irq(struct irq_data *d)
 {
-#if defined(CONFIG_AVM_FASTIRQ) && !defined(CONFIG_AVM_FASTIRQ_TZ)
-        (void)avm_secmon_gate(1, (IO_ADDRESS(gic_cpu_base(d)) + GIC_CPU_EOI), gic_irq(d));
-#else
 	writel_relaxed(gic_irq(d), gic_cpu_base(d) + GIC_CPU_EOI);
-#endif
 }
 
 static void gic_eoimode1_eoi_irq(struct irq_data *d)
@@ -424,8 +410,8 @@ static void __exception_irq_entry gic_handle_irq(struct pt_regs *regs)
 {
 	u32 irq_handled, irqstat, irqnr;
 	struct gic_chip_data *gic = &gic_data[0];
+#if defined(CONFIG_AVM_FASTIRQ)
 	void __iomem *cpu_base = gic_data_cpu_base(gic);
-#ifndef CONFIG_AVM_FASTIRQ_TZ
         unsigned long flags;
 #endif
 
@@ -435,52 +421,27 @@ static void __exception_irq_entry gic_handle_irq(struct pt_regs *regs)
 		dsb();
 
 #if defined(CONFIG_AVM_FASTIRQ)
-
-                /* NON-SECURE - Zugriff zum Auslesen des Interrupts ... */
-#ifndef CONFIG_AVM_FASTIRQ_TZ
                 flags = avm_raw_local_fiq_and_iq_disable();
 
-                irqstat = avm_secmon_gate(0, (IO_ADDRESS(cpu_base) + GIC_CPU_INTACK), 0);
-#else
+                /* NON-SECURE - Zugriff zum Auslesen des Interrupts ... */
 		irqstat = readl_relaxed(cpu_base + GIC_CPU_INTACK);
-#endif
 		irqnr = irqstat & GICC_IAR_INT_ID_MASK;
 
 #ifndef CONFIG_AVM_FASTIRQ_TZ
                 if (unlikely(irqnr >= 1020))//(unlikely(avm_gic_fiq_is(irqnr)))
                 {
-                   irqstat = readl_relaxed(cpu_base + OFFSET_ICCHPIR);
-                   irqnr = irqstat & GICC_IAR_INT_ID_MASK;
-
-                   if (likely(avm_gic_fiq_is(irqnr)))
-                   {
                    /* SECURE interrupt, passiert ungluecklicherweise ab und zu ... */
                       handle_FIQ(flags);	// avm_raw_local_fiq_and_iq_enable(flags) implizit bei Ruecksprung
 						// mit Modewechsel fuer flags
-                      break;
-                   }
-                   else
-                   {
-                      avm_raw_local_fiq_and_iq_enable(flags);
-
-		      /* Interrupt Nr 1020, 1021, 1022 und Nr > 1023 fuer NON-SECURE nicht definiert, einfach Beenden ... */
-                      /* Spurious Interrupts zählen */
-                      if(!irq_handled) {
-                         __this_cpu_write(spurious_count, (__this_cpu_read(spurious_count) + 1));
-                      }
-
-                      break;
-                   }
+		      break;
                 }
-
-                avm_raw_local_fiq_and_iq_enable(flags);
 #endif
 
+                avm_raw_local_fiq_and_iq_enable(flags);
 #else
 		irqstat = readl_relaxed(cpu_base + GIC_CPU_INTACK);
 		irqnr = irqstat & GICC_IAR_INT_ID_MASK;
 #endif
-
 		if (likely(irqnr > 15 && irqnr < 1020)) {
 			if (static_key_true(&supports_deactivate))
 				writel_relaxed(irqstat, cpu_base + GIC_CPU_EOI);
@@ -490,11 +451,7 @@ static void __exception_irq_entry gic_handle_irq(struct pt_regs *regs)
 		}
 		if (likely(irqnr < 16)) {
 		   /* NON-SECURE IPI */
-#if defined(CONFIG_AVM_FASTIRQ) && !defined(CONFIG_AVM_FASTIRQ_TZ)
-                        (void)avm_secmon_gate(1, (IO_ADDRESS(cpu_base) + GIC_CPU_EOI), irqstat);
-#else
 			writel_relaxed(irqstat, cpu_base + GIC_CPU_EOI);
-#endif
 			if (static_key_true(&supports_deactivate))
 				writel_relaxed(irqstat, cpu_base + GIC_CPU_DEACTIVATE);
 #ifdef CONFIG_SMP
@@ -512,13 +469,11 @@ static void __exception_irq_entry gic_handle_irq(struct pt_regs *regs)
 			continue;
 		}
 
-#if defined(CONFIG_AVM_FASTIRQ)
 		/* Interrupt Nr 1020, 1021, 1022 und Nr > 1023 fuer NON-SECURE nicht definiert, einfach Beenden ... */
                 /* Spurious Interrupts zählen */
                 if(!irq_handled) {
                    __this_cpu_write(spurious_count, (__this_cpu_read(spurious_count) + 1));
                 }
-#endif
 		break;
 
 	} while (1);
@@ -534,11 +489,7 @@ static void gic_handle_cascade_irq(struct irq_desc *desc)
 	chained_irq_enter(chip, desc);
 
 	__BUILD_AVM_CONTEXT_FUNC(raw_spin_lock(&irq_controller_lock));
-#if defined(CONFIG_AVM_FASTIRQ) && !defined(CONFIG_AVM_FASTIRQ_TZ)
-        status = avm_secmon_gate(0, (IO_ADDRESS(gic_data_cpu_base(chip_data)) + GIC_CPU_INTACK), 0);
-#else
 	status = readl_relaxed(gic_data_cpu_base(chip_data) + GIC_CPU_INTACK);
-#endif
 	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock(&irq_controller_lock));
 
 	gic_irq = (status & GICC_IAR_INT_ID_MASK);

@@ -140,7 +140,6 @@ int ath_avm_gpio_init(void);
 int ath_avm_gpio_ctrl(unsigned int gpio_pin, enum _hw_gpio_function pin_mode, enum _hw_gpio_direction pin_dir);
 int ath_avm_gpio_out_bit(unsigned int gpio_pin, int value);
 int ath_avm_gpio_in_bit(unsigned int gpio_pin);
-void ath_avm_gpio_set_polarity(unsigned int gpio, unsigned int pol);
 unsigned int ath_avm_gpio_in_value(void);
 void ath_avm_gpio_set_bitmask(unsigned int mask, unsigned int value);
 

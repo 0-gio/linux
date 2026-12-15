@@ -4,9 +4,9 @@
  *--- Necessary functions from atheros.h BSP from kernel 2.6.32 ---*
 \*-----------------------------------------------------------------*/
 #include <generated/autoconf.h>
-#include <asm/mach-ath79/ath79.h>
-#include <asm/mach-ath79/ar71xx_regs.h>
-#include <asm/mach-ath79/irq.h>
+#include <ath79.h>
+#include <ar71xx_regs.h>
+#include <irq.h>
 #include <asm/mach_avm.h>
 
 /* Read and Write functions for registers */
@@ -201,11 +201,12 @@ extern void ath_spi_disable_mm(void);
 #define ATH_RESET_GE0_PHY		        (1 << 8)
 #define ATH_RESET_GE0_MDIO		        (1 << 22)
 #define ATH_RESET_GE1_MDIO		        (1 << 23)
-#define ATH_RESET_ETH_SWITCH_ANALOG_RESET	(1 << 2)
-#define ATH_RESET_ETH_SWITCH_RESET			(1 << 0)
 
 #undef ATH_RESET_REG_STICKY
 #define ATH_RESET_REG_STICKY    0xb4
+
+#define ATH_RESET_ETH_SWITCH_ANALOG_RESET 0x1
+#define ATH_RESET_ETH_SWITCH_RESET 0x1
 #endif
 
 #if defined(CONFIG_SOC_QCN550X)
@@ -215,11 +216,7 @@ extern void ath_spi_disable_mm(void);
 #define ATH_RST_RESET                    ATH_RESET
 
 /* === End register name compatibility === */
-#if defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
-#define ATH_GPIO_FUNCTION_JTAG_DISABLE BIT(1)
-#else
-#define ATH_GPIO_FUNCTION_JTAG_DISABLE (AR724X_GPIO_FUNC_JTAG_DISABLE)
-#endif
+#define ATH_GPIO_FUNCTION_JTAG_DISABLE  (AR724X_GPIO_FUNC_JTAG_DISABLE) 
 
 /* === GPIO defines unused in QCA Kernel === */
 #define ATH_GPIO_OUT_FUNC_REG(pin)  (ATH_GPIO_OUT_FUNCTION (0) + (pin & ~0x00000003))
@@ -1101,14 +1098,3 @@ extern void ath_spi_disable_mm(void);
 #define ATH_PCIE_EP_PHY_REG1 0x18116D00
 
 #endif
-
-#define ATH_RST_CLKGAT_EN 0x180600C8
-#define ATH_RST_CLKGAT_EN_PCIE_RC (1 << 2)
-#define ATH_RST_CLKGAT_EN_CLK100_PCIE_RC (1 << 3)
-#define ATH_RST_CLKGAT_EN_GE0 (1 << 5)
-#define ATH_RST_CLKGAT_EN_GE1 (1 << 6)
-#define ATH_RST_CLKGAT_EN_USB1 (1 << 7)
-#define ATH_RST_CLKGAT_EN_WMAC (1 << 9)
-
-
-

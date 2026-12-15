@@ -161,12 +161,6 @@ struct walk_private {
 	struct real_mem_info mem_info;
 };
 
-#if KERNEL_VERSION(4, 0, 0) > LINUX_VERSION_CODE
-#define WALK_GET_VMA(w) (((struct walk_private *)(w)->private)->vma)
-#else
-#define WALK_GET_VMA(w) w->vma
-#endif
-
 /**
  * @brief mmput() with none-forced might_sleep()
  * it's dirty but mmput() is also called from timer or nmi-context
@@ -184,7 +178,11 @@ void mmput_avm_context(struct mm_struct *mm)
 static void walk_pte_entry(pte_t *pte, unsigned long addr, struct mm_walk *walk)
 {
 	struct walk_private *data = walk->private;
-	struct vm_area_struct *vma = WALK_GET_VMA(walk);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+	struct vm_area_struct *vma = data->vma;
+#else
+	struct vm_area_struct *vma = walk->vma;
+#endif
 	struct page *page = NULL;
 	int mapcount;
 	u64 pss_delta = (u64)PAGE_SIZE << PSS_SHIFT;
@@ -215,7 +213,12 @@ static void walk_pte_entry(pte_t *pte, unsigned long addr, struct mm_walk *walk)
 static int walk_pte_range(pmd_t *pmd, unsigned long addr, unsigned long end,
 			   struct mm_walk *walk)
 {
-	struct vm_area_struct *vma = WALK_GET_VMA(walk);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+	struct walk_private *data = walk->private;
+	struct vm_area_struct *vma = data->vma;
+#else
+	struct vm_area_struct *vma = walk->vma;
+#endif
 	pte_t *pte;
 	spinlock_t *ptl;
 	int ret = 0;
@@ -261,6 +264,9 @@ static int collect_real_mem_info(struct mm_struct *mm, struct real_mem_info *mem
 		goto out;
 
 	vma = mm->mmap;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+	data.vma = vma;
+#endif
 
 	while (vma != NULL && ret == 0) {
 		struct mm_walk walk = {
@@ -270,8 +276,6 @@ static int collect_real_mem_info(struct mm_struct *mm, struct real_mem_info *mem
 		};
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
-		data.vma = vma;
-
 		ret = walk_page_range(vma->vm_start, vma->vm_end, &walk);
 #else
 		ret = walk_page_vma(vma, &walk);

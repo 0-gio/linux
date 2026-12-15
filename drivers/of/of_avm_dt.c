@@ -104,29 +104,6 @@ static int read_avm_gpio_generic(struct device_node *gpio_node,
 		hw_cfg->param = avm_hw_param_no_param;
 	}
 
-#if defined(CONFIG_AVM_PWM)
-	if (hw_cfg->param == avm_hw_param_gpio_out_rgb ) {
-		prop_found = of_property_read_u32(gpio_node, "red", &tmp);
-		if (!prop_found) {
-			hw_cfg->rgb_gpio_red = tmp;
-		}
-		prop_found = of_property_read_u32(gpio_node, "green", &tmp);
-		if (!prop_found) {
-			hw_cfg->rgb_gpio_green = tmp;
-		}
-		prop_found = of_property_read_u32(gpio_node, "blue", &tmp);
-		if (!prop_found) {
-			hw_cfg->rgb_gpio_blue = tmp;
-		}
-	}
-	prop_found = of_property_read_u32(gpio_node, "value_overwrite", &tmp);
-	if (!prop_found) {
-		hw_cfg->value_overwrite = tmp;
-	} else {
-		hw_cfg->value_overwrite = -1;
-	}
-#endif
-
 	tmp = read_avm_gpio_function(gpio_node, hw_cfg);
 	if (tmp < 0) {
 		return tmp;

@@ -36,8 +36,6 @@
 #include <linux/iopoll.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/pm_runtime.h>
-#include <linux/mfd/syscon.h>
-#include <linux/regmap.h>
 
 #include "sdhci-msm.h"
 #ifdef CONFIG_MMC_CQ_HCI
@@ -2364,67 +2362,6 @@ out:
 
 static void sdhci_msm_set_clock(struct sdhci_host *host, unsigned int clock)
 {
-	struct mmc_ios  curr_ios = host->mmc->ios;
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = pltfm_host->priv;
-	struct mmc_card *card = host->mmc->card;
-
-	if (curr_ios.timing == MMC_TIMING_MMC_HS400) {
-
-		/* Select the divided clock (free running MCLK/2) */
-		writel_relaxed(((readl_relaxed(host->ioaddr +
-				CORE_VENDOR_SPEC)
-				& ~CORE_HC_MCLK_SEL_MASK)
-				| CORE_HC_MCLK_SEL_HS400), host->ioaddr +
-				CORE_VENDOR_SPEC);
-		/*
-		 * Select HS400 mode using the HC_SELECT_IN from VENDOR SPEC
-		 * register
-		 */
-		if (msm_host->tuning_done && !msm_host->calibration_done) {
-				/*
-				 * Write 0x6 to HC_SELECT_IN and 1 to
-				 * HC_SELECT_IN_EN field in VENDOR_SPEC_FUNC
-				 */
-				writel_relaxed((readl_relaxed(host->ioaddr +
-						CORE_VENDOR_SPEC)
-						| CORE_HC_SELECT_IN_HS400
-						| CORE_HC_SELECT_IN_EN),
-						host->ioaddr +
-						CORE_VENDOR_SPEC);
-		}
-	} else {
-		if (!msm_host->use_cdclp533)
-			/* set CORE_PWRSAVE_DLL bit in CORE_VENDOR_SPEC3 */
-			writel_relaxed((readl_relaxed(host->ioaddr +
-					CORE_VENDOR_SPEC3)
-					& ~CORE_PWRSAVE_DLL), host->ioaddr +
-					CORE_VENDOR_SPEC3);
-
-		/* Select the default clock (free running MCLK) */
-		writel_relaxed(((readl_relaxed(host->ioaddr +
-					CORE_VENDOR_SPEC)
-					& ~CORE_HC_MCLK_SEL_MASK)
-					| CORE_HC_MCLK_SEL_DFLT), host->ioaddr +
-					CORE_VENDOR_SPEC);
-
-		/*
-		 * Disable HC_SELECT_IN to be able to use the UHS mode select
-		 * configuration from Host Control2 register for all other
-		 * modes.
-		 *
-		 * Write 0 to HC_SELECT_IN and HC_SELECT_IN_EN field
-		 * in VENDOR_SPEC_FUNC
-		 */
-		writel_relaxed((readl_relaxed(host->ioaddr +
-				CORE_VENDOR_SPEC)
-				& ~CORE_HC_SELECT_IN_EN
-				& ~CORE_HC_SELECT_IN_MASK), host->ioaddr +
-				CORE_VENDOR_SPEC);
-	}
-	/* Memory barrier to make sure register is written */
-	mb();
-
 	host->clock = clock;
 	sdhci_set_clock(host, clock);
 }
@@ -2674,48 +2611,6 @@ static void sdhci_msm_init(struct sdhci_host *host)
 	return;
 }
 
-void sdhci_msm_reset_workaround(struct sdhci_host *host, u32 enable)
-{
-	u32 vendor_func2;
-	unsigned long timeout;
-
-	vendor_func2 = readl_relaxed(host->ioaddr + CORE_VENDOR_SPEC_FUNC2);
-
-	if (enable) {
-		writel_relaxed(vendor_func2 | HC_SW_RST_REQ, host->ioaddr +
-				CORE_VENDOR_SPEC_FUNC2);
-		timeout = 10000;
-		while (readl_relaxed(host->ioaddr + CORE_VENDOR_SPEC_FUNC2) &
-				HC_SW_RST_REQ) {
-			if (timeout == 0) {
-				pr_info("%s: Applying wait idle disable workaround\n",
-					mmc_hostname(host->mmc));
-				/*
-				 * Apply the reset workaround to not wait for
-				 * pending data transfers on AXI before
-				 * resetting the controller. This could be
-				 * risky if the transfers were stuck on the
-				 * AXI bus.
-				 */
-				vendor_func2 = readl_relaxed(host->ioaddr +
-						CORE_VENDOR_SPEC_FUNC2);
-				writel_relaxed(vendor_func2 |
-					HC_SW_RST_WAIT_IDLE_DIS,
-					host->ioaddr + CORE_VENDOR_SPEC_FUNC2);
-				host->reset_wa_t = ktime_get();
-				return;
-			}
-			timeout--;
-			udelay(10);
-		}
-		pr_info("%s: waiting for SW_RST_REQ is successful\n",
-				mmc_hostname(host->mmc));
-	} else {
-		writel_relaxed(vendor_func2 & ~HC_SW_RST_WAIT_IDLE_DIS,
-				host->ioaddr + CORE_VENDOR_SPEC_FUNC2);
-	}
-}
-
 static struct sdhci_ops sdhci_msm_ops = {
 	.set_uhs_signaling = sdhci_msm_set_uhs_signaling,
 	.platform_execute_tuning = sdhci_msm_execute_tuning,
@@ -2726,7 +2621,6 @@ static struct sdhci_ops sdhci_msm_ops = {
 	.reset = sdhci_msm_reset,
 	.platform_init = sdhci_msm_init,
 	.toggle_cdr = sdhci_msm_toggle_cdr,
-	.reset_workaround = sdhci_msm_reset_workaround,
 };
 
 static void sdhci_set_default_hw_caps(struct sdhci_msm_host *msm_host,
@@ -2768,8 +2662,7 @@ static void sdhci_set_default_hw_caps(struct sdhci_msm_host *msm_host,
 	 * Enable one MID mode for SDCC5 (major 1) on 8916/8939 (minor 0x2e) and
 	 * on 8992 (minor 0x3e) as a workaround to reset for data stuck issue.
 	 */
-	if (major == 1 && (minor == 0x2e || minor == 0x3e || minor == 0x4d)) {
-		host->quirks2 |= SDHCI_QUIRK2_USE_RESET_WORKAROUND;
+	if (major == 1 && (minor == 0x2e || minor == 0x3e)) {
 		val = readl_relaxed(host->ioaddr + CORE_VENDOR_SPEC_FUNC2);
 		writel_relaxed((val | CORE_ONE_MID_EN),
 			host->ioaddr + CORE_VENDOR_SPEC_FUNC2);
@@ -2876,34 +2769,6 @@ void sdhci_msm_gpio_free_cd(struct sdhci_msm_host *msm_host)
 	gpio_free(msm_host->pdata->status_gpio);
 }
 
-static void set_sdcc_hdrv_pull(struct platform_device *pdev,
-		struct device_node *syscon)
-{
-	struct regmap *regmap;
-	u32 base, mask, regreadval;
-	int ret;
-
-	regmap = syscon_node_to_regmap(syscon);
-	if (IS_ERR(regmap))
-		return;
-
-	ret = of_property_read_u32_index(pdev->dev.of_node, "syscon", 1, &base);
-	if (ret < 0)
-		return;
-
-	ret = of_property_read_u32_index(pdev->dev.of_node, "syscon", 2, &mask);
-	if (ret < 0)
-		return;
-
-	/* read current value of register TLMM_SDC1_HDRV_PULL_CTL */
-	ret = regmap_read(regmap, base, &regreadval);
-
-	/* write register TLMM_SDC1_HDRV_PULL_CTL for 4mA pull strength */
-	ret = regmap_write(regmap, base, (regreadval & mask));
-	if (ret)
-		dev_err(&pdev->dev, "Failed to set SDCC pull str to 4mA\n");
-}
-
 static int sdhci_msm_probe(struct platform_device *pdev)
 {
 	struct sdhci_host *host;
@@ -2916,7 +2781,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	struct resource *tlmm_memres = NULL;
 	void __iomem *tlmm_mem;
 	unsigned long flags;
-	struct device_node *np, *syscon_node;
+	struct device_node *np;
 	struct device *dev = &pdev->dev;
 	u32 max_clk;
 
@@ -2942,10 +2807,6 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 
 	msm_host->emulation = of_property_read_bool(dev->of_node,
 						"qcom,emulation");
-
-	syscon_node = of_parse_phandle(pdev->dev.of_node, "syscon", 0);
-	if (syscon_node)
-		set_sdcc_hdrv_pull(pdev, syscon_node);
 
 	/* Extract platform data */
 	if (pdev->dev.of_node) {
@@ -3212,7 +3073,6 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	msm_host->mmc->caps2 |= msm_host->pdata->caps2;
 	msm_host->mmc->caps2 |= MMC_CAP2_BOOTPART_NOACC;
 	msm_host->mmc->pm_caps |= MMC_PM_KEEP_POWER | MMC_PM_WAKE_SDIO_IRQ;
-	msm_host->mmc->caps2 |= MMC_CAP2_HS400_POST_TUNING;
 
 	if (msm_host->pdata->nonremovable)
 		msm_host->mmc->caps |= MMC_CAP_NONREMOVABLE;

@@ -46,12 +46,8 @@ static bool __init has_usb(void)
 static void __init avm_usb_setup(void)
 {
 	/* Only initialize USB when declaed in the DTS */
-	if (!has_usb()) {
-		if (soc_is_qcn550x())
-			ath_reg_rmw_clear(ATH_RST_CLKGAT_EN, ATH_RST_CLKGAT_EN_USB1);
-
+	if (!has_usb())
 		return;
-	}
 
 #if defined(CONFIG_USB) || defined(CONFIG_USB_MODULE)
 	/* Bring USB out of reset */
@@ -209,11 +205,6 @@ static void __init avm_generic_setup(void)
 
 	if (has_pci())
 		ar724x_pci_pll_init();
-	else if (soc_is_qcn550x()) {
-		ath_reg_rmw_clear(ATH_RST_CLKGAT_EN, ATH_RST_CLKGAT_EN_PCIE_RC | ATH_RST_CLKGAT_EN_CLK100_PCIE_RC);
-		ath_reg_wr(ATH_PCIE_PHY_REG1,    0x1061060e);
-		ath_reg_wr(ATH_PCIE_EP_PHY_REG1, 0x1061060e);
-	}
 	else if (soc_is_ar934x()) { /* Disable PCIe on wasp */
 		pr_err("[%s] disable PCIe\n", __func__);
 		/*--- change PCIE to reduce power about 18mA ---*/
@@ -234,7 +225,6 @@ MIPS_MACHINE(ATH79_MACH_AVM_HW219, "HW219", "AVM FRITZ!Box 4020", avm_generic_se
 MIPS_MACHINE(ATH79_MACH_AVM_HW222, "HW222", "AVM Powerline 1240E", avm_generic_setup);
 MIPS_MACHINE(ATH79_MACH_AVM_HW238, "HW238", "AVM FritzBox 7490 - Target", avm_generic_setup);
 MIPS_MACHINE(ATH79_MACH_AVM_HW240, "HW240", "AVM FritzRepeater 600", avm_generic_setup);
-MIPS_MACHINE(ATH79_MACH_AVM_HW241, "HW241", "AVM FritzRepeater 2400", avm_generic_setup);
 
 #ifdef AVM_PMU_DEBUG
 static int avm_pmu_proc_reg_write(char *string, void *reg)

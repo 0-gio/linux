@@ -12,7 +12,6 @@
 #include <linux/platform_device.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
-#include <linux/ar7wdt.h>
 #include <asm/delay.h>
 #include <asm/cacheflush.h>
 #include <asm/r4kcache.h>
@@ -31,6 +30,8 @@
 /*
  * statics
  */
+static void ath_spi_write_enable(void);
+static void ath_spi_poll(unsigned int locked);
 
 static int ath_flash_probe(struct platform_device* pdev);
 static int ath_flash_remove(struct platform_device* pdev);
@@ -38,9 +39,6 @@ static int ath_flash_remove(struct platform_device* pdev);
 #if !defined(ATH_SST_FLASH)
 static void ath_spi_write_page(uint32_t addr, uint8_t * data, int len);
 static void ath_spi_write_page_4b(uint32_t addr, uint8_t * data, int len);
-#else
-static void ath_spi_write_enable(void);
-static void ath_spi_poll(unsigned int locked);
 #endif
 static void ath_spi_sector_erase(uint32_t addr);
 static void ath_spi_sector_erase_4b(uint32_t addr);
@@ -82,7 +80,6 @@ static const char *part_probes[] __initdata = { "avm_jffs2", "avm_squashfs", "cm
 #define ATH_FLASH_PG_SIZE_256B       256
 #define ATH_FLASH_NAME               "ath-nor"
 
-#define ATH_SPI_DATA_CTRL_DIS (0)
 #define ATH_SPI_DATA_CTRL_EN (1 << 31)
 #define ATH_SPI_DATA_CTRL_CS0 (1 << 28)
 #define ATH_SPI_DATA_CTRL_TERM (1 << 26)
@@ -141,15 +138,11 @@ void ath_spi_flash_unblock(void)
 }
 #endif
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 static void ath_flash_spi_busy_wait(void) {
     while (ath_reg_rd(ATH_SPI_DATA_CTRL) & ATH_SPI_DATA_CTRL_EN)
         ;
 }
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 static uint8_t ath_spi_reg_rd(uint8_t reg) {
     // Send command
     ath_reg_wr_nf(ATH_SPI_DATA_OUT, reg);
@@ -163,29 +156,12 @@ static uint8_t ath_spi_reg_rd(uint8_t reg) {
     return ath_reg_rd(ATH_SPI_DATA_IN) & 0xFF;
 }
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 static void ath_spi_poll2(void) {
     uint8_t status;
 
     do {
         status = ath_spi_reg_rd(ATH_SPI_CMD_RD_STATUS);
     } while(status & 0x1);
-    ath_reg_wr_nf(ATH_SPI_DATA_CTRL, 0);
-}
-
-/*--------------------------------------------------------------------------------*\
- * use bitbang if nmi_mode == NMI
-\*--------------------------------------------------------------------------------*/
-static int ath_spi_use_mm(void) {
-
-#if defined(ATH_GET_NMI_MODE)
-    if (ath_get_nmi_mode() == ATH_WD_ACT_NMI)
-        return 1;
-    return 0;
-#else
-    return 1;   /*--- use Bitbang-Mode ---*/
-#endif
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -215,11 +191,12 @@ static int ath_flash_erase(struct mtd_info *mtd, struct erase_info *instr) {
     do {
         if (mtd->flags & MTD_FLAG_4_BYTE_ADDRESSING) {
             ath_spi_sector_erase_4b(s_curr * ATH_SPI_SECTOR_SIZE);
-        } else {
+        }
+        else {
             ath_spi_sector_erase(s_curr * ATH_SPI_SECTOR_SIZE);
         }
     } while (++s_curr < s_last);
-    ath_spi_disable_soft_access();
+    ath_spi_done();
 
     ath_flash_spi_up();
 
@@ -254,49 +231,8 @@ void set_nmi_vetor_gap(unsigned int start, unsigned int firmware_size, unsigned 
     pr_info("[ath_flash] NMI GAP start=0x%08llx size=0x%08llx end=0x%08llx\n", nmi_vector_gap.start, nmi_vector_gap.gap_size, nmi_vector_gap.end);
 }
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
+
 static int ath_flash_read_spi(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen, u_char *buf) {
-    u32 temp;
-    size_t orig_len = len;
-
-    ath_flash_spi_down();
-
-    // Send command & address
-    ath_reg_wr_nf(ATH_SPI_DATA_OUT, (ATH_SPI_CMD_FAST_READ << 24) | (from & 0xFFFFFF));
-    ath_reg_wr_nf(ATH_SPI_DATA_CTRL, ATH_SPI_DATA_CTRL_EN | ATH_SPI_DATA_CTRL_CS0 | ATH_SPI_DATA_CTRL_BITS(32));
-    ath_flash_spi_busy_wait();
-
-    // Read a dummy byte
-    ath_reg_wr_nf(ATH_SPI_DATA_CTRL, ATH_SPI_DATA_CTRL_EN | ATH_SPI_DATA_CTRL_CS0 | ATH_SPI_DATA_CTRL_BITS(8));
-    ath_flash_spi_busy_wait();
-
-    for (; len > 4; len -= 4, buf += 4) {
-        // Read data
-        ath_reg_wr_nf(ATH_SPI_DATA_CTRL, ATH_SPI_DATA_CTRL_EN | ATH_SPI_DATA_CTRL_CS0 | ATH_SPI_DATA_CTRL_BITS(32));
-        ath_flash_spi_busy_wait();
-        *((u32*)buf) = ath_reg_rd(ATH_SPI_DATA_IN);
-    }
-
-    // Read odd
-    ath_reg_wr_nf(ATH_SPI_DATA_CTRL, ATH_SPI_DATA_CTRL_EN | ATH_SPI_DATA_CTRL_CS0 | ATH_SPI_DATA_CTRL_TERM | ATH_SPI_DATA_CTRL_BITS(8 * len));
-    ath_flash_spi_busy_wait();
-    temp = ath_reg_rd(ATH_SPI_DATA_IN);
-    for (; len > 0; len--, buf++) {
-        *buf = (temp >> (8 * (len - 1))) & 0xFF;
-    }
-
-    ath_reg_wr_nf(ATH_SPI_DATA_CTRL, 0);
-    ath_flash_spi_up();
-
-    *retlen = orig_len;
-
-    return 0;
-}
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int ath_flash_read_spi_4B(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen, u_char *buf) {
     u32 temp;
     size_t orig_len = len;
 
@@ -331,7 +267,6 @@ static int ath_flash_read_spi_4B(struct mtd_info *mtd, loff_t from, size_t len, 
         *buf = (temp >> (8 * (len - 1))) & 0xFF;
     }
 
-    ath_reg_wr_nf(ATH_SPI_DATA_CTRL, 0);
     ath_flash_spi_up();
 
     *retlen = orig_len;
@@ -364,8 +299,6 @@ static int ath_flash_read_mm(struct mtd_info *mtd, loff_t from, size_t len, size
     return 0;
 }
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 static int ath_flash_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen, u_char *buf) {
     size_t ret1 = 0;
     size_t ret2 = 0;
@@ -384,11 +317,10 @@ static int ath_flash_read(struct mtd_info *mtd, loff_t from, size_t len, size_t 
     }
 
     if (mtd->flags & MTD_FLAG_4_BYTE_ADDRESSING) {
-        read = ath_flash_read_spi_4B;
-    } else if (ath_spi_use_mm()) {
-        read = ath_flash_read_mm;
-    } else {
         read = ath_flash_read_spi;
+    }
+    else {
+        read = ath_flash_read_mm;
     }
 
     // Not in use, short cut
@@ -483,12 +415,13 @@ static int ath_flash_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *
 
         if (mtd->flags & MTD_FLAG_4_BYTE_ADDRESSING) {
             ath_spi_write_page_4b(addr, mem, len_this_lp);
-        } else {
+        }
+        else {
             ath_spi_write_page(addr, mem, len_this_lp);
         }
         total += len_this_lp;
     }
-    ath_spi_disable_soft_access();
+    ath_spi_done();
 
     ath_flash_spi_up();
 
@@ -540,13 +473,21 @@ static struct mtd_info *panic_reinit(struct mtd_info *mtd) {
         ath_flash_spi_down();
     }
 
-    ath_spi_enable_soft_access();
-    ath_reg_wr_nf(ATH_SPI_DATA_OUT, ATH_SPI_CMD_WRDI);
-    ath_reg_wr_nf(ATH_SPI_DATA_CTRL, ATH_SPI_DATA_CTRL_EN | ATH_SPI_DATA_CTRL_CS0 | ATH_SPI_DATA_CTRL_TERM | ATH_SPI_DATA_CTRL_BITS(8));
-    ath_flash_spi_busy_wait();
-    ath_spi_poll2();
+    if (mtd->flags & MTD_FLAG_4_BYTE_ADDRESSING) {
+        ath_reg_wr_nf(ATH_SPI_DATA_OUT, ATH_SPI_CMD_WRDI);
+        ath_reg_wr_nf(ATH_SPI_DATA_CTRL, ATH_SPI_DATA_CTRL_EN | ATH_SPI_DATA_CTRL_CS0 | ATH_SPI_DATA_CTRL_TERM | ATH_SPI_DATA_CTRL_BITS(8));
+        ath_flash_spi_busy_wait();
+        ath_spi_poll2();
+    }
+    else {
+        ath_spi_enable_soft_access();
+        ath_reg_wr_nf(ATH_SPI_WRITE, ATH_SPI_CS_DIS);
+        ath_spi_bit_banger(ATH_SPI_CMD_WRDI);
+        ath_spi_go();
+        ath_spi_poll(1);
+        ath_spi_disable_soft_access();
+    }
 
-    ath_spi_disable_soft_access();
     ath_flash_spi_up();
     panic_unlock(flags);
     return mtd;
@@ -602,9 +543,6 @@ static int ath_flash_probe(struct platform_device* pdev) {
         mtd->flags |= MTD_FLAG_4_BYTE_ADDRESSING;
         // 4 byte addressing does not use memory mapped io
         ath_spi_disable_mm();
-    } else if (ath_spi_use_mm() == 0) {
-        pr_info("[ath_flash] Use 3 byte addressing\n");
-        ath_spi_disable_mm();
     }
 
     np = parse_mtd_partitions(mtd, part_probes, &mtd_parts, 0);
@@ -648,7 +586,6 @@ static int ath_flash_remove(struct platform_device* pdev __attribute__((unused))
 /*------------------------------------------------------------------------------------------*\
  * Primitives to implement flash operations
 \*------------------------------------------------------------------------------------------*/
-#if defined(ATH_SST_FLASH)
 static void ath_spi_write_enable() {
     ath_spi_enable_soft_access();
 
@@ -673,34 +610,26 @@ static void ath_spi_poll(unsigned int locked) {
         rd = (ath_reg_rd(ATH_SPI_RD_STATUS) & 1);
     } while (rd);
 }
-#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void ath_spi_write_page(uint32_t addr, uint8_t *data, int len) {
-    // Send Write Enable
-    ath_reg_wr_nf(ATH_SPI_DATA_OUT, ATH_SPI_CMD_WREN);
-    ath_reg_wr_nf(ATH_SPI_DATA_CTRL, ATH_SPI_DATA_CTRL_EN | ATH_SPI_DATA_CTRL_CS0 | ATH_SPI_DATA_CTRL_TERM | ATH_SPI_DATA_CTRL_BITS(8));
-    ath_flash_spi_busy_wait();
 
-    // Send commnad & address
-    ath_reg_wr_nf(ATH_SPI_DATA_OUT, (ATH_SPI_CMD_PAGE_PROG << 24) | (addr & 0xFFFFFF));
-    ath_reg_wr_nf(ATH_SPI_DATA_CTRL, ATH_SPI_DATA_CTRL_EN | ATH_SPI_DATA_CTRL_CS0 | ATH_SPI_DATA_CTRL_BITS(32));
-    ath_flash_spi_busy_wait();
+    int i;
+    uint8_t ch;
 
-    // Write all bytes but the last
-    for (; len > 1; len--, data++) {
-        ath_reg_wr_nf(ATH_SPI_DATA_OUT, *data);
-        ath_reg_wr_nf(ATH_SPI_DATA_CTRL, ATH_SPI_DATA_CTRL_EN | ATH_SPI_DATA_CTRL_CS0 | ATH_SPI_DATA_CTRL_BITS(8));
-        ath_flash_spi_busy_wait();
+    ath_spi_write_enable();
+    ath_spi_bit_banger(ATH_SPI_CMD_PAGE_PROG);
+    ath_spi_send_addr(addr);
+
+    for (i = 0; i < len; i++) {
+        ch = *(data + i);
+        ath_spi_bit_banger(ch);
     }
 
-    // Write last byte with disabling CS
-    ath_reg_wr_nf(ATH_SPI_DATA_OUT, *data);
-    ath_reg_wr_nf(ATH_SPI_DATA_CTRL, ATH_SPI_DATA_CTRL_EN | ATH_SPI_DATA_CTRL_CS0 | ATH_SPI_DATA_CTRL_TERM | ATH_SPI_DATA_CTRL_BITS(8));
-    ath_flash_spi_busy_wait();
+    ath_spi_go();
+    ath_spi_poll(1);
 
-    ath_spi_poll2();
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -739,18 +668,21 @@ static void ath_spi_write_page_4b(uint32_t addr, uint8_t *data, int len) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void ath_spi_sector_erase(uint32_t addr) {
-    // Send Write Enable
-    ath_reg_wr_nf(ATH_SPI_DATA_OUT, ATH_SPI_CMD_WREN);
-    ath_reg_wr_nf(ATH_SPI_DATA_CTRL, ATH_SPI_DATA_CTRL_EN | ATH_SPI_DATA_CTRL_CS0 | ATH_SPI_DATA_CTRL_TERM | ATH_SPI_DATA_CTRL_BITS(8));
-    ath_flash_spi_busy_wait();
 
-    // Send command & address
-    ath_reg_wr_nf(ATH_SPI_DATA_OUT, (ATH_SPI_CMD_SECTOR_ERASE << 24) | (addr & 0xFFFFFF));
-    ath_reg_wr_nf(ATH_SPI_DATA_CTRL, ATH_SPI_DATA_CTRL_EN | ATH_SPI_DATA_CTRL_CS0 | ATH_SPI_DATA_CTRL_TERM | ATH_SPI_DATA_CTRL_BITS(32));
-    ath_flash_spi_busy_wait();
-
-    ath_spi_poll2();
+    ath_spi_write_enable();
+    ath_spi_bit_banger(ATH_SPI_CMD_SECTOR_ERASE);
+    ath_spi_send_addr(addr);
+    ath_spi_go();
+#if 0
+    /*
+     * Do not touch the GPIO's unnecessarily. Might conflict
+     * with customer's settings.
+     */
+    display(0x7d);
+#endif
+    ath_spi_poll(0);
 }
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

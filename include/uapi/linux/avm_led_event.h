@@ -1,11 +1,11 @@
-/*** LED-Events Version 2.30 ***/
+/*** LED-Events Version 2.28 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 30
+#define LED_EVENT_SUBVERSION 28
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -107,9 +107,6 @@ enum _led_event {
 	event_wlan_sta_register = 140,
 	event_wlan_sta_stopping = 141,
 	event_wlan_sta_unregister = 142,
-	event_wlan_sta_base_off = 148,
-	event_wlan_sta_base_configured = 450,
-	event_wlan_sta_base_not_configured = 451,
 	event_wlan_sta_wps_start = 143,
 	event_wlan_sta_wps_error = 144,
 	event_wlan_sta_wps_timeout = 145,
@@ -322,8 +319,7 @@ enum _led_event {
 	event_lan_pairing_timeout = 435,
 	event_lan_pairing_success = 436,
 	event_lan_pairing_done = 437,
-	event_gpon_tx_disable = 440,
-	LastEvent = 452
+	LastEvent = 438
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 

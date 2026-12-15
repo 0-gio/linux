@@ -293,77 +293,81 @@ unsigned int get_c0_compare_int(void)
 \*------------------------------------------------------------------------------------------*/
 int ath79_be_handler(struct pt_regs *regs, int is_fixup)
 {
+#ifdef CONFIG_SOC_AR934X
+	printk("ath data bus error: cause %#x epc %#lx\nrebooting...", read_c0_cause(), read_c0_epc());
+	ath79_restart("bus_error");
+#else
 	printk("ath data bus error: cause %#x\n", read_c0_cause());
-
+#endif
 	return (is_fixup ? MIPS_BE_FIXUP : MIPS_BE_FATAL);
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void __init plat_device_tree_setup(void) {
+
 #if defined CONFIG_AVM_ENHANCED
-	struct boot_param_header *dtb;
 
-	char *rev_str;
-	int rev = 0;
-	char *subrev_str;
-	int subrev = 0;
+    struct boot_param_header *dtb;
 
-	rev_str = prom_getenv("HWRevision");
-	if (rev_str) {
-		if (sscanf(rev_str, "%u", &rev) != 1) {
-			rev_str = NULL;
-		} else {
-			switch (rev) {
-			case 190:
-				mips_machtype = ATH79_MACH_AVM_HW190;
-				break;
-			case 194:
-				mips_machtype = ATH79_MACH_AVM_HW194;
-				break;
-			case 200:
-				mips_machtype = ATH79_MACH_AVM_HW200;
-				break;
-			case 201:
-				mips_machtype = ATH79_MACH_AVM_HW201;
-				break;
-			case 205:
-				mips_machtype = ATH79_MACH_AVM_HW205;
-				break;
-			case 206:
-				mips_machtype = ATH79_MACH_AVM_HW206;
-				break;
-			case 214:
-				mips_machtype = ATH79_MACH_AVM_HW214;
-				break;
-			case 215:
-				mips_machtype = ATH79_MACH_AVM_HW215;
-				break;
-			case 216:
-				mips_machtype = ATH79_MACH_AVM_HW216;
-				break;
-			case 219:
-				mips_machtype = ATH79_MACH_AVM_HW219;
-				break;
-			case 222:
-				mips_machtype = ATH79_MACH_AVM_HW222;
-				break;
-			case 238:
-				mips_machtype = ATH79_MACH_AVM_HW238;
-				break;
-			case 240:
-				mips_machtype = ATH79_MACH_AVM_HW240;
-				break;
-			case 241:
-				mips_machtype = ATH79_MACH_AVM_HW241;
-				break;
-			default:
-				pr_err("%s: Unknown HWRevision %d for ATH79 Architecture\n", __func__, rev);
+        char *rev_str;
+        int rev = 0;
+		char *subrev_str;
+		int subrev = 0;
+
+        rev_str = prom_getenv("HWRevision");
+        if (rev_str) {
+			if (sscanf(rev_str, "%u", &rev) != 1) {
 				rev_str = NULL;
-				break;
-			}
+            } else {
+                switch ( rev ) {
+                case 190:
+                    mips_machtype = ATH79_MACH_AVM_HW190;
+                    break;
+                case 194:
+                    mips_machtype = ATH79_MACH_AVM_HW194;
+                    break;
+                case 200:
+                    mips_machtype = ATH79_MACH_AVM_HW200;
+                    break;
+                case 201:
+                    mips_machtype = ATH79_MACH_AVM_HW201;
+                    break;
+                case 205:
+                    mips_machtype = ATH79_MACH_AVM_HW205;
+                    break;
+                case 206:
+                    mips_machtype = ATH79_MACH_AVM_HW206;
+                    break;
+                case 214:
+                    mips_machtype = ATH79_MACH_AVM_HW214;
+                    break;
+                case 215:
+                    mips_machtype = ATH79_MACH_AVM_HW215;
+                    break;
+                case 216:
+                    mips_machtype = ATH79_MACH_AVM_HW216;
+                    break;
+                case 219:
+                    mips_machtype = ATH79_MACH_AVM_HW219;
+                    break;
+                case 222:
+                    mips_machtype = ATH79_MACH_AVM_HW222;
+                    break;
+                case 238:
+                    mips_machtype = ATH79_MACH_AVM_HW238;
+                    break;
+                case 240:
+		case 241:
+                    mips_machtype = ATH79_MACH_AVM_HW240;
+                    break;
+                default:
+                    printk("%s: Unknown HWRevision %d for ATH79 Architecture\n", __func__, rev);
+                    rev_str = NULL;
+                    break;
+                }
+            }
 		}
-	}
 		if (!rev_str) {
 			printk("%s: Unable to read AVM hardware "
 				 "Revision! Identity crisis... who am I?\n",

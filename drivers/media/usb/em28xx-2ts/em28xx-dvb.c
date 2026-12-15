@@ -451,7 +451,6 @@ static struct drx397xD_config em28xx_drx397xD_with_xc3028 = {
 };
 #endif
 
-#ifndef EM28XX_AVM_ONLY
 static struct drxk_config maxmedia_ub425_tc_drxk = {
 	.adr = 0x29,
 	.single_master = 1,
@@ -459,6 +458,8 @@ static struct drxk_config maxmedia_ub425_tc_drxk = {
 	//todo: member existiert nicht mehr, welche Folgen hat das ?
 	//.load_firmware_sync = true,
 };
+
+#ifndef EM28XX_AVM_ONLY
 
 static int mt352_terratec_xs_init(struct dvb_frontend *fe)
 {

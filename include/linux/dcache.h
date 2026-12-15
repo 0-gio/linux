@@ -205,7 +205,6 @@ struct dentry_operations {
 #define DCACHE_COOKIE			0x00002000 /* For use by dcookie subsystem */
 #define DCACHE_FSNOTIFY_PARENT_WATCHED	0x00004000
      /* Parent inode is watched by some fsnotify listener */
-#define DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY	0x10000000
 
 #define DCACHE_DENTRY_KILLED		0x00008000
 
@@ -616,11 +615,5 @@ static inline struct inode *d_real_inode(struct dentry *dentry)
 	return d_backing_inode(d_real(dentry));
 }
 
-struct name_snapshot {
-	const char *name;
-	char inline_name[DNAME_INLINE_LEN];
-};
-void take_dentry_name_snapshot(struct name_snapshot *, struct dentry *);
-void release_dentry_name_snapshot(struct name_snapshot *);
 
 #endif	/* __LINUX_DCACHE_H */

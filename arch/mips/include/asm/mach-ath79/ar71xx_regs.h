@@ -731,10 +731,8 @@
 #define QCA955X_RESET_MBOX		BIT(1)
 #define QCA955X_RESET_I2S		BIT(0)
 
-/* AVM */
 #define QCA956X_RESET_FULL_CHIP		BIT(24)
 #define QCA956X_RESET_DDR		BIT(16)
-/* AVM */
 
 #define AR933X_BOOTSTRAP_MDIO_GPIO_EN	BIT(18)
 #define AR933X_BOOTSTRAP_EEPBUSY	BIT(4)
@@ -1004,13 +1002,11 @@
 #define QCA953X_GPIO_OUT_MUX_SPI_CS0		9
 #define QCA953X_GPIO_OUT_MUX_SPI_CLK		8
 #define QCA953X_GPIO_OUT_MUX_SPI_MOSI		12
-/* AVM */
 #define QCA953X_GPIO_OUT_MUX_UART1_TD       18    /*--- High-speed UART1 transmit data ---*/
 #define QCA953X_GPIO_OUT_MUX_UART1_RTS      19    /*--- High-speed UART1 request to send ---*/
 #define QCA953X_GPIO_OUT_MUX_UART1_RD       20    /*--- High-speed UART1 receive data ---*/
 #define QCA953X_GPIO_OUT_MUX_UART1_CTS      21    /*--- High-speed UART1 clear to send ---*/
 #define QCA953X_GPIO_OUT_MUX_UART0_SOUT     22    /*--- Low-speed UART0 transmit data ---*/
-/* AVM */
 #define QCA953X_GPIO_OUT_MUX_LED_LINK1		41
 #define QCA953X_GPIO_OUT_MUX_LED_LINK2		42
 #define QCA953X_GPIO_OUT_MUX_LED_LINK3		43
@@ -1070,14 +1066,12 @@
 #define QCA956X_GPIO_COUNT		23
 #define QCN550X_GPIO_COUNT		20
 
-/* AVM */
 /*
  * GPIO Input Select Values
  */
 #define QCA953X_GPIO_IN_MUX_SPI_MISO      0   /*--- SPI data input ---*/
 #define QCA953X_GPIO_IN_MUX_UART0_SIN     8   /*--- Low speed UART0 serial data in ---*/
 #define QCA956X_GPIO_IN_MUX_MII_GE1_MDI   ((3 << 8) | (16))  /*--- MII GE1 MDIO input ---*/
-/* AVM */
 
 /*
  * SRIF block
@@ -1325,8 +1319,7 @@
 #define AR934X_NAND_REG_TIMINGS_SYN      0x94
 #define AR934X_NAND_REG_FIFO_DATA        0x98
 #define AR934X_NAND_REG_TIME_MODE        0x9c
-#define AR934X_NAND_REG_DMA_ADDR_OFFSET  0xa0
-/* === Additional Addresses, neede for some AVM-specific features === */
+#define AR934X_NAND_REG_DMA_ADDR_OFFSET  0xa0/* === Additional Addresses, neede for some AVM-specific features === */
 #define QCA934X_SRAM_BASE_UNCACHED  0xbd000000
 #define QCA934X_SRAM_SIZE           (1 << 15)
 #define QCA934X_SRAM_SIZE_HBEE      (1 << 13)

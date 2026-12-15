@@ -80,7 +80,7 @@
 				reg-shift = <2>;
 				no-loopback-test;
 			};
-
+/*
 			gpio: gpio@18040000 {
 				compatible = "qca,ar9340-gpio",
 						"qca,ar7100-gpio";
@@ -94,9 +94,8 @@
 
 				interrupt-controller;
 				#interrupt-cells = <2>;
-				status = "disabled";
 			};
-
+*/
 			pll: pll-controller@18050000 {
 				compatible = "qca,ar9132-ppl",
 						"qca,ar9130-pll";

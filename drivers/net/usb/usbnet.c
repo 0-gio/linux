@@ -51,8 +51,6 @@
 #include <linux/avm_pa.h>
 #endif
 
-#include <linux/usb/cdc.h>
-
 #define DRIVER_VERSION		"22-Aug-2005"
 
 

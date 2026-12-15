@@ -524,10 +524,6 @@ struct nand_ecc_ctrl {
 	int (*read_oob)(struct mtd_info *mtd, struct nand_chip *chip, int page);
 	int (*write_oob)(struct mtd_info *mtd, struct nand_chip *chip,
 			int page);
-	/* AVM */
-#ifdef CONFIG_TFFS_PANIC_LOG
-	bool (*get_tffs_panic_state)(struct mtd_info *mtd);
-#endif
 };
 
 /**

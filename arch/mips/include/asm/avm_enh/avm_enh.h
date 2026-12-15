@@ -7,7 +7,7 @@
 /*--------------------------------------------------------------------------------*\
  * bthelper.c
 \*--------------------------------------------------------------------------------*/
-bool arch_trigger_all_cpu_backtrace(cpumask_t *cpu_mask);
+bool arch_trigger_all_cpu_backtrace(void);
 char *get_user_symbol(char *txt, unsigned int maxttxlen, unsigned long gp, unsigned long addr);
 void show_code_position_by_epc(char *prefix, struct pt_regs *regs);
 int show_unaligned_position(struct pt_regs *regs);
@@ -17,8 +17,8 @@ const char *get_last_unaligned_info(unsigned long *ai_count, unsigned long *last
 char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long addr, int include_addr_prefix);
 #define print_memory_classifier arch_print_memory_classifier
 
-void arch_show_register_memoryclassifier(const struct pt_regs *pregs);
-#define show_register_memoryclassifier arch_show_register_memoryclassifier
+void arch_show_register_memory_classifier(const struct pt_regs *pregs);
+#define show_register_memory_classifier arch_show_register_memory_classifier
 void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs);
 #define show_stacktrace_memoryclassifier arch_show_stacktrace_memoryclassifier
 

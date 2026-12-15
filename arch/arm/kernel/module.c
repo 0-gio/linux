@@ -95,7 +95,7 @@ void *module_alloc(unsigned long size, char *name, enum _module_alloc_type_ type
 /*--------------------------------------------------------------------------------*\
   Free memory returned from module_alloc
 \*--------------------------------------------------------------------------------*/
-void module_memfree(void *module_region) {
+void module_free(struct module *mod, void *module_region) {
 #ifdef CONFIG_AVM_BOOTMEM
     if(module_alloc_size_list_free((unsigned long)module_region) == 0) {
         return;

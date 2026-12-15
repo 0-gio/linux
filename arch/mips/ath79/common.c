@@ -21,18 +21,6 @@
 #include <asm/mach-ath79/ar71xx_regs.h>
 #include "common.h"
 
-/* == AVM/JTR JZ-57519 Move WMAC_GLUE_CAUSE_REG into sticky reg for debugging == */
-#if defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA953X)
-#include <asm/mach-ath79/avm_atheros.h>
-
-#define ATH79_RESET_STICKY_REG ((void *) KSEG1ADDR(ATH_RESET_BASE + ATH_RESET))
-#if defined(CONFIG_SOC_AR934X)
-#define WMAC_GLUE_SYNC_CAUSE_REG ((void *) KSEG1ADDR(0x18104010))
-#elif defined(CONFIG_SOC_QCA953X)
-#define WMAC_GLUE_SYNC_CAUSE_REG ((void *) KSEG1ADDR(0x18104028))
-#endif
-#endif /* defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA953X) */
-
 static DEFINE_SPINLOCK(ath79_device_reset_lock);
 static DEFINE_MUTEX(ath79_flash_mutex);
 
@@ -76,23 +64,8 @@ void ath79_ddr_wb_flush(u32 reg)
 
 	/* Flush the DDR write buffer. */
 	__raw_writel(0x1, flush_reg);
-#if defined(CONFIG_SOC_AR934X) || defined(CONFIG_SOC_QCA953X)
-	/* Save WMAC Glue Cause Reg in Sticky Reg if suspected hang */
-{
-	unsigned int cnt = 0;
-	unsigned int tmp = 0;
-
-	while (__raw_readl(flush_reg) & 0x1) {
-		if (cnt++ > 1024) {
-			tmp = __raw_readl(WMAC_GLUE_SYNC_CAUSE_REG);
-			__raw_writel(tmp, ATH79_RESET_STICKY_REG);
-		}
-	}
-}
-#else
 	while (__raw_readl(flush_reg) & 0x1)
 		;
-#endif
 
 	/* It must be run twice. */
 	__raw_writel(0x1, flush_reg);

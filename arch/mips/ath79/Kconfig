@@ -339,12 +339,6 @@ config SOC_QCN550X
 	select PCI_AR724X if PCI
 	def_bool n
 
-config SOC_QCN550X
-	select USB_ARCH_HAS_EHCI
-	select HW_HAS_PCI
-	select PCI_AR724X if PCI
-	def_bool n
-
 config ATH79_DEV_M25P80
 	select ATH79_DEV_SPI
 	def_bool n

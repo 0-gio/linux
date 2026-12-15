@@ -273,7 +273,7 @@ KBUILD_CPPFLAGS += $(patsubst %,-I$(srctree)/%include,$(machdirs) $(platdirs))
 endif
 else
 ifeq ($(CONFIG_ARCH_QCOM),y)
-KBUILD_CPPFLAGS := -I$(srctree)/arch/arm/mach-qcom/include $(KBUILD_CPPFLAGS)
+KBUILD_CPPFLAGS := -I arch/arm/mach-qcom/include $(KBUILD_CPPFLAGS)
 endif
 endif
 

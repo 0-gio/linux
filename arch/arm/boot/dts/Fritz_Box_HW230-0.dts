@@ -16,10 +16,11 @@
 
 #include "Fritz_qcom-ipq4019.dtsi"
 #include "../../../../include/linux/avm_hw_config_def.h"
-/* TODO: Projekt ist TOT! Dieser DT kann weg. */
+/* TODO: Das hier ist noch auf Stand von HW229 -- wenn mehr Details zu HW230 vorliegen updaten! */
 / {
 	model = "AVM FRITZ!Repeater 1140";
-    
+	compatible = "qcom,ipq4019";
+
     avm-hw-revision{
         compatible = "avm,avm_hw_revision";
         revision = "230";

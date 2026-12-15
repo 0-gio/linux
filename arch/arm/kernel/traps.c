@@ -42,21 +42,8 @@
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include <trace/events/exception.h>
-
 #if defined(CONFIG_AVM_FASTIRQ)
-int in_avm_wdt_handling(void);
-void avm_die_panic_handling(const char *str, struct pt_regs *regs);
-
-void avm_die(void);
-
-#include <asm/avm_enh/avm_gic.h>
-#include <asm/avm_enh/avm_gic_fiq.h>
 #include <asm/avm_enh/avm_fiq_os.h>
-
-#define _BUILD_AVM_CONTEXT_FUNC(func) firq_##func
-#else
-#define _BUILD_AVM_CONTEXT_FUNC(func) func
-#define is_avm_rte() 0
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 static const char *handler[]= {
@@ -267,37 +254,15 @@ static int __die(const char *str, int err, struct pt_regs *regs)
 	struct task_struct *tsk = current;
 	static int die_counter;
 	int ret;
-
-	static DEFINE_SPINLOCK(avm_recursive_die_lock);
-
-	if (_BUILD_AVM_CONTEXT_FUNC(spin_trylock(&avm_recursive_die_lock))) {
-
 #if defined(CONFIG_AVM_FASTIRQ)
-		struct thread_info *pthread = NULL;
-
-		pthread = current_thread_info_depend_on_context(regs);
-		if (virt_addr_valid(pthread)) {
-			tsk = pthread->task;
-		} else {
-			tsk = NULL;
-		}
+	tsk = current_thread_info_depend_on_context(regs)->task;
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
-		pr_emerg("Internal error: %s: %x [#%d]" S_PREEMPT S_SMP S_ISA "\n",
-			str, err, ++die_counter);
+	pr_emerg("Internal error: %s: %x [#%d]" S_PREEMPT S_SMP S_ISA "\n",
+	         str, err, ++die_counter);
 
-#if defined(CONFIG_AVM_FASTIRQ)
-		printk( KERN_ERR "FIQ watchdog handling, master CPU calls die notifier ...\n" );
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-		/* trap and error numbers are mostly meaningless on ARM */
-		ret = notify_die(DIE_OOPS, str, regs, err, (tsk ? tsk->thread.trap_no : 0), SIGSEGV);
-
-		_BUILD_AVM_CONTEXT_FUNC(spin_unlock(&avm_recursive_die_lock));
-	} else {
-		printk( KERN_ERR "FIQ watchdog handling: recursion in __die ...\n" );
-		ret = NOTIFY_STOP;
-	}
-
+	/* trap and error numbers are mostly meaningless on ARM */
+	ret = notify_die(DIE_OOPS, str, regs, err, tsk->thread.trap_no, SIGSEGV);
 	if (ret == NOTIFY_STOP)
 		return 1;
 
@@ -318,7 +283,6 @@ static int __die(const char *str, int err, struct pt_regs *regs)
 	return 0;
 }
 
-#if !defined(CONFIG_AVM_FASTIRQ)
 static arch_spinlock_t die_lock = __ARCH_SPIN_LOCK_UNLOCKED;
 static int die_owner = -1;
 static unsigned int die_nest_count;
@@ -377,53 +341,25 @@ static void oops_end(unsigned long flags, struct pt_regs *regs, int signr)
 	if (signr)
 		do_exit(signr);
 }
-#endif
 
 /*
  * This function is protected against re-entrancy.
  */
 void die(const char *str, struct pt_regs *regs, int err)
 {
+	enum bug_trap_type bug_type = BUG_TRAP_TYPE_NONE;
+	unsigned long flags = oops_begin();
+	int sig = SIGSEGV;
 
-#if defined(CONFIG_AVM_FASTIRQ)
-	if( !in_avm_wdt_handling() ) {
-#ifdef CONFIG_AVM_DEBUG
-		printk_avm_console_bend(0);
-#endif
-		printk( KERN_INFO "Generic die() handling triggers AVM WD ...\n" );
-		avm_die_panic_handling(str, regs);
-	}
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-	{
-		enum bug_trap_type bug_type = BUG_TRAP_TYPE_NONE;
-#if !defined(CONFIG_AVM_FASTIRQ)
-		unsigned long flags = oops_begin();
-		int sig = SIGSEGV;
-#else
-		int sig = SIGSEGV;
+	if (!user_mode(regs))
+		bug_type = report_bug(regs->ARM_pc, regs);
+	if (bug_type != BUG_TRAP_TYPE_NONE)
+		str = "Oops - BUG";
 
-		tracing_off();
-		/* Kernel Integritaet nicht mehr vertrauenswürdig */
-		debug_locks_off();
+	if (__die(str, err, regs))
+		sig = 0;
 
-		bust_spinlocks(1);
-#endif
-		if (!user_mode(regs))
-			bug_type = report_bug(regs->ARM_pc, regs);
-		if (bug_type != BUG_TRAP_TYPE_NONE)
-			str = "Oops - BUG";
-
-		if (__die(str, err, regs))
-			sig = 0;
-#if !defined(CONFIG_AVM_FASTIRQ)
-		oops_end(flags, regs, sig);
-#else
-		if( in_avm_wdt_handling() ) {
-			avm_die();
-			return;
-		}
-#endif
-	}
+	oops_end(flags, regs, sig);
 }
 
 void arm_notify_die(const char *str, struct pt_regs *regs,
@@ -438,7 +374,7 @@ void arm_notify_die(const char *str, struct pt_regs *regs,
 		tsk->thread.trap_no = trap;
 
 		force_sig_info(info->si_signo, info, tsk);
-	} else {		
+	} else {
 		die(str, regs, err);
 	}
 }
@@ -508,12 +444,7 @@ asmlinkage void __exception do_undefinstr(struct pt_regs *regs)
 
 #if defined(CONFIG_AVM_FASTIRQ)
     struct pt_regs fregs;
-
     prepare_register_for_trap(&fregs, &regs);
-    if (!user_mode(regs)) {
-        set_exc_regs(regs);
-    }
-
     if(processor_mode(regs) == FIQ_MODE) {
           panic_oops_on_fiq = 1 + raw_smp_processor_id();
     }
@@ -616,18 +547,12 @@ asmlinkage void bad_mode(struct pt_regs *regs, int reason)
 {
 #if defined(CONFIG_AVM_FASTIRQ)
 	struct pt_regs fregs;
-#else
-	console_verbose();
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+	console_verbose();
 
 	pr_crit("Bad mode in %s handler detected\n", handler[reason]);
-
 #if defined(CONFIG_AVM_FASTIRQ)
 	prepare_register_for_trap(&fregs, &regs);
-	if (!user_mode(regs)) {
-		set_exc_regs(regs);
-	}
-
 	if(processor_mode(regs) == FIQ_MODE) {
 		if(reason == 4 /* BAD_UNDEFINSTR */) {
 			regs->ARM_pc -= thumb_mode(regs) ? 2 : 4; /*--- if undefined instruction so set pc on undefined instruction (so BUG_ON on fastirq possible) ---*/
@@ -636,11 +561,18 @@ asmlinkage void bad_mode(struct pt_regs *regs, int reason)
 	}
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    prepare_register_for_trap(&fregs, &regs);
+    if(processor_mode(regs) == FIQ_MODE) {
+        if(reason == 4 /* BAD_UNDEFINSTR */) {
+            regs->ARM_pc -= thumb_mode(regs) ? 2 : 4; /*--- if undefined instruction so set pc on undefined instruction (so BUG_ON on fastirq possible) ---*/
+        }
+        panic_oops_on_fiq = 1 + raw_smp_processor_id();
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	die("Oops - bad mode", regs, 0);
-#if !defined(CONFIG_AVM_FASTIRQ)
 	local_irq_disable();
 	panic("bad mode");
-#endif
 }
 
 static int bad_syscall(int n, struct pt_regs *regs)
@@ -850,12 +782,7 @@ baddataabort(int code, unsigned long instr, struct pt_regs *regs)
 
 #if defined(CONFIG_AVM_FASTIRQ)
 	struct pt_regs fregs;
-
 	prepare_register_for_trap(&fregs, &regs);
-	if (!user_mode(regs)) {
-		set_exc_regs(regs);
-	}
-
 	if(processor_mode(regs) == FIQ_MODE) {
 		panic_oops_on_fiq = 1 + raw_smp_processor_id();
 	}

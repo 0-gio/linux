@@ -20,6 +20,7 @@
 
 / {
 	model = "AVM FRITZ!Repeater 1200";
+	compatible = "qcom,ipq4019";
 
 	avm-hw-revision{
 		compatible = "avm,avm_hw_revision";
@@ -246,10 +247,8 @@
 			switch_wan_bmp = <0>;
 
 			qcom,port_phyinfo {
-				port5 {
-					port_id = <5>;
-					phy_address = <0>;
-				};
+				      port_id = <5>;
+				      phy_address = <0>;
 			};
 		};
 		
@@ -260,7 +259,13 @@
 			pinctrl-names = "default";
 			status = "ok";
 			bias-disable;
-			phy-reset-gpio = <&tlmm 19 0>;
+			/* FIXME:
+			 * If we reset PHY in Kernel, we get problems
+			 * with instable network connection, packet loss etc.
+			 *
+			 * What is missing?
+			 */
+			/* phy-reset-gpio = <&tlmm 19 0>; */
 
 			phy0: ethernet-phy@0 {
 				reg = <0>;
@@ -354,17 +359,8 @@
 		/* 600 uses the PWM Interface on GPIO30-33 */
 		/* 601 uses the PWM Interface on GPIO64-37 */
 		/* Pins are configured inside the avm gpio driver */
-		gpio_avm_led_power {
-			value = <45>;  /* gruen */
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
-		};
-		gpio_avm_led_info {
-			value = <50>;  /* rot */
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
-		};
-		gpio_avm_led_gelb {
-			value = <49>;
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+		gpio_avm_led_connect {
+			value = <600>;
 		};
 		gpio_avm_button_connect {
 			value = <10>;

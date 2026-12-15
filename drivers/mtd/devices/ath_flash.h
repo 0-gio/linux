@@ -60,5 +60,6 @@
 } while(0);
 
 #define ath_spi_delay_8()	ath_spi_bit_banger(0)
+#define ath_spi_done()  ath_spi_disable_soft_access()
 
 #endif /*_ATH_FLASH_H*/

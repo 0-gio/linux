@@ -100,7 +100,7 @@ module_param(poolsize_dci, uint, 0);
 #ifdef CONFIG_DIAGFWD_BRIDGE_CODE
 /* Used for reading data from the remote device. */
 static unsigned int itemsize_mdm = DIAG_MDM_BUF_SIZE;
-static unsigned int poolsize_mdm = 18;
+static unsigned int poolsize_mdm = 9;
 module_param(itemsize_mdm, uint, 0);
 module_param(poolsize_mdm, uint, 0);
 
@@ -117,7 +117,7 @@ module_param(itemsize_mdm_dci, uint, 0);
  * Don't expose the itemsize since it is constant.
  */
 static unsigned int itemsize_mdm_usb = sizeof(struct diag_request);
-static unsigned int poolsize_mdm_usb = 18;
+static unsigned int poolsize_mdm_usb = 9;
 module_param(poolsize_mdm_usb, uint, 0);
 
 /*
@@ -147,14 +147,6 @@ module_param(max_clients, uint, 0);
 /* Timer variables */
 static struct timer_list drain_timer;
 static int timer_in_progress;
-
-/*
- * Diag Mask clear variable
- * Used for clearing masks upon
- * USB disconnection and stopping ODL
- */
-static int diag_mask_clear_param = 1;
-module_param(diag_mask_clear_param, int, 0644);
 
 struct diag_apps_data_t {
 	void *buf;
@@ -349,8 +341,8 @@ static int diagchar_open(struct inode *inode, struct file *file)
 				diag_add_client(i, file);
 			} else {
 				mutex_unlock(&driver->diagchar_mutex);
-				pr_err_ratelimited("diag: Max client limit for DIAG reached\n");
-				pr_err_ratelimited("diag: Cannot open handle %s"
+				pr_alert("Max client limit for DIAG reached\n");
+				pr_info("Cannot open handle %s"
 					   " %d", current->comm, current->tgid);
 				for (i = 0; i < driver->num_clients; i++)
 					pr_debug("%d) %s PID=%d", i, driver->
@@ -377,31 +369,10 @@ static int diagchar_open(struct inode *inode, struct file *file)
 fail:
 	mutex_unlock(&driver->diagchar_mutex);
 	driver->num_clients--;
-	pr_err_ratelimited("diag: Insufficient memory for new client");
+	pr_alert("diag: Insufficient memory for new client");
 	return -ENOMEM;
 }
 
-static uint32_t diag_translate_kernel_to_user_mask(uint32_t peripheral_mask)
-{
-	uint32_t ret = 0;
-
-	if (peripheral_mask & MD_PERIPHERAL_MASK(APPS_DATA))
-		ret |= DIAG_CON_APSS;
-	if (peripheral_mask & MD_PERIPHERAL_MASK(PERIPHERAL_MODEM))
-		ret |= DIAG_CON_MPSS;
-	if (peripheral_mask & MD_PERIPHERAL_MASK(PERIPHERAL_LPASS))
-		ret |= DIAG_CON_LPASS;
-	if (peripheral_mask & MD_PERIPHERAL_MASK(PERIPHERAL_WCNSS))
-		ret |= DIAG_CON_WCNSS;
-	if (peripheral_mask & MD_PERIPHERAL_MASK(PERIPHERAL_SENSORS))
-		ret |= DIAG_CON_SENSORS;
-
-	return ret;
-}
-int diag_mask_param(void)
-{
-	return diag_mask_clear_param;
-}
 void diag_clear_masks(struct diag_md_session_t *info)
 {
 	int ret;
@@ -434,8 +405,7 @@ static void diag_close_logging_process(const int pid)
 	if (!session_info)
 		return;
 
-	if (diag_mask_clear_param)
-		diag_clear_masks(session_info);
+	diag_clear_masks(session_info);
 
 	mutex_lock(&driver->diag_maskclear_mutex);
 	driver->mask_clear = 1;
@@ -449,8 +419,7 @@ static void diag_close_logging_process(const int pid)
 
 	params.req_mode = USB_MODE;
 	params.mode_param = 0;
-	params.peripheral_mask =
-		diag_translate_kernel_to_user_mask(session_peripheral_mask);
+	params.peripheral_mask = 0;
 	mutex_lock(&driver->diagchar_mutex);
 	diag_switch_logging(&params);
 	mutex_unlock(&driver->diagchar_mutex);
@@ -479,16 +448,13 @@ static int diag_remove_client_entry(struct file *file)
 
 	diagpriv_data = file->private_data;
 
-	/*
-	 * clean up any DCI registrations, if this is a DCI client
-	 * This will specially help in case of ungraceful exit of any DCI client
-	 * This call will remove any pending registrations of such client
-	 */
-	mutex_lock(&driver->dci_mutex);
+	/* clean up any DCI registrations, if this is a DCI client
+	* This will specially help in case of ungraceful exit of any DCI client
+	* This call will remove any pending registrations of such client
+	*/
 	dci_entry = dci_lookup_client_entry_pid(current->tgid);
 	if (dci_entry)
 		diag_dci_deinit_client(dci_entry);
-	mutex_unlock(&driver->dci_mutex);
 
 	diag_close_logging_process(current->tgid);
 
@@ -652,11 +618,6 @@ static void diag_cmd_invalidate_polling(int change_flag)
 	driver->polling_reg_flag = 0;
 	list_for_each_safe(start, temp, &driver->cmd_reg_list) {
 		item = list_entry(start, struct diag_cmd_reg_t, link);
-		if (&item->entry == NULL) {
-			pr_err("diag: In %s, unable to search command\n",
-			       __func__);
-			return;
-		}
 		polling = diag_cmd_chk_polling(&item->entry);
 		if (polling == DIAG_CMD_POLLING) {
 			driver->polling_reg_flag = 1;
@@ -721,11 +682,6 @@ struct diag_cmd_reg_entry_t *diag_cmd_search(
 
 	list_for_each_safe(start, temp, &driver->cmd_reg_list) {
 		item = list_entry(start, struct diag_cmd_reg_t, link);
-		if (&item->entry == NULL) {
-			pr_err("diag: In %s, unable to search command\n",
-			       __func__);
-			return NULL;
-		}
 		temp_entry = &item->entry;
 		if (temp_entry->cmd_code == entry->cmd_code &&
 		    temp_entry->subsys_id == entry->subsys_id &&
@@ -798,12 +754,6 @@ void diag_cmd_remove_reg_by_pid(int pid)
 	mutex_lock(&driver->cmd_reg_mutex);
 	list_for_each_safe(start, temp, &driver->cmd_reg_list) {
 		item = list_entry(start, struct diag_cmd_reg_t, link);
-		if (&item->entry == NULL) {
-			pr_err("diag: In %s, unable to search command\n",
-			       __func__);
-			mutex_unlock(&driver->cmd_reg_mutex);
-			return;
-		}
 		if (item->pid == pid) {
 			list_del(&item->link);
 			kfree(item);
@@ -822,12 +772,6 @@ void diag_cmd_remove_reg_by_proc(int proc)
 	mutex_lock(&driver->cmd_reg_mutex);
 	list_for_each_safe(start, temp, &driver->cmd_reg_list) {
 		item = list_entry(start, struct diag_cmd_reg_t, link);
-		if (&item->entry == NULL) {
-			pr_err("diag: In %s, unable to search command\n",
-			       __func__);
-			mutex_unlock(&driver->cmd_reg_mutex);
-			return;
-		}
 		if (item->proc == proc) {
 			list_del(&item->link);
 			kfree(item);
@@ -990,34 +934,14 @@ static int diag_send_raw_data_remote(int proc, void *buf, int len,
 	else
 		hdlc_disabled = driver->hdlc_disabled;
 	if (hdlc_disabled) {
-		if (len < 4) {
-			pr_err("diag: In %s, invalid len: %d of non_hdlc pkt",
-			__func__, len);
-			return -EBADMSG;
-		}
 		payload = *(uint16_t *)(buf + 2);
-		if (payload > DIAG_MAX_HDLC_BUF_SIZE) {
-			pr_err("diag: Dropping packet, payload size is %d\n",
-				payload);
-			return -EBADMSG;
-		}
 		driver->hdlc_encode_buf_len = payload;
 		/*
-		 * Adding 5 bytes for start (1 byte), version (1 byte),
-		 * payload (2 bytes) and end (1 byte)
+		 * Adding 4 bytes for start (1 byte), version (1 byte) and
+		 * payload (2 bytes)
 		 */
-		if (len == (payload + 5)) {
-			/*
-			 * Adding 4 bytes for start (1 byte), version (1 byte)
-			 * and payload (2 bytes)
-			 */
-			memcpy(driver->hdlc_encode_buf, buf + 4, payload);
-			goto send_data;
-		} else {
-			pr_err("diag: In %s, invalid len: %d of non_hdlc pkt",
-			__func__, len);
-			return -EBADMSG;
-		}
+		memcpy(driver->hdlc_encode_buf, buf + 4, payload);
+		goto send_data;
 	}
 
 	if (hdlc_flag) {
@@ -1055,7 +979,7 @@ static int diag_send_raw_data_remote(int proc, void *buf, int len,
 					(void *)driver->hdlc_encode_buf);
 
 send_data:
-	err = diagfwd_bridge_write(bridge_index, driver->hdlc_encode_buf,
+	err = diagfwd_bridge_write(proc, driver->hdlc_encode_buf,
 				   driver->hdlc_encode_buf_len);
 	if (err) {
 		pr_err_ratelimited("diag: Error writing Callback packet to proc: %d, err: %d\n",
@@ -1258,10 +1182,19 @@ int diag_md_session_create(int mode, int peripheral_mask, int proc)
 	struct diag_md_session_t *new_session = NULL;
 
 	/*
-	 * If a session is running with a peripheral mask and a new session
-	 * request comes in with same peripheral mask value then return
-	 * invalid param
+	 * If there is any session running in Normal mode
+	 * we cannot start a new  session . If there is a
+	 * session running in Peripheral mode we cannot
+	 * start a new session in  NORMAL mode. If a session is
+	 * running with a peripheral mask and a new session
+	 * request comes in with same peripheral mask value
+	 * then return invalid param
 	 */
+	if (driver->md_session_mode == DIAG_MD_NORMAL)
+		return -EINVAL;
+	if (driver->md_session_mode == DIAG_MD_PERIPHERAL
+	    && mode == DIAG_MD_NORMAL)
+		return -EINVAL;
 	if (driver->md_session_mode == DIAG_MD_PERIPHERAL &&
 	    (driver->md_session_mask & peripheral_mask) != 0)
 		return -EINVAL;
@@ -1276,6 +1209,32 @@ int diag_md_session_create(int mode, int peripheral_mask, int proc)
 	new_session->peripheral_mask = 0;
 	new_session->pid = current->tgid;
 	new_session->task = current;
+
+	if (mode == DIAG_MD_NORMAL) {
+		new_session->log_mask = &log_mask;
+		new_session->event_mask = &event_mask;
+		new_session->msg_mask = &msg_mask;
+		for (i = 0; i < NUM_MD_SESSIONS; i++) {
+			if (driver->md_session_map[i] != NULL) {
+				DIAG_LOG(DIAG_DEBUG_USERSPACE,
+					 "another instance present for %d\n",
+					 i);
+				err = -EEXIST;
+				goto fail_normal;
+			}
+			new_session->peripheral_mask |= MD_PERIPHERAL_MASK(i);
+			driver->md_session_mask |= MD_PERIPHERAL_MASK(i);
+			driver->md_session_map[i] = new_session;
+		}
+		driver->md_session_mode = DIAG_MD_NORMAL;
+		setup_timer(&new_session->hdlc_reset_timer,
+			diag_md_hdlc_reset_timer_func,
+			new_session->pid);
+		DIAG_LOG(DIAG_DEBUG_USERSPACE,
+			 "created session in normal mode\n");
+		mutex_unlock(&driver->md_session_lock);
+		return 0;
+	}
 
 	new_session->log_mask = kzalloc(sizeof(struct diag_mask_info),
 					GFP_KERNEL);
@@ -1326,11 +1285,10 @@ int diag_md_session_create(int mode, int peripheral_mask, int proc)
 		new_session->peripheral_mask |= MD_PERIPHERAL_MASK(i);
 		driver->md_session_map[i] = new_session;
 		driver->md_session_mask |= MD_PERIPHERAL_MASK(i);
+		setup_timer(&new_session->hdlc_reset_timer,
+			diag_md_hdlc_reset_timer_func,
+			new_session->pid);
 	}
-	setup_timer(&new_session->hdlc_reset_timer,
-		diag_md_hdlc_reset_timer_func,
-		new_session->pid);
-
 	driver->md_session_mode = DIAG_MD_PERIPHERAL;
 	mutex_unlock(&driver->md_session_lock);
 	DIAG_LOG(DIAG_DEBUG_USERSPACE,
@@ -1347,6 +1305,7 @@ fail_peripheral:
 	diag_msg_mask_free(new_session->msg_mask);
 	kfree(new_session->msg_mask);
 	new_session->msg_mask = NULL;
+fail_normal:
 	kfree(new_session);
 	new_session = NULL;
 	mutex_unlock(&driver->md_session_lock);
@@ -1367,17 +1326,19 @@ static void diag_md_session_close(struct diag_md_session_t *session_info)
 			continue;
 		driver->md_session_map[i] = NULL;
 		driver->md_session_mask &= ~session_info->peripheral_mask;
+		if (driver->md_session_mode == DIAG_MD_NORMAL)
+			continue;
+		diag_log_mask_free(session_info->log_mask);
+		kfree(session_info->log_mask);
+		session_info->log_mask = NULL;
+		diag_msg_mask_free(session_info->msg_mask);
+		kfree(session_info->msg_mask);
+		session_info->msg_mask = NULL;
+		diag_event_mask_free(session_info->event_mask);
+		kfree(session_info->event_mask);
+		session_info->event_mask = NULL;
+		del_timer(&session_info->hdlc_reset_timer);
 	}
-	diag_log_mask_free(session_info->log_mask);
-	kfree(session_info->log_mask);
-	session_info->log_mask = NULL;
-	diag_msg_mask_free(session_info->msg_mask);
-	kfree(session_info->msg_mask);
-	session_info->msg_mask = NULL;
-	diag_event_mask_free(session_info->event_mask);
-	kfree(session_info->event_mask);
-	session_info->event_mask = NULL;
-	del_timer(&session_info->hdlc_reset_timer);
 
 	for (i = 0; i < NUM_MD_SESSIONS && !found; i++) {
 		if (driver->md_session_map[i] != NULL)
@@ -1410,157 +1371,110 @@ struct diag_md_session_t *diag_md_session_get_peripheral(uint8_t peripheral)
 	return driver->md_session_map[peripheral];
 }
 
-static int diag_md_peripheral_switch(struct diag_md_session_t *session_info,
-				int peripheral_mask, int req_mode) {
-	int i, bit = 0;
-
-	if (!session_info)
-		return -EINVAL;
-	if (req_mode != DIAG_USB_MODE || req_mode != DIAG_MEMORY_DEVICE_MODE)
-		return -EINVAL;
-
-	/*
-	 * check that md_session_map for i == session_info,
-	 * if not then race condition occurred and bail
-	 */
-	mutex_lock(&driver->md_session_lock);
-	for (i = 0; i < NUM_MD_SESSIONS; i++) {
-		bit = MD_PERIPHERAL_MASK(i) & peripheral_mask;
-		if (!bit)
-			continue;
-		if (req_mode == DIAG_USB_MODE) {
-			if (driver->md_session_map[i] != session_info) {
-				mutex_unlock(&driver->md_session_lock);
-				return -EINVAL;
-			}
-			driver->md_session_map[i] = NULL;
-			driver->md_session_mask &= ~bit;
-			session_info->peripheral_mask &= ~bit;
-
-		} else {
-			if (driver->md_session_map[i] != NULL) {
-				mutex_unlock(&driver->md_session_lock);
-				return -EINVAL;
-			}
-			driver->md_session_map[i] = session_info;
-			driver->md_session_mask |= bit;
-			session_info->peripheral_mask |= bit;
-
-		}
-	}
-
-	driver->md_session_mode = DIAG_MD_PERIPHERAL;
-	mutex_unlock(&driver->md_session_lock);
-	DIAG_LOG(DIAG_DEBUG_USERSPACE, "Changed Peripherals:0x%x to mode:%d\n",
-		peripheral_mask, req_mode);
-}
-
 static int diag_md_session_check(int curr_mode, int req_mode,
 				 const struct diag_logging_mode_param_t *param,
 				 uint8_t *change_mode)
 {
-	int i, bit = 0, err = 0;
-	int change_mask = 0;
-	struct diag_md_session_t *session_info = NULL;
+	int err = 0;
 
 	if (!param || !change_mode)
 		return -EIO;
 
-	*change_mode = 0;
+	*change_mode = 1;
 
 	switch (curr_mode) {
 	case DIAG_USB_MODE:
 	case DIAG_MEMORY_DEVICE_MODE:
-	case DIAG_MULTI_MODE:
 		break;
 	default:
 		return -EINVAL;
 	}
 
-	if (req_mode != DIAG_USB_MODE && req_mode != DIAG_MEMORY_DEVICE_MODE)
+	switch (req_mode) {
+	case DIAG_USB_MODE:
+	case DIAG_MEMORY_DEVICE_MODE:
+		break;
+	default:
 		return -EINVAL;
+	}
 
-	if (req_mode == DIAG_USB_MODE) {
-		if (curr_mode == DIAG_USB_MODE)
-			return 0;
-		if (driver->md_session_mode == DIAG_MD_NONE
-		    && driver->md_session_mask == 0 && driver->logging_mask) {
-			*change_mode = 1;
+	if (curr_mode == DIAG_USB_MODE) {
+		if (req_mode == DIAG_USB_MODE) {
+			/*
+			 * This case tries to change from USB mode to USB mode.
+			 * There is no change required. Return success.
+			 */
+			*change_mode = 0;
 			return 0;
 		}
 
 		/*
-		 * curr_mode is either DIAG_MULTI_MODE or DIAG_MD_MODE
-		 * Check if requested peripherals are already in usb mode
+		 * If there is no other mdlog process, return success.
+		 * Check if the peripheral interested in is active.
 		 */
-		for (i = 0; i < NUM_MD_SESSIONS; i++) {
-			bit = MD_PERIPHERAL_MASK(i) & param->peripheral_mask;
-			if (!bit)
-				continue;
-			if (bit & driver->logging_mask)
-				change_mask |= bit;
+		if (param->mode_param == DIAG_MD_NORMAL) {
+			err = diag_md_session_create(DIAG_MD_NORMAL, 0,
+						     DIAG_LOCAL_PROC);
+			return err;
+		} else if (param->mode_param == DIAG_MD_PERIPHERAL &&
+			   (!(driver->md_session_mask &
+			      param->peripheral_mask))) {
+			err = diag_md_session_create(DIAG_MD_PERIPHERAL,
+						     param->peripheral_mask,
+						     DIAG_LOCAL_PROC);
+			return err;
 		}
-		if (!change_mask)
-			return 0;
-
-		/*
-		 * Change is needed. Check if this md_session has set all the
-		 * requested peripherals. If another md session set a requested
-		 * peripheral then we cannot switch that peripheral to USB.
-		 * If this session owns all the requested peripherals, then
-		 * call function to switch the modes/masks for the md_session
-		 */
-		session_info = diag_md_session_get_pid(current->tgid);
-		if (!session_info) {
-			*change_mode = 1;
-			return 0;
-		}
-		if ((change_mask & session_info->peripheral_mask)
-							!= change_mask) {
-			DIAG_LOG(DIAG_DEBUG_USERSPACE,
-			    "Another MD Session owns a requested peripheral\n");
-			return -EINVAL;
-		}
-		*change_mode = 1;
-
-		/* If all peripherals are being set to USB Mode, call close */
-		if (~change_mask & session_info->peripheral_mask) {
-			err = diag_md_peripheral_switch(session_info,
-					change_mask, DIAG_USB_MODE);
-		} else
-			diag_md_session_close(session_info);
-
-		return err;
-
-	} else if (req_mode == DIAG_MEMORY_DEVICE_MODE) {
-		/*
-		 * Get bit mask that represents what peripherals already have
-		 * been set. Check that requested peripherals already set are
-		 * owned by this md session
-		 */
-		change_mask = driver->md_session_mask & param->peripheral_mask;
-		session_info = diag_md_session_get_pid(current->tgid);
-
-		if (session_info) {
-			if ((session_info->peripheral_mask & change_mask)
-							!= change_mask) {
+		DIAG_LOG(DIAG_DEBUG_USERSPACE,
+			 "an instance of mdlog is active\n");
+		*change_mode = 0;
+		return -EINVAL;
+	} else if (curr_mode == DIAG_MEMORY_DEVICE_MODE) {
+		if (req_mode == DIAG_USB_MODE) {
+			if (driver->md_session_mask != 0 &&
+				driver->md_session_mode == DIAG_MD_PERIPHERAL) {
+				/*
+				 * An instance of mdlog is still running, Return
+				 * error.
+				 */
 				DIAG_LOG(DIAG_DEBUG_USERSPACE,
-				    "Another MD Session owns a requested peripheral\n");
+					 "another instance running\n");
+				*change_mode = 0;
 				return -EINVAL;
-			}
-			err = diag_md_peripheral_switch(session_info,
-					change_mask, DIAG_USB_MODE);
-		} else {
-			if (change_mask) {
+			} else
+				return 0;
+		}
+
+		if (param->mode_param == DIAG_MD_NORMAL) {
+			/*
+			 * The new client is asking for MD_NORMAL. We're
+			 * already in memory device mode - this must be
+			 * set by another active process. Return error
+			 * for this new client.
+			 */
+			DIAG_LOG(DIAG_DEBUG_USERSPACE,
+				 "unable to switch logging mode\n");
+			*change_mode = 0;
+			return -EINVAL;
+		} else if (param->mode_param == DIAG_MD_PERIPHERAL) {
+			if (driver->md_session_mask & param->peripheral_mask) {
+				/*
+				 * The new client is asking for a
+				 * specific peripheral. This case checks
+				 * if a client is exercising this
+				 * peripheral already. Return error
+				 * if the peripheral is already in use.
+				 */
 				DIAG_LOG(DIAG_DEBUG_USERSPACE,
-				    "Another MD Session owns a requested peripheral\n");
+					 "another instance running\n");
+				*change_mode = 0;
 				return -EINVAL;
 			}
 			err = diag_md_session_create(DIAG_MD_PERIPHERAL,
-				param->peripheral_mask, DIAG_LOCAL_PROC);
+						     param->peripheral_mask,
+						     DIAG_LOCAL_PROC);
+			*change_mode = 0;
+			return err;
 		}
-		*change_mode = 1;
-		return err;
 	}
 	return -EINVAL;
 }
@@ -1594,14 +1508,17 @@ static int diag_switch_logging(struct diag_logging_mode_param_t *param)
 	if (!param)
 		return -EINVAL;
 
-	if (!param->peripheral_mask) {
+	if (param->mode_param == DIAG_MD_PERIPHERAL &&
+	    param->peripheral_mask == 0) {
 		DIAG_LOG(DIAG_DEBUG_USERSPACE,
-			"asking for mode switch with no peripheral mask set\n");
+			 "asking for peripehral mode with no mask being set\n");
 		return -EINVAL;
 	}
 
-	peripheral_mask = diag_translate_mask(param->peripheral_mask);
-	param->peripheral_mask = peripheral_mask;
+	if (param->mode_param == DIAG_MD_PERIPHERAL) {
+		peripheral_mask = diag_translate_mask(param->peripheral_mask);
+		param->peripheral_mask = peripheral_mask;
+	}
 
 	switch (param->req_mode) {
 	case CALLBACK_MODE:
@@ -1621,8 +1538,8 @@ static int diag_switch_logging(struct diag_logging_mode_param_t *param)
 
 	curr_mode = driver->logging_mode;
 	DIAG_LOG(DIAG_DEBUG_USERSPACE,
-		"request to switch logging from %d mask:%0x to %d mask:%0x\n",
-		curr_mode, driver->md_session_mask, new_mode, peripheral_mask);
+		 "request to switch logging from: %d to %d\n",
+		 curr_mode, new_mode);
 
 	err = diag_md_session_check(curr_mode, new_mode, param, &do_switch);
 	if (err) {
@@ -1639,7 +1556,7 @@ static int diag_switch_logging(struct diag_logging_mode_param_t *param)
 	}
 
 	diag_ws_reset(DIAG_WS_MUX);
-	err = diag_mux_switch_logging(&new_mode, &peripheral_mask);
+	err = diag_mux_switch_logging(new_mode);
 	if (err) {
 		pr_err("diag: In %s, unable to switch mode from %d to %d, err: %d\n",
 		       __func__, curr_mode, new_mode, err);
@@ -1647,11 +1564,7 @@ static int diag_switch_logging(struct diag_logging_mode_param_t *param)
 		goto fail;
 	}
 	driver->logging_mode = new_mode;
-	driver->logging_mask = peripheral_mask;
-	DIAG_LOG(DIAG_DEBUG_USERSPACE,
-		"Switch logging to %d mask:%0x\n", new_mode, peripheral_mask);
 
-	/* Update to take peripheral_mask */
 	if (new_mode != DIAG_MEMORY_DEVICE_MODE) {
 		diag_update_real_time_vote(DIAG_PROC_MEMORY_DEVICE,
 					   MODE_REALTIME, ALL_PROC);
@@ -1957,8 +1870,10 @@ static int diag_ioctl_register_callback(unsigned long ioarg)
 		return -EINVAL;
 	}
 
-	if (driver->md_session_mode == DIAG_MD_PERIPHERAL)
+	if (driver->md_session_mode == DIAG_MD_NORMAL ||
+	    driver->md_session_mode == DIAG_MD_PERIPHERAL) {
 		return -EIO;
+	}
 
 	return err;
 }
@@ -2089,57 +2004,37 @@ long diagchar_compat_ioctl(struct file *filp,
 		result = diag_ioctl_dci_reg(ioarg);
 		break;
 	case DIAG_IOCTL_DCI_DEINIT:
-		mutex_lock(&driver->dci_mutex);
 		if (copy_from_user((void *)&client_id, (void __user *)ioarg,
-			sizeof(int))) {
-			mutex_unlock(&driver->dci_mutex);
+			sizeof(int)))
 			return -EFAULT;
-		}
 		dci_client = diag_dci_get_client_entry(client_id);
-		if (!dci_client) {
-			mutex_unlock(&driver->dci_mutex);
+		if (!dci_client)
 			return DIAG_DCI_NOT_SUPPORTED;
-		}
 		result = diag_dci_deinit_client(dci_client);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_DCI_SUPPORT:
 		result = diag_ioctl_dci_support(ioarg);
 		break;
 	case DIAG_IOCTL_DCI_HEALTH_STATS:
-		mutex_lock(&driver->dci_mutex);
 		result = diag_ioctl_dci_health_stats(ioarg);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_DCI_LOG_STATUS:
-		mutex_lock(&driver->dci_mutex);
 		result = diag_ioctl_dci_log_status(ioarg);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_DCI_EVENT_STATUS:
-		mutex_lock(&driver->dci_mutex);
 		result = diag_ioctl_dci_event_status(ioarg);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_DCI_CLEAR_LOGS:
-		mutex_lock(&driver->dci_mutex);
 		if (copy_from_user((void *)&client_id, (void __user *)ioarg,
-			sizeof(int))) {
-			mutex_unlock(&driver->dci_mutex);
+			sizeof(int)))
 			return -EFAULT;
-		}
 		result = diag_dci_clear_log_mask(client_id);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_DCI_CLEAR_EVENTS:
-		mutex_lock(&driver->dci_mutex);
 		if (copy_from_user(&client_id, (void __user *)ioarg,
-			sizeof(int))) {
-			mutex_unlock(&driver->dci_mutex);
+			sizeof(int)))
 			return -EFAULT;
-		}
 		result = diag_dci_clear_event_mask(client_id);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_LSM_DEINIT:
 		result = diag_ioctl_lsm_deinit();
@@ -2161,9 +2056,7 @@ long diagchar_compat_ioctl(struct file *filp,
 			result = 1;
 		break;
 	case DIAG_IOCTL_VOTE_REAL_TIME:
-		mutex_lock(&driver->dci_mutex);
 		result = diag_ioctl_vote_real_time(ioarg);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_GET_REAL_TIME:
 		result = diag_ioctl_get_real_time(ioarg);
@@ -2214,57 +2107,37 @@ long diagchar_ioctl(struct file *filp,
 		result = diag_ioctl_dci_reg(ioarg);
 		break;
 	case DIAG_IOCTL_DCI_DEINIT:
-		mutex_lock(&driver->dci_mutex);
 		if (copy_from_user((void *)&client_id, (void __user *)ioarg,
-			sizeof(int))) {
-			mutex_unlock(&driver->dci_mutex);
+			sizeof(int)))
 			return -EFAULT;
-		}
 		dci_client = diag_dci_get_client_entry(client_id);
-		if (!dci_client) {
-			mutex_unlock(&driver->dci_mutex);
+		if (!dci_client)
 			return DIAG_DCI_NOT_SUPPORTED;
-		}
 		result = diag_dci_deinit_client(dci_client);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_DCI_SUPPORT:
 		result = diag_ioctl_dci_support(ioarg);
 		break;
 	case DIAG_IOCTL_DCI_HEALTH_STATS:
-		mutex_lock(&driver->dci_mutex);
 		result = diag_ioctl_dci_health_stats(ioarg);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_DCI_LOG_STATUS:
-		mutex_lock(&driver->dci_mutex);
 		result = diag_ioctl_dci_log_status(ioarg);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_DCI_EVENT_STATUS:
-		mutex_lock(&driver->dci_mutex);
 		result = diag_ioctl_dci_event_status(ioarg);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_DCI_CLEAR_LOGS:
-		mutex_lock(&driver->dci_mutex);
 		if (copy_from_user((void *)&client_id, (void __user *)ioarg,
-			sizeof(int))) {
-			mutex_unlock(&driver->dci_mutex);
+			sizeof(int)))
 			return -EFAULT;
-		}
 		result = diag_dci_clear_log_mask(client_id);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_DCI_CLEAR_EVENTS:
-		mutex_lock(&driver->dci_mutex);
 		if (copy_from_user(&client_id, (void __user *)ioarg,
-			sizeof(int))) {
-			mutex_unlock(&driver->dci_mutex);
+			sizeof(int)))
 			return -EFAULT;
-		}
 		result = diag_dci_clear_event_mask(client_id);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_LSM_DEINIT:
 		result = diag_ioctl_lsm_deinit();
@@ -2286,9 +2159,7 @@ long diagchar_ioctl(struct file *filp,
 			result = 1;
 		break;
 	case DIAG_IOCTL_VOTE_REAL_TIME:
-		mutex_lock(&driver->dci_mutex);
 		result = diag_ioctl_vote_real_time(ioarg);
-		mutex_unlock(&driver->dci_mutex);
 		break;
 	case DIAG_IOCTL_GET_REAL_TIME:
 		result = diag_ioctl_get_real_time(ioarg);
@@ -2552,8 +2423,12 @@ static int diag_user_process_dci_apps_data(const char __user *buf, int len,
 		return -EBADMSG;
 	}
 
-	pkt_type &= (DCI_PKT_TYPE | DATA_TYPE_DCI_LOG | DATA_TYPE_DCI_EVENT);
-	if (!pkt_type) {
+	switch (pkt_type) {
+	case DCI_PKT_TYPE:
+	case DATA_TYPE_DCI_LOG:
+	case DATA_TYPE_DCI_EVENT:
+		break;
+	default:
 		pr_err_ratelimited("diag: In %s, invalid pkt_type: %d\n",
 				   __func__, pkt_type);
 		return -EBADMSG;
@@ -2626,7 +2501,7 @@ static int diag_user_process_raw_data(const char __user *buf, int len)
 		}
 	}
 	if (remote_proc) {
-		ret = diag_send_raw_data_remote(remote_proc,
+		ret = diag_send_raw_data_remote(remote_proc - 1,
 				(void *)(user_space_data + token_offset),
 				len, USER_SPACE_RAW_DATA);
 		if (ret) {
@@ -2855,8 +2730,7 @@ static ssize_t diagchar_read(struct file *file, char __user *buf, size_t count,
 	mutex_lock(&driver->diagchar_mutex);
 
 	if ((driver->data_ready[index] & USER_SPACE_DATA_TYPE) &&
-	    (driver->logging_mode == DIAG_MEMORY_DEVICE_MODE ||
-	     driver->logging_mode == DIAG_MULTI_MODE)) {
+	    (driver->logging_mode == DIAG_MEMORY_DEVICE_MODE)) {
 		pr_debug("diag: process woken up\n");
 		/*Copy the type of data being passed*/
 		data_type = driver->data_ready[index] & USER_SPACE_DATA_TYPE;
@@ -3409,7 +3283,7 @@ static int diagchar_cleanup(void)
 static int diag_probe(struct platform_device *pdev)
 {
 	dev_t dev;
-	int error, ret, i;
+	int error, ret;
 
 	pr_debug("diagfwd initializing ..\n");
 
@@ -3461,15 +3335,10 @@ static int diag_probe(struct platform_device *pdev)
 	mutex_init(&driver->hdlc_disable_mutex);
 	mutex_init(&driver->diagchar_mutex);
 	mutex_init(&driver->diag_maskclear_mutex);
-	mutex_init(&driver->diag_notifier_mutex);
 	mutex_init(&driver->diag_file_mutex);
 	mutex_init(&driver->delayed_rsp_mutex);
 	mutex_init(&apps_data_mutex);
 	mutex_init(&driver->msg_mask_lock);
-	mutex_init(&driver->diagfwd_channel_mutex);
-	mutex_init(&driver->hdlc_recovery_mutex);
-	for (i = 0; i < NUM_PERIPHERALS; i++)
-		mutex_init(&driver->diagfwd_channel_mutex[i]);
 	init_waitqueue_head(&driver->wait_q);
 	INIT_WORK(&(driver->diag_drain_work), diag_drain_work_fn);
 	INIT_WORK(&(driver->update_user_clients),
@@ -3500,13 +3369,13 @@ static int diag_probe(struct platform_device *pdev)
 	ret = diag_masks_init();
 	if (ret)
 		goto fail;
-	ret = diag_remote_init();
-	if (ret)
-		goto fail;
 	ret = diag_mux_init();
 	if (ret)
 		goto fail;
 	ret = diagfwd_init();
+	if (ret)
+		goto fail;
+	ret = diag_remote_init();
 	if (ret)
 		goto fail;
 	ret = diagfwd_cntl_init();
@@ -3522,7 +3391,7 @@ static int diag_probe(struct platform_device *pdev)
 	pr_debug("diagchar initializing ..\n");
 	driver->num = 1;
 	driver->name = ((void *)driver) + sizeof(struct diagchar_dev);
-	strlcpy(driver->name, "diag", 5);
+	strlcpy(driver->name, "diag", 4);
 	/* Get major number from kernel and initialize */
 	error = alloc_chrdev_region(&dev, driver->minor_start,
 				    driver->num, driver->name);
@@ -3557,7 +3426,6 @@ fail:
 	diag_masks_exit();
 	diag_remote_exit();
 	return -1;
-
 }
 
 static struct of_device_id diag_table[] = {

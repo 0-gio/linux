@@ -500,7 +500,7 @@ static unsigned int llq_drop(struct Qdisc* sch)
 			continue;
 		cl = head->classes;
 		if (head->nclasses == 1) {
-			if (cl->q->q.qlen > 1 && cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
+			if (cl->q->q.qlen > 0 && cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
 				cl->qstats.drops++;
 				sch->qstats.drops++;
 				sch->q.qlen--;
@@ -523,7 +523,7 @@ static unsigned int llq_drop(struct Qdisc* sch)
 
 		if (cl == 0) cl = head->classes; /* should not happen */
 
-		if (cl->q->q.qlen > 1 && cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
+		if (cl->q->q.qlen > 0 && cl->q->ops->drop && (len = cl->q->ops->drop(cl->q)) != 0) {
 			cl->qstats.drops++;
 			sch->qstats.drops++;
 			sch->q.qlen--;
@@ -887,7 +887,7 @@ static int llq_class_add(struct Qdisc *sch, struct llq_class *cl)
 			printk(KERN_ERR "llq: too much different priorities\n");
 			return -ENOBUFS;
 		}
-		nhead = (struct llq_class_head *)kmalloc(sizeof(*nhead), GFP_ATOMIC);
+		nhead = (struct llq_class_head *)kmalloc(sizeof(*nhead), GFP_KERNEL);
 		if (nhead == 0)
 			return -ENOMEM;
 
@@ -959,7 +959,7 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
 		llq_trace("llq_change_class: new class (prio %u, weight %u)",
 		          (unsigned)params->priority, (unsigned)params->weight);
 		err = -ENOMEM;
-		if ((cl = kmalloc(sizeof(*cl), GFP_ATOMIC)) == 0)
+		if ((cl = kmalloc(sizeof(*cl), GFP_KERNEL)) == 0)
 			goto failure;
 		memset(cl, 0, sizeof(*cl));
 		cl->refcnt = 1;

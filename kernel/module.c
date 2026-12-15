@@ -705,7 +705,7 @@ bool is_module_percpu_address(unsigned long addr)
 	struct module *mod;
 	unsigned int cpu;
 #if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
+    if(!firq_is_linux_context()) {
         return false;
     }
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
@@ -974,7 +974,7 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 {
 	struct module *mod;
 	char name[MODULE_NAME_LEN];
-	int ret, forced = 0, status;
+	int ret, forced = 0;
 
 	if (!capable(CAP_SYS_MODULE) || modules_disabled)
 		return -EPERM;
@@ -1025,13 +1025,8 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 	/* Final destruction now no one is using it. */
 	if (mod->exit != NULL)
 		mod->exit();
-	status = blocking_notifier_call_chain(&module_notify_list,
+	blocking_notifier_call_chain(&module_notify_list,
 				     MODULE_STATE_GOING, mod);
-#if defined(CONFIG_AVM_ENHANCED)
-	if(status == NOTIFY_BAD) {
-		return -EBUSY;
-	}
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	async_synchronize_full();
 
 	/* Store the name of the last unloaded module for diagnostic purposes */
@@ -1288,6 +1283,7 @@ static struct module_attribute *modinfo_attrs[] = {
 
 static const char vermagic[] = VERMAGIC_STRING;
 
+#ifdef CONFIG_MODVERSIONS
 static int try_to_force_load(struct module *mod, const char *reason)
 {
 #ifdef CONFIG_MODULE_FORCE_LOAD
@@ -1300,7 +1296,6 @@ static int try_to_force_load(struct module *mod, const char *reason)
 #endif
 }
 
-#ifdef CONFIG_MODVERSIONS
 /* If the arch applies (non-zero) relocations to kernel kcrctab, unapply it. */
 static unsigned long maybe_relocated(unsigned long crc,
 				     const struct module *crc_owner)
@@ -2063,13 +2058,13 @@ static void unset_module_core_ro_nx(struct module *mod) { }
 static void unset_module_init_ro_nx(struct module *mod) { }
 #endif
 
-#if !defined(CONFIG_AVM_BOOTMEM)
-/*--- mbahr@avm.de: special case distingtion  ---*/
+#if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS)
+/*--- mbahr@avm.de: special case distingtion (kseg0/kseg1 vs virtual) free for mips ---*/
 void __weak module_memfree(void *module_region)
 {
 	vfree(module_region);
 }
-#endif /*--- #if !defined(CONFIG_AVM_BOOTMEM) ---*/
+#endif /*--- #if !defined(CONFIG_AVM_ENHANCED) || !defined(CONFIG_MIPS) ---*/
 
 void __weak module_arch_cleanup(struct module *mod)
 {
@@ -3851,7 +3846,7 @@ const char *module_address_lookup(unsigned long addr,
 	struct module *mod;
 
 #if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
+    if(!firq_is_linux_context()) {
         return NULL;
     }
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
@@ -3878,7 +3873,7 @@ int lookup_module_symbol_name(unsigned long addr, char *symname)
 	struct module *mod;
 
 #if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
+    if(!firq_is_linux_context()) {
         return -ERANGE;
     }
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
@@ -3908,7 +3903,7 @@ int lookup_module_symbol_attrs(unsigned long addr, unsigned long *size,
 {
 	struct module *mod;
 #if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
+    if(!firq_is_linux_context()) {
         return -ERANGE;
     }
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
@@ -3942,7 +3937,7 @@ int module_get_kallsym(unsigned int symnum, unsigned long *value, char *type,
 	struct module *mod;
 
 #if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
+    if(!firq_is_linux_context()) {
         return -ERANGE;
     }
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
@@ -3989,7 +3984,7 @@ unsigned long module_kallsyms_lookup_name(const char *name)
 	unsigned long ret = 0;
 
 #if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
+    if(!firq_is_linux_context()) {
         return ret;
     }
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
@@ -4150,7 +4145,7 @@ const struct exception_table_entry *search_module_extables(unsigned long addr)
 	const struct exception_table_entry *e = NULL;
 	struct module *mod;
 #if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
+    if(!firq_is_linux_context()) {
         return e;
     }
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
@@ -4187,7 +4182,7 @@ bool is_module_address(unsigned long addr)
 	bool ret;
 
 #if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
+    if(!firq_is_linux_context()) {
         return false;
     }
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
@@ -4236,7 +4231,7 @@ bool is_module_text_address(unsigned long addr)
 {
 	bool ret;
 #if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
+    if(!firq_is_linux_context()) {
         return false;
     }
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
@@ -4274,7 +4269,7 @@ void print_modules(void)
 	char buf[8];
 
 #if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
+    if(!firq_is_linux_context()) {
         return;
     }
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/

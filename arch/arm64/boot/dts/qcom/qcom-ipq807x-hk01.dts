@@ -45,51 +45,23 @@
 		bootargs = "console=ttyMSM0,115200,n8 root=/dev/ram0 rw init=/init";
 		bootargs-append = " swiotlb=1";
 	};
+
+	gpio_keys {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&button_pins>;
+		pinctrl-names = "default";
+
+		button@1 {
+			label = "wps";
+			linux,code = <KEY_WPS_BUTTON>;
+			gpios = <&tlmm 57 GPIO_ACTIVE_LOW>;
+			linux,input-type = <1>;
+			debounce-interval = <60>;
+		};
+	};
 };
 
 &tlmm {
-	pinctrl-0 = <&btcoex_pins>;
-	pinctrl-names = "default";
-
-	btcoex_pins: btcoex_pins {
-		mux_0 {
-			pins = "gpio64";
-			function = "pta1_1";
-			drive-strength = <6>;
-			bias-pull-down;
-		};
-		mux_1 {
-			pins = "gpio65";
-			function = "pta1_2";
-			drive-strength = <6>;
-			bias-pull-down;
-		};
-		mux_2 {
-			pins = "gpio66";
-			function = "pta1_0";
-			drive-strength = <6>;
-			bias-pull-down;
-		};
-		mux_3 {
-			pins = "gpio54";
-			function = "pta2_0";
-			drive-strength = <6>;
-			bias-pull-down;
-		};
-		mux_4 {
-			pins = "gpio55";
-			function = "pta2_1";
-			drive-strength = <6>;
-			bias-pull-down;
-		};
-		mux_5 {
-			pins = "gpio56";
-			function = "pta2_2";
-			drive-strength = <6>;
-			bias-pull-down;
-		};
-	};
-
 	mdio_pins: mdio_pinmux {
 		mux_0 {
 			pins = "gpio68";
@@ -103,6 +75,13 @@
 			drive-strength = <8>;
 			bias-pull-up;
 		};
+		mux_2 {
+			pins = "gpio44";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+
 	};
 
 	uart_pins: uart_pins {
@@ -260,41 +239,13 @@
 		};
 	};
 
-	pwm_pins: pwm_pinmux {
-		mux_1 {
-			pins = "gpio25";
-			function = "pwm02";
-			drive-strength = <8>;
-		};
-	};
 };
 
 &soc {
-	pwm {
-		pinctrl-0 = <&pwm_pins>;
-		pinctrl-names = "default";
-		used-pwm-indices = <1>, <0>, <0>, <0>;
-		status = "disabled";
-	};
-
-	gpio_keys {
-		compatible = "gpio-keys";
-		pinctrl-0 = <&button_pins>;
-		pinctrl-names = "default";
-
-		button@1 {
-			label = "wps";
-			linux,code = <KEY_WPS_BUTTON>;
-			gpios = <&tlmm 57 GPIO_ACTIVE_LOW>;
-			linux,input-type = <1>;
-			debounce-interval = <60>;
-		};
-	};
-
 	mdio@90000 {
 		pinctrl-0 = <&mdio_pins>;
 		pinctrl-names = "default";
-		phy-reset-gpio = <&tlmm 37 0>;
+		phy-reset-gpio = <&tlmm 37 0 &tlmm 44 1>;
 		phy0: ethernet-phy@0 {
 			reg = <0>;
 		};
@@ -753,8 +704,8 @@
 
 &sdhc_1 {
 	qcom,clk-rates = <400000 25000000 50000000 100000000 \
-			 192000000 384000000>;
-	qcom,bus-speed-mode = "HS400_1p8v", "HS200_1p8v", "DDR_1p8v";
+			 192000000>;
+	qcom,bus-speed-mode = "HS200_1p8v", "DDR_1p8v";
 	qcom,nonremovable;
 	status = "ok";
 };
@@ -793,56 +744,4 @@
 	pinctrl-0 = <&ledc_pins>;
 	pinctrl-names = "default";
 	status = "ok";
-	led0 {
-		label = "ipq::led0";
-		linux,default-trigger = "led_wifi_son_green";
-	};
-	led1 {
-		label = "ipq::led1";
-		linux,default-trigger = "led_wifi_son_orange";
-	};
-	led2 {
-		label = "ipq::led2";
-		linux,default-trigger = "led_wifi_son_blue";
-	};
-	led3 {
-		label = "ipq::led3";
-		linux,default-trigger = "led_2g";
-	};
-	led4 {
-		label = "ipq::led4";
-		linux,default-trigger = "led_5gl";
-	};
-	led5 {
-		label = "ipq::led5";
-		linux,default-trigger = "led_5gh";
-	};
-	led6 {
-		label = "ipq::led6";
-		linux,default-trigger = "led_lan";
-	};
-	led7 {
-		label = "ipq::led7";
-		linux,default-trigger = "led_wan";
-	};
-	led8 {
-		label = "ipq::led8";
-		linux,default-trigger = "led_10g_link";
-	};
-	led9 {
-		label = "ipq::led9";
-		linux,default-trigger = "led_sfp";
-	};
-	led10 {
-		label = "ipq::led10";
-		linux,default-trigger = "led_bt";
-	};
-	led11 {
-		label = "ipq::led11";
-		linux,default-trigger = "none";
-	};
-	led12 {
-		label = "ipq::led12";
-		linux,default-trigger = "none";
-	};
 };

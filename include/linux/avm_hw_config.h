@@ -18,7 +18,6 @@ enum _avm_hw_param {
     avm_hw_param_gpio_in_out_active_low     = AVM_DEF_HW_PARAM_GPIO_IN_OUT_ACTIVE_LOW,
     avm_hw_param_gpio_in_out_active_high    = AVM_DEF_HW_PARAM_GPIO_IN_OUT_ACTIVE_HIGH,
 #endif
-    avm_hw_param_gpio_out_rgb               = AVM_DEF_HW_PARAM_GPIO_OUT_RGB,
 
     avm_hw_param_last_param
 };
@@ -58,12 +57,6 @@ struct _avm_hw_config {
     int value;
     enum _avm_hw_param param;
     enum _avm_hw_function function;
-#if defined(CONFIG_AVM_PWM)
-    int rgb_gpio_red;
-    int rgb_gpio_green;
-    int rgb_gpio_blue;
-    int value_overwrite;
-#endif
 #if defined(CONFIG_ATH79)
     int func;
     enum _avm_hw_default_value default_value;

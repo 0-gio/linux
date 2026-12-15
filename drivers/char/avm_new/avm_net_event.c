@@ -1,4 +1,4 @@
-/*
+/*----------------------------------------------------------------------------*\
  *   Copyright (C) 2013 AVM GmbH <fritzbox_info@avm.de>
  *
  *   author: cbuettner@avm.de
@@ -16,7 +16,7 @@
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
- */
+\*----------------------------------------------------------------------------*/
 
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -144,9 +144,9 @@ static enum _led_event lookup_led_event(const char *avmdev_name,
 
 	for (i = 0; i < ARRAY_SIZE(led_event_map); i++) {
 		if (strncmp(avmdev_name, led_event_map[i].avmdev_name,
-				IFNAMSIZ) == 0) {
+			    IFNAMSIZ) == 0) {
 			return link_active ? led_event_map[i].active_event_code
-				: led_event_map[i].inactive_event_code;
+			    : led_event_map[i].inactive_event_code;
 		}
 	}
 	BUG();
@@ -176,8 +176,8 @@ static void avm_event_trigger(void *event_handle)
 	event->ports = avmnet_linkstate_cache_size;
 	for (i = 0; i < event->ports; i++) {
 		memcpy(&event->port[i],
-			   &avmnet_linkstate_cache[i].cpmac_port_state,
-			   sizeof(struct cpmac_port));
+		       &avmnet_linkstate_cache[i].cpmac_port_state,
+		       sizeof(struct cpmac_port));
 	}
 	avm_event_source_trigger(event_handle,
 				 avm_event_id_ethernet_connect_status,
@@ -185,14 +185,14 @@ static void avm_event_trigger(void *event_handle)
 }
 
 static void avm_event_handler(void *context __attribute__ ((unused)),
-				  enum _avm_event_id id)
+			      enum _avm_event_id id)
 {
 	void *event_handle = avm_event_handle;
 
 	if (id != avm_event_id_ethernet_connect_status)
 		return;
 	if (!avm_event_source_check_id(event_handle,
-					   avm_event_id_ethernet_connect_status)) {
+				       avm_event_id_ethernet_connect_status)) {
 		return;
 	}
 	pr_debug("connection status requested\n");
@@ -246,7 +246,7 @@ static int avm_pwrmgmnt_set_phy_state(int state)
 	cmd.advertising = cmd.supported;
 	if (pstate.Bits.throttle_eth) {
 		cmd.advertising &=
-			~(ADVERTISED_1000baseT_Half | ADVERTISED_1000baseT_Full);
+		    ~(ADVERTISED_1000baseT_Half | ADVERTISED_1000baseT_Full);
 	}
 	cache_port->netdev->ethtool_ops->set_settings(cache_port->netdev, &cmd);
 	rtnl_unlock();
@@ -275,7 +275,7 @@ static const char *ethtool_speed_string(const struct ethtool_cmd *ep)
 }
 
 static struct _avmnet_linkstate_cache *lookup_cache(struct net_device
-							*netdev)
+						    *netdev)
 {
 	size_t i;
 
@@ -307,8 +307,8 @@ static void notify_led(struct _avmnet_linkstate_cache *cache_entry)
 	}
 
 	(*led_event_action) (LEDCTL_VERSION,
-				 lookup_led_event(cache_entry->avmdev_name,
-						  cache_entry->link_state), 1);
+			     lookup_led_event(cache_entry->avmdev_name,
+					      cache_entry->link_state), 1);
 	cache_entry->led_event_pending = false;
 }
 #endif
@@ -331,15 +331,15 @@ static void notify_avm_listeners(struct _avmnet_linkstate_cache *cache_entry)
 	pr_debug("reporting %d%% for port %d\n", cache_entry->power_percent,
 		 cache_entry->avm_portnum);
 	PowerManagmentRessourceInfo(powerdevice_ethernet,
-					PM_ETHERNET_PARAM((1 <<
-							   cache_entry->avm_portnum),
-							  cache_entry->power_percent));
+				    PM_ETHERNET_PARAM((1 <<
+						       cache_entry->avm_portnum),
+						      cache_entry->power_percent));
 #endif
 
 }
 
 static struct _avmnet_linkstate_cache *update_cache_for_dev(struct net_device
-								*dev)
+							    *dev)
 {
 	struct ethtool_cmd ecmd;
 	struct _avmnet_linkstate_cache *cache_entry;
@@ -371,23 +371,23 @@ static struct _avmnet_linkstate_cache *update_cache_for_dev(struct net_device
 
 	if (ecmd.supported & SUPPORTED_1000baseT_Full) {
 		cache_entry->cpmac_port_state.maxspeed =
-			avm_event_ethernet_speed_1G;
+		    avm_event_ethernet_speed_1G;
 	} else {
 		cache_entry->cpmac_port_state.maxspeed =
-			avm_event_ethernet_speed_100M;
+		    avm_event_ethernet_speed_100M;
 	}
 	switch (ecmd.speed) {
 	case SPEED_1000:
 		cache_entry->cpmac_port_state.speed =
-			avm_event_ethernet_speed_1G;
+		    avm_event_ethernet_speed_1G;
 		break;
 	case SPEED_100:
 		cache_entry->cpmac_port_state.speed =
-			avm_event_ethernet_speed_100M;
+		    avm_event_ethernet_speed_100M;
 		break;
 	case SPEED_10:
 		cache_entry->cpmac_port_state.speed =
-			avm_event_ethernet_speed_10M;
+		    avm_event_ethernet_speed_10M;
 		break;
 	}
 	cache_entry->cpmac_port_state.fullduplex = ecmd.duplex;
@@ -421,26 +421,8 @@ static struct _avmnet_linkstate_cache *update_cache_for_dev(struct net_device
 	return cache_entry;
 
 }
-
-static int delete_dev_from_cache(const struct net_device *netdev)
-{
-	unsigned int i;
-
-	if (!netdev)
-		return -ENODEV;
-
-	for (i = 0; i < avmnet_linkstate_cache_size; i++) {
-		if (avmnet_linkstate_cache[i].netdev == netdev) {
-			avmnet_linkstate_cache[i].netdev = NULL;
-			return 0;
-		}
-	}
-
-	return -ENODEV;
-}
-
 static int avmnet_netdev_event_handler(struct notifier_block *ev_block __maybe_unused,
-					   unsigned long event, void *ptr)
+				       unsigned long event, void *ptr)
 {
 #if KERNEL_VERSION(3, 14, 0) > LINUX_VERSION_CODE
 	struct net_device *dev = ptr;
@@ -468,10 +450,6 @@ static int avmnet_netdev_event_handler(struct notifier_block *ev_block __maybe_u
 			}
 			break;
 		}
-	case NETDEV_UNREGISTER:
-		/* Don't care if this fails - can do no harm either. */
-		delete_dev_from_cache(dev);
-		break;
 	}
 
 	return NOTIFY_DONE;
@@ -636,7 +614,7 @@ static int map_avmport_netdev_from_dt(struct map_avmport_netdev **map)
 	}
 
 	node = of_find_compatible_node(node, NULL, of_compatible);
-	if (node) {
+	if(node) {
 		result = of_get_child_count(node);
 	}
 	if (result == 0) {

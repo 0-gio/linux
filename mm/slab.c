@@ -192,9 +192,6 @@ static bool pfmemalloc_active __read_mostly;
  */
 struct array_cache {
 	unsigned int avail;
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-	unsigned int other;
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 	unsigned int limit;
 	unsigned int batchcount;
 	unsigned int touched;
@@ -471,8 +468,7 @@ static inline unsigned int obj_to_index(const struct kmem_cache *cache,
 struct _slab_enh {
 	unsigned long caller;
 	unsigned long jiffies;
-#define CHECK_POISON_WRITE_AFTER_FREE_BIT	(0x1 << 0)
-	unsigned long free_caller;	/*--- unterste Bit fuer SLAB_POISON_WRITE_AFTER_FREE missbrauchen ---*/
+	unsigned long free_caller;
 	unsigned long free_jiffies;
 };
 /**
@@ -494,7 +490,7 @@ static __always_inline struct _slab_enh *slab_enh_array(const struct kmem_cache 
  * @return void
  */
 static __always_inline void __set_slab_enh(const struct kmem_cache *cachep, const struct page *page, 
-					unsigned int objnr, unsigned long caller, unsigned long free_caller) {
+											unsigned int objnr, unsigned long caller, unsigned long free_caller) {
 
 	struct _slab_enh *pslab_enh = slab_enh_array(cachep, page) + objnr;
 	if((caller == 0) && (free_caller == 0)) {
@@ -523,45 +519,6 @@ static __always_inline void __set_slab_enh(const struct kmem_cache *cachep, cons
 static inline struct _slab_enh *get_slab_enh(const struct kmem_cache *cachep, const struct page *page, 
 											 unsigned int objnr) {
 	return slab_enh_array(cachep, page) + objnr;
-}
-/**
- * little bit faster
- * start adress is aligned!
- */
-static noinline void slab_enh_set_poison(void *objp, unsigned int size, unsigned long caller){
-	unsigned int count = size / sizeof(unsigned int) / 8;
-	unsigned int *p	= objp;
-
-	caller &= ~0x80000000;  /*--- tricky: restored when read BadVA so get free-caller back ---*/
-	while (count--) {
-		p[0] = caller; p[1] = caller; p[2] = caller; p[3] = caller;
-		p[4] = caller; p[5] = caller; p[6] = caller; p[7] = caller;
-		p += 8;
-	}
-}
-/**
- * @brief  check write after free (switch on with "poison+"-Option in proc/slab_allocator)
- *
- */
-static noinline int slab_enh_check_poison(void *objp, unsigned int size, unsigned long *offset){
-	int ret = 0;
-	unsigned int count = (size / sizeof(unsigned int) / 8) * 8;
-	unsigned int *p	= objp;
-	unsigned int caller;
-
-	if (likely(count)) {
-		caller = *p++;
-		count--;
-	}
-	while (count--) {
-		if (*p != caller) {
-			*offset = (unsigned long)p - (unsigned long)objp;
-			ret = 1;
-			break;
-		}
-		p++;
-	}
-	return ret;
 }
 #endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 
@@ -684,7 +641,7 @@ static void cache_estimate(unsigned long gfporder, size_t buffer_size,
 static void __slab_error(const char *function, struct kmem_cache *cachep,
 			char *msg)
 {
-	printk(KERN_ERR "slab error in %s(): cache '%s': %s\n",
+	printk(KERN_ERR "slab error in %s(): cache `%s': %s\n",
 	       function, cachep->name, msg);
 	dump_stack();
 	add_taint(TAINT_BAD_PAGE, LOCKDEP_NOW_UNRELIABLE);
@@ -789,10 +746,6 @@ static void init_arraycache(struct array_cache *ac, int limit, int batch)
 	kmemleak_no_scan(ac);
 	if (ac) {
 		ac->avail = 0;
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-		ac->other = 0;
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-
 		ac->limit = limit;
 		ac->batchcount = batch;
 		ac->touched = 0;
@@ -815,23 +768,6 @@ static inline bool is_slab_pfmemalloc(struct page *page)
 	return PageSlabPfmemalloc(page);
 }
 
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-/**
- * not perfect but better than lifo
- */
-static inline void *__ac_notlastfreed_obj(struct array_cache *ac) {
-	void *objp;
-	register unsigned int other = ac->other;
-
-	if(other >= ac->avail) {
-		other = 0;
-	}
-	objp = ac->entry[other];
-	ac->entry[other++] = ac->entry[--ac->avail];
-	ac->other = other;
-	return objp;
-}
-#endif
 /* Clears pfmemalloc_active if no slabs have pfmalloc set */
 static void recheck_pfmemalloc_active(struct kmem_cache *cachep,
 						struct array_cache *ac)
@@ -865,11 +801,7 @@ static void *__ac_get_obj(struct kmem_cache *cachep, struct array_cache *ac,
 						gfp_t flags, bool force_refill)
 {
 	int i;
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-	void *objp = __ac_notlastfreed_obj(ac);
-#else /*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 	void *objp = ac->entry[--ac->avail];
-#endif/*--- #else  ---*//*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 
 	/* Ensure the caller is allowed to use objects from PFMEMALLOC slab */
 	if (unlikely(is_obj_pfmemalloc(objp))) {
@@ -919,13 +851,9 @@ static inline void *ac_get_obj(struct kmem_cache *cachep,
 
 	if (unlikely(sk_memalloc_socks()))
 		objp = __ac_get_obj(cachep, ac, flags, force_refill);
-	else  {
-#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-		objp = __ac_notlastfreed_obj(ac);
-#else /*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
+	else
 		objp = ac->entry[--ac->avail];
-#endif/*--- #else  ---*//*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-	}
+
 	return objp;
 }
 
@@ -2916,7 +2844,7 @@ static void *cache_free_debugcheck(struct kmem_cache *cachep, void *objp,
                                                 int tail = min((int)txtlen, local_add_len);          \
                                                 (ptxt) += tail, (txtlen) -= tail;          \
                                             }                                              \
-                                          }
+                                          }                                                 
 /**
  * @brief dump integer array and break after line_c entries and mark entry mark_idx
  * @param p			array
@@ -3007,12 +2935,12 @@ static void *cache_free_debugcheck(struct kmem_cache *cachep, void *objp,
 		if(bufctl == OBJECT_FREE) {
 			snprintf(tmp, sizeof(tmp), "double free detected: freelist=%p objp=%p objnr=%u bufctl=0x%x"
 #if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-				"\n(last freed from %pS before %lu jiffies)"
+									   "\n(last freed from %pS before %lu jiffies)"
 #endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
-				, page->freelist, objp, objnr, bufctl
+									, page->freelist, objp, objnr, bufctl
 #if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-				, (void *)get_slab_enh(cachep, page, objnr)->free_caller, 
-				jiffies - get_slab_enh(cachep, page, objnr)->free_jiffies
+								 , (void *)get_slab_enh(cachep, page, objnr)->free_caller, 
+								   jiffies - get_slab_enh(cachep, page, objnr)->free_jiffies
 #endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 								);
 			slab_error(cachep, tmp);
@@ -3029,15 +2957,7 @@ static void *cache_free_debugcheck(struct kmem_cache *cachep, void *objp,
 #endif
 	}
 #if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-	if (unlikely(cachep->flags & SLAB_POISON)) {
-		slab_enh_set_poison(objp, cachep->object_size, caller);
-	}
 	if (unlikely(cachep->flags & SLAB_STORE_USER_AND_TIME)) {
-		if (unlikely(cachep->flags & SLAB_POISON_WRITE_AFTER_FREE)) {
-			caller |= CHECK_POISON_WRITE_AFTER_FREE_BIT;
-		} else {
-			caller &= ~CHECK_POISON_WRITE_AFTER_FREE_BIT;
-		}
 		__set_slab_enh(cachep, page, objnr, 0, caller);
 	}
 #endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
@@ -3045,19 +2965,9 @@ static void *cache_free_debugcheck(struct kmem_cache *cachep, void *objp,
 	return objp;
 }
 
-static void slab_corrupt(struct kmem_cache *cachep, struct page *page_err, int do_panic) {
-	char tmp[128];
-	snprintf(tmp, sizeof(tmp), "corrupt-slab: page=%p page->active=%u incorrect", page_err, page_err->active);
-	slab_error(cachep, tmp);
-	dump_slab("corrupt-slab:", page_err, cachep, -1);
-	if (do_panic) {
-		panic(tmp);
-	}
-}
-#define check_slabp(x,y) do { } while(0)
+
 #else
 #define kfree_debugcheck(x) do { } while(0)
-#define check_slabp(x,y) do { } while(0)
 #define cache_free_debugcheck(x,objp,z) (objp)
 #endif
 
@@ -3115,14 +3025,7 @@ retry:
 		 * there must be at least one object available for
 		 * allocation.
 		 */
-#if defined(CONFIG_DEBUG_SLAB_DOUBLE_FREE)
-		if (unlikely(page->active >= cachep->num)) {
-			slab_corrupt(cachep, page, 1);
-		}
-#else
-
 		BUG_ON(page->active >= cachep->num);
-#endif/*--- #if defined(CONFIG_DEBUG_SLAB_DOUBLE_FREE) ---*/
 
 		while (page->active < cachep->num && batchcount--) {
 			STATS_INC_ALLOCED(cachep);
@@ -3132,7 +3035,6 @@ retry:
 			ac_put_obj(cachep, ac, slab_get_obj(cachep, page,
 									node));
 		}
-		check_slabp(cachep, slabp);
 
 		/* move slabp to correct slabp list: */
 		list_del(&page->lru);
@@ -3230,34 +3132,14 @@ static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
 static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
 				gfp_t flags __maybe_unused, void *objp, unsigned long caller) {
 	struct page *page;
-	unsigned objnr;
+
 	if (!objp)
 		return objp;
 	page = virt_to_head_page(objp);
-	objnr = obj_to_index(cachep, page, objp);
-	set_obj_status(page, objnr, OBJECT_ACTIVE);
+	set_obj_status(page, obj_to_index(cachep, page, objp), OBJECT_ACTIVE);
 #if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
-	if (unlikely((cachep->flags & (SLAB_POISON_WRITE_AFTER_FREE | SLAB_POISON)) ==
-			  	     (SLAB_POISON_WRITE_AFTER_FREE | SLAB_POISON))) {
-		struct _slab_enh *pslab_enh = get_slab_enh(cachep, page, objnr);
-		if (pslab_enh->free_caller & CHECK_POISON_WRITE_AFTER_FREE_BIT) {
-			unsigned long offset;
-			pslab_enh->free_caller &= ~CHECK_POISON_WRITE_AFTER_FREE_BIT; /*--- kill poison-check-bit ---*/
-			if (slab_enh_check_poison(objp, cachep->object_size, &offset)) {
-					printk(KERN_ERR"slab error written after freed from %pS: %pS\n"
-						       "dump(offset=%lu): %*ph\n",
-							(void *)(pslab_enh->free_caller & ~CHECK_POISON_WRITE_AFTER_FREE_BIT),
-							(unsigned char *)objp + offset,
-							offset,
-							min(cachep->object_size - (int)offset, 32),
-							objp + offset);
-			}
-		}
-	}
-	if (cachep->ctor && (cachep->flags & SLAB_POISON)) {
-		cachep->ctor(objp);
-	}
 	if (unlikely(cachep->flags & SLAB_STORE_USER_AND_TIME)) {
+		unsigned int objnr = obj_to_index(cachep, page, objp);
 		__set_slab_enh(cachep, page, objnr, caller, 0);
 	}
 #endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
@@ -3458,7 +3340,6 @@ retry:
 
 	page = list_entry(entry, struct page, lru);
 	check_spinlock_acquired_node(cachep, nodeid);
-	check_slabp(cachep, slabp);
 
 	STATS_INC_NODEALLOCS(cachep);
 	STATS_INC_ACTIVE(cachep);
@@ -3467,7 +3348,6 @@ retry:
 	BUG_ON(page->active == cachep->num);
 
 	obj = slab_get_obj(cachep, page, nodeid);
-	check_slabp(cachep, slabp);
 	n->free_objects--;
 	/* move slabp to correct slabp list: */
 	list_del(&page->lru);
@@ -3639,7 +3519,6 @@ static void free_block(struct kmem_cache *cachep, void **objpp,
 		slab_put_obj(cachep, page, objp, node);
 		STATS_DEC_ACTIVE(cachep);
 		n->free_objects++;
-		check_slabp(cachep, page);
 
 		/* fixup slab chains */
 		if (page->active == 0) {
@@ -3944,11 +3823,7 @@ void kfree(const void *objp)
 	kfree_debugcheck(objp);
 	c = virt_to_cache(objp);
 #if defined(CONFIG_AVM_ENHANCED)
-	if (unlikely(c == NULL)) {
-		printk(KERN_ERR"%s invalid objp %pS\n", __func__, objp);
-		BUG_ON(c == NULL);
-		return;
-	}
+	BUG_ON(c == NULL);
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	debug_check_no_locks_freed(objp, c->object_size);
 

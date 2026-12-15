@@ -431,26 +431,17 @@ static void ar724x_pci_irq_init(struct ar724x_pci_controller *apc,
 					 apc);
 }
 
-static int die_info_notify(struct notifier_block *self, unsigned long dummy, void *param)
-{
-	unsigned long uer;
-	unsigned long cer;
-
+static int die_info_notify(struct notifier_block *self, unsigned long dummy, void *param) {
 	struct ar724x_pci_controller *apc = container_of(self, struct ar724x_pci_controller, die_info_nb);
 
 	unsigned long int_status = ath_reg_rd(apc->ctrl_base + 0x4c);
 	unsigned long aer = ath_reg_rd(apc->ctrl_base + 0x04);
+	unsigned long uer = ath_reg_rd(apc->crp_base + 0x104);
+	unsigned long cer = ath_reg_rd(apc->crp_base + 0x110);
 	unsigned long debug = ath_reg_rd(apc->ctrl_base + 0x1c);
 	unsigned long mac_phy = ath_reg_rd(apc->ctrl_base + 0x30);
 	unsigned long phy_mac = ath_reg_rd(apc->ctrl_base + 0x34);
 	unsigned long err_cnt = ath_reg_rd(apc->ctrl_base + 0x54);
-
-	if (soc_is_qca953x()) {
-		uer = cer = 0xFFFFFFFF;
-	} else {
-		uer = ath_reg_rd(apc->crp_base + 0x104);
-		cer = ath_reg_rd(apc->crp_base + 0x110);
-	}
 
 	pr_emerg("PCI: int=%08lx aer=%08lx uer=%08lx cer=%08lx debug=%08lx "
 		"mac_phy=%08lx phy_mac=%08lx err_cnt=%08lx\n",

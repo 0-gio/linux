@@ -23,11 +23,6 @@
 #include <linux/platform_device.h>
 #include <linux/of_gpio.h>
 
-#if defined(CONFIG_AVM_KERNEL)
-#include <asm/mach_avm.h>
-#include <linux/avm_hw_config.h>
-#endif
-
 #define MDIO_CTRL_0_REG		0x40
 #define MDIO_CTRL_1_REG		0x44
 #define MDIO_CTRL_2_REG		0x48
@@ -43,22 +38,22 @@
 #define CTRL_0_REG_DEFAULT_VALUE	0x1500F
 #define CTRL_0_REG_C45_DEFAULT_VALUE	0x1510F
 
-#define QCA_MDIO_RETRY	1000
-#define QCA_MDIO_DELAY	10
+#define IPQ40XX_MDIO_RETRY	1000
+#define IPQ40XX_MDIO_DELAY	10
 
-#define QCA_MAX_PHY_RESET	2
+#define IPQ40XX_MAX_PHY_RESET	2
 
-struct qca_mdio_data {
+struct ipq40xx_mdio_data {
 	struct mii_bus *mii_bus;
 	void __iomem *membase;
 	int phy_irq[PHY_MAX_ADDR];
 };
 
-static int qca_mdio_wait_busy(struct qca_mdio_data *am)
+static int ipq40xx_mdio_wait_busy(struct ipq40xx_mdio_data *am)
 {
 	int i;
 
-	for (i = 0; i < QCA_MDIO_RETRY; i++) {
+	for (i = 0; i < IPQ40XX_MDIO_RETRY; i++) {
 		unsigned int busy;
 
 		busy = readl(am->membase + MDIO_CTRL_4_REG);
@@ -66,7 +61,7 @@ static int qca_mdio_wait_busy(struct qca_mdio_data *am)
 		if (!busy)
 			return 0;
 
-		udelay(QCA_MDIO_DELAY);
+		udelay(IPQ40XX_MDIO_DELAY);
 	}
 
 	pr_err("%s: MDIO operation timed out\n", am->mii_bus->name);
@@ -74,13 +69,13 @@ static int qca_mdio_wait_busy(struct qca_mdio_data *am)
 	return -ETIMEDOUT;
 }
 
-static int qca_mdio_read(struct mii_bus *bus, int mii_id, int regnum)
+static int ipq40xx_mdio_read(struct mii_bus *bus, int mii_id, int regnum)
 {
-	struct qca_mdio_data *am = bus->priv;
+	struct ipq40xx_mdio_data *am = bus->priv;
 	int value = 0;
 	unsigned int cmd = 0;
 
-	if (qca_mdio_wait_busy(am))
+	if (ipq40xx_mdio_wait_busy(am))
 		return 0xffff;
 
 	if (regnum & MII_ADDR_C45) {
@@ -106,14 +101,14 @@ static int qca_mdio_read(struct mii_bus *bus, int mii_id, int regnum)
 	writel(cmd, am->membase + MDIO_CTRL_4_REG);
 
 	/* Wait complete */
-	if (qca_mdio_wait_busy(am))
+	if (ipq40xx_mdio_wait_busy(am))
 		return 0xffff;
 
 	if (regnum & MII_ADDR_C45) {
 		cmd = MDIO_CTRL_4_ACCESS_START |
 			MDIO_CTRL_4_ACCESS_CODE_C45_READ;
 		writel(cmd, am->membase + MDIO_CTRL_4_REG);
-		if (qca_mdio_wait_busy(am))
+		if (ipq40xx_mdio_wait_busy(am))
 			return 0xffff;
 	}
 
@@ -123,13 +118,13 @@ static int qca_mdio_read(struct mii_bus *bus, int mii_id, int regnum)
 	return value;
 }
 
-static int qca_mdio_write(struct mii_bus *bus, int mii_id, int regnum,
+static int ipq40xx_mdio_write(struct mii_bus *bus, int mii_id, int regnum,
 			      u16 value)
 {
-	struct qca_mdio_data *am = bus->priv;
+	struct ipq40xx_mdio_data *am = bus->priv;
 	unsigned int cmd = 0;
 
-	if (qca_mdio_wait_busy(am))
+	if (ipq40xx_mdio_wait_busy(am))
 		return 0xffff;
 
 	if (regnum & MII_ADDR_C45) {
@@ -145,7 +140,7 @@ static int qca_mdio_write(struct mii_bus *bus, int mii_id, int regnum,
 		cmd = MDIO_CTRL_4_ACCESS_START |
 			MDIO_CTRL_4_ACCESS_CODE_C45_ADDR;
 		writel(cmd, am->membase + MDIO_CTRL_4_REG);
-		if (qca_mdio_wait_busy(am))
+		if (ipq40xx_mdio_wait_busy(am))
 			return -ETIMEDOUT;
 	} else {
 		writel(CTRL_0_REG_DEFAULT_VALUE, am->membase + MDIO_CTRL_0_REG);
@@ -165,13 +160,13 @@ static int qca_mdio_write(struct mii_bus *bus, int mii_id, int regnum,
 	writel(cmd, am->membase + MDIO_CTRL_4_REG);
 
 	/* Wait write complete */
-	if (qca_mdio_wait_busy(am))
+	if (ipq40xx_mdio_wait_busy(am))
 		return -ETIMEDOUT;
 
 	return 0;
 }
 
-static int qca_phy_gpio_set(struct platform_device *pdev, int number)
+static int ipq40xx_phy_gpio_set(struct platform_device *pdev, int number)
 {
 	int ret;
 
@@ -200,7 +195,7 @@ phy_reset_out:
 	return ret;
 }
 
-static int qca_phy_reset(struct platform_device *pdev)
+static int ipq40xx_phy_reset(struct platform_device *pdev)
 {
 	struct device_node *mdio_node;
 	int phy_reset_gpio_number;
@@ -212,16 +207,15 @@ static int qca_phy_reset(struct platform_device *pdev)
 		return -ENOENT;
 	}
 
-	for (i = 0; i < QCA_MAX_PHY_RESET; i++) {
+	for (i = 0; i < IPQ40XX_MAX_PHY_RESET; i++) {
 		ret = of_get_named_gpio(mdio_node, "phy-reset-gpio", i);
 		if (ret < 0) {
-			dev_info(&pdev->dev, "Could not find phy-reset-gpio, "
-					"idx %d\n", i);
+			dev_info(&pdev->dev, "Could not find phy-reset-gpio\n");
 			return 0;
 		}
 
 		phy_reset_gpio_number = ret;
-		ret = qca_phy_gpio_set(pdev, phy_reset_gpio_number);
+		ret = ipq40xx_phy_gpio_set(pdev, phy_reset_gpio_number);
 		if (ret)
 			return ret;
 	}
@@ -229,19 +223,17 @@ static int qca_phy_reset(struct platform_device *pdev)
 	return 0;
 }
 
-static int qca_mdio_probe(struct platform_device *pdev)
+static int ipq40xx_mdio_probe(struct platform_device *pdev)
 {
-	struct qca_mdio_data *am;
+	struct ipq40xx_mdio_data *am;
 	struct resource *res;
 	int ret, i;
 
-	ret = qca_phy_reset(pdev);
-	/* AVM/AMY: We don't exit when we did not find a reset GPIO since
-	 *          resetting PHY is not mandatory and for some products PHY
-	 *          reset is not connected at all.
-	 */
-	if (ret)
-		dev_warn(&pdev->dev, "Could not find qca8075 reset gpio\n");
+	ret = ipq40xx_phy_reset(pdev);
+	if (ret) {
+		dev_err(&pdev->dev, "Could not find qca8075 reset gpio\n");
+		dev_err(&pdev->dev, "Ignore and continue\n");
+	}
 
 	am = devm_kzalloc(&pdev->dev, sizeof(*am), GFP_KERNEL);
 	if (!am)
@@ -269,9 +261,9 @@ static int qca_mdio_probe(struct platform_device *pdev)
 
 	writel(CTRL_0_REG_DEFAULT_VALUE, am->membase + MDIO_CTRL_0_REG);
 
-	am->mii_bus->name = "qca_mdio";
-	am->mii_bus->read = &qca_mdio_read;
-	am->mii_bus->write = &qca_mdio_write;
+	am->mii_bus->name = "ipq40xx_mdio";
+	am->mii_bus->read = &ipq40xx_mdio_read;
+	am->mii_bus->write = &ipq40xx_mdio_write;
 	am->mii_bus->irq = am->phy_irq;
 	am->mii_bus->priv = am;
 	am->mii_bus->parent = &pdev->dev;
@@ -282,29 +274,11 @@ static int qca_mdio_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, am);
 
-	/* AVM: Get PLC out of reset. */
-#if defined(CONFIG_AVM_KERNEL)
-	/* AVM - For Powerline with PHY that goes into reset with PLC reset
-	 * line, get it out of reset for initialization. Doesn't matter if this
-	 * starts sending single packets. If something gets through, it gets
-	 * deleted during edma initialization... Or it gets ignored.
-	 * avm_net_event is responsible for putting plc back into reset once
-	 * driver initialization is completed.
-	 */
-	ret = avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_reset_plc",
-			&i, NULL);
-	if (ret < 0)
-		pr_err("[%s] Failed to get plc out of reset: %d\n",
-				__func__, ret);
-	else
-		avm_gpio_out_bit(i, 1);
-#endif
-
 	ret = of_mdiobus_register(am->mii_bus, pdev->dev.of_node);
 	if (ret)
 		goto err_free_bus;
 
-	dev_info(&pdev->dev, "qca-mdio driver was registered\n");
+	dev_info(&pdev->dev, "ipq40xx-mdio driver was registered\n");
 
 	return 0;
 
@@ -317,9 +291,9 @@ err_free_mdio:
 	return ret;
 }
 
-static int qca_mdio_remove(struct platform_device *pdev)
+static int ipq40xx_mdio_remove(struct platform_device *pdev)
 {
-	struct qca_mdio_data *am = platform_get_drvdata(pdev);
+	struct ipq40xx_mdio_data *am = platform_get_drvdata(pdev);
 
 	if (am) {
 		mdiobus_unregister(am->mii_bus);
@@ -332,23 +306,22 @@ static int qca_mdio_remove(struct platform_device *pdev)
 	return 0;
 }
 
-static const struct of_device_id qca_mdio_dt_ids[] = {
+static const struct of_device_id ipq40xx_mdio_dt_ids[] = {
 	{ .compatible = "qcom,ipq40xx-mdio" },
-	{ .compatible = "qcom,qca-mdio" },
 	{ }
 };
-MODULE_DEVICE_TABLE(of, qca_mdio_dt_ids);
+MODULE_DEVICE_TABLE(of, ipq40xx_mdio_dt_ids);
 
-static struct platform_driver qca_mdio_driver = {
-	.probe = qca_mdio_probe,
-	.remove = qca_mdio_remove,
+static struct platform_driver ipq40xx_mdio_driver = {
+	.probe = ipq40xx_mdio_probe,
+	.remove = ipq40xx_mdio_remove,
 	.driver = {
-		.name = "qca-mdio",
-		.of_match_table = qca_mdio_dt_ids,
+		.name = "ipq40xx-mdio",
+		.of_match_table = ipq40xx_mdio_dt_ids,
 	},
 };
 
-module_platform_driver(qca_mdio_driver);
+module_platform_driver(ipq40xx_mdio_driver);
 
-MODULE_DESCRIPTION("QCA MDIO interface driver");
+MODULE_DESCRIPTION("IPQ40XX MDIO interface driver");
 MODULE_LICENSE("Dual BSD/GPL");

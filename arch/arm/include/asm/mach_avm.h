@@ -181,9 +181,7 @@ enum _module_alloc_type_ {
 };
 struct resource;
 #ifdef CONFIG_AVM_BOOTMEM
-void __init memblock_reserve_modulemem(unsigned long start_addr);
-void __init memblock_modulemem(phys_addr_t *start, phys_addr_t *end);
-
+void __init module_alloc_bootmem_init(struct resource *res, unsigned long start_addr);
 unsigned long module_alloc_size_list_alloc(unsigned long size, char *name, enum _module_alloc_type_ type);
 int module_alloc_size_list_free(unsigned long addr);
 char *module_alloc_find_module_name(char *buff, char *end, unsigned long addr);

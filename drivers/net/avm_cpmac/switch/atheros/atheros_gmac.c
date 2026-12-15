@@ -333,6 +333,14 @@ static void athmac_gmac_enable_hw(struct athmac_context *mac) {
                                                         ATHR_GMAC_CFG1_TX_EN | ATHR_GMAC_CFG1_TX_SYNC_EN |
                                                         ATHR_GMAC_CFG1_RX_FCTL));
 #else
+#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
+    ath_reg_wr(ATH_PLL_ETH_SGMII, ATH_PLL_ETH_SGMII_GIGE_SET(1) | 
+                                  ATH_PLL_ETH_SGMII_RX_DELAY_SET(1) | 
+                                  ATH_PLL_ETH_SGMII_TX_DELAY_SET(1) | 
+                                  ATH_PLL_ETH_SGMII_CLK_SEL_SET(1) | 
+                                  ATH_PLL_ETH_SGMII_PHASE1_COUNT_SET(1) | 
+                                  ATH_PLL_ETH_SGMII_PHASE0_COUNT_SET(1));
+#endif
     athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_CFG1, (ATHR_GMAC_CFG1_RX_EN   | 
                                                         ATHR_GMAC_CFG1_TX_EN   | 
                                                         ATHR_GMAC_CFG1_RX_FCTL |
@@ -1072,12 +1080,12 @@ void athr_gmac_tx_timeout(struct net_device *device) {
 static inline void athr_gmac_set_mac_duplex(struct athmac_context *mac, int fdx) {
 
     if (fdx) {
-#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
         athr_gmac_reg_rmw_set(mac->BaseAddress, ATHR_GMAC_CFG1, ATHR_GMAC_CFG1_TX_FCTL);
 #endif
         athr_gmac_reg_rmw_set(mac->BaseAddress, ATHR_GMAC_CFG2, ATHR_GMAC_CFG2_FDX);
     } else {
-#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
         athr_gmac_reg_rmw_clear(mac->BaseAddress, ATHR_GMAC_CFG1, ATHR_GMAC_CFG1_TX_FCTL);
 #endif
         athr_gmac_reg_rmw_clear(mac->BaseAddress, ATHR_GMAC_CFG2, ATHR_GMAC_CFG2_FDX);
@@ -1089,7 +1097,7 @@ static inline void athr_gmac_set_mac_duplex(struct athmac_context *mac, int fdx)
 static inline void athr_gmac_set_mac_speed(struct athmac_context *mac, int speed) {
     
     switch (speed) {
-        case AVMNET_LINKSTATUS_SPD_10:
+        case AVMNET_LINKSTATUS_SPD_10: 
             athr_gmac_reg_rmw_clear(mac->BaseAddress, ATHR_GMAC_IFCTL, ATHR_GMAC_IFCTL_SPEED);
             break;
         case AVMNET_LINKSTATUS_SPD_100:
@@ -1156,7 +1164,7 @@ void athr_gmac_set_mac_from_link(avmnet_module_t *this, avmnet_linkstatus_t stat
             case AVMNET_LINKSTATUS_SPD_1000: 
                 AVMNET_ERR("[%s] AVMNET_LINKSTATUS_SPD_1000\n", __func__);
 
-#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
                 if (mac->this_module->initdata.mac.flags & AVMNET_CONFIG_FLAG_SGMII_ENABLE) {
                     ath_reg_wr (
                         ATH_PLL_ETH_SGMII, 
@@ -1193,7 +1201,7 @@ void athr_gmac_set_mac_from_link(avmnet_module_t *this, avmnet_linkstatus_t stat
                     athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_FIFO_CFG_3, 0x00f00040);
                 }
 
-#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
                 if (mac->this_module->initdata.mac.flags & AVMNET_CONFIG_FLAG_SGMII_ENABLE) {
                     ath_reg_wr (
                         ATH_PLL_ETH_SGMII, 
@@ -1222,7 +1230,7 @@ void athr_gmac_set_mac_from_link(avmnet_module_t *this, avmnet_linkstatus_t stat
                     athr_gmac_reg_wr(mac->BaseAddress, ATHR_GMAC_FIFO_CFG_3, 0x00f00040);
                 }
 
-#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
+#if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
                 if (mac->this_module->initdata.mac.flags & AVMNET_CONFIG_FLAG_SGMII_ENABLE) {
                     ath_reg_wr (
                         ATH_PLL_ETH_SGMII, 
@@ -1503,7 +1511,7 @@ int athgmac_set_status(avmnet_module_t *this, avmnet_device_t *id, avmnet_linkst
         if( ! netif_carrier_ok(device)){
             AVMNET_DEBUG("[%s] %s: setting carrier on\n", __func__, device->name);
             netif_carrier_on(device);
-#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
+#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
             if (mac->mac_unit == ath_gmac1) {
                 if ( athr_gmac_set_tc(device->name, status)) 
                     AVMNET_ERR("{%s} traffic_shaping failed\n", __func__);

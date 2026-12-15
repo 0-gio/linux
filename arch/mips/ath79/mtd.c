@@ -54,8 +54,6 @@
 #include <avm_flash.h>
 #include <avm_atheros.h>
 
-#include <linux/avm_mtd.h>
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 /*--- #define ATH_MTD_DEBUG ---*/
@@ -1043,8 +1041,8 @@ static int __init mtdflash_setup(char *p) {
      * Devices with less or equal 1MiB of spi flash will use nand to hold
      * the kernel and filesystem images.
      *
-     * Therefore we need to ignore mtds provided by the urlader that may
-     * indicate kernel and filesystem related partitions
+     * Therefore we need to ignore mtds provided by the urlader that may indicate
+     * kernel and filesystem related partitions
      */
     if (flashsize <= parse_mtd_size("1024KB")) {
         i = 2; // Skip filesystem, kernel
