@@ -8,10 +8,10 @@
  */
 
 #include <linux/kernel.h>
-#include <linux/init.h>
+#include <linux/module.h>
 #include <linux/spinlock.h>
 #include <linux/platform_device.h>
-#include <linux/gpio/driver.h>
+#include <linux/gpio.h>
 
 #include <bcm63xx_cpu.h>
 #include <bcm63xx_gpio.h>
@@ -43,7 +43,8 @@ static void bcm63xx_gpio_set(struct gpio_chip *chip,
 	u32 *v;
 	unsigned long flags;
 
-	BUG_ON(gpio >= chip->ngpio);
+	if (gpio >= chip->ngpio)
+		BUG();
 
 	if (gpio < 32) {
 		reg = gpio_out_low_reg;
@@ -69,7 +70,8 @@ static int bcm63xx_gpio_get(struct gpio_chip *chip, unsigned gpio)
 	u32 reg;
 	u32 mask;
 
-	BUG_ON(gpio >= chip->ngpio);
+	if (gpio >= chip->ngpio)
+		BUG();
 
 	if (gpio < 32) {
 		reg = gpio_out_low_reg;
@@ -90,7 +92,8 @@ static int bcm63xx_gpio_set_direction(struct gpio_chip *chip,
 	u32 tmp;
 	unsigned long flags;
 
-	BUG_ON(gpio >= chip->ngpio);
+	if (gpio >= chip->ngpio)
+		BUG();
 
 	if (gpio < 32) {
 		reg = GPIO_CTL_LO_REG;
@@ -144,5 +147,5 @@ int __init bcm63xx_gpio_init(void)
 	bcm63xx_gpio_chip.ngpio = bcm63xx_gpio_count();
 	pr_info("registering %d GPIOs\n", bcm63xx_gpio_chip.ngpio);
 
-	return gpiochip_add_data(&bcm63xx_gpio_chip, NULL);
+	return gpiochip_add(&bcm63xx_gpio_chip);
 }

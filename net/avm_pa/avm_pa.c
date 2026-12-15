@@ -3879,8 +3879,9 @@ pa_session_activate(struct avm_pa_session *session)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_pid *ipid, *epid;
-   struct avm_pa_session *s = NULL;
-   struct avm_pa_bsession *bs = NULL;
+   struct avm_pa_session *s;
+   struct avm_pa_bsession *bs;
+   int ret;
 
    ipid = PA_PID(ctx, session->ingress_pid_handle);
    epid = PA_PID(ctx, session->static_egress.pid_handle);
@@ -3914,16 +3915,18 @@ pa_session_activate(struct avm_pa_session *session)
       }
 #endif
       /* The sessions is now permanent, so are the sessions references to the pids. */
+      ret = AVM_PA_TX_SESSION_ADDED;
    } else {
       /* Session wasn't on state ACTIVE yet, so it's safe to kill without flush.
        * This will release the session's references as well
        */
       pa_session_kill_nolock(session, s ? "lost creation race" : "pid gone");
+      ret = AVM_PA_TX_ERROR_SESSION;
    }
 
    spin_unlock(&avm_pa_lock);
 
-   return s ? AVM_PA_TX_SESSION_EXISTS : AVM_PA_TX_SESSION_ADDED;
+   return ret;
 }
 
 
@@ -4320,7 +4323,7 @@ static void pa_show_session(struct avm_pa_session *session,
          hw = ctx->hardware_pa.session_state(session, buf, sizeof(buf));
 
       if (test_bit(PA_S_HW_BOUND, &session->flags))
-         s = "yes";
+         s = test_bit(PA_S_HW_LOCAL, &session->flags) ? "host" : "yes";
       else if (test_bit(PA_S_HW_UNBOUND, &session->flags))
          s = "unbound";
       else if (test_bit(PA_S_HW_VOID, &session->flags))
@@ -6025,6 +6028,7 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
    u16 vlan_id, ingress_vlan_id, is_pvid;
    int hw_ok = 0;
    int probe_ok = 0;
+   bool is_local_session = false;
 
 #if AVM_PA_TRACE
    if (ctx->dbgtrace) {
@@ -6394,6 +6398,8 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
 
       if (probe_ok) {
          ret = ctx->hardware_pa.probe_session(session, pkt);
+         is_local_session = ret == AVM_HW_PROBE_LOCAL;
+
          /* Pre-onditions for offloading:
           * a) probe reports success
           * b) nobody marks no_hw (QoS (CAKE) may do so), except if ...
@@ -6531,6 +6537,9 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
        * that probe_session() succeeded, this should be unusual).
        */
       if (hw_ok) {
+         if (is_local_session)
+            set_bit(PA_S_HW_LOCAL, &session->flags);
+
          /* Set until remove_session completes. PA_S_HW_* indicates the actual hw states. */
          set_bit(PA_S_IN_HW, &session->flags);
          ret = ctx->hardware_pa.bind_session(session, pkt);
@@ -6697,8 +6706,12 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
           * more change_session calls after the first failed one. Also note that
           * failed chance_session() implies unbind_session(). This is done internally
           * within hardware_pa and we cannot retry that part.
+          *
+          * In case of PA_S_HW_LOCAL, we do not need to concern hwpa with new egress,
+          * because the traffic is handled in avm_pa fastpath,
+          * including packet duplication for multiple egress.
           */
-         if (test_and_clear_bit(PA_S_HW_BOUND, &session->flags)) {
+         if (!test_bit(PA_S_HW_LOCAL, &session->flags) && test_and_clear_bit(PA_S_HW_BOUND, &session->flags)) {
             if (ctx->hardware_pa.change_session) {
                if (ctx->hardware_pa.change_session(session, pkt) == AVM_HW_CHANGE_OK) {
                   set_bit(PA_S_HW_BOUND, &session->flags);
@@ -6761,7 +6774,7 @@ out:
         * either.
         */
       if (ret != AVM_HW_REM_OK)
-         pr_warn_ratelimited("remove_session failed, not retrying\n");
+         pr_debug_ratelimited("remove_session failed, not retrying\n");
       pa_hw_pa_put();
    }
 
@@ -9031,6 +9044,7 @@ static ssize_t avm_pa_write_cmds(struct file *file,
          if (dev) {
             avm_pa_dev_unregister(AVM_PA_DEVINFO(dev), &done);
             ret = wait_for_completion_interruptible(&done);
+            dev_put(dev);
             if (ret != 0)
                 return ret;
          } else {

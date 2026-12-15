@@ -1,13 +1,8 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright 2002 Andi Kleen */
 
 #include <linux/linkage.h>
-#include <asm/errno.h>
 #include <asm/cpufeatures.h>
-#include <asm/alternative.h>
-#include <asm/export.h>
-
-.pushsection .noinstr.text, "ax"
+#include <asm/alternative-asm.h>
 
 /*
  * We build a jump to memcpy_orig by default which gets NOPped out on
@@ -15,6 +10,8 @@
  * have the enhanced REP MOVSB/STOSB feature (ERMS), change those NOPs
  * to a jmp to memcpy_erms which does the REP; MOVSB mem copy.
  */
+
+.weak memcpy
 
 /*
  * memcpy - Copy a memory block.
@@ -27,8 +24,8 @@
  * Output:
  * rax original destination
  */
-SYM_FUNC_START_ALIAS(__memcpy)
-SYM_FUNC_START_WEAK(memcpy)
+ENTRY(__memcpy)
+ENTRY(memcpy)
 	ALTERNATIVE_2 "jmp memcpy_orig", "", X86_FEATURE_REP_GOOD, \
 		      "jmp memcpy_erms", X86_FEATURE_ERMS
 
@@ -39,24 +36,22 @@ SYM_FUNC_START_WEAK(memcpy)
 	rep movsq
 	movl %edx, %ecx
 	rep movsb
-	RET
-SYM_FUNC_END(memcpy)
-SYM_FUNC_END_ALIAS(__memcpy)
-EXPORT_SYMBOL(memcpy)
-EXPORT_SYMBOL(__memcpy)
+	ret
+ENDPROC(memcpy)
+ENDPROC(__memcpy)
 
 /*
  * memcpy_erms() - enhanced fast string memcpy. This is faster and
  * simpler than memcpy. Use memcpy_erms when possible.
  */
-SYM_FUNC_START_LOCAL(memcpy_erms)
+ENTRY(memcpy_erms)
 	movq %rdi, %rax
 	movq %rdx, %rcx
 	rep movsb
-	RET
-SYM_FUNC_END(memcpy_erms)
+	ret
+ENDPROC(memcpy_erms)
 
-SYM_FUNC_START_LOCAL(memcpy_orig)
+ENTRY(memcpy_orig)
 	movq %rdi, %rax
 
 	cmpq $0x20, %rdx
@@ -137,7 +132,7 @@ SYM_FUNC_START_LOCAL(memcpy_orig)
 	movq %r9,	1*8(%rdi)
 	movq %r10,	-2*8(%rdi, %rdx)
 	movq %r11,	-1*8(%rdi, %rdx)
-	RET
+	retq
 	.p2align 4
 .Lless_16bytes:
 	cmpl $8,	%edx
@@ -149,7 +144,7 @@ SYM_FUNC_START_LOCAL(memcpy_orig)
 	movq -1*8(%rsi, %rdx),	%r9
 	movq %r8,	0*8(%rdi)
 	movq %r9,	-1*8(%rdi, %rdx)
-	RET
+	retq
 	.p2align 4
 .Lless_8bytes:
 	cmpl $4,	%edx
@@ -162,7 +157,7 @@ SYM_FUNC_START_LOCAL(memcpy_orig)
 	movl -4(%rsi, %rdx), %r8d
 	movl %ecx, (%rdi)
 	movl %r8d, -4(%rdi, %rdx)
-	RET
+	retq
 	.p2align 4
 .Lless_3bytes:
 	subl $1, %edx
@@ -180,7 +175,5 @@ SYM_FUNC_START_LOCAL(memcpy_orig)
 	movb %cl, (%rdi)
 
 .Lend:
-	RET
-SYM_FUNC_END(memcpy_orig)
-
-.popsection
+	retq
+ENDPROC(memcpy_orig)

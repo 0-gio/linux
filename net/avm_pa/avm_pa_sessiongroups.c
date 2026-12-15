@@ -154,7 +154,7 @@ static int
 pa_sg_group_del_session(struct pa_sg_group *group, avm_session_handle sid)
 {
 	if (!__test_and_clear_bit(sid, group->sessions)) {
-		pr_crit("BUG: session %d not in group %hu\n", sid, group->groupid);
+		pr_err("BUG: session %d not in group %hu\n", sid, group->groupid);
 		return -1;
 	}
 
@@ -192,7 +192,7 @@ static int
 pa_sg_group_add_session(struct pa_sg_group *group, avm_session_handle sid)
 {
 	if (__test_and_set_bit(sid, group->sessions)) {
-		pr_crit("BUG: duplicate session %d in skb for group %hu\n",
+		pr_err("BUG: duplicate session %d in skb for group %hu\n",
 			(int)sid, group->groupid);
 	}
 

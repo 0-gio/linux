@@ -40,6 +40,7 @@ extern int AVM_WATCHDOG_wait_event_interruptible(int handle);
 void ar7wdt_hw_trigger(void);
 void ar7wdt_hw_deinit(void);
 void ar7wdt_hw_init(void);
+int ar7wdt_hw_initialized(void);
 
 #ifdef CONFIG_AVM_WATCHDOG_STARTED_BY_FW
 void ar7wdt_hw_disable_noinit(void);

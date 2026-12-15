@@ -35,6 +35,7 @@ g98_mspdec_init(struct nvkm_falcon *mspdec)
 
 static const struct nvkm_falcon_func
 g98_mspdec = {
+	.pmc_enable = 0x01020000,
 	.init = g98_mspdec_init,
 	.sclass = {
 		{ -1, -1, G98_MSPDEC },
@@ -43,8 +44,8 @@ g98_mspdec = {
 };
 
 int
-g98_mspdec_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
-	       struct nvkm_engine **pengine)
+g98_mspdec_new(struct nvkm_device *device, int index,
+	     struct nvkm_engine **pengine)
 {
-	return nvkm_mspdec_new_(&g98_mspdec, device, type, inst, pengine);
+	return nvkm_mspdec_new_(&g98_mspdec, device, index, pengine);
 }

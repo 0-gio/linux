@@ -1,21 +1,24 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /* Large capacity key type
  *
- * Copyright (C) 2017-2020 Jason A. Donenfeld <Jason@zx2c4.com>. All Rights Reserved.
  * Copyright (C) 2013 Red Hat, Inc. All Rights Reserved.
  * Written by David Howells (dhowells@redhat.com)
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public Licence
+ * as published by the Free Software Foundation; either version
+ * 2 of the Licence, or (at your option) any later version.
  */
 
-#define pr_fmt(fmt) "big_key: "fmt
+#include <linux/module.h>
 #include <linux/init.h>
 #include <linux/seq_file.h>
 #include <linux/file.h>
 #include <linux/shmem_fs.h>
 #include <linux/err.h>
-#include <linux/random.h>
 #include <keys/user-type.h>
 #include <keys/big_key-type.h>
-#include <crypto/chacha20poly1305.h>
+
+MODULE_LICENSE("GPL");
 
 /*
  * Layout of key payload words.
@@ -47,7 +50,6 @@ struct key_type key_type_big_key = {
 	.destroy		= big_key_destroy,
 	.describe		= big_key_describe,
 	.read			= big_key_read,
-	.update			= big_key_update,
 };
 
 /*
@@ -57,14 +59,13 @@ int big_key_preparse(struct key_preparsed_payload *prep)
 {
 	struct path *path = (struct path *)&prep->payload.data[big_key_path];
 	struct file *file;
-	u8 *buf, *enckey;
 	ssize_t written;
 	size_t datalen = prep->datalen;
-	size_t enclen = datalen + CHACHA20POLY1305_AUTHTAG_SIZE;
 	int ret;
 
+	ret = -EINVAL;
 	if (datalen <= 0 || datalen > 1024 * 1024 || !prep->data)
-		return -EINVAL;
+		goto error;
 
 	/* Set an arbitrary quota */
 	prep->quotalen = 16;
@@ -75,57 +76,31 @@ int big_key_preparse(struct key_preparsed_payload *prep)
 		/* Create a shmem file to store the data in.  This will permit the data
 		 * to be swapped out if needed.
 		 *
-		 * File content is stored encrypted with randomly generated key.
-		 * Since the key is random for each file, we can set the nonce
-		 * to zero, provided we never define a ->update() call.
+		 * TODO: Encrypt the stored data with a temporary key.
 		 */
-		loff_t pos = 0;
-
-		buf = kvmalloc(enclen, GFP_KERNEL);
-		if (!buf)
-			return -ENOMEM;
-
-		/* generate random key */
-		enckey = kmalloc(CHACHA20POLY1305_KEY_SIZE, GFP_KERNEL);
-		if (!enckey) {
-			ret = -ENOMEM;
-			goto error;
-		}
-		ret = get_random_bytes_wait(enckey, CHACHA20POLY1305_KEY_SIZE);
-		if (unlikely(ret))
-			goto err_enckey;
-
-		/* encrypt data */
-		chacha20poly1305_encrypt(buf, prep->data, datalen, NULL, 0,
-					 0, enckey);
-
-		/* save aligned data to file */
-		file = shmem_kernel_file_setup("", enclen, 0);
+		file = shmem_kernel_file_setup("", datalen, 0);
 		if (IS_ERR(file)) {
 			ret = PTR_ERR(file);
-			goto err_enckey;
+			goto error;
 		}
 
-		written = kernel_write(file, buf, enclen, &pos);
-		if (written != enclen) {
+		written = kernel_write(file, prep->data, prep->datalen, 0);
+		if (written != datalen) {
 			ret = written;
 			if (written >= 0)
-				ret = -EIO;
+				ret = -ENOMEM;
 			goto err_fput;
 		}
 
 		/* Pin the mount and dentry to the key so that we can open it again
 		 * later
 		 */
-		prep->payload.data[big_key_data] = enckey;
 		*path = file->f_path;
 		path_get(path);
 		fput(file);
-		kvfree_sensitive(buf, enclen);
 	} else {
 		/* Just store the data in a buffer */
 		void *data = kmalloc(datalen, GFP_KERNEL);
-
 		if (!data)
 			return -ENOMEM;
 
@@ -136,10 +111,7 @@ int big_key_preparse(struct key_preparsed_payload *prep)
 
 err_fput:
 	fput(file);
-err_enckey:
-	kfree_sensitive(enckey);
 error:
-	kvfree_sensitive(buf, enclen);
 	return ret;
 }
 
@@ -150,10 +122,10 @@ void big_key_free_preparse(struct key_preparsed_payload *prep)
 {
 	if (prep->datalen > BIG_KEY_FILE_THRESHOLD) {
 		struct path *path = (struct path *)&prep->payload.data[big_key_path];
-
 		path_put(path);
+	} else {
+		kfree(prep->payload.data[big_key_data]);
 	}
-	kfree_sensitive(prep->payload.data[big_key_data]);
 }
 
 /*
@@ -178,32 +150,15 @@ void big_key_destroy(struct key *key)
 {
 	size_t datalen = (size_t)key->payload.data[big_key_len];
 
-	if (datalen > BIG_KEY_FILE_THRESHOLD) {
+	if (datalen) {
 		struct path *path = (struct path *)&key->payload.data[big_key_path];
-
 		path_put(path);
 		path->mnt = NULL;
 		path->dentry = NULL;
+	} else {
+		kfree(key->payload.data[big_key_data]);
+		key->payload.data[big_key_data] = NULL;
 	}
-	kfree_sensitive(key->payload.data[big_key_data]);
-	key->payload.data[big_key_data] = NULL;
-}
-
-/*
- * Update a big key
- */
-int big_key_update(struct key *key, struct key_preparsed_payload *prep)
-{
-	int ret;
-
-	ret = key_payload_reserve(key, prep->datalen);
-	if (ret < 0)
-		return ret;
-
-	if (key_is_positive(key))
-		big_key_destroy(key);
-
-	return generic_key_instantiate(key, prep);
 }
 
 /*
@@ -225,7 +180,7 @@ void big_key_describe(const struct key *key, struct seq_file *m)
  * read the key data
  * - the key's semaphore is read-locked
  */
-long big_key_read(const struct key *key, char *buffer, size_t buflen)
+long big_key_read(const struct key *key, char __user *buffer, size_t buflen)
 {
 	size_t datalen = (size_t)key->payload.data[big_key_len];
 	long ret;
@@ -236,56 +191,39 @@ long big_key_read(const struct key *key, char *buffer, size_t buflen)
 	if (datalen > BIG_KEY_FILE_THRESHOLD) {
 		struct path *path = (struct path *)&key->payload.data[big_key_path];
 		struct file *file;
-		u8 *buf, *enckey = (u8 *)key->payload.data[big_key_data];
-		size_t enclen = datalen + CHACHA20POLY1305_AUTHTAG_SIZE;
-		loff_t pos = 0;
-
-		buf = kvmalloc(enclen, GFP_KERNEL);
-		if (!buf)
-			return -ENOMEM;
+		loff_t pos;
 
 		file = dentry_open(path, O_RDONLY, current_cred());
-		if (IS_ERR(file)) {
-			ret = PTR_ERR(file);
-			goto error;
-		}
+		if (IS_ERR(file))
+			return PTR_ERR(file);
 
-		/* read file to kernel and decrypt */
-		ret = kernel_read(file, buf, enclen, &pos);
-		if (ret != enclen) {
-			if (ret >= 0)
-				ret = -EIO;
-			goto err_fput;
-		}
-
-		ret = chacha20poly1305_decrypt(buf, buf, enclen, NULL, 0, 0,
-					       enckey) ? 0 : -EBADMSG;
-		if (unlikely(ret))
-			goto err_fput;
-
-		ret = datalen;
-
-		/* copy out decrypted data */
-		memcpy(buffer, buf, datalen);
-
-err_fput:
+		pos = 0;
+		ret = vfs_read(file, buffer, datalen, &pos);
 		fput(file);
-error:
-		kvfree_sensitive(buf, enclen);
+		if (ret >= 0 && ret != datalen)
+			ret = -EIO;
 	} else {
 		ret = datalen;
-		memcpy(buffer, key->payload.data[big_key_data], datalen);
+		if (copy_to_user(buffer, key->payload.data[big_key_data],
+				 datalen) != 0)
+			ret = -EFAULT;
 	}
 
 	return ret;
 }
 
 /*
- * Register key type
+ * Module stuff
  */
 static int __init big_key_init(void)
 {
 	return register_key_type(&key_type_big_key);
 }
 
-late_initcall(big_key_init);
+static void __exit big_key_cleanup(void)
+{
+	unregister_key_type(&key_type_big_key);
+}
+
+module_init(big_key_init);
+module_exit(big_key_cleanup);

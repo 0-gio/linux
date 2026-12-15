@@ -1,10 +1,23 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * OSS compatible sequencer driver
  *
  * MIDI device handlers
  *
  * Copyright (C) 1998,99 Takashi Iwai <tiwai@suse.de>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
  */
 
 #include <sound/asoundef.h>
@@ -37,7 +50,6 @@ struct seq_oss_midi {
 	struct snd_midi_event *coder;	/* MIDI event coder */
 	struct seq_oss_devinfo *devinfo;	/* assigned OSSseq device */
 	snd_use_lock_t use_lock;
-	struct mutex open_mutex;
 };
 
 
@@ -153,8 +165,7 @@ snd_seq_oss_midi_check_new_port(struct snd_seq_port_info *pinfo)
 	/*
 	 * look for the identical slot
 	 */
-	mdev = find_slot(pinfo->addr.client, pinfo->addr.port);
-	if (mdev) {
+	if ((mdev = find_slot(pinfo->addr.client, pinfo->addr.port)) != NULL) {
 		/* already exists */
 		snd_use_lock_free(&mdev->use_lock);
 		return 0;
@@ -173,10 +184,9 @@ snd_seq_oss_midi_check_new_port(struct snd_seq_port_info *pinfo)
 	mdev->flags = pinfo->capability;
 	mdev->opened = 0;
 	snd_use_lock_init(&mdev->use_lock);
-	mutex_init(&mdev->open_mutex);
 
 	/* copy and truncate the name of synth device */
-	strscpy(mdev->name, pinfo->name, sizeof(mdev->name));
+	strlcpy(mdev->name, pinfo->name, sizeof(mdev->name));
 
 	/* create MIDI coder */
 	if (snd_midi_event_new(MAX_MIDI_EVENT_BUF, &mdev->coder) < 0) {
@@ -221,8 +231,7 @@ snd_seq_oss_midi_check_exit_port(int client, int port)
 	unsigned long flags;
 	int index;
 
-	mdev = find_slot(client, port);
-	if (mdev) {
+	if ((mdev = find_slot(client, port)) != NULL) {
 		spin_lock_irqsave(&register_lock, flags);
 		midi_devs[mdev->seq_device] = NULL;
 		spin_unlock_irqrestore(&register_lock, flags);
@@ -254,8 +263,7 @@ snd_seq_oss_midi_clear_all(void)
 
 	spin_lock_irqsave(&register_lock, flags);
 	for (i = 0; i < max_midi_devs; i++) {
-		mdev = midi_devs[i];
-		if (mdev) {
+		if ((mdev = midi_devs[i]) != NULL) {
 			snd_midi_event_free(mdev->coder);
 			kfree(mdev);
 			midi_devs[i] = NULL;
@@ -272,9 +280,7 @@ snd_seq_oss_midi_clear_all(void)
 void
 snd_seq_oss_midi_setup(struct seq_oss_devinfo *dp)
 {
-	spin_lock_irq(&register_lock);
 	dp->max_mididev = max_midi_devs;
-	spin_unlock_irq(&register_lock);
 }
 
 /*
@@ -324,17 +330,14 @@ snd_seq_oss_midi_open(struct seq_oss_devinfo *dp, int dev, int fmode)
 	int perm;
 	struct seq_oss_midi *mdev;
 	struct snd_seq_port_subscribe subs;
-	int err;
 
-	mdev = get_mididev(dp, dev);
-	if (!mdev)
+	if ((mdev = get_mididev(dp, dev)) == NULL)
 		return -ENODEV;
 
-	mutex_lock(&mdev->open_mutex);
 	/* already used? */
 	if (mdev->opened && mdev->devinfo != dp) {
-		err = -EBUSY;
-		goto unlock;
+		snd_use_lock_free(&mdev->use_lock);
+		return -EBUSY;
 	}
 
 	perm = 0;
@@ -344,14 +347,14 @@ snd_seq_oss_midi_open(struct seq_oss_devinfo *dp, int dev, int fmode)
 		perm |= PERM_READ;
 	perm &= mdev->flags;
 	if (perm == 0) {
-		err = -ENXIO;
-		goto unlock;
+		snd_use_lock_free(&mdev->use_lock);
+		return -ENXIO;
 	}
 
 	/* already opened? */
 	if ((mdev->opened & perm) == perm) {
-		err = 0;
-		goto unlock;
+		snd_use_lock_free(&mdev->use_lock);
+		return 0;
 	}
 
 	perm &= ~mdev->opened;
@@ -376,17 +379,13 @@ snd_seq_oss_midi_open(struct seq_oss_devinfo *dp, int dev, int fmode)
 	}
 
 	if (! mdev->opened) {
-		err = -ENXIO;
-		goto unlock;
+		snd_use_lock_free(&mdev->use_lock);
+		return -ENXIO;
 	}
 
 	mdev->devinfo = dp;
-	err = 0;
-
- unlock:
-	mutex_unlock(&mdev->open_mutex);
 	snd_use_lock_free(&mdev->use_lock);
-	return err;
+	return 0;
 }
 
 /*
@@ -398,12 +397,12 @@ snd_seq_oss_midi_close(struct seq_oss_devinfo *dp, int dev)
 	struct seq_oss_midi *mdev;
 	struct snd_seq_port_subscribe subs;
 
-	mdev = get_mididev(dp, dev);
-	if (!mdev)
+	if ((mdev = get_mididev(dp, dev)) == NULL)
 		return -ENODEV;
-	mutex_lock(&mdev->open_mutex);
-	if (!mdev->opened || mdev->devinfo != dp)
-		goto unlock;
+	if (! mdev->opened || mdev->devinfo != dp) {
+		snd_use_lock_free(&mdev->use_lock);
+		return 0;
+	}
 
 	memset(&subs, 0, sizeof(subs));
 	if (mdev->opened & PERM_WRITE) {
@@ -422,8 +421,6 @@ snd_seq_oss_midi_close(struct seq_oss_devinfo *dp, int dev)
 	mdev->opened = 0;
 	mdev->devinfo = NULL;
 
- unlock:
-	mutex_unlock(&mdev->open_mutex);
 	snd_use_lock_free(&mdev->use_lock);
 	return 0;
 }
@@ -437,8 +434,7 @@ snd_seq_oss_midi_filemode(struct seq_oss_devinfo *dp, int dev)
 	struct seq_oss_midi *mdev;
 	int mode;
 
-	mdev = get_mididev(dp, dev);
-	if (!mdev)
+	if ((mdev = get_mididev(dp, dev)) == NULL)
 		return 0;
 
 	mode = 0;
@@ -460,8 +456,7 @@ snd_seq_oss_midi_reset(struct seq_oss_devinfo *dp, int dev)
 {
 	struct seq_oss_midi *mdev;
 
-	mdev = get_mididev(dp, dev);
-	if (!mdev)
+	if ((mdev = get_mididev(dp, dev)) == NULL)
 		return;
 	if (! mdev->opened) {
 		snd_use_lock_free(&mdev->use_lock);
@@ -509,8 +504,7 @@ snd_seq_oss_midi_get_addr(struct seq_oss_devinfo *dp, int dev, struct snd_seq_ad
 {
 	struct seq_oss_midi *mdev;
 
-	mdev = get_mididev(dp, dev);
-	if (!mdev)
+	if ((mdev = get_mididev(dp, dev)) == NULL)
 		return;
 	addr->client = mdev->client;
 	addr->port = mdev->port;
@@ -530,8 +524,7 @@ snd_seq_oss_midi_input(struct snd_seq_event *ev, int direct, void *private_data)
 
 	if (dp->readq == NULL)
 		return 0;
-	mdev = find_slot(ev->source.client, ev->source.port);
-	if (!mdev)
+	if ((mdev = find_slot(ev->source.client, ev->source.port)) == NULL)
 		return 0;
 	if (! (mdev->opened & PERM_READ)) {
 		snd_use_lock_free(&mdev->use_lock);
@@ -643,10 +636,9 @@ snd_seq_oss_midi_putc(struct seq_oss_devinfo *dp, int dev, unsigned char c, stru
 {
 	struct seq_oss_midi *mdev;
 
-	mdev = get_mididev(dp, dev);
-	if (!mdev)
+	if ((mdev = get_mididev(dp, dev)) == NULL)
 		return -ENODEV;
-	if (snd_midi_event_encode_byte(mdev->coder, c, ev)) {
+	if (snd_midi_event_encode_byte(mdev->coder, c, ev) > 0) {
 		snd_seq_oss_fill_addr(dp, ev, mdev->client, mdev->port);
 		snd_use_lock_free(&mdev->use_lock);
 		return 0;
@@ -663,13 +655,12 @@ snd_seq_oss_midi_make_info(struct seq_oss_devinfo *dp, int dev, struct midi_info
 {
 	struct seq_oss_midi *mdev;
 
-	mdev = get_mididev(dp, dev);
-	if (!mdev)
+	if ((mdev = get_mididev(dp, dev)) == NULL)
 		return -ENXIO;
 	inf->device = dev;
 	inf->dev_type = 0; /* FIXME: ?? */
 	inf->capabilities = 0; /* FIXME: ?? */
-	strscpy(inf->name, mdev->name, sizeof(inf->name));
+	strlcpy(inf->name, mdev->name, sizeof(inf->name));
 	snd_use_lock_free(&mdev->use_lock);
 	return 0;
 }

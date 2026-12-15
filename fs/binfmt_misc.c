@@ -1,11 +1,10 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * binfmt_misc.c
  *
  * Copyright (C) 1997 Richard Günther
  *
  * binfmt_misc detects binaries via a magic or filename extension and invokes
- * a specified wrapper. See Documentation/admin-guide/binfmt-misc.rst for more details.
+ * a specified wrapper. See Documentation/binfmt_misc.txt for more details.
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -13,7 +12,7 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>
-#include <linux/sched/mm.h>
+#include <linux/sched.h>
 #include <linux/magic.h>
 #include <linux/binfmts.h>
 #include <linux/slab.h>
@@ -23,12 +22,9 @@
 #include <linux/pagemap.h>
 #include <linux/namei.h>
 #include <linux/mount.h>
-#include <linux/fs_context.h>
 #include <linux/syscalls.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
-
-#include "internal.h"
 
 #ifdef DEBUG
 # define USE_DEBUG 1
@@ -44,10 +40,9 @@ static LIST_HEAD(entries);
 static int enabled = 1;
 
 enum {Enabled, Magic};
-#define MISC_FMT_PRESERVE_ARGV0 (1UL << 31)
-#define MISC_FMT_OPEN_BINARY (1UL << 30)
-#define MISC_FMT_CREDENTIALS (1UL << 29)
-#define MISC_FMT_OPEN_FILE (1UL << 28)
+#define MISC_FMT_PRESERVE_ARGV0 (1 << 31)
+#define MISC_FMT_OPEN_BINARY (1 << 30)
+#define MISC_FMT_CREDENTIALS (1 << 29)
 
 typedef struct {
 	struct list_head list;
@@ -56,15 +51,15 @@ typedef struct {
 	int size;			/* size of magic/mask */
 	char *magic;			/* magic or filename extension */
 	char *mask;			/* mask, NULL for exact match */
-	const char *interpreter;	/* filename of interpreter */
+	char *interpreter;		/* filename of interpreter */
 	char *name;
 	struct dentry *dentry;
-	struct file *interp_file;
-	refcount_t users;		/* sync removal with load_misc_binary() */
 } Node;
 
 static DEFINE_RWLOCK(entries_lock);
 static struct file_system_type bm_fs_type;
+static struct vfsmount *bm_mnt;
+static int entry_count;
 
 /*
  * Max length of the register string.  Determined by:
@@ -81,23 +76,19 @@ static struct file_system_type bm_fs_type;
  */
 #define MAX_REGISTER_LENGTH 1920
 
-/**
- * search_binfmt_handler - search for a binary handler for @bprm
- * @misc: handle to binfmt_misc instance
- * @bprm: binary for which we are looking for a handler
- *
- * Search for a binary type handler for @bprm in the list of registered binary
- * type handlers.
- *
- * Return: binary type list entry on success, NULL on failure
+/*
+ * Check if we support the binfmt
+ * if we do, return the node, else NULL
+ * locking is done in load_misc_binary
  */
-static Node *search_binfmt_handler(struct linux_binprm *bprm)
+static Node *check_file(struct linux_binprm *bprm)
 {
 	char *p = strrchr(bprm->interp, '.');
-	Node *e;
+	struct list_head *l;
 
 	/* Walk all the registered handlers. */
-	list_for_each_entry(e, &entries, list) {
+	list_for_each(l, &entries) {
+		Node *e = list_entry(l, Node, list);
 		char *s;
 		int j;
 
@@ -126,47 +117,7 @@ static Node *search_binfmt_handler(struct linux_binprm *bprm)
 		if (j == e->size)
 			return e;
 	}
-
 	return NULL;
-}
-
-/**
- * get_binfmt_handler - try to find a binary type handler
- * @misc: handle to binfmt_misc instance
- * @bprm: binary for which we are looking for a handler
- *
- * Try to find a binfmt handler for the binary type. If one is found take a
- * reference to protect against removal via bm_{entry,status}_write().
- *
- * Return: binary type list entry on success, NULL on failure
- */
-static Node *get_binfmt_handler(struct linux_binprm *bprm)
-{
-	Node *e;
-
-	read_lock(&entries_lock);
-	e = search_binfmt_handler(bprm);
-	if (e)
-		refcount_inc(&e->users);
-	read_unlock(&entries_lock);
-	return e;
-}
-
-/**
- * put_binfmt_handler - put binary handler node
- * @e: node to put
- *
- * Free node syncing with load_misc_binary() and defer final free to
- * load_misc_binary() in case it is using the binary type handler we were
- * requested to remove.
- */
-static void put_binfmt_handler(Node *e)
-{
-	if (refcount_dec_and_test(&e->users)) {
-		if (e->flags & MISC_FMT_OPEN_FILE)
-			filp_close(e->interp_file, NULL);
-		kfree(e);
-	}
 }
 
 /*
@@ -176,77 +127,111 @@ static int load_misc_binary(struct linux_binprm *bprm)
 {
 	Node *fmt;
 	struct file *interp_file = NULL;
+	char iname[BINPRM_BUF_SIZE];
+	const char *iname_addr = iname;
 	int retval;
+	int fd_binary = -1;
 
 	retval = -ENOEXEC;
 	if (!enabled)
-		return retval;
-
-	fmt = get_binfmt_handler(bprm);
-	if (!fmt)
-		return retval;
-
-	/* Need to be able to load the file after exec */
-	retval = -ENOENT;
-	if (bprm->interp_flags & BINPRM_FLAGS_PATH_INACCESSIBLE)
 		goto ret;
 
-	if (fmt->flags & MISC_FMT_PRESERVE_ARGV0) {
-		bprm->interp_flags |= BINPRM_FLAGS_PRESERVE_ARGV0;
-	} else {
+	/* to keep locking time low, we copy the interpreter string */
+	read_lock(&entries_lock);
+	fmt = check_file(bprm);
+	if (fmt)
+		strlcpy(iname, fmt->interpreter, BINPRM_BUF_SIZE);
+	read_unlock(&entries_lock);
+	if (!fmt)
+		goto ret;
+
+	/* Need to be able to load the file after exec */
+	if (bprm->interp_flags & BINPRM_FLAGS_PATH_INACCESSIBLE)
+		return -ENOENT;
+
+	if (!(fmt->flags & MISC_FMT_PRESERVE_ARGV0)) {
 		retval = remove_arg_zero(bprm);
 		if (retval)
 			goto ret;
 	}
 
-	if (fmt->flags & MISC_FMT_OPEN_BINARY)
-		bprm->have_execfd = 1;
+	if (fmt->flags & MISC_FMT_OPEN_BINARY) {
 
+		/* if the binary should be opened on behalf of the
+		 * interpreter than keep it open and assign descriptor
+		 * to it
+		 */
+		fd_binary = get_unused_fd_flags(0);
+		if (fd_binary < 0) {
+			retval = fd_binary;
+			goto ret;
+		}
+		fd_install(fd_binary, bprm->file);
+
+		/* if the binary is not readable than enforce mm->dumpable=0
+		   regardless of the interpreter's permissions */
+		would_dump(bprm, bprm->file);
+
+		allow_write_access(bprm->file);
+		bprm->file = NULL;
+
+		/* mark the bprm that fd should be passed to interp */
+		bprm->interp_flags |= BINPRM_FLAGS_EXECFD;
+		bprm->interp_data = fd_binary;
+
+	} else {
+		allow_write_access(bprm->file);
+		fput(bprm->file);
+		bprm->file = NULL;
+	}
 	/* make argv[1] be the path to the binary */
-	retval = copy_string_kernel(bprm->interp, bprm);
+	retval = copy_strings_kernel(1, &bprm->interp, bprm);
 	if (retval < 0)
-		goto ret;
+		goto error;
 	bprm->argc++;
 
 	/* add the interp as argv[0] */
-	retval = copy_string_kernel(fmt->interpreter, bprm);
+	retval = copy_strings_kernel(1, &iname_addr, bprm);
 	if (retval < 0)
-		goto ret;
+		goto error;
 	bprm->argc++;
 
 	/* Update interp in case binfmt_script needs it. */
-	retval = bprm_change_interp(fmt->interpreter, bprm);
+	retval = bprm_change_interp(iname, bprm);
 	if (retval < 0)
-		goto ret;
+		goto error;
 
-	if (fmt->flags & MISC_FMT_OPEN_FILE) {
-		interp_file = file_clone_open(fmt->interp_file);
-		if (!IS_ERR(interp_file))
-			deny_write_access(interp_file);
-	} else {
-		interp_file = open_exec(fmt->interpreter);
-	}
+	interp_file = open_exec(iname);
 	retval = PTR_ERR(interp_file);
 	if (IS_ERR(interp_file))
-		goto ret;
+		goto error;
 
-	bprm->interpreter = interp_file;
-	if (fmt->flags & MISC_FMT_CREDENTIALS)
-		bprm->execfd_creds = 1;
+	bprm->file = interp_file;
+	if (fmt->flags & MISC_FMT_CREDENTIALS) {
+		/*
+		 * No need to call prepare_binprm(), it's already been
+		 * done.  bprm->buf is stale, update from interp_file.
+		 */
+		memset(bprm->buf, 0, BINPRM_BUF_SIZE);
+		retval = kernel_read(bprm->file, 0, bprm->buf, BINPRM_BUF_SIZE);
+	} else
+		retval = prepare_binprm(bprm);
 
-	retval = 0;
+	if (retval < 0)
+		goto error;
+
+	retval = search_binary_handler(bprm);
+	if (retval < 0)
+		goto error;
+
 ret:
-
-	/*
-	 * If we actually put the node here all concurrent calls to
-	 * load_misc_binary() will have finished. We also know
-	 * that for the refcount to be zero ->evict_inode() must have removed
-	 * the node to be deleted from the list. All that is left for us is to
-	 * close and free.
-	 */
-	put_binfmt_handler(fmt);
-
 	return retval;
+error:
+	if (fd_binary > 0)
+		sys_close(fd_binary);
+	bprm->interp_flags = 0;
+	bprm->interp_data = 0;
+	goto ret;
 }
 
 /* Command parsers */
@@ -299,11 +284,6 @@ static char *check_special_flags(char *sfs, Node *e)
 			   open-binary flag */
 			e->flags |= (MISC_FMT_CREDENTIALS |
 					MISC_FMT_OPEN_BINARY);
-			break;
-		case 'F':
-			pr_debug("register: flag: F: open interpreter file now\n");
-			p++;
-			e->flags |= MISC_FMT_OPEN_FILE;
 			break;
 		default:
 			cont = 0;
@@ -569,8 +549,6 @@ static void entry_status(Node *e, char *page)
 		*dp++ = 'O';
 	if (e->flags & MISC_FMT_CREDENTIALS)
 		*dp++ = 'C';
-	if (e->flags & MISC_FMT_OPEN_FILE)
-		*dp++ = 'F';
 	*dp++ = '\n';
 
 	if (!test_bit(Magic, &e->flags)) {
@@ -595,95 +573,35 @@ static struct inode *bm_get_inode(struct super_block *sb, int mode)
 		inode->i_ino = get_next_ino();
 		inode->i_mode = mode;
 		inode->i_atime = inode->i_mtime = inode->i_ctime =
-			current_time(inode);
+			current_fs_time(inode->i_sb);
 	}
 	return inode;
 }
 
-/**
- * bm_evict_inode - cleanup data associated with @inode
- * @inode: inode to which the data is attached
- *
- * Cleanup the binary type handler data associated with @inode if a binary type
- * entry is removed or the filesystem is unmounted and the super block is
- * shutdown.
- *
- * If the ->evict call was not caused by a super block shutdown but by a write
- * to remove the entry or all entries via bm_{entry,status}_write() the entry
- * will have already been removed from the list. We keep the list_empty() check
- * to make that explicit.
-*/
 static void bm_evict_inode(struct inode *inode)
 {
-	Node *e = inode->i_private;
-
 	clear_inode(inode);
-
-	if (e) {
-		write_lock(&entries_lock);
-		if (!list_empty(&e->list))
-			list_del_init(&e->list);
-		write_unlock(&entries_lock);
-		put_binfmt_handler(e);
-	}
+	kfree(inode->i_private);
 }
 
-/**
- * unlink_binfmt_dentry - remove the dentry for the binary type handler
- * @dentry: dentry associated with the binary type handler
- *
- * Do the actual filesystem work to remove a dentry for a registered binary
- * type handler. Since binfmt_misc only allows simple files to be created
- * directly under the root dentry of the filesystem we ensure that we are
- * indeed passed a dentry directly beneath the root dentry, that the inode
- * associated with the root dentry is locked, and that it is a regular file we
- * are asked to remove.
- */
-static void unlink_binfmt_dentry(struct dentry *dentry)
+static void kill_node(Node *e)
 {
-	struct dentry *parent = dentry->d_parent;
-	struct inode *inode, *parent_inode;
+	struct dentry *dentry;
 
-	/* All entries are immediate descendants of the root dentry. */
-	if (WARN_ON_ONCE(dentry->d_sb->s_root != parent))
-		return;
-
-	/* We only expect to be called on regular files. */
-	inode = d_inode(dentry);
-	if (WARN_ON_ONCE(!S_ISREG(inode->i_mode)))
-		return;
-
-	/* The parent inode must be locked. */
-	parent_inode = d_inode(parent);
-	if (WARN_ON_ONCE(!inode_is_locked(parent_inode)))
-		return;
-
-	if (simple_positive(dentry)) {
-		dget(dentry);
-		simple_unlink(parent_inode, dentry);
-		d_delete(dentry);
-		dput(dentry);
-	}
-}
-
-/**
- * remove_binfmt_handler - remove a binary type handler
- * @misc: handle to binfmt_misc instance
- * @e: binary type handler to remove
- *
- * Remove a binary type handler from the list of binary type handlers and
- * remove its associated dentry. This is called from
- * binfmt_{entry,status}_write(). In the future, we might want to think about
- * adding a proper ->unlink() method to binfmt_misc instead of forcing caller's
- * to use writes to files in order to delete binary type handlers. But it has
- * worked for so long that it's not a pressing issue.
- */
-static void remove_binfmt_handler(Node *e)
-{
 	write_lock(&entries_lock);
-	list_del_init(&e->list);
+	dentry = e->dentry;
+	if (dentry) {
+		list_del_init(&e->list);
+		e->dentry = NULL;
+	}
 	write_unlock(&entries_lock);
-	unlink_binfmt_dentry(e->dentry);
+
+	if (dentry) {
+		drop_nlink(d_inode(dentry));
+		d_drop(dentry);
+		dput(dentry);
+		simple_release_fs(&bm_mnt, &entry_count);
+	}
 }
 
 /* /<entry> */
@@ -710,8 +628,8 @@ bm_entry_read(struct file *file, char __user *buf, size_t nbytes, loff_t *ppos)
 static ssize_t bm_entry_write(struct file *file, const char __user *buffer,
 				size_t count, loff_t *ppos)
 {
-	struct inode *inode = file_inode(file);
-	Node *e = inode->i_private;
+	struct dentry *root;
+	Node *e = file_inode(file)->i_private;
 	int res = parse_command(buffer, count);
 
 	switch (res) {
@@ -725,22 +643,13 @@ static ssize_t bm_entry_write(struct file *file, const char __user *buffer,
 		break;
 	case 3:
 		/* Delete this handler. */
-		inode = d_inode(inode->i_sb->s_root);
-		inode_lock(inode);
+		root = dget(file->f_path.dentry->d_sb->s_root);
+		mutex_lock(&d_inode(root)->i_mutex);
 
-		/*
-		 * In order to add new element or remove elements from the list
-		 * via bm_{entry,register,status}_write() inode_lock() on the
-		 * root inode must be held.
-		 * The lock is exclusive ensuring that the list can't be
-		 * modified. Only load_misc_binary() can access but does so
-		 * read-only. So we only need to take the write lock when we
-		 * actually remove the entry from the list.
-		 */
-		if (!list_empty(&e->list))
-			remove_binfmt_handler(e);
+		kill_node(e);
 
-		inode_unlock(inode);
+		mutex_unlock(&d_inode(root)->i_mutex);
+		dput(root);
 		break;
 	default:
 		return res;
@@ -762,28 +671,17 @@ static ssize_t bm_register_write(struct file *file, const char __user *buffer,
 {
 	Node *e;
 	struct inode *inode;
-	struct super_block *sb = file_inode(file)->i_sb;
-	struct dentry *root = sb->s_root, *dentry;
+	struct dentry *root, *dentry;
+	struct super_block *sb = file->f_path.dentry->d_sb;
 	int err = 0;
-	struct file *f = NULL;
 
 	e = create_entry(buffer, count);
 
 	if (IS_ERR(e))
 		return PTR_ERR(e);
 
-	if (e->flags & MISC_FMT_OPEN_FILE) {
-		f = open_exec(e->interpreter);
-		if (IS_ERR(f)) {
-			pr_notice("register: failed to install interpreter file %s\n",
-				 e->interpreter);
-			kfree(e);
-			return PTR_ERR(f);
-		}
-		e->interp_file = f;
-	}
-
-	inode_lock(d_inode(root));
+	root = dget(sb->s_root);
+	mutex_lock(&d_inode(root)->i_mutex);
 	dentry = lookup_one_len(e->name, root, strlen(e->name));
 	err = PTR_ERR(dentry);
 	if (IS_ERR(dentry))
@@ -799,7 +697,13 @@ static ssize_t bm_register_write(struct file *file, const char __user *buffer,
 	if (!inode)
 		goto out2;
 
-	refcount_set(&e->users, 1);
+	err = simple_pin_fs(&bm_fs_type, &bm_mnt, &entry_count);
+	if (err) {
+		iput(inode);
+		inode = NULL;
+		goto out2;
+	}
+
 	e->dentry = dget(dentry);
 	inode->i_private = e;
 	inode->i_fop = &bm_entry_operations;
@@ -813,13 +717,12 @@ static ssize_t bm_register_write(struct file *file, const char __user *buffer,
 out2:
 	dput(dentry);
 out:
-	inode_unlock(d_inode(root));
+	mutex_unlock(&d_inode(root)->i_mutex);
+	dput(root);
 
 	if (err) {
-		if (f)
-			filp_close(f, NULL);
 		kfree(e);
-		return err;
+		return -EINVAL;
 	}
 	return count;
 }
@@ -843,8 +746,7 @@ static ssize_t bm_status_write(struct file *file, const char __user *buffer,
 		size_t count, loff_t *ppos)
 {
 	int res = parse_command(buffer, count);
-	Node *e, *next;
-	struct inode *inode;
+	struct dentry *root;
 
 	switch (res) {
 	case 1:
@@ -857,22 +759,14 @@ static ssize_t bm_status_write(struct file *file, const char __user *buffer,
 		break;
 	case 3:
 		/* Delete all handlers. */
-		inode = d_inode(file_inode(file)->i_sb->s_root);
-		inode_lock(inode);
+		root = dget(file->f_path.dentry->d_sb->s_root);
+		mutex_lock(&d_inode(root)->i_mutex);
 
-		/*
-		 * In order to add new element or remove elements from the list
-		 * via bm_{entry,register,status}_write() inode_lock() on the
-		 * root inode must be held.
-		 * The lock is exclusive ensuring that the list can't be
-		 * modified. Only load_misc_binary() can access but does so
-		 * read-only. So we only need to take the write lock when we
-		 * actually remove the entry from the list.
-		 */
-		list_for_each_entry_safe(e, next, &entries, list)
-			remove_binfmt_handler(e);
+		while (!list_empty(&entries))
+			kill_node(list_entry(entries.next, Node, list));
 
-		inode_unlock(inode);
+		mutex_unlock(&d_inode(root)->i_mutex);
+		dput(root);
 		break;
 	default:
 		return res;
@@ -894,10 +788,10 @@ static const struct super_operations s_ops = {
 	.evict_inode	= bm_evict_inode,
 };
 
-static int bm_fill_super(struct super_block *sb, struct fs_context *fc)
+static int bm_fill_super(struct super_block *sb, void *data, int silent)
 {
 	int err;
-	static const struct tree_descr bm_files[] = {
+	static struct tree_descr bm_files[] = {
 		[2] = {"status", &bm_status_operations, S_IWUSR|S_IRUGO},
 		[3] = {"register", &bm_register_operations, S_IWUSR},
 		/* last one */ {""}
@@ -909,19 +803,10 @@ static int bm_fill_super(struct super_block *sb, struct fs_context *fc)
 	return err;
 }
 
-static int bm_get_tree(struct fs_context *fc)
+static struct dentry *bm_mount(struct file_system_type *fs_type,
+	int flags, const char *dev_name, void *data)
 {
-	return get_tree_single(fc, bm_fill_super);
-}
-
-static const struct fs_context_operations bm_context_ops = {
-	.get_tree	= bm_get_tree,
-};
-
-static int bm_init_fs_context(struct fs_context *fc)
-{
-	fc->ops = &bm_context_ops;
-	return 0;
+	return mount_single(fs_type, flags, data, bm_fill_super);
 }
 
 static struct linux_binfmt misc_format = {
@@ -932,7 +817,7 @@ static struct linux_binfmt misc_format = {
 static struct file_system_type bm_fs_type = {
 	.owner		= THIS_MODULE,
 	.name		= "binfmt_misc",
-	.init_fs_context = bm_init_fs_context,
+	.mount		= bm_mount,
 	.kill_sb	= kill_litter_super,
 };
 MODULE_ALIAS_FS("binfmt_misc");
