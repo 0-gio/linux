@@ -2,12 +2,12 @@
 # vim: set autoread filetype=make:
 #
 # Auto-generated at 1.141.1.6-release_smart24-v1.141.6
-# while generating for qcaarmv8
+# while generating for atomp7
 #
-ARCH = arm
+ARCH = x86
 export ARCH
 
-CROSS_COMPILE = arm-buildroot-linux-musleabi-
+CROSS_COMPILE = i686-buildroot-linux-gnu-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -26,7 +26,7 @@ export INSTALL_HDR_PATH INSTALL_MOD_PATH
 
 EXTRA_CFLAGS = 
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.qcaarmv8
+export AVM_KCONFIG_CONFIG = avm/conf/linux-5.15.atomp7
 
 # Enable reproducibility by setting 'reproducibility' to any nonempty value;
 # defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
@@ -34,10 +34,10 @@ export AVM_KCONFIG_CONFIG = avm/conf/linux-4.4.qcaarmv8
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1728549255
+export SOURCE_DATE_EPOCH = 1725351405
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2024-10-10
+export KBUILD_BUILD_TIMESTAMP = 2024-09-03
 endif
 # No variables exported via $(kernelvariables_extra)
 

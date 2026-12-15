@@ -1,13 +1,13 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 /*
- * mdio-boardinfo.h - boardinfo interface internal to the mdio_bus component
- *
- * This program is free software; you can redistribute  it and/or modify it
- * under  the terms of  the GNU General  Public License as published by the
- * Free Software Foundation;  either version 2 of the  License, or (at your
- * option) any later version.
- *
+ * mdio-boardinfo.h - board info interface internal to the mdio_bus
+ * component
  */
 
+#ifndef __MDIO_BOARD_INFO_H
+#define __MDIO_BOARD_INFO_H
+
+#include <linux/phy.h>
 #include <linux/mutex.h>
 
 struct mdio_board_entry {
@@ -15,8 +15,9 @@ struct mdio_board_entry {
 	struct mdio_board_info	board_info;
 };
 
-/* __mdio_board_lock protects __mdio_board_list
- * only mdio_bus components are allowed to use these symbols.
- */
-extern struct mutex __mdio_board_lock;
-extern struct list_head __mdio_board_list;
+void mdiobus_setup_mdiodev_from_board_info(struct mii_bus *bus,
+					   int (*cb)
+					   (struct mii_bus *bus,
+					    struct mdio_board_info *bi));
+
+#endif /* __MDIO_BOARD_INFO_H */

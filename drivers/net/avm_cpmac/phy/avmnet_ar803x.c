@@ -378,7 +378,7 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
 {
     struct athphy_context *phy = (struct athphy_context *) this->priv;
     avmnet_linkstatus_t status;
-    uint16_t phyStatus, phyHwStatus, phyControl;
+    uint16_t phyStatus, phyHwStatus, phyControl, phyHwStatusFlag = PHY_SPEC_STATUS_LINK_PASS;
     unsigned long flags;
 
     status.Status = 0;
@@ -397,11 +397,18 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
 
     AVMNET_TRC("{%s} %s Control 0x%x Status 0x%x HWStatus 0x%x\n", __func__, this->name, phyControl, phyStatus, phyHwStatus);
 
+#if defined(CONFIG_VR9)
+    /*------------------------------------------------------------------------------------------*\
+       der Linkstatus vom Fiberanschluss wird nicht immer richtig erkannt, deshalb dieser Umweg
+    \*------------------------------------------------------------------------------------------*/
+    if (this->poll == avmnet_hw223_fiber_poll) 
+        phyHwStatusFlag = PHY_SPEC_STATUS_SYNC;
+#endif
     // first check that  phy is not in power-down mode
     if(!(phyControl & MDIO_CONTROL_POWERDOWN)){
         status.Details.powerup = 1;
 
-        if( (phyHwStatus & PHY_SPEC_STATUS_LINK_PASS) && 
+        if( (phyHwStatus & phyHwStatusFlag) && 
            ((phy->config.autoneg == AUTONEG_DISABLE) || (phyHwStatus & PHY_SPEC_STATUS_RESOLVED)))
         {
             status.Details.link = 1;
@@ -493,6 +500,7 @@ int avmnet_ar803x_status_poll(avmnet_module_t *this)
 int avmnet_hw223_fiber_poll(avmnet_module_t *this) {
 
     avmnet_module_t *parent = this->parent;
+    struct athphy_context *phy = (struct athphy_context *) this->priv;
     avmnet_linkstatus_t status;
     int i, result;
 
@@ -512,6 +520,42 @@ int avmnet_hw223_fiber_poll(avmnet_module_t *this) {
     }
 
     parent->set_status(parent, this->device_id, status);
+
+    if (( ! status.Details.link) && (! phy->powerdown)) {
+        unsigned short fiberspeed;
+
+        if (this->lock(this)) {
+            AVMNET_ERR("[%s] lock failed for module %s\n", __func__, this->name);
+            return -EINTR;
+        }
+    
+        fiberspeed = avmnet_mdio_read(this, ATHR_PHY_CHIP_CONFIG);
+        /*--- AVMNET_ERR("{%s} Fiberspeed 0x%x\n", __func__, fiberspeed); ---*/
+
+        /* The speed parameter for non auto negotiated links is ignored and
+         * overwritten here, because the fibre module does not care anyway.
+         * This way we will have a working connection regardless of the
+         * configured speed. Otherwise the communication partner might show a
+         * link, but not the F!Box. */
+        switch (fiberspeed & 0xF) {
+            case PHY_CHIP_CONFIG_BX1000_RGMII_50:
+                if(phy->config.autoneg == AUTONEG_ENABLE) {
+                    /* No autonegotiation for 100BASE-FX */
+                    break;
+                }
+                avmnet_mdio_write(this, ATHR_PHY_CHIP_CONFIG, PHY_CHIP_CONFIG_FX100_RGMII_50);
+                phy->config.speed = SPEED_100;
+                break;
+            case PHY_CHIP_CONFIG_FX100_RGMII_50:
+                avmnet_mdio_write(this, ATHR_PHY_CHIP_CONFIG, PHY_CHIP_CONFIG_BX1000_RGMII_50);
+                phy->config.speed = SPEED_1000;
+                break;
+            default:
+                AVMNET_ERR("{%s} unknown Mode_cfg 0x%x\n", __func__, fiberspeed);
+                avmnet_mdio_write(this, ATHR_PHY_CHIP_CONFIG, PHY_CHIP_CONFIG_BX1000_RGMII_50);
+        }
+        this->unlock(this);
+    }
     return 0;
 }
 #endif
@@ -852,15 +896,13 @@ static int setup_phy(avmnet_module_t *this)
         mdelay(100);
 
         i = 0;
-        while (i < 10) {
-            unsigned short phyid = avmnet_mdio_read(this, MDIO_PHY_ID1);
-            if ((phyid != 0xFFFF) && (phyid != 0))
-                break;
-            i++;
+        while((avmnet_mdio_read(this, MDIO_PHY_ID1) == 0xFFFF) && (i < 10)){
+            ++i;
+            AVMNET_WARN("[%s] Waiting for PHY %s\n", __func__, this->name);
             mdelay(1000);
         }
 
-        if (i >= 10) {
+        if((i >= 10) || ( ! avmnet_mdio_read(this, ATHR_PHY_ID1))) {
             AVMNET_ERR("[%s] Giving up on hanging PHY %s\n", __func__, this->name);
             return -EFAULT;
         }
@@ -1327,12 +1369,6 @@ int avmnet_ar803x_ethtool_set_settings(avmnet_module_t *this, struct ethtool_cmd
         return -EINTR;
     }
 
-    if (phy->powerdown) {
-        AVMNET_WARN("[%s] PHY %s: not up -> do nothing\n", __func__, this->name);
-        this->unlock(this);
-        return -ENODEV;
-    }
-
     if(cmd->autoneg == AUTONEG_DISABLE) {
         switch(cmd->speed){
             case SPEED_10:
@@ -1441,12 +1477,6 @@ int avmnet_ar803x_ethtool_set_pauseparam(avmnet_module_t *this,
 
     if (this->lock(this)) {
         return -EINTR;
-    }
-
-    if (phy->powerdown) {
-        AVMNET_WARN("[%s] PHY %s: not up -> do nothing\n", __func__, this->name);
-        this->unlock(this);
-        return -ENODEV;
     }
 
     orig_pause_setup = phy->config.pause_setup;
@@ -1599,16 +1629,10 @@ static int set_config(avmnet_module_t *this) {
             // bits already cleared
             break;
         case SPEED_100:
-            if (phy->config.port == PORT_FIBRE) {
-                avmnet_mdio_write(this, ATHR_PHY_CHIP_CONFIG, PHY_CHIP_CONFIG_FX100_RGMII_50);
-            }
             phyCtrl |= MDIO_CONTROL_SPEEDSEL_LSB;
             break;
         case SPEED_1000:
             if(phy->gbit){
-                if (phy->config.port == PORT_FIBRE) {
-                    avmnet_mdio_write(this, ATHR_PHY_CHIP_CONFIG, PHY_CHIP_CONFIG_BX1000_RGMII_50);
-                }
                 phyCtrl |= MDIO_CONTROL_SPEEDSEL_MSB;
             }else{
                 AVMNET_ERR("[%s] PHY %s not supporting GBit speed\n", __func__, this->name);
