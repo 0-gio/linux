@@ -3,7 +3,5 @@
 #
 
 obj-$(CONFIG_BOOTCONFIG_PARTITION) += bootconfig.o
-ifneq ($(CONFIG_IPQ_FLASH_16M_PROFILE),y)
-# AVM: Disable qcom debug features
-#obj-y	 += sec-upgrade.o
-endif
+# AVM
+# obj-y				+= sec-upgrade.o

@@ -1,4 +1,21 @@
-// SPDX-License-Identifier: GPL-2.0
+  /*------------------------------------------------------------------------------------------*\
+ *
+ *   Copyright (C) 2016 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+\*------------------------------------------------------------------------------------------*/
 
 #include <linux/linkage.h>
 #include <asm/assembler.h>
@@ -193,12 +210,12 @@ avm_fiq_stacks:
     - R0: SPSR, R0_orig in avm_secmon_fiqhandler_begin
     - R1: LR,   LR_orig in avm_secmon_fiqhandler_begin + 4
 */
-4:	str	lr, [sp, #-20]		@ store LR in pt_regs struct
+4:	str	lr, [sp, #-20]			@ store LR in pt_regs struct
 
 	msr	spsr_cxsf, r0
 	mov	lr, r1
-	/*add	lr, lr, #4		@ LR holds the PC of the interrupted mode
-					@ on a real FIQ-entry it points to the next word (+4) */
+	/*add	lr, lr, #4			@ LR holds the PC of the interrupted mode
+						@ on a real FIQ-entry it points to the next word (+4) */
 #if 0
 	/* LED on */
 	ldr	r0, =0xFCFE8114
@@ -208,8 +225,8 @@ avm_fiq_stacks:
 
 	/* !!! DEBUG !!! */
 	ldr	r0, 5f
-	ldr	r0, [r0]		@ Stack-Array
-	ldr	r0, [r0]		@ Stack CPU0
+	ldr	r0, [r0]			@ Stack-Array
+	ldr	r0, [r0]			@ Stack CPU0
 
 	mov	r1, #THREAD_SIZE
 	sub	r1, #0x01
@@ -316,24 +333,24 @@ ENTRY(avm_fiq_handler)
 avm_fiq_handler_begin:
 
 	/* save complete context in pt_regs struct, we want to be recursive/reentrant ... */
-	sub	lr, lr, #4		@ in real FIQ entry the LR register points to the next word (+4)
-	str	lr, [sp, #-4]!		@ PC of the interrupted mode
-					@ from here on pt_regs struct
-	str	r0, [sp, #-4]!		@ R0_orig
-	str	r0, [sp, #-68]		@ save orig R0 also in R0
+	sub	lr, lr, #4			@ in real FIQ entry the LR register points to the next word (+4)
+	str	lr, [sp, #-4]!			@ PC of the interrupted mode
+						@ from here on pt_regs struct
+	str	r0, [sp, #-4]!			@ R0_orig
+	str	r0, [sp, #-68]			@ save orig R0 also in R0
 	mrs	r0, spsr
-	str	r0, [sp, #-4]		@ CPSR
+	str	r0, [sp, #-4]			@ CPSR
 
 	mov	r0, sp
 	sub	r0, r0, #4
-	str	lr, [r0, #-4]!		@ PC
-	sub	r0, r0, #4		@ LR, filled in already in recursive calls
-	str	sp, [r0, #-4]!		@ SP
-	stmdb	r0!, {r1-r12}		@ R1-R12
+	str	lr, [r0, #-4]!			@ PC
+	sub	r0, r0, #4			@ LR, filled in already in recursive calls
+	str	sp, [r0, #-4]!			@ SP
+	stmdb	r0!, {r1-r12}			@ R1-R12
 	mov	sp, r0
-	sub	sp, sp, #4		@ R0, was filled from above R0_orig
-	sub	sp, sp, #4		@ FIRQ-Nr, filled in already or unused
-	sub	sp, sp, #4		@ GIC-Mask, filled in already or unused
+	sub	sp, sp, #4			@ R0, was filled from above R0_orig
+	sub	sp, sp, #4			@ FIRQ-Nr, filled in already or unused
+	sub	sp, sp, #4			@ GIC-Mask, filled in already or unused
 
 	/* registers to be set up:
 	 *  - R12: GIC CPU-IF Basis
@@ -357,7 +374,7 @@ avm_fiq_handler_begin:
 
 	mov	r8, #0x400
 	sub	r8, r8, #1
-	and	r8, r9, r8		@ filter out lower 10 bit with mask 0x3FF
+	and	r8, r9, r8			@ filter out lower 10 bit with mask 0x3FF
 
 	/* Watchdog */
 	cmp	r8, #AVM_IRQ_WD
@@ -366,8 +383,8 @@ avm_fiq_handler_begin:
 	moveq	r9, r8
 	ldrne	r9, [r12, #OFFSET_ICCIAR]
 #else
-	ldr	r8, [sp]		@ get GIC-Mask from Stack
-	ldr	r9, [sp, #4]		@ get FIRQ-Nr from Stack
+	ldr	r8, [sp]			@ get GIC-Mask from Stack
+	ldr	r9, [sp, #4]			@ get FIRQ-Nr from Stack
 #endif
 
         /* --- Core of the FIQ-routine ---
@@ -390,10 +407,10 @@ avm_fiq_handler_begin:
 	 * C-handler will be jumped to via R11
 	 */
 
-	add	r0, sp, #28		@ pt_regs
-	mov	r1, r8			@ GIC-Mask
-	mov	r2, r9			@ Interrupt-Nr
-	mov	r3, r10			@ User-Ref
+	add	r0, sp, #28			@ pt_regs
+	mov	r1, r8				@ GIC-Mask
+	mov	r2, r9				@ Interrupt-Nr
+	mov	r3, r10				@ User-Ref
 
 	/* call handler */
 	blx r11
@@ -406,8 +423,8 @@ avm_fiq_handler_begin:
 
 #ifndef CONFIG_ARCH_QCOM
 	/* Watchdog */
-	cmp	r9, #AVM_IRQ_WD		@ Watchdog? Late ack, because we only come here,
-					@ if the other CPU(s) started handling already.
+	cmp	r9, #AVM_IRQ_WD			@ Watchdog? Late ack, because we only come here,
+						@ if the other CPU(s) started handling already.
 	//ldreq	r9, [r12, #OFFSET_ICCIAR]
 
 	/* EOI */
@@ -423,10 +440,10 @@ avm_fiq_handler_begin:
 
 	/* return from FIQ */
 	mov	r0, sp
-	add	r0, r0, #12		@ point stack to pt_regs's R1
-	ldmia	r0!, {r1-r12}		@ restore R1 - R12
-	ldr	sp, [r0], #4		@ SP
-	ldr	lr, [r0]		@ LR
+	add	r0, r0, #12			@ point stack to pt_regs's R1
+	ldmia	r0!, {r1-r12}			@ restore R1 - R12
+	ldr	sp, [r0], #4			@ SP
+	ldr	lr, [r0]			@ LR
 
 #ifndef CONFIG_AVM_TZ_TYPE_ATF_RTE
 	/* please see ARM DDI 0406C.bID072512 chapter A3.4 'Synchronization and semaphores',
@@ -444,10 +461,10 @@ avm_fiq_handler_begin:
 	 */
 	dsb
 
-	ldmia   sp!, {r0,pc}^		@ finally get R0 and PC with mode change via SPSR ...
+	ldmia   sp!, {r0,pc}^			@ finally get R0 and PC with mode change via SPSR ...
 #else
-	add	sp, sp, #8		@ set SP back to start (skip R0_orig and PC above)
-					@ not used when returning via TZ
+	add	sp, sp, #8			@ set SP back to start (skip R0_orig and PC above)
+						@ not used when returning via TZ
 
 	/* prepare parameters for the SMC-TZ call to finalize the FIQ ISR */
 	/* SMC into the TZ for finalizing the return to the
@@ -462,7 +479,7 @@ ENDPROC(avm_fiq_handler)
 
 	/* immediate literals for the FIQ-Handler */
 	.align
-5:  .long   avm_fiq_stacks		@ pointer to stack area
+5:  .long   avm_fiq_stacks			@ pointer to stack area
 avm_fiq_handler_end:
 
 /* === AVM FIQ END === */

@@ -1,4 +1,4 @@
-/* Copyright (c) 2012-2015,2017 The Linux Foundation. All rights reserved.
+/* Copyright (c) 2012-2015, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -48,13 +48,12 @@ struct decode_context {
  *
  * @max_num_pages: Number of pages of logging space required (max. 10)
  * @mod_name     : Name of the directory entry under DEBUGFS
- * @feature_version : First 16 bit for version number of user-defined message
- *		      formats and next 16 bit for enabling minidump
+ * @user_version : Version number of user-defined message formats
  *
  * returns context id on success, NULL on failure
  */
 void *ipc_log_context_create(int max_num_pages, const char *modname,
-		uint32_t feature_version);
+		uint16_t user_version);
 
 /*
  * msg_encode_start: Start encoding a log message
@@ -95,11 +94,10 @@ int tsv_pointer_write(struct encode_context *ectxt, void *pointer);
 int tsv_int32_write(struct encode_context *ectxt, int32_t n);
 
 /*
- * tsv_byte_array_write: Writes a byte array
+ * tsv_int32_write: Writes a 32-bit integer value
  *
- * @ectxt:     Context initialized by calling msg_encode_start()
- * @data:      Pointer to byte array
- * @data_size: Size of byte array
+ * @ectxt: Context initialized by calling msg_encode_start()
+ * @n:     Integer to write
  */
 int tsv_byte_array_write(struct encode_context *ectxt,
 			 void *data, int data_size);
@@ -112,9 +110,8 @@ int tsv_byte_array_write(struct encode_context *ectxt,
 void msg_encode_end(struct encode_context *ectxt);
 
 /*
- * ipc_log_write: Commits message to logging ring buffer
+ * msg_encode_end: Complete the message encode process
  *
- * @ctxt:  Logging context
  * @ectxt: Temporary storage which holds the encoded message
  */
 void ipc_log_write(void *ctxt, struct encode_context *ectxt);
@@ -195,7 +192,7 @@ int32_t tsv_int32_read(struct encode_context *ectxt,
 		       struct decode_context *dctxt, const char *format);
 
 /*
- * tsv_byte_array_read: Reads a byte array
+ * tsv_int32_read: Reads a 32-bit integer value
  *
  * @ectxt:  Context retrieved by reading from log space
  * @dctxt:  Temporary storage to hold the decoded message
@@ -230,7 +227,7 @@ int ipc_log_context_destroy(void *ctxt);
 #else
 
 static inline void *ipc_log_context_create(int max_num_pages,
-	const char *modname, uint32_t feature_version)
+	const char *modname, uint16_t user_version)
 { return NULL; }
 
 static inline void msg_encode_start(struct encode_context *ectxt,

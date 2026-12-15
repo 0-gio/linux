@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2019, Linaro Limited.
- * Copyright (c) 2015, 2017, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2015, 2017 The Linux Foundation. All rights reserved.
  *
  */
 
@@ -22,17 +22,20 @@
 #define TSENS_THRESHOLD_MIN_CODE	0x0
 #define TSENS_SN_CTRL_EN		BIT(0)
 
-#define TSENS_TM_INT_EN_ADDR		0x0
+#define TSENS_TM_TRDY			0x10e4
+#define TSENS_TRDY_MASK			BIT(0)
+
+#define TSENS_TM_INT_EN_ADDR		0x1000
 #define TSENS_TM_INT_EN			BIT(0)
 
-#define TSENS_TM_SN_STATUS			0x0044
+#define TSENS_TM_SN_STATUS			0x1044
 #define TSENS_TM_SN_STATUS_VALID_BIT		BIT(14)
 #define TSENS_TM_SN_STATUS_CRITICAL_STATUS	BIT(19)
 #define TSENS_TM_SN_STATUS_UPPER_STATUS		BIT(12)
 #define TSENS_TM_SN_STATUS_LOWER_STATUS		BIT(11)
 #define TSENS_TM_SN_LAST_TEMP_MASK		0x3ff
 
-#define TSENS_TM_UPPER_LOWER_STATUS_CTRL(n)	((0x4 * n) + 0x0004)
+#define TSENS_TM_UPPER_LOWER_STATUS_CTRL(n)	((0x4 * n) + 0x1004)
 #define TSENS_TM_UPPER_STATUS_CLEAR		BIT(21)
 #define TSENS_TM_LOWER_STATUS_CLEAR		BIT(20)
 #define TSENS_TM_UPPER_THRESHOLD_SET(n)		((n) << 10)
@@ -102,7 +105,9 @@
 #define MEASURE_PERIOD          1
 #define SENSOR0_SHIFT           3
 
-static int get_temp_ipq5018(struct tsens_priv *tmdev, int id, int *temp);
+static bool int_clr_deassert_quirk;
+
+static int get_temp_ipq5018(struct tsens_device *tmdev, int id, int *temp);
 
 int code2degc_lut_degc[MAX_SENSOR][1024];
 
@@ -129,12 +134,12 @@ int degc_to_code(int temp, int sensor)
 }
 
 /*
- * Set Trip temp in millidegree Celcius
+ * Set Trip temp in degree Celcius
  */
-static int set_trip_temp(struct tsens_priv *tmdev, int sensor,
+static int set_trip_temp(struct tsens_device *tmdev, int sensor,
 					enum tsens_trip_type trip, int temp)
 {
-	u32 reg_th, th_lo, th_hi, reg_th_offset, curr_temp, ret;
+	u32 reg_th, th_hi, th_lo, reg_th_offset;
 
 	if (!tmdev)
 		return -EINVAL;
@@ -142,16 +147,13 @@ static int set_trip_temp(struct tsens_priv *tmdev, int sensor,
 	if ((sensor < 0) || (sensor > (MAX_SENSOR - 1)))
 		return -EINVAL;
 
-	/* convert temp from millicelsius to celsius */
-	temp = temp/1000;
-
 	if ((temp < MIN_TEMP) || (temp > MAX_TEMP))
 		return -EINVAL;
 
 	temp = degc_to_code(temp, sensor);
 
 	reg_th_offset = TSENS_TM_UPPER_LOWER_STATUS_CTRL(sensor);
-	regmap_read(tmdev->tm_map,
+	regmap_read(tmdev->map,
 		TSENS_TM_UPPER_LOWER_STATUS_CTRL(sensor), &reg_th);
 
 	th_hi = TSENS_TM_UPPER_THRESHOLD_VALUE(reg_th);
@@ -170,27 +172,7 @@ static int set_trip_temp(struct tsens_priv *tmdev, int sensor,
 	case TSENS_TRIP_STAGE1:
 		if (temp >= th_hi)
 			return -EINVAL;
-	/*
-	 * IPQ50XX tsens doesn't support mask interrupt features
-	 * so if lower threshold interrupt trigger value set above
-	 * the current temp, interrupt triggers continously
-	 * To avoid this condition, adding this check before updating
-	 * lower threshold interrupt trigger temp value.
-	 */
-		ret = get_temp_ipq5018(tmdev, sensor, &curr_temp);
-		if (ret){
-			return ret;
-		} else {
-			/* convert millicelsius to celsius */
-			curr_temp = curr_temp/1000;
-			curr_temp = degc_to_code(curr_temp, sensor);
-			if (temp >= curr_temp) {
-				pr_debug("Skipping setting lower threshold"
-					"temp %d higher than current temp %d\n",
-					temp, curr_temp);
-				goto skip;
-			}
-		}
+
 		/* Don't change upper threshold */
 		reg_th &= TSENS_TM_UPPER_THRESHOLD_MASK;
 		reg_th |= temp;
@@ -199,60 +181,9 @@ static int set_trip_temp(struct tsens_priv *tmdev, int sensor,
 		return -EINVAL;
 	}
 
-	regmap_write(tmdev->tm_map, TSENS_TM_INT_EN_ADDR, 0);
-	regmap_write(tmdev->tm_map, reg_th_offset, reg_th);
-	regmap_write(tmdev->tm_map, TSENS_TM_INT_EN_ADDR, TSENS_TM_INT_EN);
-
-	/* Sync registers */
-	mb();
-skip:
-	return 0;
-}
-
-static int __maybe_unused set_temp_trips(struct tsens_priv *tmdev, int sensor, int low_th, int high_th)
-{
-	u32 reg_th, reg_th_offset;
-	int cur_temp;
-
-	if (!tmdev)
-		return -EINVAL;
-
-	if ((sensor < 0) || (sensor > (MAX_SENSOR - 1)))
-		return -EINVAL;
-
-	get_temp_ipq5018(tmdev, sensor, &cur_temp);
-
-	reg_th_offset = TSENS_TM_UPPER_LOWER_STATUS_CTRL(sensor);
-
-	regmap_read(tmdev->tm_map, reg_th_offset, &reg_th);
-
-	/*
-	 * Clear low-temp if "low" is too small. As per thermal framework
-	 * API, we use -INT_MAX rather than INT_MIN.
-	 */
-	if (low_th <= -INT_MAX) {
-		/* clear lower threshold values */
-		reg_th &= TSENS_TM_UPPER_THRESHOLD_MASK;
-		regmap_write(tmdev->tm_map, reg_th_offset, reg_th);
-
-	} else if (low_th < cur_temp) {
-		low_th = low_th / 1000;
-		low_th = degc_to_code(low_th, sensor);
-		reg_th &= TSENS_TM_UPPER_THRESHOLD_MASK;
-		reg_th |= low_th;
-
-		regmap_write(tmdev->tm_map, reg_th_offset, reg_th);
-	}
-
-	if (high_th != INT_MAX) {
-		high_th = high_th / 1000;
-		high_th = degc_to_code(high_th, sensor);
-		high_th = TSENS_TM_UPPER_THRESHOLD_SET(high_th);
-		reg_th &= TSENS_TM_LOWER_THRESHOLD_MASK;
-		reg_th |= high_th;
-
-		regmap_write(tmdev->tm_map, reg_th_offset, reg_th);
-	}
+	regmap_write(tmdev->map, TSENS_TM_INT_EN_ADDR, 0);
+	regmap_write(tmdev->map, reg_th_offset, reg_th);
+	regmap_write(tmdev->map, TSENS_TM_INT_EN_ADDR, TSENS_TM_INT_EN);
 
 	/* Sync registers */
 	mb();
@@ -274,13 +205,13 @@ static void notify_uspace_tsens_fn(struct work_struct *work)
 
 static void tsens_scheduler_fn(struct work_struct *work)
 {
-	struct tsens_priv *tmdev = container_of(work, struct tsens_priv,
+	struct tsens_device *tmdev = container_of(work, struct tsens_device,
 					tsens_work);
 	int i, reg_thr, temp, th_upper = 0, th_lower = 0;
 	u32 reg_val, reg_addr;
 
 	/*Check whether TSENS is enabled */
-	regmap_read(tmdev->srot_map, TSENS_CNTL_ADDR, &reg_val);
+	regmap_read(tmdev->map, TSENS_CNTL_ADDR, &reg_val);
 	if (!(reg_val & TSENS_SN_CTRL_EN))
 		return;
 
@@ -289,10 +220,7 @@ static void tsens_scheduler_fn(struct work_struct *work)
 		/* Reset for each iteration */
 		reg_thr = th_upper = th_lower = 0;
 
-		regmap_read(tmdev->tm_map, tmdev->sensor[i].status, &reg_val);
-		/* read the current value of status ctrl regiser */
-		regmap_read(tmdev->tm_map,
-			TSENS_TM_UPPER_LOWER_STATUS_CTRL(i), &reg_thr);
+		regmap_read(tmdev->map, tmdev->sensor[i].status, &reg_val);
 
 		/* Check whether the temp is valid */
 		if (!(reg_val & TSENS_TM_SN_STATUS_VALID_BIT))
@@ -312,34 +240,15 @@ static void tsens_scheduler_fn(struct work_struct *work)
 		}
 
 		if (th_upper || th_lower) {
-			regmap_write(tmdev->tm_map, reg_addr, reg_thr);
-#ifdef CONFIG_CPU_THERMAL
-			/* If CPUFreq cooling is enabled, then notify Thermal framework */
-			thermal_zone_device_update(tmdev->sensor[i].tzd, THERMAL_EVENT_UNSPECIFIED);
-			regmap_read(tmdev->tm_map, reg_addr, &reg_thr);
-#else
+			regmap_write(tmdev->map, reg_addr, reg_thr);
 			/* Notify user space */
 			schedule_work(&tmdev->sensor[i].notify_work);
-#endif
 
-			if (th_lower &&
-				((reg_thr & TSENS_TM_LOWER_THRESHOLD_MASK) >=
-				(reg_val & TSENS_TM_LOWER_THRESHOLD_MASK))){
-			/*
-			 * if lower threshold temp is higher than current temp
-			 * clearing lower threshold to avoid flooding of the
-			 * lower threshold interrupt.
-			 */
-				reg_thr &= ~(TSENS_TM_LOWER_THRESHOLD_MASK);
-			}
-			/* clear both clear interupt status bit */
-			reg_thr &= ~(TSENS_TM_LOWER_STATUS_CLEAR ||
-					TSENS_TM_UPPER_STATUS_CLEAR);
-
-			regmap_write(tmdev->tm_map, reg_addr, reg_thr);
+			if (int_clr_deassert_quirk)
+				regmap_write(tmdev->map, reg_addr, 0);
 
 			if (!get_temp_ipq5018(tmdev, i, &temp))
-				pr_debug("Trigger (%d millidegrees) for sensor %d\n",
+				pr_debug("Trigger (%d degrees) for sensor %d\n",
 					temp, i);
 		}
 	}
@@ -350,20 +259,20 @@ static void tsens_scheduler_fn(struct work_struct *work)
 
 static irqreturn_t tsens_isr(int irq, void *data)
 {
-	struct tsens_priv *tmdev = data;
+	struct tsens_device *tmdev = data;
 
 	schedule_work(&tmdev->tsens_work);
 	return IRQ_HANDLED;
 }
 
-static int init_ipq5018(struct tsens_priv *tmdev)
+static int init_ipq5018(struct tsens_device *tmdev)
 {
 	int ret;
 	int i;
 	u32 reg_cntl;
 
 	init_common(tmdev);
-	if (!tmdev->tm_map)
+	if (!tmdev->map)
 		return -ENODEV;
 
 	/* Store all sensor address for future use */
@@ -374,22 +283,22 @@ static int init_ipq5018(struct tsens_priv *tmdev)
 	}
 
 	reg_cntl = SW_RST;
-	ret = regmap_update_bits(tmdev->srot_map, TSENS_CNTL_ADDR, SW_RST, reg_cntl);
+	ret = regmap_update_bits(tmdev->map, TSENS_CNTL_ADDR, SW_RST, reg_cntl);
 	if (ret)
 		return ret;
 
 	reg_cntl |= SLP_CLK_ENA | (MEASURE_PERIOD << 18);
 	reg_cntl &= ~SW_RST;
-	ret = regmap_update_bits(tmdev->srot_map, TSENS_CONFIG_ADDR,
+	ret = regmap_update_bits(tmdev->map, TSENS_CONFIG_ADDR,
 				CONFIG_MASK, CONFIG);
 
 	reg_cntl |= GENMASK(MAX_SENSOR - 1, 0) << SENSOR0_SHIFT;
-	ret = regmap_write(tmdev->srot_map, TSENS_CNTL_ADDR, reg_cntl);
+	ret = regmap_write(tmdev->map, TSENS_CNTL_ADDR, reg_cntl);
 	if (ret)
 		return ret;
 
 	reg_cntl |= EN;
-	ret = regmap_write(tmdev->srot_map, TSENS_CNTL_ADDR, reg_cntl);
+	ret = regmap_write(tmdev->map, TSENS_CNTL_ADDR, reg_cntl);
 	if (ret)
 		return ret;
 
@@ -405,34 +314,17 @@ static int init_ipq5018(struct tsens_priv *tmdev)
 	}
 	enable_irq_wake(tmdev->tsens_irq);
 
-	regmap_write(tmdev->tm_map, TSENS_TM_INT_EN_ADDR, TSENS_TM_INT_EN);
+	regmap_write(tmdev->map, TSENS_TM_INT_EN_ADDR, TSENS_TM_INT_EN);
 
+	int_clr_deassert_quirk = device_property_read_bool(tmdev->dev,
+				"tsens-up-low-int-clr-deassert-quirk");
 	/* Sync registers */
 	mb();
 
 	return 0;
 }
 
-static inline int code_to_degc(u32 adc_code, const struct tsens_sensor *s)
-{
-	int degc, num, den;
-
-	num = (adc_code * SLOPE_FACTOR) - s->offset;
-	den = s->slope;
-
-	if (num > 0)
-		degc = num + (den / 2);
-	else if (num < 0)
-		degc = num - (den / 2);
-	else
-		degc = num;
-
-	degc /= den;
-
-	return degc;
-}
-
-static int calibrate_ipq5018(struct tsens_priv *tmdev)
+static int calibrate_ipq5018(struct tsens_device *tmdev)
 {
 	u32 base0 = 0, base1 = 0;
 	u32 p1[MAX_SENSOR], p2[MAX_SENSOR];
@@ -503,27 +395,17 @@ static int calibrate_ipq5018(struct tsens_priv *tmdev)
 	return 0;
 }
 
-static int __maybe_unused set_trip_temp_ipq5018(void *data, int trip, int temp)
+static int set_trip_temp_ipq5018(void *data, int trip, int temp)
 {
 	const struct tsens_sensor *s = data;
 
 	if (!s)
 		return -EINVAL;
 
-	return set_trip_temp(s->priv, s->id, trip, temp);
+	return set_trip_temp(s->tmdev, s->id, trip, temp);
 }
 
-static int __maybe_unused set_temp_trips_ipq5018(void *data, int low, int high)
-{
-	const struct tsens_sensor *s = data;
-
-	if (!s)
-		return -EINVAL;
-
-	return set_temp_trips(s->priv, s->id, low, high);
-}
-
-static int get_temp_ipq5018(struct tsens_priv *tmdev, int id, int *temp)
+static int get_temp_ipq5018(struct tsens_device *tmdev, int id, int *temp)
 {
 	const struct tsens_sensor *s = &tmdev->sensor[id];
 	u32 code;
@@ -531,7 +413,7 @@ static int get_temp_ipq5018(struct tsens_priv *tmdev, int id, int *temp)
 	int ret, last_temp = 0, last_temp2 = 0, last_temp3 = 0;
 
 	sensor_addr = TSENS_TM_SN_STATUS + s->hw_id * 4;
-	ret = regmap_read(tmdev->tm_map, sensor_addr, &code);
+	ret = regmap_read(tmdev->map, sensor_addr, &code);
 	if (ret)
 		return ret;
 	last_temp = code & TSENS_TM_SN_LAST_TEMP_MASK;
@@ -539,7 +421,7 @@ static int get_temp_ipq5018(struct tsens_priv *tmdev, int id, int *temp)
 		goto done;
 
 	/* Try a second time */
-	ret = regmap_read(tmdev->tm_map, sensor_addr, &code);
+	ret = regmap_read(tmdev->map, sensor_addr, &code);
 	if (ret)
 		return ret;
 	if (code & TSENS_TM_SN_STATUS_VALID_BIT) {
@@ -550,7 +432,7 @@ static int get_temp_ipq5018(struct tsens_priv *tmdev, int id, int *temp)
 	}
 
 	/* Try a third/last time */
-	ret = regmap_read(tmdev->tm_map, sensor_addr, &code);
+	ret = regmap_read(tmdev->map, sensor_addr, &code);
 	if (ret)
 		return ret;
 	if (code & TSENS_TM_SN_STATUS_VALID_BIT) {
@@ -565,19 +447,20 @@ static int get_temp_ipq5018(struct tsens_priv *tmdev, int id, int *temp)
 	else if (last_temp2 == last_temp3)
 		last_temp = last_temp3;
 done:
-	/* Convert temperature from ADC code to milliCelsius */
-	*temp = code_to_degc(last_temp, s) * 1000;
+	/* Convert temperature from ADC code to Celsius */
+	*temp = code_to_degc(last_temp, s);
 
 	return 0;
 }
 
-const struct tsens_ops ops_ipq5018 = {
+static const struct tsens_ops ops_ipq5018 = {
 	.init		= init_ipq5018,
 	.calibrate	= calibrate_ipq5018,
 	.get_temp	= get_temp_ipq5018,
-#ifdef CONFIG_CPU_THERMAL
-	.set_temp_trips = set_temp_trips_ipq5018,
-#else
 	.set_trip_temp	= set_trip_temp_ipq5018,
-#endif
+};
+
+const struct tsens_data data_ipq5018 = {
+	.num_sensors	= MAX_SENSOR,
+	.ops		= &ops_ipq5018,
 };

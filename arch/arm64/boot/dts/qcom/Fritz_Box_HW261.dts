@@ -1,86 +1,49 @@
-// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
-
 /dts-v1/;
-
-#include "ipq8074.dtsi"
-#include "ipq8074-audio.dtsi"
-#include "ipq8074-hk-cpu.dtsi"
-#include "ipq8074-avm-common.dtsi"
+/*
+ * Copyright (c) 2017, The Linux Foundation. All rights reserved.
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+#include "qcom-ipq807x-soc.dtsi"
+#include "qcom-ipq807x-audio.dtsi"
+#include "qcom-ipq807x-hk-cpu.dtsi"
+#include "qcom-ipq807x-avm-common.dtsi"
+#include "../../../../include/linux/avm_hw_config_def.h"
 
 / {
 	model = "AVM FRITZ!Box 4060";
 
-	avm-portinfo {
-		p1 {
-			ifname = "wan";
-			case_label = "WAN";
-			wanport;
-			wan-capable;
-			description = "qca8081_2.5G_m28";
-		};
-		p2 {
-			ifname = "eth0";
-			case_label = "LAN1";
-			wan-capable;
-			description = "qca8075_1G_p3";
-		};
-		p3 {
-			ifname = "eth1";
-			case_label = "LAN2";
-			wan-capable;
-			description = "qca8075_1G_p2";
-		};
-		p4 {
-			ifname = "eth2";
-			case_label = "LAN3";
-			guestport;
-			wan-capable;
-			description = "qca8075_1G_p1";
-		};
-	};
+	avm_netdev_map {
+		compatible = "avm,port_netdev";
 
-	chosen {
-		bootargs-prepend = " slub_debug=- ";
+		lan1 {
+			netdev = "eth0";
+		};
+		lan2 {
+			netdev = "eth1";
+		};
+		lan3 {
+			netdev = "eth2";
+		};
+		wan {
+			netdev = "wan";
+			wanport;
+		};
 	};
 
 	avm-rt-framework {
 		compatible = "avm,rt_framework";
 		ipi-gic-sgi = <9>, <10>, <11>, <12>, <13>, <14>;
-	};
-
-	dect_gpio: dect-gpio {
-		compatible = "avm,gpio-aggregator";
-		gpios = <&tlmm 51 GPIO_ACTIVE_HIGH>,
-			<&tlmm 48 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "DECT_RST", "DECT_RD";
-	};
-	/* measure clock and fs from tdm-interface (piglet, pcmlink) */
-	tdmclkfs_gpio: tdmclkfs-gpio {
-		compatible = "avm,gpio-aggregator";
-		gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>,
-			<&tlmm 30 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "TDM_FS", "TDM_CLK";
-	};
-
-	soc {
-		pinctrl@1000000 {
-			usb_pw_en_pins: usb_pwr_en_pinmux {
-				pins = "gpio12";
-				function = "gpio";
-				drive-strength = <8>;
-				bias-disable;
-				output-low;
-			};
-		};
-	};
-
-	avm-usb-en-gpio {
-		compatible = "avm,gpio-aggregator";
-		pinctrl-0 = <&usb_pw_en_pins>;
-		pinctrl-names = "default";
-
-		gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "usb-pwr-en";
 	};
 };
 
@@ -90,8 +53,7 @@
 		#size-cells = <0>;
 		pinctrl-0 = <&mdio_pins>;
 		pinctrl-names = "default";
-		phy-reset-gpio = <&tlmm 37 GPIO_ACTIVE_LOW &tlmm 43 GPIO_ACTIVE_LOW>;
-
+		phy-reset-gpio = <&tlmm 37 0 &tlmm 43 1>;
 		phy0: ethernet-phy@0 {
 			reg = <0>;
 		};
@@ -216,9 +178,6 @@
 	};
 };
 
-/delete-node/ &hsuart_pins;
-/delete-node/ &audio_gpio_pins;
-
 &tlmm {
 	pwm_pins: pwm_pinmux {
 		mux_1 {
@@ -242,66 +201,6 @@
 			function = "blsp2_uart";
 			drive-strength = <8>;
 			bias-disable;
-		};
-	};
-	audio_gpio_pins: audio_gpio_pinmux {
-		mux_1 {
-			pins = "gpio25";	/* tx-mclock */
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-up;
-			output-high;
-		};
-
-		mux_2 {
-			pins = "gpio26";	/* tx-bclock */
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-up;
-		};
-
-		mux_3 {
-			pins = "gpio27";	/* tx-fs */
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-up;
-		};
-
-		mux_4 {
-			pins = "gpio28";	/* tx-data (DO) */
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-up;
-			output-high;
-		};
-
-		mux_5 {
-			pins = "gpio29";	/* rx-mclk */
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-up;
-			output-high;
-		};
-
-		mux_6 {
-			pins = "gpio30";	/* rx-clk */
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-up;
-		};
-
-		mux_7 {
-			pins = "gpio31";	/* rx-fs */
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-up;
-		};
-
-		mux_8 {
-			pins = "gpio32";	/* rx-data (DI) */
-			function = "gpio";
-			drive-strength = <8>;
-			bias-pull-up;
 		};
 	};
 };
@@ -367,7 +266,7 @@
 &i2c_0 {
 	pinctrl-0 = <&i2c_0_pins>;
 	pinctrl-names = "default";
-	status = "disable";
+	status = "disabled";
 };
 
 &i2c_1 {
@@ -413,7 +312,7 @@
 	};
 };
 
-&q6v5_wcss {
+&qcom_q6v5_wcss {
 	qcom,nosecure;
 };
 

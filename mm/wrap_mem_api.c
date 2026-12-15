@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2020, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -13,7 +12,6 @@
  *
  */
 #include <linux/dmapool.h>
-#include <linux/memblock.h>
 #include <linux/mempool.h>
 #include <linux/mm.h>
 #include <linux/skbuff.h>
@@ -47,20 +45,12 @@ static void get_stacktrace(void **stack)
 	struct obj_walking w = {0, stack};
 	void *p = &w;
 
-#ifdef CONFIG_ARM
 	register unsigned long current_sp asm ("sp");
-	frame.sp = current_sp;
-#endif
-
 	frame.fp = (unsigned long)__builtin_frame_address(0);
+	frame.sp = current_sp;
 	frame.pc = (unsigned long)get_stacktrace;
 
-#ifdef CONFIG_ARM64
-	start_backtrace(&frame, frame.fp, frame.pc);
-	walk_stackframe(get_current(), &frame, walkstack, p);
-#else
 	walk_stackframe(&frame, walkstack, p);
-#endif
 }
 
 void *__wrap___kmalloc(size_t size, gfp_t flags)
@@ -70,7 +60,7 @@ void *__wrap___kmalloc(size_t size, gfp_t flags)
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, size);
 	}
 
 	return addr;
@@ -96,7 +86,7 @@ void *__wrap_devm_kmalloc(struct device *dev, size_t size, gfp_t gfp)
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, size);
 	}
 
 	return addr;
@@ -110,7 +100,7 @@ void *__wrap_devm_kzalloc(struct device *dev, size_t size, gfp_t gfp)
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, size);
 	}
 
 	return addr;
@@ -125,7 +115,7 @@ void *__wrap_devm_kmalloc_array(struct device *dev, size_t n,
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, n*size);
 	}
 
 	return addr;
@@ -137,9 +127,9 @@ void *__wrap___kmalloc_node(size_t size, gfp_t flags, int node)
 	void *stack[9] = {0};
 	void *addr = (void *)__kmalloc_node(size, flags, node);
 
-	if (addr && debug_mem_usage_enabled) {
+	if (addr) {
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, size);
 	}
 
 	return addr;
@@ -151,9 +141,9 @@ void *__wrap_kmalloc_node(size_t size, gfp_t flags, int node)
 	void *stack[9] = {0};
 	void *addr = (void *)kmalloc_node(size, flags, node);
 
-	if (addr && debug_mem_usage_enabled) {
+	if (addr) {
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, size);
 	}
 
 	return addr;
@@ -168,7 +158,7 @@ void *__wrap_devm_kcalloc(struct device *dev, size_t n,
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, n*size);
 	}
 
 	return addr;
@@ -194,7 +184,7 @@ void *__wrap_devm_kmemdup(struct device *dev, const void *src,
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, len);
 	}
 
 	return addr;
@@ -228,12 +218,12 @@ void __wrap_devm_free_pages(struct device *dev, unsigned long addr)
 EXPORT_SYMBOL_GPL(__wrap_devm_free_pages);
 
 struct page *__wrap___alloc_pages_nodemask(gfp_t gfp_mask, unsigned int order,
-				int preferred_nid, nodemask_t *nodemask)
+			struct zonelist *zonelist, nodemask_t *nodemask)
 {
 	void *stack[9] = {0};
-	struct page *page = __alloc_pages_nodemask(gfp_mask, order, preferred_nid, nodemask);
+	struct page *page = __alloc_pages_nodemask(gfp_mask, order, zonelist, nodemask);
 
-	if (page && debug_mem_usage_enabled) {
+	if (page) {
 		get_stacktrace(stack);
 		debug_object_trace_init(page_address(page), stack,
 					(1 << order) * PAGE_SIZE);
@@ -258,36 +248,6 @@ struct page *__wrap_alloc_pages(gfp_t gfp_mask,
 	return page;
 }
 EXPORT_SYMBOL(__wrap_alloc_pages);
-
-struct page *
-__wrap___alloc_pages(gfp_t gfp_mask, unsigned int order, int preferred_nid)
-{
-	struct page *page = __alloc_pages(gfp_mask, order, preferred_nid);
-
-	if (page && debug_mem_usage_enabled) {
-		void *stack[9] = {0};
-		get_stacktrace(stack);
-		debug_object_trace_init(page_address(page), stack,
-					(1 << order) * PAGE_SIZE);
-	}
-
-	return page;
-}
-
-static inline struct page *
-__wrap___alloc_pages_node(int nid, gfp_t gfp_mask, unsigned int order)
-{
-	struct page *page = __alloc_pages_node(nid, gfp_mask, order);
-
-	if (page && debug_mem_usage_enabled) {
-		void *stack[9] = {0};
-		get_stacktrace(stack);
-		debug_object_trace_init(page_address(page), stack,
-					(1 << order) * PAGE_SIZE);
-	}
-
-	return page;
-}
 
 struct page *__wrap_alloc_pages_node(int node, gfp_t gfp_mask,
 			unsigned int order)
@@ -381,7 +341,7 @@ void *__wrap_kmem_cache_alloc_node(struct kmem_cache *s, gfp_t gfpflags, int nod
 	void *stack[9] = {0};
 	void *addr = (void *)kmem_cache_alloc_node(s, gfpflags, node);
 
-	if (addr && debug_mem_usage_enabled) {
+	if (addr) {
 		get_stacktrace(stack);
 		debug_object_trace_init(addr, stack, s->size);
 	}
@@ -394,7 +354,7 @@ void *__wrap_kmem_cache_alloc_node_trace(struct kmem_cache *s, gfp_t gfpflags, i
 {
 	void *stack[9] = {0};
 	void *addr = (void *)kmem_cache_alloc_node_trace(s, gfpflags, node, size);
-	if (addr && debug_mem_usage_enabled) {
+	if (addr) {
 		get_stacktrace(stack);
 		debug_object_trace_init(addr, stack, s->size);
 	}
@@ -407,7 +367,7 @@ void *__wrap_kmem_cache_alloc_trace(struct kmem_cache *s, gfp_t gfpflags, size_t
 {
 	void *stack[9] = {0};
 	void *addr = (void *)kmem_cache_alloc_trace(s, gfpflags, size);
-	if (addr && debug_mem_usage_enabled) {
+	if (addr) {
 		get_stacktrace(stack);
 		debug_object_trace_init(addr, stack, s->size);
 	}
@@ -434,22 +394,12 @@ void *__wrap_kmalloc(size_t size, gfp_t flags)
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, size);
 	}
 
 	return addr;
 }
 EXPORT_SYMBOL(__wrap_kmalloc);
-
-void __wrap_update_call_stack(void *addr)
-{
-	if (addr && debug_mem_usage_enabled) {
-		void *stack[9] = {0};
-		get_stacktrace(stack);
-		debug_object_trace_update(addr, stack);
-	}
-}
-EXPORT_SYMBOL(__wrap_update_call_stack);
 
 void *__wrap_kmalloc_array(size_t n, size_t size, gfp_t flags)
 {
@@ -458,7 +408,7 @@ void *__wrap_kmalloc_array(size_t n, size_t size, gfp_t flags)
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, n*size);
 	}
 
 	return addr;
@@ -472,7 +422,7 @@ void *__wrap_kcalloc(size_t n, size_t size, gfp_t flags)
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, n*size);
 	}
 
 	return addr;
@@ -486,7 +436,7 @@ void *__wrap_kzalloc(size_t size, gfp_t flags)
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, size);
 	}
 
 	return addr;
@@ -500,7 +450,7 @@ void *__wrap_kzalloc_node(size_t size, gfp_t flags, int node)
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, size);
 	}
 
 	return addr;
@@ -526,7 +476,7 @@ void *__wrap_kmalloc_order_trace(size_t size, gfp_t flags, unsigned int order)
 	void *stack[9] = {0};
 	void *addr = kmalloc_order_trace(size, flags, order);
 
-	if (addr && debug_mem_usage_enabled) {
+	if (addr) {
 		get_stacktrace(stack);
 		debug_object_trace_init(addr, stack, (1 << order) * PAGE_SIZE);
 	}
@@ -588,9 +538,7 @@ EXPORT_SYMBOL(__wrap_mempool_free);
 
 void __wrap_free_pages(unsigned long addr, unsigned int order)
 {
-	if (debug_mem_usage_enabled)
-		debug_object_trace_free((void *)addr);
-
+	debug_object_trace_free((void *)addr);
 	free_pages(addr, order);
 
 	return;
@@ -615,7 +563,7 @@ void *__wrap_kmemdup(const void *src, size_t len, gfp_t gfp)
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, len);
 	}
 
 	return addr;
@@ -629,7 +577,7 @@ void *__wrap_memdup_user(const void *src, size_t len)
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, len);
 	}
 
 	return addr;
@@ -765,7 +713,7 @@ void *__wrap_krealloc(const void *p, size_t new_size, gfp_t flags)
 	if (addr && debug_mem_usage_enabled) {
 		void *stack[9] = {0};
 		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
+		debug_object_trace_init(addr, stack, new_size);
 	}
 
 	return addr;
@@ -783,140 +731,3 @@ void __wrap_kzfree(const void *p)
 	return;
 }
 EXPORT_SYMBOL(__wrap_kzfree);
-
-void *__wrap_page_frag_alloc(struct page_frag_cache *nc,
-		      unsigned int fragsz, gfp_t gfp_mask)
-{
-	void *addr = (void *)page_frag_alloc(nc, fragsz, gfp_mask);
-
-	if (addr && debug_mem_usage_enabled) {
-		void *stack[9] = {0};
-		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, fragsz);
-	}
-
-	return addr;
-}
-EXPORT_SYMBOL(__wrap_page_frag_alloc);
-
-void __wrap_page_frag_free(void *addr)
-{
-	if (debug_mem_usage_enabled)
-		debug_object_trace_free(addr);
-
-	page_frag_free(addr);
-
-	return;
-}
-EXPORT_SYMBOL(__wrap_page_frag_free);
-
-void *__wrap_alloc_pages_exact(size_t size, gfp_t gfp_mask)
-{
-	void *addr = (void *)alloc_pages_exact(size, gfp_mask);
-
-	if (addr && debug_mem_usage_enabled) {
-		void *stack[9] = {0};
-		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, size);
-	}
-
-	return addr;
-}
-EXPORT_SYMBOL(__wrap_alloc_pages_exact);
-
-void * __meminit __wrap_alloc_pages_exact_nid(int nid, size_t size, gfp_t gfp_mask)
-{
-	void *addr = alloc_pages_exact_nid(nid, size, gfp_mask);
-
-	if (addr && debug_mem_usage_enabled) {
-		void *stack[9] = {0};
-		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, size);
-	}
-
-	return addr;
-}
-EXPORT_SYMBOL(__wrap_alloc_pages_exact_nid);
-
-void __wrap_free_pages_exact(void *virt, size_t size)
-{
-	if (debug_mem_usage_enabled)
-		debug_object_trace_free(virt);
-
-	free_pages_exact(virt, size);
-
-	return;
-}
-EXPORT_SYMBOL(__wrap_free_pages_exact);
-
-void *__init __wrap_alloc_large_system_hash(const char *tablename,
-				     unsigned long bucketsize,
-				     unsigned long numentries,
-				     int scale,
-				     int flags,
-				     unsigned int *_hash_shift,
-				     unsigned int *_hash_mask,
-				     unsigned long low_limit,
-				     unsigned long high_limit)
-{
-	void *addr = alloc_large_system_hash(tablename, bucketsize, numentries,
-					     scale, flags, _hash_shift,
-					     _hash_mask, low_limit, high_limit);
-
-	if (addr && debug_mem_usage_enabled) {
-		void *stack[9] = {0};
-		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, bucketsize * numentries);
-	}
-
-	return addr;
-}
-EXPORT_SYMBOL(__wrap_alloc_large_system_hash);
-
-#ifdef CONFIG_NUMA
-void *__wrap___kmalloc_node_track_caller(size_t size, gfp_t gfpflags,
-					int node, unsigned long caller)
-{
-	void *addr = __kmalloc_node_track_caller(size, gfpflags, node, caller);
-
-	if (addr && debug_mem_usage_enabled) {
-		void *stack[9] = {0};
-		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
-	}
-
-	return addr;
-}
-#endif
-
-void *__wrap___kmalloc_track_caller(size_t size, gfp_t gfpflags, unsigned long caller)
-{
-	void *addr = __kmalloc_track_caller(size, gfpflags, caller);
-
-	if (addr && debug_mem_usage_enabled) {
-		void *stack[9] = {0};
-		get_stacktrace(stack);
-		debug_object_trace_init(addr, stack, ksize(addr));
-	}
-
-	return addr;
-}
-
-void __wrap___put_page(struct page *page)
-{
-	struct page *actual_page;
-
-	if (unlikely(PageCompound(page))) {
-		actual_page = compound_head(page);
-	} else {
-		actual_page = page;
-	}
-
-	if (debug_mem_usage_enabled)
-		debug_object_trace_free(page_address(page));
-
-	__put_page(page);
-
-	return;
-}
-EXPORT_SYMBOL(__wrap___put_page);

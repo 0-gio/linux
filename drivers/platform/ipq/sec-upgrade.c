@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2014 - 2015, 2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2014 - 2015, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -46,15 +46,6 @@
 #define SW_TYPE_APDP				0x200
 
 static int gl_version_enable;
-static int version_commit_enable;
-static int fuse_blow_size_req;
-
-enum qti_sec_img_auth_args {
-	QTI_SEC_IMG_SW_TYPE,
-	QTI_SEC_IMG_ADDR,
-	QTI_SEC_HASH_ADDR,
-	QTI_SEC_AUTH_ARG_MAX
-};
 
 static ssize_t
 qfprom_show_authenticate(struct device *dev,
@@ -63,7 +54,7 @@ qfprom_show_authenticate(struct device *dev,
 {
 	int ret;
 
-	ret = qti_qfprom_show_authenticate();
+	ret = qcom_qfprom_show_authenticate();
 	if (ret == -1)
 		return ret;
 
@@ -81,24 +72,31 @@ qfprom_show_authenticate(struct device *dev,
 int write_version(struct device *dev, uint32_t type, uint32_t version)
 {
 	int ret;
-	uint32_t qfprom_ret_ptr;
+	struct qfprom_write {
+		uint32_t sw_type;
+		uint32_t value;
+		uint32_t qfprom_ret_ptr;
+	} wrip;
+
 	uint32_t *qfprom_api_status = kzalloc(sizeof(uint32_t), GFP_KERNEL);
 
 	if (!qfprom_api_status)
 		return -ENOMEM;
 
-	qfprom_ret_ptr = dma_map_single(dev, qfprom_api_status,
+	wrip.value = version;
+	wrip.sw_type = type;
+	wrip.qfprom_ret_ptr = dma_map_single(dev, qfprom_api_status,
 			sizeof(*qfprom_api_status), DMA_FROM_DEVICE);
 
-	ret = dma_mapping_error(dev, qfprom_ret_ptr);
+	ret = dma_mapping_error(dev, wrip.qfprom_ret_ptr);
 	if (ret) {
 		pr_err("DMA Mapping Error(api_status)\n");
 		goto err_write;
 	}
 
-	ret = qti_qfprom_write_version(type, version, qfprom_ret_ptr);
+	ret = qcom_qfprom_write_version(&wrip, sizeof(wrip));
 
-	dma_unmap_single(dev, qfprom_ret_ptr,
+	dma_unmap_single(dev, wrip.qfprom_ret_ptr,
 			sizeof(*qfprom_api_status), DMA_FROM_DEVICE);
 
 	if(ret)
@@ -138,7 +136,7 @@ int read_version(struct device *dev, int type, uint32_t **version_ptr)
 	ret2 = dma_mapping_error(dev, rdip.qfprom_ret_ptr);
 
 	if (ret1 == 0 && ret2 == 0) {
-		ret = qti_qfprom_read_version(type, rdip.value,
+		ret = qcom_qfprom_read_version(type, rdip.value,
 			rdip.qfprom_ret_ptr);
 	}
 	if (ret1 == 0) {
@@ -192,11 +190,6 @@ static ssize_t generic_version(struct device *dev, const char *buf,
 		if (ret)
 			goto err_generic;
 
-		/* Commit version is true if user input is greater than 0 */
-		if (*version <= 0) {
-			ret = -EINVAL;
-			goto err_generic;
-		}
 		ret = write_version(dev, sw_type, *version);
 		if (ret) {
 			pr_err("Error in writing version: %d\n", ret);
@@ -212,7 +205,6 @@ err_generic:
 	kfree(version);
 	return ret;
 }
-
 static ssize_t
 show_sbl_version(struct device *dev,
 			struct device_attribute *attr,
@@ -326,32 +318,19 @@ store_apdp_version(struct device *dev,
 }
 
 static ssize_t
-store_version_commit(struct device *dev,
-			struct device_attribute *attr,
-			const char *buf, size_t count)
-{
-	return generic_version(dev, buf, 0, 2, count);
-}
-
-static ssize_t
 store_sec_auth(struct device *dev,
 			struct device_attribute *sec_attr,
 			const char *buf, size_t count)
 {
 	int ret;
 	long size, sw_type;
-	unsigned int img_addr, img_size, hash_size;
-	char *file_name, *sec_auth_str;
-	char *sec_auth_token[QTI_SEC_AUTH_ARG_MAX] = {NULL};
+	unsigned int img_addr, img_size;
+	char *sw, *file_name, *sec_auth_str;
 	static void __iomem *file_buf;
 	struct device_node *np;
 	struct file *file;
 	struct kstat st;
-	int idx;
-	loff_t data_size = 0;
 	u32 scm_cmd_id;
-	void *hash_file_buf = NULL;
-	void *data = NULL;
 
 	file_name = kzalloc(count+1, GFP_KERNEL);
 	if (file_name == NULL)
@@ -360,34 +339,30 @@ store_sec_auth(struct device *dev,
 	sec_auth_str = file_name;
 	strlcpy(file_name, buf, count+1);
 
-	for (idx = 0; (idx < QTI_SEC_AUTH_ARG_MAX && file_name != NULL); idx++) {
-                sec_auth_token[idx] = strsep(&file_name, " ");
-        }
-
-	ret = kstrtol(sec_auth_token[QTI_SEC_IMG_SW_TYPE], 0, &sw_type);
-
+	sw = strsep(&file_name, " ");
+	ret = kstrtol(sw, 0, &sw_type);
 	if (ret) {
 		pr_err("sw_type str to long conversion failed\n");
 		goto free_mem;
 	}
 
-	file = filp_open(sec_auth_token[QTI_SEC_IMG_ADDR], O_RDONLY, 0);
+	file = filp_open(file_name, O_RDONLY, 0);
 	if (IS_ERR(file)) {
-		pr_err("%s File open failed\n", sec_auth_token[QTI_SEC_IMG_ADDR]);
+		pr_err("%s File open failed\n", file_name);
 		ret = -EBADF;
 		goto free_mem;
 	}
 
-	ret = vfs_getattr(&file->f_path, &st, STATX_SIZE, AT_STATX_SYNC_AS_STAT);
+	ret = vfs_getattr(&file->f_path, &st);
 	if (ret) {
 		pr_err("get file attributes failed\n");
 		goto file_close;
 	}
 	size = (long)st.size;
 
-	np = of_find_node_by_name(NULL, "qfprom");
+	np = of_find_node_by_name(NULL, "qfprom_sec");
 	if (!np) {
-		pr_err("Unable to find qfprom node\n");
+		pr_err("Unable to find qfprom_sec node\n");
 		goto file_close;
 	}
 
@@ -410,7 +385,7 @@ store_sec_auth(struct device *dev,
 
 	ret = of_property_read_u32(np, "scm-cmd-id", &scm_cmd_id);
 	if (ret)
-		scm_cmd_id = QTI_KERNEL_AUTH_CMD;
+		scm_cmd_id = QCOM_KERNEL_AUTH_CMD;
 
 	file_buf = ioremap_nocache(img_addr, img_size);
 	if (file_buf == NULL) {
@@ -420,56 +395,19 @@ store_sec_auth(struct device *dev,
 
 	memset_io(file_buf, 0x0, img_size);
 
-	ret = kernel_read(file, file_buf, size, 0);
+	ret = kernel_read(file, 0, file_buf, size);
 	if (ret != size) {
-		pr_err("%s file read failed\n", sec_auth_token[QTI_SEC_IMG_ADDR]);
-		ret = ret < 0 ? ret : -EIO;
+		pr_err("%s file read failed\n", file_name);
 		goto un_map;
 	}
 
-	if (sec_auth_token[QTI_SEC_HASH_ADDR] != NULL) {
-
-		ret = kernel_read_file_from_path(sec_auth_token[QTI_SEC_HASH_ADDR], &data,
-							&data_size, 0, READING_POLICY);
-		if (ret < 0) {
-			pr_err("%s File open failed\n", sec_auth_token[QTI_SEC_HASH_ADDR]);
-			return -EINVAL;
-		}
-		hash_size = data_size;
-		hash_file_buf = kzalloc(hash_size, GFP_KERNEL);
-
-		if (!hash_file_buf) {
-			pr_err("%s: Memory allocation failed for hash file buffer\n", __func__);
-			vfree(data);
-			ret = -ENOMEM;
-			goto un_map;
-		}
-
-		if (data != NULL) {
-			memcpy(hash_file_buf, data, hash_size);
-		}
-		vfree(data);
-
-		scm_cmd_id = QTI_KERNEL_META_AUTH_CMD;
-
-		ret = qti_sec_upgrade_auth_meta_data(scm_cmd_id, sw_type, size, img_addr,
-								hash_file_buf, hash_size);
-		if (ret) {
-			pr_err("sec_upgrade_auth_meta_data failed with return=%d\n", ret);
-			goto hash_buf_alloc_err;
-		}
-	}
-	else {
-		ret = qti_sec_upgrade_auth(scm_cmd_id, sw_type, size, img_addr);
-		if (ret) {
-			pr_err("sec_upgrade_auth failed with return=%d\n", ret);
-			goto un_map;
-		}
+	ret = qcom_sec_upgrade_auth(scm_cmd_id, sw_type, size, img_addr);
+	if (ret) {
+		pr_err("sec_upgrade_auth failed with return=%d\n", ret);
+		goto un_map;
 	}
 	ret = count;
 
-hash_buf_alloc_err:
-        kfree(hash_file_buf);
 un_map:
 	iounmap(file_buf);
 put_node:
@@ -487,127 +425,6 @@ static struct device_attribute sec_attr =
 struct kobject *sec_kobj;
 
 static ssize_t
-store_list_ipq5322_fuse(struct device *dev, struct device_attribute *attr,
-	      const char *buf, size_t count)
-{
-	int ret = 0;
-	int index, next = 0;
-	unsigned long value;
-	unsigned long base_addr = 0xA00E8;
-	struct fuse_payload *fuse = NULL;
-
-	ret = kstrtoul(buf, 0, &value);
-	if (ret < 0)
-		return ret;
-
-	if (value != 1) {
-		pr_err("%s : Invalid input\n", __func__);
-		return -EINVAL;
-	}
-
-	fuse = kzalloc((sizeof(struct fuse_payload) * MAX_FUSE_ADDR_SIZE),
-			GFP_KERNEL);
-	if (fuse == NULL) {
-		return -ENOMEM;
-	}
-
-	fuse[0].fuse_addr = 0xA00D0;
-	for (index = 1; index < MAX_FUSE_ADDR_SIZE; index++) {
-		fuse[index].fuse_addr = base_addr + next;
-		next += 0x8;
-	}
-	ret = qti_scm_get_ipq_fuse_list(QTI_SCM_SVC_FUSE,
-			QTI_SCM_OWM_FUSE_CMD_ID, fuse,
-			sizeof(struct fuse_payload ) * MAX_FUSE_ADDR_SIZE);
-	if (ret) {
-		pr_err("SCM Call failed..SCM Call return value = %d\n", ret);
-		goto fuse_alloc_err;
-	}
-
-	pr_info("Fuse Name\tAddress\t\tValue\n");
-	pr_info("------------------------------------------------\n");
-
-	pr_info("TME_AUTH_EN\t0x%08X\t0x%08X\n", fuse[0].fuse_addr,
-			fuse[0].lsb_val & 0x41);
-	pr_info("TME_OEM_ID\t0x%08X\t0x%08X\n", fuse[0].fuse_addr,
-			fuse[0].lsb_val & 0xFFFF0000);
-	pr_info("TME_PRODUCT_ID\t0x%08X\t0x%08X\n", fuse[0].fuse_addr + 0x4,
-			fuse[0].msb_val & 0xFFFF);
-
-	for (index = 1; index < MAX_FUSE_ADDR_SIZE; index++) {
-		pr_info("TME_MRC_HASH\t0x%08X\t0x%08X\n",
-				fuse[index].fuse_addr, fuse[index].lsb_val);
-		pr_info("TME_MRC_HASH\t0x%08X\t0x%08X\n",
-				fuse[index].fuse_addr + 0x4, fuse[index].msb_val);
-	}
-
-fuse_alloc_err:
-	kfree(fuse);
-	return count;
-}
-
-static ssize_t
-store_list_ipq9574_fuse(struct device *dev, struct device_attribute *attr,
-	      const char *buf, size_t count)
-{
-	int ret = 0;
-	int index = 0, next = 0;
-	unsigned long value;
-	unsigned long base_addr = 0xA00D8;
-	struct fuse_payload_ipq9574 *fuse = NULL;
-
-	ret = kstrtoul(buf, 0, &value);
-	if (ret < 0)
-		return ret;
-
-	if (value != 1) {
-		pr_err("%s : Invalid input\n", __func__);
-		return -EINVAL;
-	}
-
-	fuse = kzalloc((sizeof(struct fuse_payload_ipq9574) *
-			IPQ9574_MAX_FUSE_ADDR_SIZE), GFP_KERNEL);
-	if (fuse == NULL)
-		return -ENOMEM;
-
-	fuse[index++].fuse_addr = 0xA00C0;
-	fuse[index].fuse_addr = 0xA00C4;
-
-	for (index = 2; index < IPQ9574_MAX_FUSE_ADDR_SIZE; index++) {
-		fuse[index].fuse_addr = base_addr + next;
-		next += 0x4;
-	}
-	ret = qti_scm_get_ipq_fuse_list(QTI_SCM_SVC_FUSE,
-				QTI_SCM_OWM_FUSE_CMD_ID, fuse,
-				sizeof(struct fuse_payload_ipq9574) *
-				IPQ9574_MAX_FUSE_ADDR_SIZE);
-	if (ret) {
-		pr_err("SCM Call failed..SCM Call return value = %d\n", ret);
-		goto fuse_alloc_err;
-	}
-
-	pr_info("Fuse Name\tAddress\t\tValue\n");
-	pr_info("------------------------------------------------\n");
-
-	pr_info("TME_AUTH_EN\t0x%08X\t0x%08X\n", fuse[0].fuse_addr,
-			fuse[0].val & 0x80);
-	pr_info("TME_OEM_ID\t0x%08X\t0x%08X\n", fuse[0].fuse_addr,
-			fuse[0].val & 0xFFFF0000);
-	pr_info("TME_PRODUCT_ID\t0x%08X\t0x%08X\n", fuse[1].fuse_addr,
-			fuse[1].val & 0xFFFF);
-
-	for (index = 2; index < IPQ9574_MAX_FUSE_ADDR_SIZE; index++) {
-		pr_info("TME_MRC_HASH\t0x%08X\t0x%08X\n",
-				fuse[index].fuse_addr, fuse[index].val);
-	}
-
-fuse_alloc_err:
-	kfree(fuse);
-	return count;
-}
-
-
-static ssize_t
 store_sec_dat(struct device *dev, struct device_attribute *attr,
 	      const char *buf, size_t count)
 {
@@ -617,10 +434,14 @@ store_sec_dat(struct device *dev, struct device_attribute *attr,
 	struct file *fptr = NULL;
 	struct kstat st;
 	void *ptr = NULL;
-	struct fuse_blow fuse_blow;
+	struct fuse_blow {
+		dma_addr_t address;
+		unsigned long *status;
+	} fuse_blow;
 	dma_addr_t dma_req_addr = 0;
 	size_t req_order = 0;
 	struct page *req_page = NULL;
+	int rc = 0;
 	u64 dma_size;
 
 	fptr = filp_open(buf, O_RDONLY, 0);
@@ -630,7 +451,7 @@ store_sec_dat(struct device *dev, struct device_attribute *attr,
 		goto out;
 	}
 
-	ret = vfs_getattr(&fptr->f_path, &st, STATX_SIZE, AT_STATX_SYNC_AS_STAT);
+	ret = vfs_getattr(&fptr->f_path, &st);
 	if (ret) {
 		pr_err("Getting file attributes failed\n");
 		goto file_close;
@@ -650,10 +471,9 @@ store_sec_dat(struct device *dev, struct device_attribute *attr,
 		ptr = page_address(req_page);
 	}
 	memset(ptr, 0, size);
-	ret = kernel_read(fptr, ptr, size, 0);
+	ret = kernel_read(fptr, 0, ptr, size);
 	if (ret != size) {
 		pr_err("File read failed\n");
-		ret = ret < 0 ? ret : -EIO;
 		goto free_page;
 	}
 
@@ -667,8 +487,8 @@ store_sec_dat(struct device *dev, struct device_attribute *attr,
 
 	/* map the memory region */
 	dma_req_addr = dma_map_single(dev, ptr, size, DMA_TO_DEVICE);
-	ret = dma_mapping_error(dev, dma_req_addr);
-	if (ret) {
+	rc = dma_mapping_error(dev, dma_req_addr);
+	if (rc) {
 		pr_err("DMA Mapping Error\n");
 		dma_unmap_single(dev, dma_req_addr, size, DMA_TO_DEVICE);
 		free_pages((unsigned long)page_address(req_page), req_order);
@@ -676,25 +496,22 @@ store_sec_dat(struct device *dev, struct device_attribute *attr,
 	}
 	fuse_blow.address = dma_req_addr;
 	fuse_blow.status = &fuse_status;
-	fuse_blow.size = fuse_blow_size_req ? size : 0;
 
-	ret = qti_fuseipq_scm_call(dev, QTI_SCM_SVC_FUSE,
+	ret = qcom_fuseipq_scm_call(dev, QCOM_SCM_SVC_FUSE,
 				    TZ_BLOW_FUSE_SECDAT, &fuse_blow,
 				    sizeof(fuse_blow));
 	if (ret) {
 		pr_err("Error in QFPROM write (%d %lu)\n", ret, fuse_status);
-		ret = -EIO;
 		goto free_mem;
 	}
-
 	if (fuse_status == FUSEPROV_SECDAT_LOCK_BLOWN)
 		pr_info("Fuse already blown\n");
 	else if (fuse_status == FUSEPROV_INVALID_HASH)
 		pr_info("Invalid sec.dat\n");
-	else if (fuse_status == FUSEPROV_SUCCESS)
-		pr_info("Fuse Blow Success\n");
+	else if (fuse_status  != FUSEPROV_SUCCESS)
+		pr_info("Failed to Blow fuses\n");
 	else
-		pr_info("Fuse blow failed with err code : 0x%lx\n", fuse_status);
+		pr_info("Fuse Blow Success\n");
 
 	ret = count;
 
@@ -710,12 +527,6 @@ out:
 
 static struct device_attribute sec_dat_attr =
 	__ATTR(sec_dat, 0200, NULL, store_sec_dat);
-
-static struct device_attribute list_ipq5322_fuse_attr =
-	__ATTR(list_ipq5322_fuse, 0200, NULL, store_list_ipq5322_fuse);
-
-static struct device_attribute list_ipq9574_fuse_attr =
-	__ATTR(list_ipq9574_fuse, 0200, NULL, store_list_ipq9574_fuse);
 
 /*
  * Do not change the order of attributes.
@@ -738,8 +549,6 @@ static struct device_attribute qfprom_attrs[] = {
 					store_devcfg_version),
 	__ATTR(apdp_version, 0644, show_apdp_version,
 					store_apdp_version),
-	__ATTR(version_commit, 0200, NULL,
-					store_version_commit),
 
 };
 
@@ -770,30 +579,19 @@ static int __init qfprom_create_files(int size, int16_t sw_bitmap)
 		return 0;
 
 	for (i = 1; i < size; i++) {
-		if(strncmp(qfprom_attrs[i].attr.name, "version_commit",
-			   strlen(qfprom_attrs[i].attr.name))) {
 			/*
-			* Following is the BitMap adapted:
-			* SBL:0 TZ:1 APPSBL:2 HLOS:3 RPM:4. New types should
-			* be added at the end of "qfprom_attrs" variable.
-			*/
-
+			 * Following is the BitMap adapted:
+			 * SBL:0 TZ:1 APPSBL:2 HLOS:3 RPM:4. New types should
+			 * be added at the end of "qfprom_attrs" variable.
+			 */
 			sw_bit = i - 1;
 			if (!(sw_bitmap & (1 << sw_bit)))
 				break;
-			err = device_create_file(&device_qfprom, &qfprom_attrs[i]);
-			if (err) {
-				pr_err("%s: device_create_file(%s)=%d\n",
-					__func__, qfprom_attrs[i].attr.name, err);
-				return err;
-			}
-		} else if (version_commit_enable) {
-			err = device_create_file(&device_qfprom, &qfprom_attrs[i]);
-			if (err) {
-				pr_err("%s: device_create_file(%s)=%d\n",
-					__func__, qfprom_attrs[i].attr.name, err);
-				return err;
-			}
+		err = device_create_file(&device_qfprom, &qfprom_attrs[i]);
+		if (err) {
+			pr_err("%s: device_create_file(%s)=%d\n",
+				__func__, qfprom_attrs[i].attr.name, err);
+			return err;
 		}
 	}
 
@@ -861,7 +659,7 @@ static int qfprom_probe(struct platform_device *pdev)
 	 * Registering sec_auth under "/sys/sec_authenticate"
 	   only if board is secured
 	 */
-	ret = qti_qfprom_show_authenticate();
+	ret = qcom_qfprom_show_authenticate();
 	if (ret == -1)
 		return ret;
 
@@ -869,12 +667,12 @@ static int qfprom_probe(struct platform_device *pdev)
 
 		err = of_property_read_u32(np, "scm-cmd-id", &scm_cmd_id);
 		if (err)
-			scm_cmd_id = QTI_KERNEL_AUTH_CMD;
+			scm_cmd_id = QCOM_KERNEL_AUTH_CMD;
 
 		/*
 		 * Checking if secure sysupgrade scm_call is supported
 		 */
-		if (!qti_scm_sec_auth_available(scm_cmd_id)) {
+		if (!qcom_scm_sec_auth_available(scm_cmd_id)) {
 			pr_info("qcom_scm_sec_auth_available is not supported\n");
 		} else {
 			sec_kobj = kobject_create_and_add("sec_upgrade", NULL);
@@ -892,39 +690,17 @@ static int qfprom_probe(struct platform_device *pdev)
 		}
 	}
 
-	of_property_read_u32(np, "fuse-blow-size-required", &fuse_blow_size_req);
-	of_property_read_u32(np, "version-commit-enable", &version_commit_enable);
-	if (version_commit_enable)
-		pr_info("version commit support enabled\n");
-
 	/* sysfs entry for fusing QFPROM */
 	err = device_create_file(&device_qfprom, &sec_dat_attr);
 	if (err) {
 		pr_err("%s: device_create_file(%s)=%d\n",
 			__func__, sec_dat_attr.attr.name, err);
 	}
-
-	if (of_device_is_compatible(np, "qcom,qfprom-ipq5332-sec")) {
-		err = device_create_file(&device_qfprom, &list_ipq5322_fuse_attr);
-		if (err) {
-			pr_err("%s: device_create_file(%s)=%d\n",
-				__func__, list_ipq5322_fuse_attr.attr.name, err);
-		}
-	}
-	else if (of_device_is_compatible(np, "qcom,qfprom-ipq9574-sec")) {
-		err = device_create_file(&device_qfprom, &list_ipq9574_fuse_attr);
-		if (err) {
-			pr_err("%s: device_create_file(%s)=%d\n",
-				__func__, list_ipq9574_fuse_attr.attr.name, err);
-		}
-	}
 	return qfprom_create_files(ARRAY_SIZE(qfprom_attrs), sw_bitmap);
 }
 
 static const struct of_device_id qcom_qfprom_dt_match[] = {
 	{ .compatible = "qcom,qfprom-sec",},
-	{ .compatible = "qcom,qfprom-ipq9574-sec",},
-	{ .compatible = "qcom,qfprom-ipq5332-sec",},
 	{}
 };
 

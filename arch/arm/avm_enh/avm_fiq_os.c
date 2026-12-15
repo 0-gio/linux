@@ -1,4 +1,21 @@
-// SPDX-License-Identifier: GPL-2.0
+/*
+ *
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation; either version 2 of the License, or
+ *   (at your option) any later version.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
 
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -69,9 +86,9 @@ static inline unsigned int fastirq_queue_inc_idx(unsigned int idx)
  */
 static inline unsigned int fastirq_queue_full(unsigned int read_idx, unsigned int write_idx)
 {
-	if (write_idx >= read_idx)
+	if (write_idx >= read_idx) {
 		return write_idx - read_idx;
-
+	}
 	return MAX_FASTIRQ_TO_LINUX_IPI_ENTRIES - read_idx + write_idx;
 }
 
@@ -95,18 +112,14 @@ static const char * const name_ipi_type[] = {
 
 /**
  */
-static void display_extended_ipi_infos(int cpu, struct seq_file *m,
-				       struct _firq_to_linux_ipi_queue *pq)
+static void display_extended_ipi_infos(int cpu, struct seq_file *m, struct _firq_to_linux_ipi_queue *pq)
 {
 	unsigned int i;
 
-	seq_printf(m, "[cpu=%d]Executed ipi-functions-sum%s:\n",
-		   cpu, pq->reset_stat ? "" : " (since last call)");
+	seq_printf(m, "[cpu=%d]Executed ipi-functions-sum%s:\n", cpu, pq->reset_stat ? "" : " (since last call)");
 	for (i = 0; i < max_ipi_type; i++) {
 		if (pq->stat_count[i][0]) {
-			seq_printf(m, "%26s: %16lu (%pS)\n",
-				   name_ipi_type[i], pq->stat_count[i][0],
-				   (void *)pq->stat_count[i][1]);
+			seq_printf(m, "%26s: %16lu (%pS)\n", name_ipi_type[i], pq->stat_count[i][0], (void *)pq->stat_count[i][1]);
 		}
 	}
 }
@@ -122,15 +135,12 @@ static void display_pending_ipi(int cpu, struct seq_file *m, struct _firq_to_lin
 	firq_spin_lock_irqsave(&pq->qlock, flags);
 	write_idx = atomic_read(&pq->write_idx);
 	read_idx  = atomic_read(&pq->read_idx);
-	if (read_idx != write_idx)
-		seq_printf(m, "[cpu=%d]%u pending ipi-functions:\n",
-			   cpu, fastirq_queue_full(read_idx, write_idx));
-
+	if (read_idx != write_idx) {
+		seq_printf(m, "[cpu=%d]%u pending ipi-functions:\n", cpu, fastirq_queue_full(read_idx, write_idx));
+	}
 	while (read_idx != write_idx) {
 		param = &pq->entry[read_idx];
-		seq_printf(m, "[%u] %26s: is pending since %lu s (%pS)\n",
-			   read_idx, name_ipi_type[param->ipi_func_type],
-			   (jiffies - param->ts_jiffies) / HZ, (void *)param->ret_ip);
+		seq_printf(m, "[%u] %26s: is pending since %lu s (%pS)\n", read_idx, name_ipi_type[param->ipi_func_type], (jiffies - param->ts_jiffies) / HZ, (void *)param->ret_ip);
 		read_idx = fastirq_queue_inc_idx(read_idx);
 	}
 	firq_spin_unlock_irqrestore(&pq->qlock, flags);
@@ -147,42 +157,34 @@ static int fastirq_ipi_proc_stat(struct seq_file *m, void *data __maybe_unused)
 	for_each_cpu(cpu, cpu_online_mask) {
 		struct _firq_to_linux_ipi_queue *pq = per_cpu_ptr(gFastirq_to_linux_ipi_queue, cpu);
 
-		if (pq->initialized == 0)
+		if (pq->initialized == 0) {
 			continue;
-
+		}
 		if (pq->max_handled) {
 			seq_printf(m, "[cpu=%u]Yield-to-Linux-Statistic:\n", cpu);
 			seq_printf(m, "\tMax-Burst-Executed:  %20u\n", pq->max_handled);
-			seq_printf(m, "\tMax-Trigger-Latency: %20lu us %s\n",
-				   avm_cycles_to_usec(pq->max_latency),
-				   pq->reset_stat ? "" : " (since last call)");
+			seq_printf(m, "\tMax-Trigger-Latency: %20lu us %s\n", avm_cycles_to_usec(pq->max_latency), pq->reset_stat ? "" : " (since last call)");
 			if (pq->useless_trigger)
-				seq_printf(m, "\tUseless trigger:     %20u\n",
-					   pq->useless_trigger);
+				seq_printf(m, "\tUseless trigger:     %20u\n", pq->useless_trigger);
 			if (atomic_read(&pq->queue_ovr))
-				seq_printf(m, "\tQueue OVR:           %20u\n",
-					   atomic_read(&pq->queue_ovr));
+				seq_printf(m, "\tQueue OVR:           %20u\n", atomic_read(&pq->queue_ovr));
 			if (pq->trigger_cnt) {
 				unsigned long long period = pq->trigger_cycle_sum;
 
 				do_div(period, pq->trigger_cnt);
 				do_div(period, KHz);
-				seq_printf(m, "\tavg Trigger-Period:  %20llu ms %s\n",
-					   period, pq->reset_stat ? "" : " (since last call)");
+				seq_printf(m, "\tavg Trigger-Period:  %20llu ms %s\n", period, pq->reset_stat ? "" : " (since last call)");
 			}
 #if defined(DEBUG_EXTENDED_IPI)
-			if (pq->trigger_cnt)
+			if (pq->trigger_cnt) {
 				display_extended_ipi_infos(cpu, m, pq);
-
+			}
 #endif/*--- #if defined(DEBUG_EXTENDED_IPI) ---*/
 		}
 #if defined(DEBUG_EXTENDED_IPI)
 		display_pending_ipi(cpu, m, pq);
 #endif/*--- #if defined(DEBUG_EXTENDED_IPI) ---*/
-		/* erst im Irq-Kontext reseten
-		 * (somit geht Statistik im CRV nicht verloren falls IPI-Irq blockiert ist)
-		 */
-		pq->reset_stat = 1;
+		pq->reset_stat         = 1; /*--- erst im Irq-Kontext reseten (somit geht Statistik im CRV nicht verloren falls IPI-Irq blockiert ist) ---*/
 	}
 	return 0;
 }
@@ -194,9 +196,9 @@ static void firq_to_linux_reset_stat(struct _firq_to_linux_ipi_queue *pq)
 #if defined(DEBUG_EXTENDED_IPI)
 	unsigned int i;
 
-	for (i = 0; i < max_ipi_type; i++)
+	for (i = 0; i < max_ipi_type; i++) {
 		pq->stat_count[i][0] = 0;
-
+	}
 #endif/*--- #if defined(DEBUG_EXTENDED_IPI) ---*/
 
 	pq->reset_stat        = 0;
@@ -243,8 +245,7 @@ static void fastirq_queue_init(struct _firq_to_linux_ipi_queue *pq)
 /**
  * Kontext: FASTIRQ
  */
-static int fastirq_enqueue(struct _firq_to_linux_ipi_queue *pq, struct _firq_to_linux_ipi *param,
-			   unsigned long ret_ip)
+static int fastirq_enqueue(struct _firq_to_linux_ipi_queue *pq, struct _firq_to_linux_ipi *param, unsigned long ret_ip)
 {
 	register unsigned int write_idx, read_idx, post_write_idx;
 	unsigned long flags;
@@ -259,9 +260,7 @@ static int fastirq_enqueue(struct _firq_to_linux_ipi_queue *pq, struct _firq_to_
 		firq_spin_unlock_irqrestore(&pq->qlock, flags);
 		if (pq->error_once == 0) {
 			pq->error_once = pq->last_jiffies | 0x1;
-			pr_err("[%s] ERROR ipi-queue overflow for %s %pS %u %u (last linux-ipi-irq before %lu s)\n",
-			       __func__, name_ipi_type[param->ipi_func_type], (void *)ret_ip,
-			       write_idx, read_idx, (jiffies - pq->last_jiffies) / HZ);
+			pr_err("[%s] ERROR ipi-queue overflow for %s %pS %u %u (last linux-ipi-irq before %lu s)\n", __func__, name_ipi_type[param->ipi_func_type], (void *)ret_ip, write_idx, read_idx, (jiffies - pq->last_jiffies) / HZ);
 		} else if (((jiffies | 0x1) - pq->error_once) > (40 * HZ)) {
 			/*--- ... nun reichts aber ... ---*/
 			pq->error_once = jiffies | 0x1;
@@ -336,19 +335,17 @@ static irqreturn_t fastirq_to_linux_ipi_irq(unsigned int ipi, struct pt_regs *re
 	struct _firq_to_linux_ipi params;
 	unsigned int max_handled = 0, timediff;
 
-	pr_debug("[%s] read=%u write=%u\n", __func__, atomic_read(&pq->read_idx),
-		    atomic_read(&pq->write_idx));
+	/*--- pr_err("[%s] read=%u write=%u\n", __func__, pq->read_idx, pq->write_idx); ---*/
 	while (fastirq_dequeue(pq, &params)) {
 		timediff = avm_get_cycles() - params.cycle;
-		if (timediff > pq->max_latency)
+		if (timediff > pq->max_latency) {
 			pq->max_latency = timediff;
-
+		}
 		max_handled++;
-		pr_debug("[%s] type %u read=%u write=%u\n", __func__, params.ipi_func_type,
-			    atomic_read(&pq->read_idx), atomic_read(&pq->write_idx));
+		/*--- pr_err("[%s] type %u read=%u write=%u\n", __func__, params.ipi_func_type, pq->read_idx, pq->write_idx); ---*/
 		switch (params.ipi_func_type) {
 		case wake_up_type:
-			pr_debug("[%s] wake_up_trigger(%p)\n", __func__, params.u.wake_up_param.q);
+			/*--- pr_err("[%s] wake_up_trigger(%p)\n", __func__, params.u.wake_up_param.q); ---*/
 			__wake_up(params.u.wake_up_param.q,
 					  params.u.wake_up_param.mode,
 					  params.u.wake_up_param.nr_exclusive,
@@ -359,7 +356,7 @@ static irqreturn_t fastirq_to_linux_ipi_irq(unsigned int ipi, struct pt_regs *re
 			break;
 		case schedule_delayed_work_type:
 			schedule_delayed_work(params.u.schedule_delayed_work_param.dwork,
-						params.u.schedule_delayed_work_param.delay);
+								  params.u.schedule_delayed_work_param.delay);
 			break;
 		case queue_work_on_type:
 			queue_work_on(params.u.queue_work_on_param.cpu,
@@ -370,27 +367,24 @@ static irqreturn_t fastirq_to_linux_ipi_irq(unsigned int ipi, struct pt_regs *re
 			tasklet_hi_schedule(params.u.tasklet_hi_schedule_param.t);
 			break;
 		case try_module_get_type:
-			pr_debug("%s: try_module_get(%p)\n", __func__, params.u.module_param.module);
+			/*--- pr_err("%s: try_module_get(%p)\n", __func__, params.u.module_param.module); ---*/
 			try_module_get(params.u.module_param.module);
 			break;
 		case module_put_type:
-			pr_debug("%s: module_put(%p)\n", __func__, params.u.module_param.module);
+			/*--- pr_err("%s: module_put(%p)\n", __func__, params.u.module_param.module); ---*/
 			module_put(params.u.module_param.module);
 			break;
 		case panic_type:
 			panic("%s\n", params.u.panic_param.debugstr);
 			break;
 		case call_type:
-			if (params.u.call_param.func)
+			if (params.u.call_param.func) {
 				params.u.call_param.func(params.u.call_param.func_param);
+			}
 			break;
 		case wake_up_state_type:
-			pr_debug("[%s] wake_up_state_type(%s:%p, %x)\n", __func__,
-				    params.u.wake_up_state_param.tsk->comm,
-				    params.u.wake_up_state_param.tsk,
-				    params.u.wake_up_state_param.state);
-			wake_up_state(params.u.wake_up_state_param.tsk,
-					params.u.wake_up_state_param.state);
+			/*--- pr_err("[%s] wake_up_state_type(%s:%p, %x)\n", __func__, params.u.wake_up_state_param.tsk->comm, params.u.wake_up_state_param.tsk, params.u.wake_up_state_param.state); ---*/
+			wake_up_state(params.u.wake_up_state_param.tsk, params.u.wake_up_state_param.state);
 			put_task_struct(params.u.wake_up_state_param.tsk);
 			break;
 		default:
@@ -398,20 +392,18 @@ static irqreturn_t fastirq_to_linux_ipi_irq(unsigned int ipi, struct pt_regs *re
 			break;
 		}
 	}
-	if (pq->reset_stat)
+	if (pq->reset_stat) {
 		firq_to_linux_reset_stat(pq);
-
-	if (pq->max_handled < max_handled) {
-		pr_debug("%s: max queuefull %u\n", __func__, max_handled);
-		pq->max_handled =  max_handled;
-	} else {
-		if (max_handled == 0)
-			pq->useless_trigger++;
 	}
-
-	if (pq->trigger_cycle)
+	if (pq->max_handled < max_handled) {
+		pq->max_handled =  max_handled;
+		/*--- pr_err("%s: max queuefull %u\n", __func__, max_handled); ---*/
+	} else if (max_handled == 0) {
+		pq->useless_trigger++;
+	}
+	if (pq->trigger_cycle) {
 		pq->trigger_cycle_sum += (unsigned long long)(avm_get_cycles() - pq->trigger_cycle);
-
+	}
 	pq->trigger_cnt++;
 	pq->trigger_cycle = avm_get_cycles();
 	pq->last_jiffies  = jiffies;
@@ -445,16 +437,14 @@ int firq_to_linux_sync_ipi(int timeout)
 	cpumask_copy(&cpu_ipi_mask, cpu_online_mask);
 
 	for_each_cpu(cpu, &cpu_ipi_mask) {
-		struct _firq_to_linux_ipi_queue *pq =
-			per_cpu_ptr(gFastirq_to_linux_ipi_queue, cpu);
+		struct _firq_to_linux_ipi_queue *pq = per_cpu_ptr(gFastirq_to_linux_ipi_queue, cpu);
 
 		fastirq_enqueue(pq, &params, _RET_IP_);
 		avm_rte_ipi_trigger_on(cpu, rte_linux_ipi);
 	}
 	for (;;) {
 		for_each_cpu(cpu, &cpu_ipi_mask) {
-			struct _firq_to_linux_ipi_queue *pq =
-				per_cpu_ptr(gFastirq_to_linux_ipi_queue, cpu);
+			struct _firq_to_linux_ipi_queue *pq = per_cpu_ptr(gFastirq_to_linux_ipi_queue, cpu);
 
 			if (atomic_read(&pq->write_idx) == atomic_read(&pq->read_idx)) {
 				/*--- queue-empty: since this point all ipis executed ---*/
@@ -502,8 +492,7 @@ static int fastirq_to_linux_ipi_init(void)
 		fastirq_queue_init(pq);
 	}
 
-	ret = avm_rte_ipi_request(AVM_RTE_IPI_ALLOC_NR, fastirq_to_linux_ipi_irq,
-				  NULL, 0, 0x80, "RTE linux");
+	ret = avm_rte_ipi_request(AVM_RTE_IPI_ALLOC_NR, fastirq_to_linux_ipi_irq, NULL, 0, 0x80, "RTE linux");
 
 	if (ret < 0)
 		pr_err("%s: error on install irq=%u: %d\n", __func__, 11, ret);
