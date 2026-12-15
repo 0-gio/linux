@@ -9,12 +9,11 @@
 #include <linux/clockchips.h>
 #include <linux/interrupt.h>
 #include <linux/percpu.h>
+#include <linux/smp.h>
 
 #include <asm/smtc_ipi.h>
 #include <asm/time.h>
 #include <asm/cevt-r4k.h>
-
-#include <irq.h>
 
 /*
  * The SMTC Kernel for the 34K, 1004K, et. al. replaces several
@@ -38,46 +37,14 @@ static int mips_next_event(unsigned long delta,
 
 #endif /* CONFIG_MIPS_MT_SMTC */
 
-extern void unmask_mips_timer_irq(unsigned int irq);
-extern void mask_mips_timer_irq(unsigned int irq);
-void mips_set_clock_mode(enum clock_event_mode mode, struct clock_event_device *evt)
+void mips_set_clock_mode(enum clock_event_mode mode,
+				struct clock_event_device *evt)
 {
-    switch(mode) {
-        case CLOCK_EVT_MODE_UNUSED:
-            break;
-        case CLOCK_EVT_MODE_SHUTDOWN:
-            mask_mips_timer_irq(evt->irq);
-            break;
-        case CLOCK_EVT_MODE_PERIODIC:
-            unmask_mips_timer_irq(evt->irq);
-            break;
-        case CLOCK_EVT_MODE_ONESHOT:
-            unmask_mips_timer_irq(evt->irq);
-            break;
-        case CLOCK_EVT_MODE_RESUME:
-            unmask_mips_timer_irq(evt->irq);
-            break;
-        default:
-            ;
-    }
-#if 0
-    printk("[%d/%s/%pF] ignore switch to clock_event_mode %s on clock event device %s (%pF)\n", smp_processor_id(),
-            __FUNCTION__, 
-            mips_set_clock_mode,
-            mode == CLOCK_EVT_MODE_UNUSED ? "CLOCK_EVT_MODE_UNUSED" :
-            mode == CLOCK_EVT_MODE_SHUTDOWN ? "CLOCK_EVT_MODE_SHUTDOWN" :
-            mode == CLOCK_EVT_MODE_PERIODIC ? "CLOCK_EVT_MODE_PERIODIC" :
-            mode == CLOCK_EVT_MODE_ONESHOT ? "CLOCK_EVT_MODE_ONESHOT" :
-            mode == CLOCK_EVT_MODE_RESUME ? "CLOCK_EVT_MODE_RESUME" : "unknown",
-            evt->name,
-            evt
-          );
-#endif
-    /* Nothing to do ...  */
+	/* Nothing to do ...  */
 }
 
 DEFINE_PER_CPU(struct clock_event_device, mips_clockevent_device);
-int cp0_timer_irq_installed[2];
+int cp0_timer_irq_installed;
 
 #ifndef CONFIG_MIPS_MT_SMTC
 
@@ -194,7 +161,7 @@ int c0_compare_int_usable(void)
 
 #ifndef CONFIG_MIPS_MT_SMTC
 
-int __cpuinit mips_clockevent_init(void)
+int __cpuinit r4k_clockevent_init(void)
 {
 	uint64_t mips_freq = mips_hpt_frequency;
 	unsigned int cpu = smp_processor_id();
@@ -218,7 +185,7 @@ int __cpuinit mips_clockevent_init(void)
 
 	cd = &per_cpu(mips_clockevent_device, cpu);
 
-	cd->name		= cpu ? "MIPS-1" : "MIPS-0";
+	cd->name		= "MIPS";
 	cd->features		= CLOCK_EVT_FEAT_ONESHOT;
 
 	/* Calculate the min / max delta */
@@ -229,21 +196,18 @@ int __cpuinit mips_clockevent_init(void)
 
 	cd->rating		= 300;
 	cd->irq			= irq;
-	cd->cpumask		= cpumask_of_cpu(cpu);
+	cd->cpumask		= cpumask_of(cpu);
 	cd->set_next_event	= mips_next_event;
 	cd->set_mode		= mips_set_clock_mode;
 	cd->event_handler	= mips_event_handler;
 
 	clockevents_register_device(cd);
 
-    /*--- printk("[%s] want: timer irq for cpu %d ist: %d\n", __FUNCTION__, smp_processor_id(), irq); ---*/
-
-	if (cp0_timer_irq_installed[cpu])
+	if (cp0_timer_irq_installed)
 		return 0;
 
-	cp0_timer_irq_installed[cpu] = 1;
+	cp0_timer_irq_installed = 1;
 
-    /*--- printk("[%s] timer irq for cpu %d ist: %d\n", __FUNCTION__, smp_processor_id(), irq); ---*/
 	setup_irq(irq, &c0_compare_irqaction);
 
 	return 0;

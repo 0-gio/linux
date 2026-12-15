@@ -130,18 +130,6 @@
 #define ATM_ABR		4
 #define ATM_ANYCLASS	5		/* compatible with everything */
 
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
-#define ATM_VBR_NRT     ATM_VBR
-#define ATM_VBR_RT      6
-#define ATM_UBR_PLUS    7
-#define ATM_GFR         8
-#endif
-
-#ifdef CONFIG_MACH_FUSIV
-#define ATM_UBR_PLUS	6
-#define ATM_NRTVBR	7               /* FUSIV specefic */
-#endif
-
 #define ATM_MAX_PCR	-1		/* maximum available PCR */
 
 struct atm_trafprm {
@@ -151,17 +139,6 @@ struct atm_trafprm {
 	int		min_pcr;	/* minimum PCR in cells per second */
 	int		max_cdv;	/* maximum CDV in microseconds */
 	int		max_sdu;	/* maximum SDU in bytes */
-
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
-        /* extra params for VBR(NRT-VBR) and RT-VBR */
-        int             scr;            /* sustained rate in cells per second */
-        int             mbs;            /* maximum burst size (MBS) in cells */
-        int             cdv;            /* Cell delay varition */
-#endif
-
-#ifdef CONFIG_MACH_FUSIV
-	int             mbs;		/* FUSIV maximum burst in cells */
-#endif
         /* extra params for ABR */
         unsigned int 	icr;         	/* Initial Cell Rate (24-bit) */
         unsigned int	tbe;		/* Transient Buffer Exposure (24-bit) */ 
@@ -254,10 +231,21 @@ static __inline__ int atmpvc_addr_in_use(struct sockaddr_atmpvc addr)
  */
 
 struct atmif_sioc {
-    int number;
-    int length;
-    void __user *arg;
+	int number;
+	int length;
+	void __user *arg;
 };
+
+#ifdef __KERNEL__
+#ifdef CONFIG_COMPAT
+#include <linux/compat.h>
+struct compat_atmif_sioc {
+	int number;
+	int length;
+	compat_uptr_t arg;
+};
+#endif
+#endif
 
 typedef unsigned short atm_backend_t;
 #endif

@@ -24,10 +24,6 @@
 
 #include "nf_internals.h"
 
-#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
-  #include <net/ifx_ppa_api.h>
-#endif
-
 static DEFINE_MUTEX(afinfo_mutex);
 
 const struct nf_afinfo *nf_afinfo[NFPROTO_NUMPROTO] __read_mostly;
@@ -178,27 +174,7 @@ next_hook:
 			     outdev, &elem, okfn, hook_thresh);
 	if (verdict == NF_ACCEPT || verdict == NF_STOP) {
 		ret = 1;
-		goto unlock;
 	} else if (verdict == NF_DROP) {
-#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
-		if ( ppa_hook_session_del_fn != NULL )
-		{
-  #ifdef CONFIG_NF_CONNTRACK
-			struct nf_conn *ct = NULL;
-  #else
-			struct ip_conntrack *ct = NULL;
-  #endif
-			enum ip_conntrack_info ctinfo;
-
-  #ifdef CONFIG_NF_CONNTRACK
-			ct = nf_ct_get(skb, &ctinfo);
-  #else
-			ct = ip_conntrack_get(skb, &ctinfo);
-  #endif
-
-			ppa_hook_session_del_fn(ct, PPA_F_SESSION_ORG_DIR | PPA_F_SESSION_REPLY_DIR);
-		}
-#endif		
 		kfree_skb(skb);
 		ret = -EPERM;
 	} else if ((verdict & NF_VERDICT_MASK) == NF_QUEUE) {
@@ -206,7 +182,6 @@ next_hook:
 			      verdict >> NF_VERDICT_BITS))
 			goto next_hook;
 	}
-unlock:
 	rcu_read_unlock();
 	return ret;
 }
