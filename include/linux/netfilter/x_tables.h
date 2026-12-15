@@ -98,11 +98,6 @@ struct _xt_align
 	__u64 u64;
 };
 
-/* add by wangwenhao for massurl 2011-10-25 */	
-typedef int (*IPT_HOOK_PTR)(void __user *user, unsigned int len);
-extern IPT_HOOK_PTR ipt_ctl_hook_url;
-/* add end */
-
 #define XT_ALIGN(s) (((s) + (__alignof__(struct _xt_align)-1)) 	\
 			& ~(__alignof__(struct _xt_align)-1))
 
@@ -133,8 +128,6 @@ struct xt_counters_info
 
 #define XT_INV_PROTO		0x40	/* Invert the sense of PROTO. */
 
-/* move to ip_tables.h by yangxv, 2012.3 */
-#if 0
 /* fn returns 0 to continue iteration */
 #define XT_MATCH_ITERATE(type, e, fn, args...)			\
 ({								\
@@ -177,8 +170,6 @@ struct xt_counters_info
 /* fn returns 0 to continue iteration */
 #define XT_ENTRY_ITERATE(type, entries, size, fn, args...) \
 	XT_ENTRY_ITERATE_CONTINUE(type, entries, size, 0, fn, args)
-
-#endif
 
 #ifdef __KERNEL__
 

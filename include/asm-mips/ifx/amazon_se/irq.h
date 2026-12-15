@@ -1,1 +1,0 @@
-../../../../../../../target/linux/ltqcpe/files/include/asm-mips/ifx/amazon_se/irq.h

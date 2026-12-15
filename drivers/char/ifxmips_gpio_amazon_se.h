@@ -1,1 +1,0 @@
-../../../../../target/linux/ltqcpe/files/drivers/char/ifxmips_gpio_amazon_se.h

@@ -1,1 +1,0 @@
-../../../../../../../target/linux/ltqcpe/files/arch/mips/infineon/common/ifxmips_prom_printf.c

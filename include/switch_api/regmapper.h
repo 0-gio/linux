@@ -1,1 +1,0 @@
-../../../../../target/linux/ltqcpe/files/include/switch_api/regmapper.h

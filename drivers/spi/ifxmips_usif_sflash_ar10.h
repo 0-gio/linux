@@ -1,1 +1,0 @@
-../../../../../target/linux/ltqcpe/files/drivers/spi/ifxmips_usif_sflash_ar10.h
