@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (C) 1995, 1996, 1997 Paul M. Antoine and Harald Koerfgen
  * Copyright (C) 2000, 2001, 2002, 2003, 2005  Maciej W. Rozycki
@@ -6,7 +5,7 @@
  * Written by Ralf Baechle and Andreas Busse, modified for DECstation
  * support by Paul Antoine and Harald Koerfgen.
  *
- * completely rewritten:
+ * completly rewritten:
  * Copyright (C) 1998 Harald Koerfgen
  *
  * Rewritten extensively for controller-driven IRQ support
@@ -131,7 +130,7 @@
 		 */
 		mfc0	t0,CP0_CAUSE		# get pending interrupts
 		mfc0	t1,CP0_STATUS
-#if defined(CONFIG_32BIT) && defined(CONFIG_MIPS_FP_SUPPORT)
+#ifdef CONFIG_32BIT
 		lw	t2,cpu_fpu_mask
 #endif
 		andi	t0,ST0_IM		# CAUSE.CE may be non-zero!
@@ -139,7 +138,7 @@
 
 		beqz	t0,spurious
 
-#if defined(CONFIG_32BIT) && defined(CONFIG_MIPS_FP_SUPPORT)
+#ifdef CONFIG_32BIT
 		 and	t2,t0
 		bnez	t2,fpu			# handle FPU immediately
 #endif
@@ -277,10 +276,10 @@
 		 srlv	t3,t1,t2
 
 handle_it:
-		j	do_IRQ
+		j	dec_irq_dispatch
 		 nop
 
-#if defined(CONFIG_32BIT) && defined(CONFIG_MIPS_FP_SUPPORT)
+#ifdef CONFIG_32BIT
 fpu:
 		lw	t0,fpu_kstat_irq
 		nop
@@ -304,8 +303,8 @@ spurious:
  */
 		FEXPORT(dec_intr_unimplemented)
 		move	a1,t0			# cheats way of printing an arg!
-		ASM_PANIC("Unimplemented cpu interrupt! CP0_CAUSE: 0x%08x");
+		PANIC("Unimplemented cpu interrupt! CP0_CAUSE: 0x%08x");
 
 		FEXPORT(asic_intr_unimplemented)
 		move	a1,t0			# cheats way of printing an arg!
-		ASM_PANIC("Unimplemented asic interrupt! ASIC ISR: 0x%08x");
+		PANIC("Unimplemented asic interrupt! ASIC ISR: 0x%08x");

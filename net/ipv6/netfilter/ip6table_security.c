@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * "security" table for IPv6
  *
@@ -11,6 +10,10 @@
  * Copyright (C) 1999 Paul `Rusty' Russell & Michael J. Neuling
  * Copyright (C) 2000-2004 Netfilter Core Team <coreteam <at> netfilter.org>
  * Copyright (C) 2008 Red Hat, Inc., James Morris <jmorris <at> redhat.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 #include <linux/module.h>
 #include <linux/netfilter_ipv6/ip6_tables.h>
@@ -36,68 +39,59 @@ static unsigned int
 ip6table_security_hook(void *priv, struct sk_buff *skb,
 		       const struct nf_hook_state *state)
 {
-	return ip6t_do_table(skb, state, priv);
+	return ip6t_do_table(skb, state, state->net->ipv6.ip6table_security);
 }
 
 static struct nf_hook_ops *sectbl_ops __read_mostly;
 
-static int ip6table_security_table_init(struct net *net)
+static int __net_init ip6table_security_net_init(struct net *net)
 {
 	struct ip6t_replace *repl;
-	int ret;
 
 	repl = ip6t_alloc_initial_table(&security_table);
 	if (repl == NULL)
 		return -ENOMEM;
-	ret = ip6t_register_table(net, &security_table, repl, sectbl_ops);
+	net->ipv6.ip6table_security =
+		ip6t_register_table(net, &security_table, repl);
 	kfree(repl);
-	return ret;
-}
-
-static void __net_exit ip6table_security_net_pre_exit(struct net *net)
-{
-	ip6t_unregister_table_pre_exit(net, "security");
+	return PTR_ERR_OR_ZERO(net->ipv6.ip6table_security);
 }
 
 static void __net_exit ip6table_security_net_exit(struct net *net)
 {
-	ip6t_unregister_table_exit(net, "security");
+	ip6t_unregister_table(net, net->ipv6.ip6table_security);
 }
 
 static struct pernet_operations ip6table_security_net_ops = {
-	.pre_exit = ip6table_security_net_pre_exit,
+	.init = ip6table_security_net_init,
 	.exit = ip6table_security_net_exit,
 };
 
 static int __init ip6table_security_init(void)
 {
-	int ret = xt_register_template(&security_table,
-				       ip6table_security_table_init);
+	int ret;
 
+	ret = register_pernet_subsys(&ip6table_security_net_ops);
 	if (ret < 0)
 		return ret;
 
-	sectbl_ops = xt_hook_ops_alloc(&security_table, ip6table_security_hook);
+	sectbl_ops = xt_hook_link(&security_table, ip6table_security_hook);
 	if (IS_ERR(sectbl_ops)) {
-		xt_unregister_template(&security_table);
-		return PTR_ERR(sectbl_ops);
+		ret = PTR_ERR(sectbl_ops);
+		goto cleanup_table;
 	}
 
-	ret = register_pernet_subsys(&ip6table_security_net_ops);
-	if (ret < 0) {
-		kfree(sectbl_ops);
-		xt_unregister_template(&security_table);
-		return ret;
-	}
+	return ret;
 
+cleanup_table:
+	unregister_pernet_subsys(&ip6table_security_net_ops);
 	return ret;
 }
 
 static void __exit ip6table_security_fini(void)
 {
-	xt_unregister_template(&security_table);
+	xt_hook_unlink(&security_table, sectbl_ops);
 	unregister_pernet_subsys(&ip6table_security_net_ops);
-	kfree(sectbl_ops);
 }
 
 module_init(ip6table_security_init);

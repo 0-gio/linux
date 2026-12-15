@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 /* ld script for sparc32/sparc64 kernel */
 
 #include <asm-generic/vmlinux.lds.h>
@@ -50,11 +49,9 @@ SECTIONS
 		HEAD_TEXT
 		TEXT_TEXT
 		SCHED_TEXT
-		CPUIDLE_TEXT
 		LOCK_TEXT
 		KPROBES_TEXT
 		IRQENTRY_TEXT
-		SOFTIRQENTRY_TEXT
 		*(.gnu.warning)
 	} = 0
 	_etext = .;
@@ -67,7 +64,7 @@ SECTIONS
 	.data1 : {
 		*(.data1)
 	}
-	RW_DATA(SMP_CACHE_BYTES, 0, THREAD_SIZE)
+	RW_DATA_SECTION(SMP_CACHE_BYTES, 0, THREAD_SIZE)
 
 	/* End of data section */
 	_edata = .;
@@ -78,6 +75,7 @@ SECTIONS
 		__stop___fixup = .;
 	}
 	EXCEPTION_TABLE(16)
+	NOTES
 
 	. = ALIGN(PAGE_SIZE);
 	__init_begin = ALIGN(PAGE_SIZE);
@@ -144,41 +142,12 @@ SECTIONS
 		*(.pause_3insn_patch)
 		__pause_3insn_patch_end = .;
 	}
-	.sun_m7_1insn_patch : {
-		__sun_m7_1insn_patch = .;
-		*(.sun_m7_1insn_patch)
-		__sun_m7_1insn_patch_end = .;
-	}
 	.sun_m7_2insn_patch : {
 		__sun_m7_2insn_patch = .;
 		*(.sun_m7_2insn_patch)
 		__sun_m7_2insn_patch_end = .;
 	}
-	.get_tick_patch : {
-		__get_tick_patch = .;
-		*(.get_tick_patch)
-		__get_tick_patch_end = .;
-	}
-	.pud_huge_patch : {
-		__pud_huge_patch = .;
-		*(.pud_huge_patch)
-		__pud_huge_patch_end = .;
-	}
-	.fast_win_ctrl_1insn_patch : {
-		__fast_win_ctrl_1insn_patch = .;
-		*(.fast_win_ctrl_1insn_patch)
-		__fast_win_ctrl_1insn_patch_end = .;
-	}
 	PERCPU_SECTION(SMP_CACHE_BYTES)
-
-	. = ALIGN(PAGE_SIZE);
-	.exit.text : {
-		EXIT_TEXT
-	}
-
-	.exit.data : {
-		EXIT_DATA
-	}
 
 	. = ALIGN(PAGE_SIZE);
 	__init_end = .;
@@ -187,7 +156,6 @@ SECTIONS
 
 	STABS_DEBUG
 	DWARF_DEBUG
-	ELF_DETAILS
 
 	DISCARDS
 }

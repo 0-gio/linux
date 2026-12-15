@@ -70,7 +70,6 @@ static long lavm_stack_detach_oncpu(lib_callback_t *stack_library)
 		stack_library->cm_exit();
 	os_disable_scheduler();
 	capi_oslib_remove_card(capi_oslib_init_params);
-	capi_oslib_socket_release();
 	CA_MEM_EXIT();
 	capi_oslib_stack = NULL;
 	return 0;
@@ -135,10 +134,6 @@ static long lavm_stack_attach_oncpu(lib_callback_t *stack_library)
 
 	DEB_INFO("[avm_stack_attach] capi_oslib_file_activate\n");
 	capi_oslib_file_activate();
-#if defined(CONFIG_MACH_PUMA6)
-	pr_info("[capi_oslib] remote-capi dev=%s eth_proto=0x%x\n", ETH_DEV_RCAPI, ETH_P_RCAPI);
-	capi_oslib_socket_init(ETH_DEV_RCAPI, ETH_P_RCAPI);
-#endif/*--- #if defined(CONFIG_MACH_PUMA6) ---*/
 
 	DEB_INFO("[avm_stack_attach] CAPI_INIT\n");
 	CAPI_INIT(); /*--- kernel capi init ---*/

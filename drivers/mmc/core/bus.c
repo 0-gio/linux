@@ -1,19 +1,15 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  linux/drivers/mmc/core/bus.c
  *
  *  Copyright (C) 2003 Russell King, All Rights Reserved.
  *  Copyright (C) 2007 Pierre Ossman
  *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
  *  MMC card bus driver model
  */
-
-/*
- * Includes Intel Corporation's changes/modifications dated: 2011, 2017, 2018.
- * Changed/modified portions - Copyright (c) 2011-2018, Intel Corporation.
- */
-
-
 
 #include <linux/export.h>
 #include <linux/device.h>
@@ -22,14 +18,11 @@
 #include <linux/stat.h>
 #include <linux/of.h>
 #include <linux/pm_runtime.h>
-#include <linux/sysfs.h>
 
 #include <linux/mmc/card.h>
 #include <linux/mmc/host.h>
 
 #include "core.h"
-#include "card.h"
-#include "host.h"
 #include "sdio_cis.h"
 #include "bus.h"
 
@@ -42,13 +35,13 @@ static ssize_t type_show(struct device *dev,
 
 	switch (card->type) {
 	case MMC_TYPE_MMC:
-		return sysfs_emit(buf, "MMC\n");
+		return sprintf(buf, "MMC\n");
 	case MMC_TYPE_SD:
-		return sysfs_emit(buf, "SD\n");
+		return sprintf(buf, "SD\n");
 	case MMC_TYPE_SDIO:
-		return sysfs_emit(buf, "SDIO\n");
+		return sprintf(buf, "SDIO\n");
 	case MMC_TYPE_SD_COMBO:
-		return sysfs_emit(buf, "SDcombo\n");
+		return sprintf(buf, "SDcombo\n");
 	default:
 		return -EFAULT;
 	}
@@ -76,7 +69,6 @@ mmc_bus_uevent(struct device *dev, struct kobj_uevent_env *env)
 {
 	struct mmc_card *card = mmc_dev_to_card(dev);
 	const char *type;
-	unsigned int i;
 	int retval = 0;
 
 	switch (card->type) {
@@ -102,31 +94,6 @@ mmc_bus_uevent(struct device *dev, struct kobj_uevent_env *env)
 			return retval;
 	}
 
-	if (card->type == MMC_TYPE_SDIO || card->type == MMC_TYPE_SD_COMBO) {
-		retval = add_uevent_var(env, "SDIO_ID=%04X:%04X",
-					card->cis.vendor, card->cis.device);
-		if (retval)
-			return retval;
-
-		retval = add_uevent_var(env, "SDIO_REVISION=%u.%u",
-					card->major_rev, card->minor_rev);
-		if (retval)
-			return retval;
-
-		for (i = 0; i < card->num_info; i++) {
-			retval = add_uevent_var(env, "SDIO_INFO%u=%s", i+1, card->info[i]);
-			if (retval)
-				return retval;
-		}
-	}
-
-	/*
-	 * SDIO (non-combo) cards are not handled by mmc_block driver and do not
-	 * have accessible CID register which used by mmc_card_name() function.
-	 */
-	if (card->type == MMC_TYPE_SDIO)
-		return 0;
-
 	retval = add_uevent_var(env, "MMC_NAME=%s", mmc_card_name(card));
 	if (retval)
 		return retval;
@@ -148,15 +115,16 @@ static int mmc_bus_probe(struct device *dev)
 	return drv->probe(card);
 }
 
-static void mmc_bus_remove(struct device *dev)
+static int mmc_bus_remove(struct device *dev)
 {
 	struct mmc_driver *drv = to_mmc_driver(dev->driver);
 	struct mmc_card *card = mmc_dev_to_card(dev);
 
 	drv->remove(card);
+
+	return 0;
 }
 
-#ifndef CONFIG_ARCH_GEN3
 static void mmc_bus_shutdown(struct device *dev)
 {
 	struct mmc_driver *drv = to_mmc_driver(dev->driver);
@@ -167,8 +135,6 @@ static void mmc_bus_shutdown(struct device *dev)
 	if (dev->driver && drv->shutdown)
 		drv->shutdown(card);
 
-	__mmc_stop_host(host);
-
 	if (host->bus_ops->shutdown) {
 		ret = host->bus_ops->shutdown(host);
 		if (ret)
@@ -176,7 +142,6 @@ static void mmc_bus_shutdown(struct device *dev)
 				mmc_hostname(host), ret);
 	}
 }
-#endif
 
 #ifdef CONFIG_PM_SLEEP
 static int mmc_bus_suspend(struct device *dev)
@@ -242,10 +207,7 @@ static struct bus_type mmc_bus_type = {
 	.uevent		= mmc_bus_uevent,
 	.probe		= mmc_bus_probe,
 	.remove		= mmc_bus_remove,
-#ifndef CONFIG_ARCH_GEN3
-	/* exclude eMMC mmc_bus_shutdown for ARM */
 	.shutdown	= mmc_bus_shutdown,
-#endif
 	.pm		= &mmc_bus_pm_ops,
 };
 
@@ -373,13 +335,12 @@ int mmc_add_card(struct mmc_card *card)
 			mmc_card_ddr52(card) ? "DDR " : "",
 			type);
 	} else {
-		pr_info("%s: new %s%s%s%s%s%s card at address %04x\n",
+		pr_info("%s: new %s%s%s%s%s card at address %04x\n",
 			mmc_hostname(card->host),
 			mmc_card_uhs(card) ? "ultra high speed " :
 			(mmc_card_hs(card) ? "high speed " : ""),
 			mmc_card_hs400(card) ? "HS400 " :
 			(mmc_card_hs200(card) ? "HS200 " : ""),
-			mmc_card_hs400es(card) ? "Enhanced strobe " : "",
 			mmc_card_ddr52(card) ? "DDR " : "",
 			uhs_bus_speed_mode, type, card->rca);
 	}
@@ -387,9 +348,9 @@ int mmc_add_card(struct mmc_card *card)
 #ifdef CONFIG_DEBUG_FS
 	mmc_add_card_debugfs(card);
 #endif
-	card->dev.of_node = mmc_of_find_child_device(card->host, 0);
+	mmc_init_context_info(card->host);
 
-	device_enable_async_suspend(&card->dev);
+	card->dev.of_node = mmc_of_find_child_device(card->host, 0);
 
 	ret = device_add(&card->dev);
 	if (ret)
@@ -406,8 +367,6 @@ int mmc_add_card(struct mmc_card *card)
  */
 void mmc_remove_card(struct mmc_card *card)
 {
-	struct mmc_host *host = card->host;
-
 #ifdef CONFIG_DEBUG_FS
 	mmc_remove_card_debugfs(card);
 #endif
@@ -424,10 +383,6 @@ void mmc_remove_card(struct mmc_card *card)
 		of_node_put(card->dev.of_node);
 	}
 
-	if (host->cqe_enabled) {
-		host->cqe_ops->cqe_disable(host);
-		host->cqe_enabled = false;
-	}
-
 	put_device(&card->dev);
 }
+

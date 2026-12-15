@@ -1,8 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
-/*
- * Serial port routines for use during early boot reporting. This code is
- * included from both the compressed kernel and the regular kernel.
- */
 #include "boot.h"
 
 #define DEFAULT_SERIAL_PORT 0x3f8 /* ttyS0 */
@@ -50,7 +45,7 @@ static void parse_earlyprintk(void)
 	int pos = 0;
 	int port = 0;
 
-	if (cmdline_find_option("earlyprintk", arg, sizeof(arg)) > 0) {
+	if (cmdline_find_option("earlyprintk", arg, sizeof arg) > 0) {
 		char *e;
 
 		if (!strncmp(arg, "serial", 6)) {
@@ -117,14 +112,14 @@ static unsigned int probe_baud(int port)
 static void parse_console_uart8250(void)
 {
 	char optstr[64], *options;
-	int baud;
+	int baud = DEFAULT_BAUD;
 	int port = 0;
 
 	/*
 	 * console=uart8250,io,0x3f8,115200n8
 	 * need to make sure it is last one console !
 	 */
-	if (cmdline_find_option("console", optstr, sizeof(optstr)) <= 0)
+	if (cmdline_find_option("console", optstr, sizeof optstr) <= 0)
 		return;
 
 	options = optstr;
@@ -136,13 +131,10 @@ static void parse_console_uart8250(void)
 	else
 		return;
 
-	if (options && (options[0] == ',')) {
-		baud = simple_strtoull(options + 1, NULL, 0);
-		if (!baud)
-			baud = DEFAULT_BAUD;
-	} else {
+	if (options && (options[0] == ','))
+		baud = simple_strtoull(options + 1, &options, 0);
+	else
 		baud = probe_baud(port);
-	}
 
 	if (port)
 		early_serial_init(port, baud);

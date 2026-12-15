@@ -1,5 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
-#include <errno.h>
+
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
@@ -10,21 +9,18 @@
 #include <linux/kernel.h>
 
 #include "vdso.h"
-#include "dso.h"
-#include <internal/lib.h>
-#include "map.h"
+#include "util.h"
 #include "symbol.h"
 #include "machine.h"
 #include "thread.h"
 #include "linux/string.h"
-#include <linux/zalloc.h>
 #include "debug.h"
 
 /*
- * Include definition of find_map() also used in perf-read-vdso.c for
+ * Include definition of find_vdso_map() also used in perf-read-vdso.c for
  * building perf-read-vdso32 and perf-read-vdsox32.
  */
-#include "find-map.c"
+#include "find-vdso-map.c"
 
 #define VDSO__TEMP_FILE_NAME "/tmp/perf-vdso.so-XXXXXX"
 
@@ -79,7 +75,7 @@ static char *get_file(struct vdso_file *vdso_file)
 	if (vdso_file->found)
 		return vdso_file->temp_file_name;
 
-	if (vdso_file->error || find_map(&start, &end, VDSO__MAP_NAME))
+	if (vdso_file->error || find_vdso_map(&start, &end))
 		return NULL;
 
 	size = end - start;
@@ -133,21 +129,23 @@ static struct dso *__machine__addnew_vdso(struct machine *machine, const char *s
 	if (dso != NULL) {
 		__dsos__add(&machine->dsos, dso);
 		dso__set_long_name(dso, long_name, false);
-		/* Put dso here because __dsos_add already got it */
-		dso__put(dso);
 	}
 
 	return dso;
 }
+
+#if BITS_PER_LONG == 64
 
 static enum dso_type machine__thread_dso_type(struct machine *machine,
 					      struct thread *thread)
 {
 	enum dso_type dso_type = DSO__TYPE_UNKNOWN;
 	struct map *map;
+	struct dso *dso;
 
-	maps__for_each_entry(thread->maps, map) {
-		struct dso *dso = map->dso;
+	map = map_groups__first(thread->mg, MAP__FUNCTION);
+	for (; map ; map = map_groups__next(map)) {
+		dso = map->dso;
 		if (!dso || dso->long_name[0] != '/')
 			continue;
 		dso_type = dso__type(dso, machine);
@@ -157,8 +155,6 @@ static enum dso_type machine__thread_dso_type(struct machine *machine,
 
 	return dso_type;
 }
-
-#if BITS_PER_LONG == 64
 
 static int vdso__do_copy_compat(FILE *f, int fd)
 {
@@ -287,52 +283,18 @@ static int __machine__findnew_vdso_compat(struct machine *machine,
 
 #endif
 
-static struct dso *machine__find_vdso(struct machine *machine,
-				      struct thread *thread)
-{
-	struct dso *dso = NULL;
-	enum dso_type dso_type;
-
-	dso_type = machine__thread_dso_type(machine, thread);
-	switch (dso_type) {
-	case DSO__TYPE_32BIT:
-		dso = __dsos__find(&machine->dsos, DSO__NAME_VDSO32, true);
-		if (!dso) {
-			dso = __dsos__find(&machine->dsos, DSO__NAME_VDSO,
-					   true);
-			if (dso && dso_type != dso__type(dso, machine))
-				dso = NULL;
-		}
-		break;
-	case DSO__TYPE_X32BIT:
-		dso = __dsos__find(&machine->dsos, DSO__NAME_VDSOX32, true);
-		break;
-	case DSO__TYPE_64BIT:
-	case DSO__TYPE_UNKNOWN:
-	default:
-		dso = __dsos__find(&machine->dsos, DSO__NAME_VDSO, true);
-		break;
-	}
-
-	return dso;
-}
-
 struct dso *machine__findnew_vdso(struct machine *machine,
-				  struct thread *thread)
+				  struct thread *thread __maybe_unused)
 {
 	struct vdso_info *vdso_info;
 	struct dso *dso = NULL;
 
-	down_write(&machine->dsos.lock);
+	pthread_rwlock_wrlock(&machine->dsos.lock);
 	if (!machine->vdso_info)
 		machine->vdso_info = vdso_info__new();
 
 	vdso_info = machine->vdso_info;
 	if (!vdso_info)
-		goto out_unlock;
-
-	dso = machine__find_vdso(machine, thread);
-	if (dso)
 		goto out_unlock;
 
 #if BITS_PER_LONG == 64
@@ -351,7 +313,7 @@ struct dso *machine__findnew_vdso(struct machine *machine,
 
 out_unlock:
 	dso__get(dso);
-	up_write(&machine->dsos.lock);
+	pthread_rwlock_unlock(&machine->dsos.lock);
 	return dso;
 }
 
