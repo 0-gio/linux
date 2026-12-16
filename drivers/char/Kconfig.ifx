@@ -1,0 +1,94 @@
+config IFX_PMCU
+	tristate "IFX PMCU"
+	depends on AR9 || VR9
+	default y
+
+config IFX_CPUFREQ
+        tristate "CPU Frequency Control unit"
+        depends on IFX_PMCU && (AR9 || VR9)
+        default y
+
+config IFX_PMU
+	tristate "IFX Power Management Unit"
+	depends on AMAZON_SE || DANUBE || AR9 || VR9
+	default y
+	
+config IFX_PMU_POWER_GATING
+	bool "IFX PMU Power Gating support"
+	depends on IFX_PMU && VR9
+	default y
+
+config IFX_GPIO
+	bool "IFX GPIO"
+	depends on DANUBE || AMAZON_SE || AR9 || VR9
+	default y
+
+config IFX_RCU
+	bool "IFX Reset Control Unit"
+	depends on  AMAZON_SE || DANUBE || AR9 || VR9
+	default y
+
+config IFX_LEDC
+	tristate "IFX LED Controller (Serial Out)"
+#	select IFX_GPTU
+	depends on DANUBE || AMAZON_SE || AR9 || VR9
+	default y
+
+config IFX_EBU_LED
+	bool
+	depends on DANUBE
+	default n
+	
+config IFX_WDT
+	bool "IFX Watchdog Timer"
+	depends on  AMAZON_SE || DANUBE || AR9 || VR9
+	default y
+
+#Now moved to drivers/mei
+#config IFXMIPS_DSL_CPE_MEI
+#    tristate "DSL Low Level MEI driver"
+#	depends on !VR9
+#	default n
+#	---help---
+#      This is the DSL low level driver for CPE platforms.
+
+config DSL_MEI_CPE_DRV
+	tristate "DSL MEI CPE Low Level Driver"
+	default n
+	---help---
+	This is the DSL MEI CPE low level driver for the Vinax/VRx platforms.
+
+#config IFXMIPS_DSL_CPE_API
+#    tristate "Infineon DSL CPE API support"
+#   depends on IFXMIPS_DSL_CPE_MEI
+#	default n
+	
+#config  IFX_MPS
+#	tristate "VR9 MPS Support"
+#	depends on VR9
+#
+#config  IFX_MPS_EVENT_MBX
+#	bool "Enable event mailbox (for firmware version >= 9)"
+#	depends on IFX_MPS
+#
+#config  IFX_MPS_PROC_DEBUG
+#	bool "Enable debug proc interface"
+#	depends on IFX_MPS && PROC_FS
+#
+#config  IFX_MPS_HISTORY
+#	int "MPS history buffer, max 512 words (0=disable)"
+#	default "256"
+#	depends on IFX_MPS
+#
+#config  IFX_FW_SIZE
+#	int "Set FW size to this value in MB"
+#	default "2"
+#	depends on IFX_MPS
+
+config IFX_PMON
+	tristate "IFX Performance Monitor <PMON>"
+	depends on VR9
+	default n
+	---help---
+	  PMON should be used with open source pecostat kernel module and pecostat user space tool.
+

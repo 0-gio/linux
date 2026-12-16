@@ -1,0 +1,287 @@
+config DANUBE
+	bool "Danube Family"
+	select SYS_HAS_CPU_MIPS32_R1
+	select SYS_HAS_CPU_MIPS32_R2
+	select CPU_MIPSR2_IRQ_VI
+	select CPU_MIPSR2_SRS
+	select SYS_SUPPORTS_32BIT_KERNEL
+	select SYS_SUPPORTS_100HZ
+	select SYS_SUPPORTS_1000HZ
+	select SYS_SUPPORTS_BIG_ENDIAN
+	select DMA_NONCOHERENT
+	select BOOT_ELF32
+	select IRQ_CPU
+	select HW_HAS_PCI
+	help
+	  This enables support for the Infineon Technologies Danube chip family.
+
+if DANUBE
+
+menu "Danube Boards"
+choice
+	prompt "Board Type"
+
+config DANUBE_REF_BOARD
+	bool "Danube Reference Board"
+
+endchoice
+endmenu
+
+menu "Extra Configuration"
+config IFX_EXTRA_CFG
+	bool "IFX extra configuration"
+
+if IFX_EXTRA_CFG
+
+config IFX_DMA_DESCRIPTOR_NUMBER
+	int "DMA descript number"
+	default "32"
+	help
+	  This option will assign DMA descriptor number
+
+config NAPI_ENABLED
+	bool "Enable NAPI Implementation (USE WITH CAUTION)"
+	default yes
+	help
+	  This option will enable NAPI support for IFX
+
+endif  # IFX_EXTRA_CFG
+endmenu
+
+endif  # DANUBE
+
+config AMAZON_SE
+	bool "Amazon-SE Family"
+	select SYS_HAS_CPU_MIPS32_R1
+	select SYS_HAS_CPU_MIPS32_R2
+	select CPU_MIPSR2_IRQ_VI
+	select CPU_MIPSR2_SRS
+	select SYS_SUPPORTS_32BIT_KERNEL
+	select SYS_SUPPORTS_100HZ
+	select SYS_SUPPORTS_1000HZ
+	select SYS_SUPPORTS_BIG_ENDIAN
+	select DMA_NONCOHERENT
+	select BOOT_ELF32
+	select IRQ_CPU
+	select USB_ARCH_HAS_HCD
+	help
+	  This enables support for the Infineon Technologies Amazon-SE chip
+	  family.
+
+if AMAZON_SE
+
+menu "Amazon-SE Boards"
+choice
+	prompt "Board Type"
+
+config AMAZON_SE_REF_BOARD
+	bool "Amazon-SE Reference Board"
+
+endchoice
+endmenu
+
+
+menu "Extra Configuration"
+config IFX_EXTRA_CFG
+	bool "IFX extra configuration"
+
+if IFX_EXTRA_CFG
+
+config IFX_DMA_DESCRIPTOR_NUMBER
+	int "DMA descript number"
+	default "32"
+	help
+	  This option will assign DMA descriptor number
+
+config NAPI_ENABLED
+	bool "Enable NAPI Implementation (USE WITH CAUTION)"
+	default yes
+	help
+	  This option will enable NAPI support for IFX
+
+
+
+endif  # IFX_EXTRA_CFG
+endmenu
+
+endif  # AMAZON_SE
+
+config AR9
+	bool "AR9 Family"
+	select SYS_HAS_CPU_MIPS32_R1
+	select SYS_HAS_CPU_MIPS32_R2
+	select CPU_MIPSR2_IRQ_VI
+	select CPU_MIPSR2_SRS
+	select SYS_SUPPORTS_32BIT_KERNEL
+	select SYS_SUPPORTS_100HZ
+	select SYS_SUPPORTS_1000HZ
+	select SYS_SUPPORTS_BIG_ENDIAN
+	select SYS_SUPPORTS_MULTITHREADING
+	select DMA_NONCOHERENT
+	select BOOT_ELF32
+	select IRQ_CPU
+	select CEVT_R4K
+	select CSRC_R4K
+	select HW_HAS_PCI
+	select USB_ARCH_HAS_HCD
+	help
+	  This enables support for the Infineon Technologies AR9 chip family.
+
+if AR9
+
+menu "AR9 Boards"
+choice
+	prompt "Board Type"
+
+config AR9_REF_BOARD
+	bool "AR9 Reference Board"
+
+config AR9_AVM_FRITZ_BOX
+	bool "AVM Fritz Box with AR9"
+
+endchoice
+
+endmenu
+
+menu "AR9 Clock Change"
+
+config IFX_CLOCK_CHANGE
+        bool "Clock frequency changes on the fly"
+
+endmenu
+
+menu "Extra Configuration"
+config IFX_EXTRA_CFG
+	bool "IFX extra configuration"
+
+if IFX_EXTRA_CFG
+
+config IFX_DMA_DESCRIPTOR_NUMBER
+	int "DMA descript number"
+	default "32"
+	help
+	  This option will assign DMA descriptor number
+
+config NAPI_ENABLED
+	bool "Enable NAPI Implementation (USE WITH CAUTION)"
+	default yes
+	help
+	  This option will enable NAPI support for IFX
+
+endif  # IFX_EXTRA_CFG
+endmenu
+
+endif  # AR9
+
+config VR9
+	bool "VR9 Family"
+	select SYS_HAS_CPU_MIPS32_R1
+	select SYS_HAS_CPU_MIPS32_R2
+	select CPU_MIPSR2_IRQ_VI
+	select CPU_MIPSR2_SRS
+	select SYS_SUPPORTS_32BIT_KERNEL
+	select SYS_SUPPORTS_100HZ
+	select SYS_SUPPORTS_1000HZ
+	select SYS_SUPPORTS_BIG_ENDIAN
+	select SYS_SUPPORTS_MULTITHREADING
+	select DMA_NONCOHERENT
+	select BOOT_ELF32
+	select CEVT_R4K
+	select CSRC_R4K
+	select IRQ_CPU
+	select HW_HAS_PCI
+	select USB_ARCH_HAS_HCD
+	help
+	  This enables support for the Infineon Technologies VR9 chip family.
+
+if VR9
+
+menu "VR9 Boards"
+choice
+	prompt "Board Type"
+
+config VR9_REF_BOARD
+	bool "VR9 Reference Board"
+
+config VR9_AVM_FRITZ_BOX
+	bool "AVM Fritz Box with VR9"
+
+endchoice
+endmenu
+
+menu "Emulator Support"
+config USE_EMULATOR
+	bool "Support for FPGA emulation platform"
+	help
+	  Use FPGA emulator as platform
+
+choice
+	prompt "Emulator"
+	depends on USE_EMULATOR
+	default USE_VENUS
+
+config USE_VENUS
+	bool "Venus"
+
+config USE_PALLADIUM
+	bool "Palladium"
+
+endchoice
+endmenu
+
+menu "VR9 Clock Change"
+
+config IFX_CLOCK_CHANGE
+        bool "Clock frequency changes on the fly"
+
+endmenu
+
+menu "Extra Configuration"
+config IFX_EXTRA_CFG
+	bool "IFX extra configuration"
+
+if IFX_EXTRA_CFG
+
+config IFX_DMA_DESCRIPTOR_NUMBER
+	int "DMA descript number"
+	default "32"
+	help
+	  This option will assign DMA descriptor number
+
+config NAPI_ENABLED
+	bool "Enable NAPI Implementation (USE WITH CAUTION)"
+	default yes
+	help
+	  This option will enable NAPI support for IFX
+
+endif  # IFX_EXTRA_CFG
+endmenu
+
+endif  # VR9
+
+config AR9VR9_C55_MEMORY_SIZE
+    hex "AR9/VR9 c55 Memory allocation in KBytes (0 disabled)"
+    depends on AR9 || VR9
+    default 0x100
+
+config AR9VR9_C55_MEMORY_START
+    hex "AR9/VR9 c55 Start address for memory usage"
+    depends on AR9 || VR9
+    default 0x2FC0000
+    help
+        Note: AR9VR9_C55_MEMORY_START + AR9VR9_C55_MEMORY_SIZE * 1024 must be 16Mb aligned!
+
+config AR9VR9_AVM_CPUFREQ
+    bool "CPUFREQ interface support"
+    depends on AR9 || VR9
+    default no
+	help
+	  This option will enable CPUFREQ interface support on AR)/VR9
+
+config AR9VR9_AVM_CPUIDLE
+    bool "CPUIDLE interface support"
+    depends on AR9 || VR9
+    default no
+	help
+	  This option will enable CPUIDLE interface support on AR)/VR9
+
