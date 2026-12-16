@@ -1,0 +1,12 @@
+#
+# PP init driver configuration
+#
+
+config PP_TX_INIT
+	tristate "PP tx init driver support"
+	default n
+	depends on X86
+	help
+	  Remap NP CPU memory to APP CPU and initialize PP tx
+
+
