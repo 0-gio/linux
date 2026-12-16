@@ -1,0 +1,21 @@
+/dts-v1/;
+
+/include/ "hweasy.dtsi"
+/include/ "chip-grx350.dtsi"
+
+
+/ {
+
+    model = "EASY350 ANYWAN (GRX350) Main model";
+
+    chosen {
+        //bootargs-append = "maxcpus=4 cca=5 pci=pcie_bus_perf";
+    };
+
+    avm-hw-revision{
+        compatible = "avm,avm_hw_revision";
+        revision = "221";
+        subrevision = "255";
+    };
+
+};
