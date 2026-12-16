@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include "../../../arm64/boot/dts/qcom/Fritz_Box_HW289.dts"
+
+
+/ {
+
+	model = "FRITZ!Repeater 2400 W7";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "289";
+		subrevision = "0";
+	};
+
+};
