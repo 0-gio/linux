@@ -1,0 +1,228 @@
+
+
++----------------------------------------------------------------------+
+| BRANCH: svn://embeddedvm/home/SVN/drivers/cpmac/branches/5.11.1.9.1-GPL
+| Erzeugt mit SVN-Tagger Version 3.88.
++----------------------------------------------------------------------+
+Branch fuer GPL fix
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/5.11.1.9-r1519-7360_Hack-Eth_nach_Boot_schneller_okay
+| Erzeugt mit SVN-Tagger Version 3.78.
++----------------------------------------------------------------------+
+- Nach dem Booten gibt es keine 20s-Verzoegerung bis zur Nutzbarkeit der Ports mehr.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/5.11.1.8-r1476-7360_Hack-avm_event_ethernet_speed_error
+| Erzeugt mit SVN-Tagger Version 3.74.
++----------------------------------------------------------------------+
+
+    Achtung: benötigt min. gleichnamigen TAG des Sammeltreiber
+
+     - CPMAC_ADM_PHY_PUP_TO auf 60 verlängert - ermöglicht Linkaufbau mit Linux bei Powersave
+     - Linkspeed wird nur gesetzt, wenn auch ein Link vorhanden
+     - cpphy_mgmt_global_power kein PHY-Reset bei VR9
+     - alle 4 externen Ports am vr9 initial mit Linkdown
+     - Umstellung Dev-Ops in Abhängigkeit von der Kernelversion
+     - cpmac_interface.c reset_external_phys wieder raus, wird mit cpphy_mgmt_reset_port realisiert
+     - ResetPins werden über die CPMAC-Config eingestellt
+     - Registrierung der GPIOs korrigiert
+     - fix: 10MBit Vitesse PHY
+     - avm_event_ethernet_speed_error eingeführt, wenn PHY undefinierten Linkspeed liefert
+     - bei avm_event_ethernet_speed_error wird der PHY resetet
+     - VR9: keine Initialisierung der PHYs in cpphy_mgmt_global_power
+  
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/5.11.1.7-r1463-7360_Hack-Anpassung_K32_Fix_ext_PHYs
+| Erzeugt mit SVN-Tagger Version 3.75.
++----------------------------------------------------------------------+
+    Anpassung an 32er Kernel
+    
+    ifxmips_7port_eth_sw.c: 
+        Umstellung auf neue NAPI-Schnittstelle und Dev-Ops
+        Initialisierung direkt ueber late_initcall, nicht mehr aus cpmac_entry.c
+        Init-Funktionen mit __devinit markiert, um Compiler ruhigzustellen
+    
+    cpphy_entry.c:
+        Aufruf von ifx_eth_module_init() in ifxmips_7port_eth_sw.c entfernt
+    
+    cpmac_ar9_if.c:
+        Include von linux/sched.h
+    
+    cpmac_phys.c:
+        Debug-Makros falsch benannt: DEB_DBG -> DEB_DEBUG
+    
+    Patch von EDO fuer Port-Reset auf korrektem GPIO
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/5.11.1.6-r1442-7360_Hack-Fix_AR8030
+| Erzeugt mit SVN-Tagger Version 3.76.
++----------------------------------------------------------------------+
+7360:
+- Fix/Hack: Wenn ein AR8030 keinen Link mehr hat -> Hardwarereset des PHYs
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/5.11.1.5-r1435-7360_Hack-eth_maxspeed_QS2
+| Erzeugt mit SVN-Tagger Version 3.76.
++----------------------------------------------------------------------+
+- Fix: maxspeed wurde nur fuer Ports korrekt angegeben, die mindestens einmal
+       einen Link hatten.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/5.11.1.4-r1422-7360_Hack-eth_maxspeed_QS
+| Erzeugt mit SVN-Tagger Version 3.76.
++----------------------------------------------------------------------+
+  - Fix: Ein Checkin fuer maxspeed-Aenderung uebersehen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/5.11.1.3-r1419-7360_Hack-eth_maxspeed
+| Erzeugt mit SVN-Tagger Version 3.76.
++----------------------------------------------------------------------+
+- maxspeed als Ethernetevent melden. Hiermit ist fuer die GUI z.B. ersichtlich,
+  fuer welche Ports Green Eco angeboten werden darf.
+
+  (benoetigt mindestens Sammel-Treiber 1.26.1.78)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.11.1.2-r1392-7360_Hack-7360_funktioniert
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+- 7360-Ethernet-Funktionalitaet sollte jetzt vollstaendig sein.
+- 3370/7360-Integration fortgeschritten, aber noch nicht abgeschlossen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.11.1.1-r1369-7360_Hack-7360_rudimentaer
+| Erzeugt mit SVN-Tagger Version 3.68.
++----------------------------------------------------------------------+
+- Hack, um die 7360 mit weniger Problemen laufen zu lassen, bevor die
+  ordentliche Implementation fertig ist. Ethernet funktioniert. Einschraenkung:
+  die Ports 3 und 4 funktionieren nur mit 100 MBit/s.
+
+Achtung! Mit diesem Tag funktioniert eine 3370 nicht mehr korrekt!
+
+
+
++----------------------------------------------------------------------+
+| BRANCH: svn://EmbeddedVM/home/SVN/drivers/cpmac/branches/5.11.1-7360_Hack
+| Erzeugt mit SVN-Tagger Version 3.68.
++----------------------------------------------------------------------+
+Auf diesem Branch soll der 7360-Support zwischenzeitlich angeboten werden, bis
+eine saubere Loesung verfuegbar ist.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.11-r1360-VR9-PHY11g_14_Fix
+| Erzeugt mit SVN-Tagger Version 3.67.
++----------------------------------------------------------------------+
+VR9:
+  - Fix: Der PHY-11G v1.4 enthaelt einige Korrekturen. Leider wurde der
+         VR9-Hardwarepolling-Mechanismus auf den fehlerhaften PHY-11G v1.3
+         angepasst.  Somit kamen keine funktionsfaehigen Links zustande. Mit
+         dem hier enthaltenen Patch von Lantiq verhaelt sich der v1.4 wieder
+         wie der v1.3 bzgl. des Pollens.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.10-r1345-VR9-3370_LAN_test_QS
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+- Uebersetzbar fuer Virian
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.9-r1335-VR9-3370_LAN_test
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+- Feature: Test auf Paketverluste per externem Loopback eingebaut. (Details s. Checkin)
+- neue GPHY Firmware kann ueber proc-interface nachgeladen werden
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.8-r1300-VR9-3370_Xmit_Fix
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+- Fix: Beim Versenden von skbs, die cloned oder user > 1 sind, konnte es bei
+       fehlenden DMA-Deskriptoren dazu kommen, dass der gleiche Buffer mehrfach
+       ans DMA uebergeben und dort freigegeben wurde.
+- Fix: Bei partiellem skb-Versand wird der skb mit NETDEV_TX_BUSY erneut
+       eingequeuet, bis alle Teile versandt wurden.
+- Feature: /proc/driver/avm_cpmac/linkstate erzeugt
+
+  (entspricht r1298 vom noweb-branch)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.7-r1292-VR9-VR9_Multicast
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+- Multicasting-Support fuer VR9
+- Fix: Beim Umschalten eines verbundenen Ports von Eco auf Disabled wurde der
+       Link neu mit Gigabit ausgehandelt.
+
+  (Entspricht r1290 vom noweb-Branch)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.6-r1282-VR9-PHY11G_EcoLinkFix
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+- Fix: Restart autonegotiation beim Umschalten zum/vom Eco-Mode kann fehl
+       schlagen. Deshalb doppelt ausfuehren.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.5-r1267-VR9-Virian_Support
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+- Virian-Support hinzugefuegt
+- Copyright-Notiz auf 2011 aktualisiert
+
+Voraussetzung fuer Virian: Kernelrevision 4333 des 32er-Kernels
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.4-r1255-VR9-3370_Link_Fix
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+- State "dormant" der Ethernetdevices kurz vor dem carrier_on wieder
+  eingefuehrt
+- Lantiq-Fix auch fuer externe PHYs anwenden
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.3-r1245-VR9-MDIO_Semaphorenschutz
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+VR9:
+- Change: Semaphoren um die MDIO-Zugriffe eingefuehrt
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.2-r1234-VR9-Fix_3370_Tx_Memleak
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+- Fix: Memleak in der Senderoutine (bei viel Traffic) behoben.
+- Fix: Beschraenke die tx_queue_len auf 64 Pakete, da sonst der Speicher knapp
+       werden kann.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.1-r1228-VR9-VR9_mit_CPMAC_Integration
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+- Lauffaehiger VR9-Stand mit Powermanagement, LED- und Statusansteuerung
+
+Multicast/IGMP fehlen noch
+
+ACHTUNG: Benoetigt den Kernel-Tag 7.166 oder neuer.
