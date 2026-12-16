@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include "Fritz_Box_HW298-1-2-common.dtsi"
+
+/ {
+	model = "FRITZ!Box 5690";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "298";
+		subrevision = "1";
+	};
+};
