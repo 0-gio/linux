@@ -1,0 +1,281 @@
+config CRYPTO_DEV_DEU
+        bool "Support for Infineon DEU"
+	depends on (DANUBE || AR9 || VR9)
+        select CRYPTO_ALGAPI
+        default y
+        help
+          Will support Infineon DEU HW Crypto
+          If you are unsure, say M. The compiled module will be
+          called ifxdeu.ko
+
+menuconfig CRYPTO_DEV_DES
+        bool "Infineon DEU driver for DES algorithm"
+        depends on CRYPTO_DEV_DEU
+        select CRYPTO_BLKCIPHER
+        default y
+        help
+          Use Infineon DEU for DES/3DES algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-des.ko
+
+config CRYPTO_DEV_DES_DANUBE
+	bool "DEU driver for DANUBE DES algorithm"
+	depends on (CRYPTO_DEV_DES && DANUBE)
+	default m
+	help
+	  Use Infineon DEU for DES/3DES algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-des.ko
+
+config CRYPTO_DEV_DES_AR9
+	bool "DEU driver for AR9 DES algorithm"
+	depends on (CRYPTO_DEV_DES && AR9)
+	default m
+	help
+	  Use Infineon DEU for DES/3DES algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-des.ko
+
+config CRYPTO_DEV_DES_VR9
+	bool "DEU driver for VR9 DES algorithm"
+	depends on (CRYPTO_DEV_DES && VR9)
+	default m
+	help
+	  Use Infineon DEU for DES/3DES algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-des.ko
+
+
+menuconfig CRYPTO_DEV_AES
+        bool "Infineon DEU driver for AES algorithm"
+        depends on CRYPTO_DEV_DEU
+        select CRYPTO_BLKCIPHER
+        default y
+        help
+          Use Infineon DEU for AES algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-aes.ko
+
+config CRYPTO_DEV_AES_DANUBE
+        bool "DEU driver for DANUBE AES algorithm"
+        depends on (CRYPTO_DEV_AES && DANUBE)
+        default m
+        help
+          Use Infineon DEU for AES algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-aes.ko
+
+config CRYPTO_DEV_AES_AR9
+        bool "DEU driver for AR9 AES algorithm"
+        depends on (CRYPTO_DEV_AES && AR9)
+        default m
+        help
+          Use Infineon DEU for AES algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-aes.ko
+
+config CRYPTO_DEV_AES_VR9
+        bool "DEU driver for VR9 AES algorithm"
+        depends on (CRYPTO_DEV_AES && VR9)
+        default m
+        help
+          Use Infineon DEU for AES algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-aes.ko
+
+
+menuconfig CRYPTO_DEV_ARC4
+        bool "Infineon DEU driver for ARC4 algorithm"
+        depends on (CRYPTO_DEV_DEU && !DANUBE)
+        select CRYPTO_BLKCIPHER
+        default y
+        help
+          Use Infineon DEU for ARC4 algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-arc4.ko
+
+config CRYPTO_DEV_ARC4_AR9
+        bool "DEU driver for AR9 ARC4 algorithm"
+        depends on (CRYPTO_DEV_ARC4 && AR9)
+        default m
+        help
+          Use Infineon DEU for ARC4 algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-arc4.ko
+
+config CRYPTO_DEV_ARC4_VR9
+        bool "DEU driver for VR9 ARC4 algorithm"
+        depends on (CRYPTO_DEV_ARC4 && VR9)
+        default m
+        help
+          Use Infineon DEU for ARC4 algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-arc4.ko
+
+menuconfig CRYPTO_DEV_SHA1
+        bool "Infineon DEU driver for SHA1 algorithm"
+        depends on CRYPTO_DEV_DEU
+        select CRYPTO_BLKCIPHER
+        default y
+        help
+          Use Infineon DEU for SHA1 algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-sha1.ko
+
+config CRYPTO_DEV_SHA1_DANUBE
+        bool "DEU driver for DANUBE SHA1 algorithm"
+        depends on (CRYPTO_DEV_SHA1 && DANUBE)
+        default m
+        help
+          Use Infineon DEU for SHA1 algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-sha1.ko
+
+config CRYPTO_DEV_SHA1_AR9
+        bool "DEU driver for AR9 SHA1 algorithm"
+        depends on (CRYPTO_DEV_SHA1 && AR9)
+        default m
+        help
+          Use Infineon DEU for SHA1 algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-sha1.ko
+
+config CRYPTO_DEV_SHA1_VR9
+        bool "DEU driver for VR9 SHA1 algorithm"
+        depends on (CRYPTO_DEV_SHA1 && VR9)
+        default m
+        help
+          Use Infineon DEU for SHA1 algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-sha1.ko
+
+menuconfig CRYPTO_DEV_MD5
+        bool "Infineon DEU driver for MD5 algorithms"
+        depends on CRYPTO_DEV_DEU
+        select CRYPTO_BLKCIPHER
+        default y
+        help
+          Use Infineon DEU for MD5 algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-md5.ko
+
+config CRYPTO_DEV_MD5_DANUBE
+        bool "DEU driver for DANUBE MD5 algorithms"
+        depends on (CRYPTO_DEV_MD5 && DANUBE)
+        default m
+        help
+          Use Infineon DEU for MD5 algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-md5.ko
+
+config CRYPTO_DEV_MD5_AR9
+        bool "DEU driver for AR9 MD5 algorithms"
+        depends on (CRYPTO_DEV_MD5 && AR9)
+        default m
+        help
+          Use Infineon DEU for MD5 algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-md5.ko
+
+config CRYPTO_DEV_MD5_VR9
+        bool "DEU driver for VR9 MD5 algorithms"
+        depends on (CRYPTO_DEV_MD5 && VR9)
+        default m
+        help
+          Use Infineon DEU for MD5 algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-md5.ko
+
+menuconfig CRYPTO_DEV_SHA1_HMAC
+        bool "Infineon DEU driver for SHA1_HMAC algorithm"
+        depends on (CRYPTO_DEV_DEU && !DANUBE)
+        select CRYPTO_BLKCIPHER
+        default y
+        help
+          Use Infineon DEU for SHA1_HMAC algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-sha1_hmac.ko
+
+config CRYPTO_DEV_SHA1_HMAC_AR9
+        bool "DEU driver for AR9 SHA1_HMAC algorithm"
+        depends on (CRYPTO_DEV_SHA1_HMAC && AR9)
+        default m
+        help
+          Use Infineon DEU for SHA1_HMAC algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-sha1_hmac.ko
+
+config CRYPTO_DEV_SHA1_HMAC_VR9
+        bool "DEU driver for VR9 SHA1_HMAC algorithm"
+        depends on (CRYPTO_DEV_SHA1_HMAC && VR9)
+        default m
+        help
+          Use Infineon DEU for SHA1_HMAC algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-sha1_hmac.ko
+
+menuconfig CRYPTO_DEV_MD5_HMAC
+        bool "Infineon DEU driver for MD5_HMAC algorithms"
+        depends on (CRYPTO_DEV_DEU && !DANUBE)
+        select CRYPTO_BLKCIPHER
+        default y
+        help
+          Use Infineon DEU for MD5_HMAC algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-md5_hmac.ko
+
+config CRYPTO_DEV_MD5_HMAC_AR9
+        bool "DEU driver for AR9 MD5_HMAC algorithms"
+        depends on (CRYPTO_DEV_MD5_HMAC && AR9)
+        default m
+        help
+          Use Infineon DEU for MD5_HMAC algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-md5_hmac.ko
+
+config CRYPTO_DEV_MD5_HMAC_VR9
+        bool "DEU driver for AR9 MD5_HMAC algorithms"
+        depends on (CRYPTO_DEV_MD5_HMAC && VR9)
+        default m
+        help
+          Use Infineon DEU for MD5_HMAC algorithm.
+          If unsure say N. The compiled module will be
+          called ifxdeu-md5_hmac.ko
+
+config CRYPTO_DEV_DMA_DANUBE
+       bool
+
+config CRYPTO_DEV_DMA_AR9
+       bool
+
+config CRYPTO_DEV_DMA_VR9
+       bool
+
+config CRYPTO_DEV_DMA
+        bool "Run DEU over DMA interface"
+        depends on CRYPTO_DEV_DEU
+        select CRYPTO_BLKCIPHER
+        select CRYPTO_DEV_DMA_DANUBE if DANUBE
+        select CRYPTO_DEV_DMA_AR9 if AR9
+        select CRYPTO_DEV_DMA_VR9 if VR9
+        default n
+        help
+          Use the DMA Interface for all DEU algorithms.
+          Only recommended for large data blocks!
+          If unsure say N.
+
+config CRYPTO_DEV_TCRYPT
+        tristate "Infineon modified tcrypt test"
+        depends on CRYPTO_DEV_DEU
+        select CRYPTO_BLKCIPHER
+        default n
+        help
+          y for testing of DEU algorithms without root filesystem.
+	  m for testing module.
+
+config CRYPTO_SPEED_TEST
+        bool "Tcrypt speed test cases"
+        depends on CRYPTO_DEV_TCRYPT
+        default n
+        help
+          Extended speed test to measure the performance of DEU drivers.
