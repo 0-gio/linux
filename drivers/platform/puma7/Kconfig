@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0
+if MACH_PUMA7
+config AVM_MBX
+	def_bool y
+	depends on HW_MAILBOX || ARCH_AVALANCHE
+endif
