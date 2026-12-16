@@ -1,0 +1,126 @@
+config MRPC
+    tristate "RPC over HW Mailbox support"
+    depends on HW_MAILBOX
+    default n
+    help
+       Enable Puma7 RPC over HW mailbox driver support
+
+config MRPC_EXAMPLES
+    bool "RPC over HW Mailbox examples"
+    depends on MRPC
+    default n
+    help
+       Choose y to compile client/server examples
+
+config MRPC_CLIENT_EXAMPLE
+    tristate "RPC over HW Mailbox client example"
+    depends on MRPC_EXAMPLES
+    default n
+    help
+       RPC over HW mailbox example client
+
+config MRPC_SERVER_EXAMPLE
+    tristate "RPC over HW Mailbox server example"
+    depends on MRPC_EXAMPLES
+    default n
+    help
+       RPC over HW mailbox example server
+
+config MRPC_CONNTRACK_CLIENT
+    bool "ATOM to ARM CONNTRACK RPC over HW Mailbox"
+    depends on MRPC && APPCPU_GW_PP_HANDLE
+    default n
+    help
+       Enable Puma7 conntrack MRPC between ATOM and ARM
+
+config MRPC_MODPHY_CLIENT
+    tristate "modphy mrpc client"
+    depends on MRPC
+    default n
+    help
+       modphy mrpc client
+
+config MRPC_PP_CLIENT
+    bool "ATOM to ARM PP PROC over HW Mailbox"
+    depends on MRPC
+    default n
+    help
+       Enable Puma7 PP MRPC between ATOM and ARM
+
+config MRPC_HIL_CMDS_CLIENT
+    bool "ATOM to ARM HIL commands over HW Mailbox"
+    depends on MRPC
+    default n
+    help
+       Enable Puma7 HIL command handle MRPC between ATOM and ARM
+
+config MRPC_WIFI_PROXY_CLIENT
+    bool "ATOM to ARM wifi commands over HW Mailbox"
+    depends on MRPC
+    default n
+    help
+       Enable wifi MRPC between ATOM and ARM
+
+config MRPC_CPPI_CLIENT
+    tristate "CPPI MRPC client"
+    depends on MRPC
+    default n
+    help
+       CPPI MRPC client provides CPPI related operations that are implemented
+       on ARM side over MRPC interface.
+
+config MRPC_PMU_CLIENT
+    tristate "pmu mrpc client"
+    depends on MRPC
+    default n
+    help
+       pmu mrpc client
+
+config MRPC_CPPI_SERVER
+    tristate "cppi MRPC server"
+    depends on MRPC
+    default n
+    help
+       cppi MRPC server driver support
+
+config MRPC_SGC_SERVER
+    bool "Session Group Counter server"
+    depends on MRPC
+    default n
+    help
+       Session Group Counter MRPC server driver support
+
+config MRPC_REMOTE_CONFIG_SERVER
+    bool "Remote Config server"
+    depends on MRPC
+    default n
+    help
+       Remote Config MRPC server driver support
+
+config MRPC_HIL_EVENTS_SERVER
+    bool "ARM to ATOM HIL events over HW Mailbox"
+    depends on MRPC
+    default n
+    help
+       Enable HIL events MRPC between ARM and ATOM
+
+config MRPC_GPIO_CLIENT
+    tristate "GPIO MRPC client for NETIP GPIOs"
+    depends on MRPC
+    default n
+    help
+       GPIO MRPC client for NETIP GPIOs
+
+config MRPC_AVMCFG_SERVER
+    tristate "AVM config MRPC server"
+    depends on MRPC
+    default n
+    help
+       AVM config MRPC server
+ 
+config MRPC_AVMCFG_CLIENT
+    tristate "AVM config MRPC client"
+    depends on MRPC
+    default n
+    help
+       AVM config MRPC client
