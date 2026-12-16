@@ -1,0 +1,1 @@
+../../../../../drivers/char/avm_new/include/avm/dt-bindings/mac_address.h
