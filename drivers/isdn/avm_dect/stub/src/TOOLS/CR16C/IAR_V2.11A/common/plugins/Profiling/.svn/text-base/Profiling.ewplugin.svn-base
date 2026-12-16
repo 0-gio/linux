@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+
+<plugin>
+  <name>Profiling</name>
+  <dllFile>$EW_DIR$\common\plugins\Profiling\Profiling.dll</dllFile>
+  <description>Enables execution profiling in the debugger.</description>
+  <defaultLoad>yes</defaultLoad>
+  <originator>IAR Systems</originator>
+</plugin>

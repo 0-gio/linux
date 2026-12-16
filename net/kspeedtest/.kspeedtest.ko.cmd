@@ -1,0 +1,1 @@
+cmd_net/kspeedtest/kspeedtest.ko := /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld -r  -m elf32btsmip -T /home/mpommerenke/GU_RELEASE_Wasp/RELEASE_KERNEL_wasp_build/kernel/linux-2.6.32/scripts/module-common.lds --build-id -o net/kspeedtest/kspeedtest.ko net/kspeedtest/kspeedtest.o net/kspeedtest/kspeedtest.mod.o

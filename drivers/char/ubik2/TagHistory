@@ -1,0 +1,1902 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/ubik2/tags/1.1.1.189-r1421-pcm_link_ur8-ATHEROS_PCMLINK_WORKARROUND
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+
+ath: Workarround 0: nur wenn zusaetzlich der USB_HOST aus dem Reset genommen wird, funktioniert MBOX-DMA zuverlässig
+     Workarround 1: falls im Betrieb festgestellt wird, dass USB_HOST_RESET wieder gesetzt: resync Slots 
+     Workarround 2: falls mehr als 10 Sekunden versucht wird vergeblich Slots zu resynchronisieren: reinit dma
+     Workarround 3: falls Loopback-Register gesetzt, aber kein Loopback angestossen: resync Slots
+
+     Mit diesem Tag sollte die 6841 mit Slics zuverlässig funktionieren. Zumindest Karte A2 arbeitet damit 
+     zuverlässig.
+     Inwiefern einige Workarrounds "nur" notwendig sind, da der TDM-Bus Hw-technisch noch suboptimal ist,
+     kann ich leider nicht beurteilen.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/ubik2/tags/1.1.1.188-r1409-pcm_link_ur8-ATHEROS_PCMLINK_ABMODE_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+wasp: Preinit mit Param um nicht vorhandenen Slic wegzupatchen (dynamische Loesung fuer 6810/6841)
+      dect.c wird athdectanalog.c (inklusive Slic - auspatchbar)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/ubik2/tags/1.1.1.187-r1404-pcm_link_ur8-PUMA_C55_DATA_CACHED
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+Puma: C55-Speicher cached verwenden 
+    Achtung!  Setzt Avm-dect-Treiber tag 1.267-r2552-trunk-FIX_BIGENDIAN_NO_RXDMABUFFER_WRITE vorraus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/ubik2/tags/1.1.1.186-r1401-pcm_link_ur8-ATH_TDM_INITIAL_OK
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+
+wasp: aktuelle erste Version in der DECT-Ctrl-Channel fehlerfrei laeuft
+      todo: - Anmelden + Telefonat mit Dect-Telefonen - aktuell noch nicht moeglich
+            - Einsparen eines Irqs da Rx/Tx ja immer (fast) gleichzeitig kommen (muessen), dazu aber erst
+              Langzeittest bzgl. Stabilität des aktuellen TDM-Links
+            - Gegencheck mit anderen Karten (Stichwort: Hw-Inverter)
+            - Thresholdwert ? (Stichwort: Word-Swap)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/ubik2/tags/1.1.1.185-r1384-pcm_link_ur8-ENDIANESS_ROBUSTNESS_MESSAGEBOX_WITH_COMMENT
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+
+all: Messagebox-Mechanismus (fuer EC-Koeffizientenabfrage) funktioniert Endianess-unabhaengig
+
+    Fix: voiponly: spinlock-deadlock gefixed
+     .kompilierfaehig mit dem 32er Kernel
+
+Syntax: c55xexit mit __printk
+
+ath: Aufrgund von Hw-Problemen noch keine endgueltige Version
+     dectsync initial
+     Edge-Feintuning mit Invertern
+     dma-machine ok +  mbox-dma-irq funktioinieren
+     dma_alloc_coherent verwenden
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/ubik2/tags/1.1.1.184-r1381-pcm_link_ur8-ENDIANESS_ROBUSTNESS_MESSAGEBOX
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.183-r1364-pcm_link_ur8-C55_INITIALIZE_WORKARROUND
+| Erzeugt mit SVN-Tagger Version 3.67.
++----------------------------------------------------------------------+
+wichtiger Workaround: 
+        C55 statt infiniteloop-branch auf Resetvektor Branch auf stop-code-Fkt., 
+        damit kein p-code-mismatch - zerschrieben vom C55 mehr
+        setzt komplementaere C55-Fw (TAG: 2.55-r413-trunk-C55_INITIALIZE_WORKARROUND) voraus, 
+        Die Linkadresse ist weiterhin 16 MByte - 32 KByte
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.182-r1360-pcm_link_ur8-C55_LOAD_FIX_DMA_INVALIDATE
+| Erzeugt mit SVN-Tagger Version 3.67.
++----------------------------------------------------------------------+
+Ur8: SEHR WICHTIGER FIX!!!
+        a) dma-cache-invalidate fuer C55-P-Area (da evtl. noch gueltige Cachelines vom Urlader) 
+        b) kein dma_wback fuer P-Area (P-Adresse definitiv uncached)
+
+Puma:   aufgrund der der anderen MMU-Struktur (kein Direct-Mapping/MMU-Alloc notwendig) unkritisch
+
+All: Enhanced: Umstellung plc-counter von trigger auf samples
+               (nur) fuer korrekte Anzeige: 
+               setzt capi-codec-Treiber tag 1.1.1.0.3.51-r307-pcmrouter_codecs-OPTIMIZED_G722
+               voraus  
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.181-r1352-pcm_link_ur8-IKANOX_FIX_ADSP_PRELOAD
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+Ikanos: Fix: Preload der Adsp-fw, da im Irq-Kontext evtl. reload notwendig (Fs-Zugriff im Irq-kontext nicht erlaubt)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.180-r1349-pcm_link_ur8-EC_INTERFACE_CHANGE
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+fuer den Echo Canceller: EC_Init() vereinfacht, weniger Code beim Aufrufer
+
+Setzt EC-Lib ab Tag: 2.8-r54-trunk-EC_INTERFACE_CHANGE vorraus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.179-r1342-pcm_link_ur8-SUPPORT_KERNEL_FUER_OPTIMIERUNG
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+Ur8: Beruecksichtige CONFIG_UR8_CLOCK_SWITCH (dann keine Verwendung von avm_get_clock_notifier)
+
+        Wichtige Aenderung, damit config-optimierter Kernel ab svn 4596 mit diesem Treiber uebersetzbar !!!
+
+all: change: falls zu viele trigger-violations in bestimmter Zeitspanne: panic
+     change: request_ressource: phys. Adresse angeben
+
+
+Fax: ANSam bei voip durch CED ersetzen, AM und Phase reversal Detektion
+
+nur Entwicklung: pcmlink_socket: keine 'haengenden' Listens mehr
+                 ungewollte Zeilenumbrueche bei VPE/C55-Ausgaben verhindern
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.178-r1330-pcm_link_ur8-EC_IF_AND_ISDN_IF
+| Erzeugt mit SVN-Tagger Version 3.65.
++----------------------------------------------------------------------+
+
+Interface zum C55/ISDN-Treiber: _chan_configmessage_dsptomips  wird zu _chan_configmsg_dsptomips, 
+            isdn_fon5 -Treiber:      svn >= 2783
+            c55-fw/VPE-Fw:           svn >= 389
+
+
+capi_codec: G726: add: Bitorder liefern 
+            capi_codec ab:           svn >= 290 
+            Fax ohne (FLC-)Fillbytes- 
+            capi_codec ab:           svn >= 283
+
+            Fix: falls internes Fax involviert: CED-Indication fuer voipd generieren
+
+Virian / Wasp:
+    Umstellung im Kernel von CONFIG_MACH_7240 auf CONFIG_MACH_724x bzw. CONFIG_MACH_934x
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.177-r1305-pcm_link_ur8-CPU_VARIABLE_FREQ_QS1
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+    Ur8: Clock-Notifier desinstallierbar
+
+    UR8 2.6.19: Erst ab Kerneltag 1.1.1.0.2.0.2.262.1.6-r4290-26192_SU10-CPU_VARIABLE_FREQ_QS1
+    Noch kein Kerneltag fuer 2.6.32-er!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.176-r1301-pcm_link_ur8-CPU_VARIABLE_FREQ
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+kleiner Fix fuer Supportdaten: Dectsync-Status mit pcmlink_dma ausgeben (bei Umstellung auf neues Dectsync-Prinzip verloren gegangen)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.175-r1298-pcm_link_ur8-VPE_CACHE_FIXING_QS1
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Fix: Ur8 ..(?) wieder uebersetzbar
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.174-r1295-pcm_link_ur8-VPE_CACHE_FIXING
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+VPE(AR9/Vr9) Fix: cache_inv/wback fuer VPE-Link aktiviert
+             uncached-Zugriff auf VPE-Interface
+             mit CONFIG_UBIK2_DEVELOPMENT_SUPPORT=1 uebersetzbar
+             
+all: Fix:     Ced-Detect als dmtf-ind auch der Senke mitteilen (Fax)
+     Changes: Nachbesserung fuer VoipOnly-Suspend-Mode
+              Loesung fuer die Race condition beim parallelen Uebersetzen.
+              ec violation XDU OVR scharfgeschaltet -> benoetigt EC-LIB-Tag: 2.4-r29-trunk-EC_INTERFACE_SYNCHRONISATION
+
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.173-r1284-pcm_link_ur8-CED_SWITCH_DTMF_OFF_QS1
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+    Fix:     DTMF-CED-Detect-Abfrage von richtiger Instanz (Erst durch r1280 hereingekommen)
+
+    Changes: falls Codec-Open keine Instanz liefert 0x1008 an CAPI
+             EC XDU/OVR mitteilen
+             PLC bei Fax ohne Füllbytes (aber noch nicht aktiv, da damit Faxempfang gar nicht funktioniert)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.172-r1280-pcm_link_ur8-CED_SWITCH_DTMF_OFF
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+DTMF Scan wird abgeschaltet, wenn CED gefunden wurde, sonst sample drop in 300 Baud Faxdaten
+(TL PR311)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.171-r1277-pcm_link_ur8-Weiterentwicklung
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- SLOT_CED_NO_ANSam eingefuehrt, Fkt. PCMRoute_SetECParam durch erweiterte PCMRoute_SetSlotFeatureParam ersetzt
+- CEDVars nicht waehrend eines Scans zuruecksetzen
+- modifizierter CED-Scan, ANSam-Scan, neues CED handle
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.170-r1271-pcm_link_ur8-PCMLINK_DECTSYNC_2
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Support von: echo pcmlink_dectsync 2 > /dev/debug 
+                      Auch im Telefonmodus wird der Zerberus den cpu-run-Wert beachten.
+                      Nur Auswirkung im 32-er UR8-Kernel.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.169-r1267-pcm_link_ur8-ECHO_LIB_SUBPROJECT_INITIAL
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+    echo-Lib als eigenes Subprojekt
+    benoetigt Kernel-Tag (32-er, 28-er) gleichen Namens
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.168-r1262-pcm_link_ur8-FIX_RMMOD_PCMLINK_VOIPONLY_AND_CALLTHROUGH
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+VoipOnly-Boxen:   - Fix kein addtimer im Timerirq, falls aktueller State kleiner ready
+alle Plattformen: - Fix kein addtimer im Timerirq, falls LL_Handle bereits NULL (analog voiponly: bisher aber unauffaellig)
+                  - Fix: Callthrough: VOIP -> POTS: Queue stoppen falls zu generierter DTMF's in DTMF-Gen-Phase
+                         ABER: DTMF-Gen wirkt nur blockierend, wenn Senke verschaltet (sonst Gefahr einer Dauerblockade)
+NLR:              Enh: PCMBus-Reinit bei Slotverutscher per /dev/debug ermoeglichen
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.167-r1254-pcm_link_ur8-KEINE_CED_ERKENNUNG_IM_KERNEL_EC
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Läuft der EC im Kernel, soll er keine CED-Erkennung durchführen.
+
+Kommentare der Check-Ins bis zum letzten Tag:
+Ikanos/Puma: Support von Bitfilewechsel mit Reinitialisieren des PCM-Buses
+System: History um tag svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.166-r1248-pcm_link_ur8-IKANOS_AND_PUMA_SUPPORT_BITFILE_CHANGE ergänzt
+Syntax: Hw-Abhaengigkeiten verlagert (neue Calbacks: llLink_ReinitPCMBus, llLink_StatusPCMBus)
+Syntax: puma mit lezter Aenderung uebersetzbar
+Syntax: ur8 mit letzter Aenderung uebersetzbar
+keine CED-Erkennung im Kernel-Echo-Canceller
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.166-r1248-pcm_link_ur8-IKANOS_AND_PUMA_SUPPORT_BITFILE_CHANGE
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Ikanos/Puma: Support von Bitfilewechsel/austausch im laufenden Betrieb (inkl. Reinitialisieren des PCM-Buses)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.165-r1244-pcm_link_ur8-FIX_XR9_CRITICAL
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Ar9/Vr9:    Fix: Entfernung PCMLINK_FRAME_IRQ-Makro-Leiche im Makefile bei VPE-Nutzung, 
+            da sonst fehlende Bereitsstellung von Enter/Leavecritical
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.164-r1238-pcm_link_ur8-PATCH_DECTSLOT_TRANSP_CLOSE
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+all: Patch: Konflikt-Handling DECT-Slot-Transp <-> Telefonie
+
+Puma: bis auf weiteres C55-Speicher uncached, da dma_inv_cache() nicht so funktioniert wie gewuenscht!
+      Wichtiger Workarround! 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.163-r1233-pcm_link_ur8-FIX_DTMF_DECODER_QS2
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+    DTMF-Decoder: niedrigerer Schwellwert fuer DeleteSample + 8 msec Delay fuer rueckwirkendes Loeschen: 
+    -> DTMF-Reste nur noch max. 10 msec lang
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.162-r1230-pcm_link_ur8-FIX_DECTSLOT_TRANSP
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+    Fix: DECT-Slot-Transp: Bufferoverflow, 
+    Enh: DECT-Slot-Transp: Anzeige mit PCMRoute_Listing
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.161-r1227-pcm_link_ur8-FIX_FILTER_DTMF_DECODER_G722_OPTIMZED
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+    Fix: dtmf-decoder: Sample-Delete wenn Found +  State 'Warten auf Pause'
+    Enh: G722 Speed-Optimierung auf allen Plattformen:
+
+   2b <- 0f ff: Rx1: BCHAN_VOIP1 [0F(FF)] LIN16                    PLC(12) ->             DECT1       [2b] G722     
+   0f <- 2b ff: Rx1: DECT1       [2B(FF)] G722                            ->              BCHAN_VOIP1 [0f] LIN16    
+   UR8:
+   max consumption  1242 usec (alt: 1400)
+   avg consumption  1144 usec (measurement period 93 sec) (alt: 1330 ) -> 86 % (Gesamtlast: 16,6 % - 2,32 % )
+   Ikanos:
+   max consumption  1097 usec (alt: 1241)
+   avg consumption  1013 usec (measurement period 60 sec) (alt: 1139 ) -> 89 % (Gesamtlast: 14,2 % - 1,57 % )
+   Puma:
+   max consumption 967 usec   (alt: 1145)
+   avg consumption 904 usec   (measurement period 62 sec) (alt: 1086 ) -> 83 % (Gesamtlast: 13,6 % - 2,27 % )
+   AR9:
+   max consumption 750 usec   (alt: 1020)
+   avg consumption 700 usec   (measurement period 73 sec) (alt: 960 )  -> 72 % (Gesamtlast: 12,0 % - 3,25 % )
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.160-r1215-pcm_link_ur8-FIX_CAPI_CODEC_INVAL_HANDLE
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+    Fix: Codec-Handle u.U. nicht genullt: Codecs evtl. mit falschen Pointer aufgerufen , Fehler durch Codec-Unten hineingekommen
+        -> fuehrte zum Absturz von FaxRcv (beim 2. Call)
+    DECT: Schwellwert fuer Filter vs Daempfung etwas eleganter
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.159-r1202-pcm_link_ur8-DECTFILTER_QS2
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+UR8: Dectfilter: plattformabhaengig (derzeit nur Ur8) aktivieren
+                Dectfilter FirstSlotermittlung ueber RefChan (FPGA-Channel)
+                Anpassung Daempferarray (etwas staerker) und Trace raus
+                Rampen bei 8kHz und 16kHz mit gleichem Timing
+
+    Benötigt unbedingt Tag vom ISDN-Treiber: TAG: 1.116.1.179-r2734-pcmrouter_modell-DECTFILTER_QS2
+
+Ikanos: Slotverrutscher detektieren und gegebenfalls neu aufsetzen
+        (Slotverutscher bisher allerdings nur im Produktionszenario aufgefallen)
+
+    Benötigt unbedingt ADSP-Fw-Tag 2.6
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.158-r1183-pcm_link_ur8-IKANOS_FIX_NO_DMA_DEFINE
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+nur Ikanos: Fix falsches Merge von pvoigt: r1114 define PCMLINK_NO_DMA rausgefallen
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.157-r1175-pcm_link_ur8-EC_RESET_ON_BAD_QUALITY
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Reset bei schlechten Filterkoefn., Bugfix beim Reset des Quality-Objekts, in Startphase keine Powermittelwerte vergleichen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.156-r1162-pcm_link_ur8-UR8_DECTFILTER_ACTIVE
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+UR8: Dectfilter aktiv 
+     inkl. optionalen Sniffer
+     kleinere Bugs in pcmlink_socket-doublebuffer korrigiert (bei WrapArround falscher idx, zu wenig per memcpy kopiert)
+
+Puma: basop.h mit armv6-dsp Befehlen optimiert (noch nicht aktiviert aber mit basoptest getestet)
+
+    benoetigt unbedingt folgende Tags:
+
+    Piglet_noemif: TAG: 1.77-r373-trunk-UR8_DECTSTUB_PATCH_FOR_RXERROR_SIGNALIZE
+    avm_dect: TAG: 1.194-r2137-trunk-Muten_und_Filtern_defekter_Empfangsdaten
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.155-r1153-pcm_link_ur8-DECTFILTER_AUS
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    Dectfilter aus wegen vorangegangenen EC-Canceler Tag (noch nicht genug verifiziert)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.154-r1150-pcm_link_ur8-EC_CORRECT_DELAYBUFFER_RESET
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Echo Canceller: Fix für das falsche Resetten des Delaybuffers. Fehlende Zustände im aktiven Object "Quality" ergänzt.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.153-r1133-pcm_link_ur8-PRODUKTION_REGISTER_TRACE
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+fuer die Produktion: Registertrace möglich auch im Nondebug-Mode
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.152-r1130-pcm_link_ur8-Antipfeif
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- Enhancement: initialen Pfeifton bei DECT-HD-Verbindungsaufbau vermeiden
+- Bugfix: DisconnectDuplex: falls keine dazugehoerige Source gefunden wird trotzdem aufloesen
+    Falls mit pcmroute_setrxtimeslot() eine Senke aufgeloest wird: schauen ob diese Senke noch als Quelle existiert und rcv-only an ISDN-Treiber signalisieren
+    (aufgefallen bei leased-Line auf teb1 <-> Slic1 - Slic1 auflegen) 
+- Intern: nachtraegliche Quellensuche direkt in userset
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.151-r1121-pcm_link_ur8-xR9_IRQ_EDGE
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+VPE-Link: Softirq mit RisingEdge verwenden 
+          Verwendung von mipsdspr2-Befelen auf Lantiq-Plattformen 
+          Fix:basop.h: (theoretischer?) Bug in L_shr/L_shl wenn var2 < -31 
+
+          Erst ab Kernel TAG: 7.110-r3703-2.6.28-xR9_IRQ_EDGE verwendbar !!!
+    
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.150-r1114-pcm_link_ur8-EC_WITH_SECOND_FILTER__MORE_RELIABLE_ADAPTATION
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Mit diesem Tag wird im Gegensatz zum vorherigen wieder die Zwei-Filter-Lösung des ECs verwendet. Ein Fix, der die Übernahme 
+der experimentellen zu den aktuellen Filterkoefizienten betrifft, wird die Adaption sicherer machen.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.149-r1110-pcm_link_ur8-PCMLINK_7390_KERNEL_2_6_28_OK
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+28er-Kernel Ikanos: invalidate_dma aus pcmlink_ul.c nicht bei ADSP-Loseung 
+            (es ist erstaunlich, das Treiber beim 2.6.19er funktionierte!)
+            Somit funktioniert PCMLINK-Treiber fuer Ikanos problemlos mit 2.6.28
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.148-r1104-pcm_link_ur8-CAPICODEC_UNTEN_POSTPROCESSING_AND_TRANSP
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+alle: - Schnittstellenaenderung! Neuer CAPICODEC-Treiber und PCMLINK-Treiber notwendig
+    capicodec: TAG: 1.1.1.0.3.34-r229-pcmrouter_codecs-CAPICODEC_UNTEN_POSTPROCESSING_AND_TRANSP
+    isdn:      TAG: 1.116.1.177-r2724-pcmrouter_modell-CAPICODEC_UNTEN_POSTPROCESSING_AND_TRANSP
+
+Fixing (all): echok: CED-Detektion raus (wird im Router gemacht)
+
+CapiCodec unten: PostProcessing, G722-Transp, G722 aber noch deaktiviert wegen Encoder-Problem beim Rueckmakeln
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.147-r1092-pcm_link_ur8-EC_STAND_ENTSPRECHEND_1_1_1_136_r1048
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Fix: da aktueller EC fuer fuer POTS suboptimal: EC-Part zurueck auf Tag 1.1.1.136-r1048
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.146-r1089-pcm_link_ur8-CODEC_IN_PCMROUTER_QS1
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Fuer Codec in Pcmrouter notwendig: : 
+    Bei Codec-Setting wird getestet ob bereits offen (mit identischen Paramtern) -> wenn ja so wird kein CodecReOpen gemacht
+    Anzeige: mit isdn_list 1 > /dev/debug wird jede Verbindungsaenderungen angezeigt
+    Anzeige: nur mit CapiStack verschaltete Codec-Kanaele werden auch in isdn_list anzeigen
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.145-r1085-pcm_link_ur8-DF_Disabled
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- DECT-Filter erst mal aus, weitere Optimierung notwendig
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.144-r1082-pcm_link_ur8-DF_Power_Optimize
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- DECT-Filter schwellwert angehoben
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.143-r1077-pcm_link_ur8-DECTFILTER_FINE_TUNING
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+All:    DECTFilter mit zusätzlichen absoluten Powerkriterium (einstellbar)
+        echo pcmlink_dectfilter <val> >/dev/debug
+        val 0: aus, val 1: an Default Treshold 5e6, val x: Treshold = x * 1e5  (Default also x=50)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.142-r1074-pcm_link_ur8-ECHO_CANCELLER_WITH_TWO_FILTERS
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+Dies ist die erste Version mit einem zweiten Filter. Zur Echokompensation wird der sogenannte aktive Filter verwendet. Gleichzeitig läuft ein experimenteller
+Filter, die kontinuierlich adaptiert wird. Liefert der experimentelle Filter eine bessere Echokompensation als der aktive, werden seine Koeffizienten im 
+aktiven Filter übernommen.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.141-r1072-pcm_link_ur8-VPE_ZERBERUS_SUPPORT__INITIAL_OFF
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+AR9: Zerberus initial aus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.140-r1069-pcm_link_ur8-ISDN_TE_G722_DECTFILTER_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+alle mit DECT: Dectfilter auch fuer ISDN-TE bei G722-Verbindung
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.139-r1066-pcm_link_ur8-VPE_ZERBERUS_SUPPORT_QS1
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+AR9: Wertebereich vpe1-"Violation" 0-10 %
+    
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.138-r1060-pcm_link_ur8-VPE_ZERBERUS_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+AR9:  Zerberus-Support fuer VPE
+      Anzeige der VPE-Stop-Zeiten: echo pcmlink_dma >/dev/debug 
+      an/aus mit: echo pcmlink_dectsync 0/1 >/dev/debug (wie UR8)
+      nur wirksam mit Hardwareumbau!   
+        
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.137-r1054-pcm_link_ur8-EXPERIMENTAL_DECTFILTER_ON
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+Experimentell: aktivierter DECT-Filter mit folgender Schwachstelle:
+               fuehrt auch zur unerwuenschten Ausblendung bei Wechsel Ruhe -> sehr laute Sprache
+               diezbezüglich evtl. noch optimierbar z.B. Filter abhaengig vom RSSI
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.136-r1048-pcm_link_ur8-FIX_AVM_RTC_MSEC_BY_SUPSEND
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+All: Fix: rtc-time in msec statt in cylces an das AVM-RTC-Modul, 
+    Fehler hereingekommen durch Suspend-Mode-Aktivierung:
+    /tags/1.1.1.134-r1030-pcm_link_ur8-VPE_C55_SUPPORT_SUSPEND_RESUME
+
+    Somit indirekt Verursacher des Blokade beim Auslesen der rtc-Daten per proc-Device
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.135-r1044-pcm_link_ur8-FIX_BIGENDIAN_FOR_DECTTRANSP_DATA
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+alle BigEndian-Prozessoren: Fix: DECT-SlotTransp: Bigendian-faehig
+                            Optimierung: Reduzierung von Divisionen in CLK_TO_MSEC(a)
+                                    
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.134-r1030-pcm_link_ur8-VPE_C55_SUPPORT_SUSPEND_RESUME
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+Suspend/Resume Logik fuer VPE und C55: im Suspendfall wird nur noch alle 32 msec ein Hostirq ausgeloest
+
+weiterer Spareffekte bei VPE: der FS-Irq wird komplett durch 32 msec-Timerirq ersetzt: somit idled VPE 32 msec lang.
+Im "DECT-aus"-Fall wird 4 Sekunden supended und 1 Sekunde resumed vpe-cpu-run/irq sinkt dann im Mittel auf nur noch 0,7/0.3 %
+ 
+Suspend allerdings nur moeglich wenn DECT aus/kein Handgeraet angemeldet.
+
+Hat nur eine Wirkung wenn ab C55/VPE-Fw:
+
+tags/2.35-r298-trunk-VPE_C55_SUSPEND_RESUME_SUPPORT 
+
+verwendet wird
+
+Achtung! Nur verwendbar ab AVMDECT-Tag:
+
+tags/1.183-r2011-trunk-SuspendModeForPcmlinkDriveActive (from rev 2011, trunk)
+
+-> da sonst Suspend rücksichtslos vom DECT-Treiber erfolgt!!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.133-r1023-pcm_link_ur8-VPE_CPU_PERFORMANCE
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+All: RTC-Module-Anbindung unabhaengig vom ur8 (geht also auch z.B. auf Ar9)
+AR9: VPE-Cpu-Statistik
+     Debug vom VPE optimiert (nur bei VPE-Debug-Fw)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.132-r1009-pcm_link_ur8-VPE_PCMLINK_QS1
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+ar9:   Fix wenn AVM_POWER konfiguiert: fehlendes H-File
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.131-r1004-pcm_link_ur8-VPE_PCMLINK
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+Ar9:    Nutzung des PCMLINK-Treibers ueber VPE
+
+        Benoetigt:
+        Kernel  ab tags/7.56-r3226-2.6.28-VPE_PCMLINK
+        C55-Fw (d.h. VPE-Fw): ab TAG: 2.31-r273-trunk-VPE_FIRMWARE_VERSION_1
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.130-r998-pcm_link_ur8-EC_SIMPLIFIED_DOUBLE_TALK_DETECTION
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+Änderunge in der Double Talk Detection des Echo Cancellers: Betrachtung von gleitenden Mittelwerten der Leistung, vereinfachte Autokorrelation
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.129-r976-pcm_link_ur8-DTMF_DECODER_NEXT_GENERATION_QS2
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+all: Pausendetektion verfeinert gegen Doppeldetektion unterbrochener DTMFs, + 4 neue Standarttests
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.128-r973-pcm_link_ur8-DTMF_DECODER_NEXT_GENERATION_QS1
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+all:  DTMF 2.0  +  NoDTMF bei Pause erweitert, + neuer testcase in testdata
+Ar9: Reg: 0x48 immer schreiben
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.127-r961-pcm_link_ur8-FIX_CED_TERMINTOR_INACTIVE
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+Fix: CED-Loeschen (erstmal) wieder raus: muss granularer (T38,...) gesteuert werden: todo-Punkt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.126-r956-pcm_link_ur8-CED_TERMINATOR
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Fehler beim CED_Terminator behoben (löschen). Löschmechansmus war nicht funktional. 
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.125-r949-pcm_link_ur8-UR8_CALLBACKS_WITH_SLOTIDX_AND_CHRONY_WEAK
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+Ur8/Puma/Ikanos: Callbackschnittstelle um SlotIdx erweitert
+                 wegen Uneindeutigkeit des Refchans im ISDN-Treiber fuer Dialtoene 
+                 -> Fix Dialtonewechsel mit rxfree -> korrekte Ermittlung der Senke fuer Fallback der Specialdialtones
+                 zum Standard-Dialtone (aufgefallen bei InMemoria - Italien)
+                 Achtung! Nur mit isdn_fon5-Treiber ab 1.116.1.168 einsetzen!
+                 Chrony per weak anziehen (somit Feature-Flag CHRONY ausschaltbar ohne dass Kernel neu uebrsetzt werden muss) 
+
+Ar9/Vr9:         Weiterentwicklung, Frame-Irqs noch als Standard-Irqs
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.124-r929-pcm_link_ur8-DTMF_KEINE_STOERUNG_DURCH_DIALTONE_ERKENNUNG
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+DTMF: Absenken der Energieschwelle, so daß leise DTMF-Töne detektiert werden können.
+        Verhindern, daß ein Dial Tone als Symbol 0 interpretiert wird.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.123-r922-pcm_link_ur8-AVMDEBUG_SIGNAL_IF_TRIGGER_TO_LATE
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+    bei trigger_to_late: "pushmail 2" an ctlmgr per avm_DebugSignal(0) 
+    Achtung! Setzt avm_sammel: tags/1.26.1.51-r408-2.6.19-FUNCTION_AVMDEBUG_SIGNAL voraus!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.122-r917-pcm_link_ur8-C55_SUPPORT_ERROCCODES
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Ur8/Puma: Anzeige eines Fehlercodes vom C55 im Magicword (1: C55-Daten kaputt 2: Mips-Trigger-Ovr)
+          Sinnvoll ab C55-Firmware 2.28
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.121-r909-pcm_link_ur8-PCMLINK_FIX_C55_FLUSH_QS1
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+all: Fix wieder UR8 uebersetzbar 
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.120-r906-pcm_link_ur8-PCMLINK_FIX_C55_FLUSH
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Ur8/Puma: external_adress_conf reseten (damit C55-Instructionflush triggern? - wegen Dauerreboots)
+          workaround fuer fehlerhafte DTMF-Erkennung an Telekom-Datei t79.pcm
+          vorbereitet um VDSP-Last an avm_power zu liefern
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.119-r894-pcm_link_ur8-FIX_PCMROUTE_RESTORE_DUPLEX_TIMESLOT
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Ur8/Puma: Fix: RestoreDuplexTimeslot: falsch ermittelter Slot 
+         Ist erst durch massiven Umbau an GetTimelot etc. (Tag svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.116-r877
+         hineingekommen)
+         Effekt: Fehlerhafte Verschaltungen zum Slic2 beim Switchen zwischen Narrowband und HD 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.118-r888-pcm_link_ur8-FIX_PCMROUTE_GET_TIMESLOT
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Ur8/Puma: Fix: GetTimeSlot; Senke nicht gefunden: Rx und Rx2 wurden nicht auf PCMROUTE_NO_HANDLE gesetzt
+         Ist erst durch massiven Umbau an GetTimelot (Tag svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.116-r877
+         hineingekommen)
+         Achtung! Kann eine Summe von merkwürdigen Effekten erzeugen! Fehlerhafte Verschaltungen, fehlender
+         external Tone ...
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.117-r884-pcm_link_ur8-PUMA_DOUBLE_TALK_DETECTION_WITH_AUTOCORRELATION
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Puma: mit Autokorrelations-EC 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.116-r877-pcm_link_ur8-DOUBLE_TALK_DETECTION_WITH_AUTOCORRELATION
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Um Double Talk zu detektieren wird die Autokorelationsfunktion der Filterkoeffizienten ausgewertet.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.115-r867-pcm_link_ur8-PUMA_CHECKSUM_REQUESTRESOURCE
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Puma:     request_resource fuer C55-Dataram im pcmlink statt im Kernel
+          Checksum über C55-Code berechnen
+
+all:     GetTimeslot verbessert bei pending timeslot-setting
+         Fix: Makefile svnversion-Generierung -> fuehrte u.U. zu fehlerhaften "svnversion.h" -> nicht uebersetzbar
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.114-r856-pcm_link_ur8-PUMA_PCMLINK_OK_1
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Puma:ARM + C55 Loesung funktionieren
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.113-r845-pcm_link_ur8-DTMF_7_ORCHID_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Ur8/Ikanos/Puma: verbesserte DTMF-Erkennung: '7' (Orchid-Telefon)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.112-r838-pcm_link_ur8-EC_DOUBLE_TALK_DETECTION_MIT_AUTOKORRELATION
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Echocanceller:  Die Double Talk Detection verwendetet einen neuen Algorithmus, der auf der Betrachtung der Autokorrelation
+                der Filterkoeffizienten basiert.
+Puma:           Merge der Sourcen für Puma und UR8-C55
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.111-r832-pcm_link_ur8-W504_TE_ACTIVE_SCHWELLWERT
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+    W504: Schwellwert fuer TE-Active, d.h. ignorieren sporadisch erkannter "TE-Bits" im POTs-Bitfile
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.110-r829-pcm_link_ur8-FIX_C55_INFINITE_LOOP_QS2
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+Ur8:Workaround: C55-PMem auf "Branch auf sich selbst" initialisieren, Vektortabelle-Addressen alle auf Softreset
+                damit gibt es keine Reboots mit "problematischen" W504's (TKom)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.109-r825-pcm_link_ur8-FIX_C55_INFINITE_LOOP_QS1
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+    UR8 Fix: C55-Interface-Adress-Plausibiltaets-Test korrekt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.108-r822-pcm_link_ur8-FIX_C55_INFINITE_LOOP
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+UR8:  C55_LOAD: WICHTIGER Bugfix: infinite-loop addr setzen korrigiert 
+                Schutz vor "vorzeitigem" Irq falls noch im Dataload-mode
+
+        Dieser Tag ist notwendig fuer alle C55-Firmwares nach Tag 2.18. 
+        pcmlink Tag 1.1.1.105 & 106 bitte auf keine Fall verwenden.
+        Mit allen C55-Tags danach wurden vermehrt hardwareabhängige C55-Startup-Fehler beobachtet!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.107-r811-pcm_link_ur8-AUTO_CHANGE_BITFILE
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+    Ur8: Fix: disable_irq zu haeufig aufgerufen (Semaphore): reload des isdn-Treibers: fehlender c55-irq
+    Ur8: Fix: Bitfilechange: im PotsMode + Manuell kein TE-Status nach oben
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.106-r807-pcm_link_ur8-SUPPORT_BITFILE_CHANGE
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+    Ur8:  Enh: Telekom-Hack: 
+            (1) Wechsel der Bitfiles im laufenden Betrieb ermoeglichen 
+            (2) TE Detektion per FPGA-OK-Gpio im auch im Potsbitfile ins TE-Stateregister
+    Ur8:  Fix: zuverlaessigeres Laden der C55-Fw (Probleme bei Debugversionen beobachtet (PeterV))
+    Ur8:  Fix: Audio-FM: korrekter Pointer vom C55
+    Puma: Enh: PCM auf ARM vorbereitet (komplett ungetestet)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.105-r798-pcm_link_ur8-G722_BE_Kompatibel
+| Erzeugt mit SVN-Tagger Version 3.54.
++----------------------------------------------------------------------+
+7390: Fix: G722 BE-faehig
+Ur8:  Changes: Verwendung von infinite-loop
+      nur Ur8: setzt Kernel svn://EmbeddedVM/home/SVN/ar7/kernel-2.6/tags/1.1.1.0.2.0.2.209-r2572-2.6.19.2-Iks_Skbuff__DSL_If_update voraus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.104-r791-pcm_link_ur8-SIGNALIZE_WASTE_SOURCESLOT
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+
+Ur8:  Fix: verwaiste Kanaele per user_settimeslot signalisieren (keine Senke und ab jetzt auch keine Quelle mehr)
+      Prinzipiell kein Problem, aber dauerhaft unschoene Ausgaben (XDU's) nach Mithoerfunktion
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.103-r788-pcm_link_ur8-7390_DECT_FINAL
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+Fix nur 7390:                 Fifo-Buffer vorinitialisieren, sonst initial Schrott auf DECT_Ctrl
+Fix Ikanos/VoipOnly/Mipsonly: Poll-Fkt. u.d.U. (PcmIrq unterbricht Timer-Irq) kein Aufruf von Poll
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.102-r783-pcm_link_ur8-C55_EC_KOEFFIZIENTEN
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+Ur8: Enhanced: fuer Debugzwecke: Zugriff auf C55-EC-Instanzen im MIPS, (Irq-)Trigger beim Freigeben der Ec's
+             - Zugriff funktioniert nur mit C55-Version 2.21.1-r180-avmFFT-C55_EC_OPTIMIZED_AVMFFT_V172
+               per echo pcmlink_ecdbg 1 >/dev/debug anschaltbar  
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.101-r777-pcm_link_ur8-DSP_EC_V1_71
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+Ur8: Fix: fuer POTS und ab 5. EC: 1.71 ECVARS kein Ueberschreiben der Koeffizienten bei reset=0 
+     Changes: Audiointerface auch fuer pcmlink_ul-Loesung bereitstellen (fuer FM-Loesung)
+     Schnittstelle fuer BOB (umgestellt): 16 KHz Samples + Transparent-Mode
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.100-r770-pcm_link_ur8-DECTSYNC_MODE
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ur8:    Changes: DECT-Sync abfragen /manuell setzbar
+        Fix: Equalizer: SampleIn daempfen wegen Range-OVR-Gefahr der Polfilterwerte
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.99-r766-pcm_link_ur8-FIX_VOIP_TO_POTS_CALLTRHOUGH
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ur8:  DMTF-Generierung: RxOff beachten, wenn ignore_rxoff = 0, nicht wenn ignore_rxoff = 1
+      notwendig fuer Durchwahl von VOIP nach POTS (da 2 Generierquellen: Stack und Telefoniepart)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.98-r763-pcm_link_ur8-FIX_TDM_SEL_REG
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ur8: Fix: TDM-Sel-Reg nicht auf 0 beim Deinit
+     Achtung! Dieser Fix ist sehr wichtig und macht den Tag 97 obsolet. Sonst besteht die Gefahr von Dauerreboots
+     nach Flashen!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.97-r760-pcm_link_ur8-NLR_C55_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+GU_RELEASE: NLR fuer C55
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.96-r756-pcm_link_ur8-MAX_SLOTENTRIES_55
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+UR8/Ikanos: Erhoehung der maximalen Slotentries auf 55 (notwendig wegen zusaetzlichen Multislots im isdn-Treiber)
+            Notwendig fuer isdn-tags ab 1.116.1.137 (noch Zukunft)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.95-r753-pcm_link_ur8-HD_KONFERENZ_G722_FIX
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ur8: - wichtiger Fix: nur mit diesem Tag sind reine HD-Konferenzen (G722) und Misch-Konferenzen (LIN+G722)
+       moeglich, sonst akustisches Missvergnuegen   
+     - Schnittstellenaenderung zum codec-Treiber:
+       capi_codec-Treiber ab Tag: 1.1.1.0.3.27-r178-pcmrouter_codecs-SCHNITTSTELLENAENDERUNG_ZUM_PCMLINK
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.94-r748-pcm_link_ur8-HD_KONFERENZ_SCALE
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ur8: Overrun-Anpassung fuer UP-und DOWN-Sampling (konnte bei sehr lauten Eingangpegeln zur Übersteuerung fuehren)
+     Konferenz: Adder fuer 16 KHz skaliert
+     todo: es gibt noch unschoene Verzerrungen nach Adder falls das Ziel G722 ist - noch nicht verstanden warum!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.93-r743-pcm_link_ur8-IA322_RNGCNT_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+
+Ikanos+UR8::  IA322: Changes:  RNG-Cnt im IARegister "freischalten"
+              all: Changes: variable CPU-Clocks (fuer usec-Ermittlung notwendig)
+              UR8: Changes: Clockchange-faehig (Notifier installiert)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.92-r736-pcm_link_ur8-MINI_DYN_HWCHAN_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ur8:    Fix:      ced-detection auch ohne EC-Handle und PLC-Handle (Problem wenn Ec DSP laeuft)
+        Changes:  max. 3 Minis im PCM-Router einbindbar
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.91-r729-pcm_link_ur8-3270_VOIP_ONLY_OK
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ur8 (VoipOnly): keine DMA-Cache-Operation falls TxData/RxData == NULL
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.90-r725-pcm_link_ur8-CEBIT_09_BOB
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+UR8:   - CEBIT-09 Slottransp mit G722-Fake
+       - DTMF-Scanner hinter MIPS-EC (dafuer DTMFSink-Scan raus -> zu testen mit aktivierten Capicodecs), EC-Lib international
+         (-> gleiches Verhalten C55-EC's und MIPS-EC's)   
+7390:  - vorbereitet fuer DECT (ADSP-Fw)
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.89-r710-pcm_link_ur8-MIPS_EC_DIALTONE_DETECTOR
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ur8: -MIPS-Echo-Canceler mit Dialtone-Detektor: NLP aus 
+     -DTMF-Erkennung um 8 msec verlaengern (Reduzierung von sporadische Erkennungen)
+     -Dect-Slot-Transp-Handling fuer nlaudio in Betrieb genommen
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.88-r695-pcm_link_ur8-MAX_5_MIPS_EC
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+UR8: max. 5 (MIPS-)EC
+     CED-Detect reseten auch bei SetTimeslot (falls DSP-Ec verwendet)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.87-r685-pcm_link_ur8-TDM_SYNC_WORD_IKANOS
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ikanos: TDM-Sync-Wort wie bei UR8 (wegen Platzsparen im FPGA)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.86-r681-pcm_link_ur8-LEDCTRL_SLOTFAILURE_DMAREINIT
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+GU_all: Wlan-Repeater: LedCtrl: beim massiven SlotFailures Reinit des DMA-Parts
+                       Slotverscheiber-Probleme sehr selten aber wohl durch konkurierende WLAN <-> MC-DMA Buszugriffe 
+                       immer noch nicht ausgeschlossen
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.85-r674-pcm_link_ur8-C55_PCM_DATA_CACHED
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+WLAN-Repeater: Algoanpassung von sfs 18.12.2008
+C55-Link:      PCM-Daten cacheable (Performanceverbesserung) 
+               Achtung! Setzt C55-Firmware ab Tag tags/2.7-r69-trunk-C55_VOLLINTEGRACACHELINE_ALIGNED
+               voraus!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.84-r670-pcm_link_ur8-C55_INTEGRATION
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: C55 Vollintegration - alte reine MIPS-Loseung aber weiterhin transparent vorhanden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.83-r660-pcm_link_ur8-FIX_EQ_VERSUS_HWCROSS
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+GU_RELEASE: Fix: bei HwCrossPossible-Check Senke UND AUCH Quelle auf aktiven Equalizer abchecken
+            7270: wieder uebersetzbar ohne PCMLINK_DUMP
+
+Nur fuer Enwicklung (kein Einluss auf Stabilitaet der aktuellen Funktionen):
+            Easy: pcmlink-dump alignbar (notwendig fuer sampledump)
+            c55: Support des Load von Datasections nach Start des C55
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.82-r639-pcm_link_ur8-W722V_initial
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+
+    kleinere Fixings
+    TE-DKanal fuktioniert
+    Ikanos: panic aus wenn wdt-Var gesetzt
+    Ledctrl: LedTouch-Korrektur
+    voiponly: oeffnen von HwChannels im voiponly-Mode abfangen
+    Ikanos: Isdn-Treiber arbeitet mit DSP-Fw zusammen
+    Easy: Uk0-Sample dump
+    Ikanos: Fifos verifiziert
+    Ikanos: Isdn-Treiber laesst sich starten
+    Iknaos: ADPSLink (intial)
+    Led-Touch Ofline gleiche Verhalten
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.81-r624-pcm_link_ur8-NLR_RESET_TOUCH
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+nur Wlan-Repeater: Touchreset fuer ca. 250 msec nach UKW-Reset-State-Wechsel (REG_AUDIO_CFG)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.80-r612-pcm_link_ur8-EASY_C55_RESTART_RETRY
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+nur Easybox:  c55: Startproblematik(Timing) durch wiederholten C55-Restart behoben
+              Achtung! benoetigt C55-Firmware Tag 2.4
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.79-r609-pcm_link_ur8-UK0_SEND_OPTION
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+nur Uk0: fuer Entwicklung: Support von echo c55_uk0 <param> >/dev/debug
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.78-r605-pcm_link_ur8-FIX_TE_B1_FF_SET
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+Fix: linear_memset: dummerweise durch Uk0 reingekommen: TE-B1 wurde platt gemacht (0 statt 0x350->0xFF)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.77-r602-pcm_link_ur8-FIX_EC_RX_OFF_WITHOUT_TX
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+GU_all: Fix: EchoRx nicht ohne EchoTx loslaufen lassen (fiel bei Durchwahl VOIP ->  TE [nur Rx] auf)
+        Ist initiales Problem (wenn Koeffizienten des EC's noch nicht gesetzt)
+        Führte dazu, dass der VOIP-Teilnehmer, nicht die Amtssignale auf TE hoerte (wurden zu 0 gefiltert!)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.76-r599-pcm_link_ur8-FAX_CED_JUSTIERUNG
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+GU_all: UR8: DTMF: DC-Anteil rausfiltern mit 170 Hz Butterworth 1. Ordnung -> verbessert Erkennung
+                   DTMF-CED-Detection mit CED-Algo (nur bis -28 dB, +- 2,1 % Frequenzabweichung) 
+                   CED-Erkennung weiterhin schon nach 1500 msec
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.75-r596-pcm_link_ur8-FIX_TDMSYNC_REGISTER_ONLY_LOWWORD
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+GU_all: speziell 503, 7240, Easy 
+        Fix: TDM-Sync-Register: nur Lowword beruecksichtigen, da im FPGA Highword mit Globalmisc geshared wird
+        (Wert ungleich 0). Kann dazu führen, dass der PCM-Bus nicht gesynct werden kann (->reboot)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.74-r593-pcm_link_ur8-EASY_UK0_ABGLEICH
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+GU_all: Easy-Box: UK0-Abgleich, stabile c55-Nutzung, Mitschneider aktiv
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.73-r586-pcm_link_ur8-LEDCTRL_NO_SPURIOUS_DETECT
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+    LedCtrl:ohne spurious Erkennung
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.72-r583-pcm_link_ur8-CAPICODEC_H_KORREKTER_LINK
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+UR8:     Fix: Link auf capi_codec.h korrigiert
+         Somit wieder uebersetzbar   
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.71-r580-pcm_link_ur8-CODEC_SCHNITTSTELLE_GEAENDERT
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+
+GU_all: UR8: Codecschnittstelle geaendert. Dieser Tag ist notwendig ab 
+             isdn-Treiber:         1.116.1.112-r2406-pcmrouter_modell-FIX_16KHZ_LEICHE_SLICS
+             capi_codec-Treiber:   1.1.1.0.3.16-r130-pcmrouter_codecs-CODEC_SCHNITTSTELLE_GEAENDERT
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.70-r570-pcm_link_ur8-G722_ITU_KORREKTUR
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+GU_all: Ur8: isdn-Treiber: - G722 ITU-Korrektur
+                           - beim MultiSlot (Dialtone etc.) beliebt der EC an, sonst durch Echo Probleme bei 
+                             der DTMF-Erkennung "oben" bei Anlagenkopplung
+                           - dynamische Hardwarechannel Support (Mini, ...) - notwendig fuer isdn-Treiber ab svn-Version 2390
+             UK0-Hack: Uk0-Daten reorganisiert     
+             diverse Erweiterungen fuer c55x (work at progress)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.69-r551-pcm_link_ur8-TouchVerbesserungPerAvgToff
+| Erzeugt mit SVN-Tagger Version 3.44.
++----------------------------------------------------------------------+
+
+- Verbesserter Touch-Erkennungs-Algorithmus von Stephan Fischer
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.68-r547-pcm_link_ur8-StephanFs_Touch_Erkennung
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+
+Die NLR-Touch-Erkennung wurde nach Stephan Fischers Vorgaben hin angepaßt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.67-r543-pcm_link_ur8-pcmlink_uk0
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+
+    UK0-Hack:
+      nur Uk0-Hack: HwCross aus wegen TE extern
+      Uk0 to linear
+      UK0-Hack: muss per PCMLINK_UK0_HACK angeschaltet werden!
+      CONFIG_UBIK2_DEVELOPMENT_SUPPORT
+    
+    NLR: Touch Version 2 aber noch Schwellwerte, wie Entwicklungsboard
+
+    Syntax
+    RTC als Module
+    RTC-Support
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.66-r530-pcm_link_ur8-LED_TOUCH_EVENTS_QS1
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+GU_all: 
+        fuer NLR:        Touchevents (erste Iteration - Erkennung noch nicht zuverlässig genug)
+        fuer c55x-Usage: Laden und Starten von c55x-Firmware mit pcmlink 
+        fuer isdn:       Dynamische Hardwarechannel-Schnittstelle (Audiodaten des Mini am pcmlink andocken)
+                         3-Band-Equalizer: Gain-Anpassung nach Energiedurchschnittsbildung
+                         G722 kein memset beim init (softer Wechsel nach DTMF-Generierung)
+                         DECT-Control-Notifikation -> variable DECT-Slot-Zurodnung fuer Telefon
+        fuer DECT-Calib: Untersuchung von wandernden DECT-takt ermoeglichen
+        fuer UK0:        RawData-Modul fuer TDM (muss mit PCMLINK_DUMP angeschaltet werden)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.65-r511-pcm_link_ur8-NLR_07082008
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+GU_all: nur NLR - in csv-Datei wird zusatzlich dump-Variable ausgegeben
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.64-r508-pcm_link_ur8-NLR_REGISTERSET_OK
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+GU_all: NLR: RegisterSet funktioniert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.63-r505-pcm_link_ur8-NO_FAXPLC_GAP_QS2
+| Erzeugt mit SVN-Tagger Version 3.40.
++----------------------------------------------------------------------+
+GU_all: Ur8: Fix: PLC: Umsetzung von RxCodecParam auch im Fax-Fall -> eigentliche Problem warum F!Fax nicht mehr ging
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.62-r501-pcm_link_ur8-NO_FAXPLC_GAP
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+GU_all: UR8: Fax-PLC-Mode (10msec-GAP) deaktiviert, da nicht zuverlaessig (Faxabbrueche)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.61-r497-pcm_link_ur8-FIX_DUPLEX_DISCONNECT
+| Erzeugt mit SVN-Tagger Version 3.40.
++----------------------------------------------------------------------+
+GU_all: UR8: Fix: DisconnectDuplex nur die relevanten Slots aufloesen - aufgefallen bei F!Mini (auf Standleitung - 2 Quellen!) und MOH 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.60-r492-pcm_link_ur8-ENHANCED_UP_AND_DOWN_SAMPLING
+| Erzeugt mit SVN-Tagger Version 3.40.
++----------------------------------------------------------------------+
+GU_all: Up- und Downsampler komplett überarbeitet.
+        Tiefpassfilter jetzt ein Butterworth-Filters 4-ter Ordnung (CutOff: 3,5 KHz - 24 dB/Oktave)
+        Jetzt S67H im HD-Mode fuer Upsampling-Toene) brauchbar!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.59-r484-pcm_link_ur8-NLR_SPI_FIX_UNLOCK
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+GU_all: Fix: Unlock fehlte, Status bei FM immer alle Bytes auslesen, und nur Byte 0 zurueck
+        Changes: defines fuer Bufferlen, CSx
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.58-r480-pcm_link_ur8-NLR_SPI_DEBUGFREE
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+GU_all: NLR: SPI-Interface: Debugausgaben aus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.57-r474-pcm_link_ur8-NLR_AUDIO_OK_64MSEC
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+GU_all: NLR: Audiointerface nochmal angepasst + 64 msec-Buffer 
+        todo: testen ob LED-Feld dann noch funktioniert!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.56-r470-pcm_link_ur8-VOIPONLY_OFF_IF_NO_ACTIVITY
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+ GU_all: 3270: VoipOnly: bei Nichtaktivitaet (kein Bkanal offen) 8msec-Timer ausschalten -> um WLAN-Performance zu verbessern "No-Cache-Destroy"
+               benoetigt Tag gleichen Namens vom isdn-Treiber
+         NLR:  Fix: falsche Samplelaenge fuer Audiointerface,
+               PCM-Daten 64 msec lang sammeln (ungetestet, da keine Hw!)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.55-r464-pcm_link_ur8-DTMFSCAN_IN_PCMROUTER_AND_RELAXED_CED
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+GU_all: UR8:    DTMF-Scan im PCM-Router statt Ebene1: nur so funktionieren DTMF-Filter + Generation bei der Verwendung der Capicodecs 
+                 CED-Signallaenge auf 1500 msec aufgeweicht   
+ 
+         Achtung! Erfordert unbedingt Kernel-Treiber ab Tag -ISDN_KERNEL_MENUE_NO_STACK_DTMF
+         Achtung! In allen Spezialkernelversionen (W503 ...) ist per Kernelmenue (ISDN-Treiber) ebenfalls DTMF in der Ebene1 auszuschalten!
+         Momentan nur fuer Standardkernel 8mb_26, 8mb_nfs_26 und 8mb_ur8 umgesetzt!
+         
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.54-r450-pcm_link_ur8-CODEC_SUPPORT_DUMMY
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+GU_all: UR8: damit Capi-Codecs-Treiber ab Tag PROFIVOIP_G729_DSP_SUPPORT_QS1 laeuft
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.53-r443-pcm_link_ur8-G722_HANDLE_DESTROY_FIX
+| Erzeugt mit SVN-Tagger Version 3.38.
++----------------------------------------------------------------------+
+GU_all: G722-Fix: sink-G722-Handle bei G722 <-> G722-Verbindung zerstoert 
+                  Anschliessend gestoerte G722-Verbindung bei mehr als einer G722-Verbindung (Verwendung gleicher Handle)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.52-r437-pcm_link_ur8-CAPICODEC_EXPORT_CODECTYPE
+| Erzeugt mit SVN-Tagger Version 3.38.
++----------------------------------------------------------------------+
+GU_all: Changes: Ansteuerung für Wlan-Repeaeter ueber SPI integriert
+        Changes: Statistik fuer Encoder/Decoder
+    
+        Achtung! Benoetigt Tag gleichen Namens von Capi_Codec-Treiber und Isdn-Treiber!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.51-r422-pcm_link_ur8-IA322_OPTIMIZE_RING_DETECTION
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+UR8: IA3222-Loesung (W503):  sensible RNG-Detection, erfordert LP-Auswertung im ISDN-Treiber (svnrev >= 2308)
+     all: Optimierung No-Emif: Readonly-Registerbereiche trotz Write-Pending beim read nicht aus ShadowRegister
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.50-r418-pcm_link_ur8-RESET_FALLBACK
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: nur Syntax: Tongenerator-Deklarationen raus (eigenes include im Isdn-Treiber)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.49-r415-pcm_link_ur8-RESTORE_VOIP_CONNECTION
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+all UR8: Neue Fkt. PCMRoute_RestoreDuplexTimeSlot: alte Verbindung per Quellsuche restaurieren
+         eigentliche Fix im isdn-Treiber Tag gleichen Namens
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.48-r412-pcm_link_ur8-PIGLET_OR_DECT_RELOAD_FROM_VAR
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8:  Piglet-Reload oder DECT-Reload nur mit vorherigen pcmlink_nopanic-Cmd moeglich
+                     
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.47-r409-pcm_link_ur8-EQUALIZE_FOR_INTERN
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: Ur8: Equalizer auch im g/i722 to g/i722-Fall (inklusive HwCross aufheben)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.46-r406-pcm_link_ur8-EQUALIZER_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: Changes: Equalizer-Support
+                Changes: EC-Setting um Force-Retrain erweitert (nur fuer MIPS-EC's) 
+                         -> fuer Messungen in der HW-Abteilung
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.45-r397-pcm_link_ur8-IMPORTANT_FIX_PLCOVERFLOW_BY_NB_TO_WB_SWITCH
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: Fix: relevant fuer Wideband-Verwendung (Mini, DECT) -> PLC konnte beim Switch von NB nach WB auf unegalen Adressbereich zugreifen
+                 New: PCMRoute_RefreshTimeslot() (wird im isdn-Treiber gleichen Tags verwendet)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.44-r391-pcm_link_ur8-SPEEDPORTW503_IA322AUTODETECT_FIX
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: SpeedportW503: wichtiger Fix f�r Autodetect-Erkennung IA3222.
+            Ohne Fix  wird der IA3222 zwar h�ufig aber prinzipbedingt nur sporadisch erkannt!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.43-r388-pcm_link_ur8-NLR_READS_SYNC_FIX
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: NLR: NLR: read sync in Struktur
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.42-r385-pcm_link_ur8-VOIPONLY_FIX_FOR_HARDIRQ_USE
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE 3270: betrifft nur voiponly-Anlagen: Fix eines rekursiven Aufrufs bei Nutzung von Hard-Irqs statt Tasklet 
+                 (Kombination HardIrq-Use + VOIPONLY war noch ungetestet)
+           7270: Komplettes Neuaufsetzen von DMA bei "to late" wegen Rx/Tx-Versatzgefahr
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.41-r381-pcm_link_ur8-NLR_LEDCTRL_OK
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: WLAN-Repeater: LED-Ansteuerung funktioniert"
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.40-r372-pcm_link_ur8-C55XMEMORY_DISABLED
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+Ur8: wegen zunehmender nichtdeterministischer Probleme bei Nutzung des c55xMemory als DMA-Buffer: AUS!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.39-r367-pcm_link_ur8-HARDIRQCONTEX_NOSCHEDULE_POSSIBLE_ON_CRITICAL_PLUS_C55MEM
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+Ur8: Nutze C55Mem -> sollte Slotfailure durch DMA-Errors zumindest reduzieren
+     Hardlock mit pcmlink_tasklet_control (nicht weg-schedulebar) -> sollte Slotfailure durch zu sp�tes MCSP-DMA-Aufsetzen verhindern
+     Optimierung: nur ein HardIrq (Rx-Irq 7000 usec sp�ter aufgesetzt)
+     
+     In diesen Hinblick sollte auch noch ein neuer avm_dect-Treiber verwendet werden (->Bernd).
+     In diesem fehlte noch der Kontextschutz mittels pcmlink_tasklet_control.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.38-r360-pcm_link_ur8-HARDIRQCONTEXT_FIXCRITICAL
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: HardwareIrq-Context mit Critical-Fix und keine c55x Memory-Nutzung
+            
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.37-r353-pcm_link_ur8-PCMROUTER_HARDIRQCONTEXT
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: Ur8: PCMRouter laeuft stat im Tasklet im Hardirq-Kontext
+                 -> sollte DECT-Mail-Verlust beheben
+                 Bitte erst nach R�cksprache als offizielle Version
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.36-r350-pcm_link_ur8-C55x_RAM_FOR_DMA
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: Ur8:  Version mit C55x-RAM-Speicher als DMA-Buffer
+                  Bitte erst nach R�cksprache nicht fuer "offizielle" Versionen verwenden!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.35-r347-pcm_link_ur8-FIX_PLCBUF_OVERFLOW_BY_HD
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: Fix: PLC-Bufferoverflow bei HD
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.34-r339-pcm_link_ur8-DTMFGEN_FIX
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: Ur8: Fix: DTMF-Generierung bei mehreren Instanzen
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.33-r336-pcm_link_ur8-VOIPONLY_IMPLEMENTATION
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: nur UR8: VOIP-Only-Integration, d.h. Treiber funktioniert auch (per Cmdline-Parameter) ohne
+                     FPGA-ISDN-Hardware (z.B. 3270 -> "MINI-VOIP")
+            ISDN-Treiber ab Tag 1.116.1.76 (FIX_EVER_DOPEN)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.32-r333-pcm_link_ur8-FIX_EVER_DOPEN
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: Einbau der VoipOnly-Loesung, (noch deaktiviert)
+            Fix: nur cmd_parse: bei Zugriff auf TDM: Checke Powerdown, Unreset-Mode
+          - Addon: Anklopftoene ('P'(ieps), 'Q'(uietsch), 'S'(umme)) fuer DECT und Co
+|                         Achtung! In diesem Zusammenhang wurde die DTMF-Generierung von der Tabellenversion auf
+|                         Generierung umgestellt (spart ca. 30 KByte RAM und Flash)  - ABER: die Qualitaet der (neuen) DTMF-Toene
+|                         muss nochmal in der Hardware (Joachim R.) gecheckt werden !!!
+
+Ur8:  Nur mit gleichnamigen Tag  Isdn-treiberseitig verwenden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.31-r325-pcm_link_ur8-FIX_DREIER_CONFERENCE
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: Fix: Konferenz NT1-NT2-SLICx: Aufloesung von NTx resultiert nicht in NT1 <-> NT2 
+                war Fehler im Router: PCMRoute_ReplaceRxTimeSlot zerstoerte komplette Verbindung
+                Changes: pitch_offset nach unsigned short
+
+                Achtung ! Benoetigt Tag HoldandConnect_3PTY_Fix vom ISDN-Treiber (Schnittstelle geaendert)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.30-r318-pcm_link_ur8-FIX_V23_NOT_INTERRUPTABLE
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: Changes: PCMRoute_GetTimeSlot: liefere echte Quelle statt MULT_SLOT
+                 Changes: Fast-PLC (10 x schneller, nur 1/4 Speicher u.a. durch Verwendung von PLC-Pool: 8 PLCs = max. 4 16 Bit-PLC's
+                 Fix:     kein HwCross, wenn bei Quelle oder Senke TxOff gesetzt 
+                 Optimierung:  hwrcv_on, hwsend_on im PCMRouter
+
+Achtung! Es wird zusaetzlich der gleichnamige Tag des isdn_fon5-Treibers benoetigt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.29-r303-pcm_link_ur8-DTMFSEND_IM_RCVONLY_FALL
+| Erzeugt mit SVN-Tagger Version 3.26.
++----------------------------------------------------------------------+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.28-r299-pcm_link_ur8-SCHNITTSTELLEN_ABGLEICH_ISDN
+| Erzeugt mit SVN-Tagger Version 3.24.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: Schnittstellenabgleich mit isdn-Treiber
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.27-r287-pcm_link_ur8-POTS_EC_V1_67
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: Betrifft PCMRouter:
+                 Fix: PCMRouter_DisconnectDuplex eingefuehrt (wegen Standleitung-Bug: DECT wurde nicht korrekt abgebaut)  
+                 Changes: EC: EC-v1.67 POTS Retrain immer an
+                 Changes: G722 fuer ISDN vorgesehen (Samplematrix)
+                 Changes: CodecParam-Charakteristik fuer Blockebene
+            Betrifft TDM-Interface: 
+                Changes: Watcher fuer REG_OUT/REG_DIR (trotz nichterkannte Slotfehler sollten die beiden wichtigsten Register geheilt werden k�nnen!)
+                Changes: Neuaufsetzen der MCDMA bei Irq-Stop 
+                Changes: mehr Debugs (TDM/TDM-DMA-Register) im Fehlerfall, beim PANIC werden TDM-Clocks per GPIO �berpr�ft
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.26-r273-pcm_link_ur8-INTERFACE_CHANGE__PCMROUTER
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: Schnittstelle leicht geaendert (short len).
+                  G722 funktioniert mit CaTIq Telefonen!!!  
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.25-r263-pcm_link_ur8-FIX_PANIC_ON_AND_BUSY_POLL
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: nur 7270 Fix:     panic an (war noch auskommentiert) -> sorgte fuer AB-Tot oben Reboot
+                     Changes: Neuaufsetzen des MCSP-DMA's wenn er auslaeuft -> Chance, dass Reboot �berfl�ssig
+                     Changes: fuer (zuk�nftige) DSP-Implementierung Strukturen komplett getrennt
+                     Changes: DTMF-Generierung nur mit einer 10Hz-Tabelle (nur f�r DSP -> Platz!) 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.24-r252-pcm_link_ur8-POTS_EC_ON_WITH_POTS_CONNECT
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: Changes: SlotParam SLOT_NO_EC seperat setzbar
+                  Changes: -Maske f�r Anzeige/Lesen von Registern mit Shadowwerten korrigiert
+                  Changes: user_set_timeslot bekommt Codecparam uebergeben (Fkt GetCodecParam raus)
+                  Fuer die 7270 ist der gleichnamige Tag vom isdn_fon5 notwendig ! 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.23-r248-pcm_link_ur8-SLOTFAILURE_HANDLING
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: wenn SLOT_FAILURE: RealValue wird "eingefroren", Bedienung nur noch aus ShadowValue, 
+                  nach Countdown wird RealValue mit ShadowValue verglichen und bei Diskrepanz ShadowValue geschrieben.
+                  Nur mit isdn-Treiber gleichen Tag-Namens verwenden!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.22-r241-pcm_link_ur8-FIX_BABYFON
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: Fix: LMR geht nach Umbau asynchronen lmr-set (wieder)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.21-r238-pcm_link_ur8-G722_CODEC
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE:7270:Changes: G722-Codec integriert, svnversion integriert 
+                Fix: ShadowRegisterMask fuer DECT korrigiert (nur Anzeigefehler)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.20-r220-pcm_link_ur8-IMPORTANT_FIX_POTS_NO_HWCROSS_AFTER_DTMFSEND
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: nur 7270
+            Fix: nach DTMF-Generierung wurde da RxOff NUR der Senke beachtet wurde HwCross gesetzt (POTS geht nicht)
+            Fix: Anklopfpieps auf 80 msec
+            Changes: G722 ungetestet drin (komplett auskommentiert), 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.19-r215-pcm_link_ur8-FIX_PCMROUTER_QUEUSIZE_OVERFLOW
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE nur 7270: Fix: Router-Queue auf 255 erhoeht, fuehrte bei bestimmten Konferenzen sonst zu QueueOverflow
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.18-r211-pcm_link_ur8-FIX_7270_NOEMIF_POTS_RING_DETECTION
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: Fix: MAX_WRITE_DELAY auf 25 msec veringert wegen POTS-Ring-Detection (jetzt ab 89 msec erkennbar)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.17-r204-pcm_link_ur8-NO_LOCAL_VBUS_PRIO_SETTING
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: Changes: kein Setzen der Busprio ueber tdm-link !!
+                 Vorbereitungen zur DSP-Integration (erstmal auf c62x-Basis - much todo)
+                
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.16-r199-pcm_link_ur8-RESOURCE_GPIO
+| Erzeugt mit SVN-Tagger Version 3.14.
++----------------------------------------------------------------------+
+GU_RELEASE: Ur8: TDM-GPIOs registriert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.15-r194-pcm_link_ur8-EC_RETRAIN_LOGIC
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: Optimierter POTS-EC qs2, Retrain-Logik jetzt auch auf MIPS (Ur8/AnnexA)
+                 Treiber debugtechnisch aufgeraeumt
+                 Fkt. PCMRoute_NumConnectedwithSrc (zum reseten des ALERT-Tones-Indexes)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.14-r188-pcm_link_ur8-POTS_EC_V1_66_Nachoptimierung
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: EC: NLP Verbesserungen f�r POTS Leitungen 
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.13-r185-pcm_link_ur8-POTS_EC_V1_66_AnnexA
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: POTS-EC verbessert - SLOT_POTS eingefuehrt (vom ISDN-Treiber benoetigt)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.12-r181-pcm_link_ur8-Ur8_CodecInterface
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.11-r174-pcm_link_ur8-CapiCodec_Interface2
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8:    Codec-Schnittstelle nochmal verbessert
+                    Achtung! Nur zusammen ab gleichlautenden Tag von capi_codec und Isdn-Treiber verwenden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.10-r170-pcm_link_ur8-7270_Support_Codecs
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8:  Codec-IF-Integration im pcmlink-Treiber, Fax geht bereits
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.9-r166-pcm_link_ur8-Ur8_Slic1_Slic2_powerdownsupport
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: Powerdownsupport fuer SLIC1/SLIC2 (ueber PCM-Register) Usage: siehe BasisWiki
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.8-r163-pcm_link_ur8-PCMLink_RegSync_Qs1
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: Fix es war nicht alles im vorhergehenden Tag eingecheckt
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.7-r156-pcm_link_ur8-PCMLink_RegSync
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8:  Synchronisation des Writeregisters, pcmlink_ul-Part als Release
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.6-r148-pcm_link_ur8-S0_CTRL_Regs_not_read
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+7270: debugging
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.5-r145-pcm_link_ur8-UR8:Ubuntu-7.04-bash-fix
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.4-r141-pcm_link_ur8-Fix_DMA_interrupt_tasklet_rxtx_zusammen
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+tasklet erst aufrufen, wenn RX und TX-Interrupt da waren
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.3-r138-pcm_link_ur8-Fix_DMA_CacheInvalidate
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: Fix: uncache/writeback verwenden, kmalloc anstelle von dma_alloc_coherent(sonst Adressumrechnung fuer dma inval/wb-Bereich notwendig)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.2-r135-pcm_link_ur8-_ChangeMCSPDMA_BusPrio
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_RELEASE: BusPrio fuer MCDMA geaendert, Fix: tdmsel korrigiert
+            Achtung! setzt  Kernel linux-2.6.19.2 ab svn-Revision 936 vorraus (Fehler bei BOOT-Registerzugriff gefixt)!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.1-r132-pcm_link_ur8-Integration_request_resource
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+
+GU_RELEASE: nur Ur8:- Integration von request_resource 
+                    - stabiler des Stand pcmlinks
+            setzt kernel 2.6.19.2 : branches/kernel-2.6.19.2 ab Revision 918 voraus
+

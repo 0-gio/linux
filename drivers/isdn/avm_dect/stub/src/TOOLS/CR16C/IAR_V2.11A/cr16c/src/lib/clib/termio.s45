@@ -1,0 +1,168 @@
+;-----------------------------------------------------------------------------
+;       File: termio.s45
+;
+;       This file contains debug versions of the functions:
+;       longjmp, __putchar, and __getchar.
+;
+;       The ?C_xxx labels are recognized by the C-SPY debugger as special
+;       labels.
+;
+;       When an output file is produced by the linker, and it has several
+;       different modules providing the same label, it picks the one with
+;       a label on the form ?DBG_n or ?DBG_nT where "n" is the debug level
+;       used and the "T" variant is used when terminal IO is enabled using
+;       the -rt linker option.
+;
+;       The existence of a non-debug version of the modules ensures
+;       that a link-time error is produced when a application is linked
+;       in release mode (i.e. without using the -r linker option) and without
+;       overriding the IO promitives (e.g. __writechar).
+;
+;       The NOP instructions after the labels are used to allow a
+;       rom-monitor or emulator to stop.  The NOPs before the label are
+;       needed to prevent the simulator prefetcher to "see" the special
+;       label when executing code adjacent to these routines.
+;
+;       Copyright 1998 IAR Systems. All rights reserved.
+;
+;       $Revision: 1.10 $
+;
+;       $Id: termio.s45 1.10 2005/12/09 11:28:01Z IASL Review $
+;-----------------------------------------------------------------------------
+
+;
+; Entries:
+;   __putchar / ?C_PUTCHAR
+;   __getchar / ?C_GETCHAR
+;
+
+#include "macros.m45"
+#include "cfi.m45"
+
+            XCFI_NAMES  libNames
+            XCFI_COMMON libCommon, libNames
+
+
+;
+; Function: int putchar(int character)
+;
+; Description:
+;   Write a character to stdout (debug version)
+;
+; Input:
+;   A0 (=R1) - Character to be written.
+;
+; Output:
+;   V0 (=R1)- Same character.
+;
+; Note:
+;   The ?C_PUTCHAR is a special label recognized by the C-SPY debugger.
+;   When execution reach this point C-SPY takes over and outputs the
+;   character.
+;
+
+; Non-debug version
+
+            MODULE      ?xxputchar
+            PUBLIC      __putchar
+            RSEG        CODE:CODE:NOROOT
+
+            _CFI        Block ?xxputchar using libCommon
+            _CFI        Function ?xxputchar
+            _CFI        R0 Undefined
+
+__putchar:
+
+            MOVW        R2, R0
+            JUMP        (XRA)
+
+            _CFI        EndBlock ?xxputchar
+
+            ENDMOD
+
+; Debug-version
+
+            MODULE      ?xxputchar
+            PUBLIC      __putchar, ?C_PUTCHAR
+            PUBLIC      ?DBG_0T, ?DBG_1T,?DBG_2T
+
+?DBG_0T     EQU         0
+?DBG_1T     EQU         0
+?DBG_2T     EQU         0
+
+            RSEG        CODE:CODE:NOROOT
+
+            _CFI        Block ?xxputcharD using libCommon
+            _CFI        Function ?xxputcharD
+            _CFI        R0 Undefined
+
+__putchar:
+?C_PUTCHAR:
+
+            MOVW        R2, R0
+            JUMP        (XRA)
+
+            _CFI        EndBlock ?xxputcharD
+
+            ENDMOD
+
+
+;
+; Function: int getchar(void)
+;
+; Description:
+;   Read a character from stdin (debug version).
+;
+; Input:
+;
+; Output:
+;   V0 (=R1) - The character read (integer).
+;
+; Note:
+;   The ?C_GETCHAR is a special label recognized by the C-SPY debugger.
+;   When execution reach this point C-SPY takes over and returns a
+;   character.
+;
+
+; Non-debug version
+
+            MODULE      ?xxgetchar
+            PUBLIC      __getchar
+            RSEG        CODE:CODE:NOROOT
+
+            _CFI        Block ?xxgetchar using libCommon
+            _CFI        Function ?xxgetchar
+            _CFI        R0 Undefined
+
+__getchar:
+            JUMP        (XRA)
+
+            _CFI        EndBlock ?xxgetchar
+
+            ENDMOD
+
+; Debug-version
+
+            MODULE      ?xxgetchar
+            PUBLIC      __getchar, ?C_GETCHAR
+            PUBLIC      ?DBG_0T, ?DBG_1T,?DBG_2T
+
+?DBG_0T     EQU         0
+?DBG_1T     EQU         0
+?DBG_2T     EQU         0
+
+            RSEG        CODE:CODE:NOROOT
+
+            _CFI        Block ?xxgetcharD using libCommon
+            _CFI        Function ?xxgetcharD
+            _CFI        R0 Undefined
+
+__getchar:
+?C_GETCHAR:
+            JUMP        (XRA)
+
+            _CFI        EndBlock ?xxgetcharD
+
+            ENDMOD
+
+            END

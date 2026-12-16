@@ -1,0 +1,231 @@
+/*****************************************************************************
+***
+***                 DELIC PB EQUATION MODULE
+***
+******************************************************************************
+***
+*** SRC-MODULE      : delicvar.cfg
+***
+*** DESCRIPTION     : provides application specific equations
+***
+*** AUTHOR          : Richard Langaschek
+***
+*** DATE            : 17/07/2000
+***
+*** VERSION         : 1.0
+***
+*** TOOLS           : OAK Version 7.2 Assembler/Linker
+***
+*** NOTE            :
+***
+*** COPYRIGHT       : Infineon Technologies 2000, All rights reserved.
+***___________________________________________________________________________
+*** HISTORY:
+*** 17/07/2000 (RL) Creation
+*****************************************************************************/
+
+/****************************************************************************
+*** Equations for module: hdlcdata.asm
+*****************************************************************************/
+; The following equation specifies the size of one buffer half for one channel in bytes.
+; It must be a power of 2.
+; The size of the allocated receive and transmit buffers are affected (see below).
+; The standard value for LC version is 4.
+; Value 0 is not allowed.
+.EQU    HDLC_Buffer_Size      16
+
+; The following equation specifies the maximum amount of used HDLC channels
+; The size of the allocated receive and transmit buffers are affected (see below).
+; Tha valid value range is from 0..32
+; 0 means the module is not included
+.EQU    HDLC_Max_Number       8
+
+
+/****************************************************************************
+*** Equations for module: cidata.asm
+*****************************************************************************/
+; The following equation specifies the size of the CI value change buffer (in words).
+; It is recommended to use following values: 8 (DMA mode) or 16 (non DMA mode)
+; i.e. the size should equal to the mailbox size.
+; (Allowed value range: 1..8 (DMA mode); 1..16 (non DMA mode) i.e. less than 
+;  the mailbox size is also possible)
+; Values higher than the mailbox size are not allowed!
+.EQU    ChangeBufferSize      16
+
+
+; The following equation specifies the maximum amount of used IOM-2 channels.
+; The allowed value range is from 0 to 16.
+; 0 means the module is not included
+.EQU    MaxIOM2Ch             0
+
+
+/****************************************************************************
+*** Equations for module: mondata.asm
+*****************************************************************************/
+; The following equation specifies the size of the monitor receive and
+; transmit buffer (in words).
+; It is recommended to use following values: 8 (DMA mode) or 16 (non DMA mode)
+; i.e. the size should equal to the mailbox size.
+; (Allowed value range: 1..8 (DMA mode); 1..16 (non DMA mode) i.e. less than 
+;  the mailbox size is also possible)
+; Values higher than the mailbox size are not allowed!
+.EQU    Monitor_Buffer_Size   16
+
+
+; The following equation specifies the maximum amount of IOM-2 channels to be
+; scanned in scan mode.
+; The allowed value range is from 0 to 16.
+; 0 means the module is not included
+.EQU    IOM2_Channel_MAX      0
+
+
+/****************************************************************************
+*** Equations for module: smdata.asm
+*****************************************************************************/
+; The following equation speciefies the maximum amount of used IOM-2000 channels.
+; The standard value for LC version is 24.
+; The allowed value range is from 0 to 32.
+; 0 means the module is not included
+.EQU    Max_Iom2000_Channels  8
+
+; The following equation specifies the size of the CI value change buffer (in words).
+; It is recommended to use following values: 8 (DMA mode) or 16 (non DMA mode)
+; i.e. the size should equal to the mailbox size.
+; (Allowed value range: 1..8 (DMA mode); 1..16 (non DMA mode) i.e. less than 
+;  the mailbox size is also possible)
+.EQU    ChangeBuffSize        16
+
+
+
+/****************************************************************************
+*** Equations for module: maindata.asm
+*****************************************************************************/
+; The following equation specifies the size of the read register indication buffer (in words).
+; It is recommended to use following values: 8 (DMA mode) or 16 (non DMA mode)
+; i.e. the size should equal to the mailbox size.
+; (Allowed value range: 1..8 (DMA mode); 1..16 (non DMA mode) i.e. less than 
+;  the mailbox size is also possible)
+.EQU    ReadRegBuffSize       16
+
+
+
+/****************************************************************************
+*** Equations for module: queuedata.asm
+*****************************************************************************/
+; The following equation specifies the maximum number of queue elements.
+; For the LC version the standard value is 16.
+; The value can be changed to any reasonable number depending on the expected
+; indication rate of an application. The number also depend on the speed of
+; the microprocessor (i.e. the possible interrupt processing rate).
+; If a queue overflow indication occures the size should be increased.
+.EQU    Queue_Max_Size        20
+
+
+/****************************************************************************
+*** Equations for module: ghdlcdata.asm
+*****************************************************************************/
+; The following equation specifies the amount of used GHDLC channels
+; Only the values 0, 1, 2 and 4 are allowed!
+; 0 means the module is not included
+.EQU    GHDLCChNo             0
+
+
+/****************************************************************************
+*** Equations for module: tonedata.asm
+*****************************************************************************/
+; The following equation specifies the amount of tone channels for tone generation
+; The value range is from 0 to N tones. N restricted by data space.
+; 0 means the module is not included
+.EQU    MAX_NUMBER_OF_TONEGEN 0
+
+
+/****************************************************************************
+*** Equations for module: dtmfdata.asm
+*****************************************************************************/
+; The following equation specifies the amount of DTMF channels for DTMF generation
+; The value range is from 0 to N tones. N restricted by data space.
+; 0 means the module is not included
+.EQU    DTMFAmount            0
+
+
+/****************************************************************************
+*** Equations for module: tonedetdata.asm
+*****************************************************************************/
+; The following equation specifies the number of used tone detectors
+; 0 means the module is not included
+.EQU    ToneDetAmount         1
+
+
+/****************************************************************************
+*** Equations for module: music.asm
+*****************************************************************************/
+; The following equation specifies whether music on hold is used or not
+; 0 means the module is not included
+.EQU    UseMoH                0
+
+
+/****************************************************************************
+*** Equations for module: ATTswitchdata.asm
+*****************************************************************************/
+; The following equation specify the maximum amount of possible attenuated connections.
+; Value 0 means the module is not included
+.EQU    ATTMax_Channel_To_Switch 0
+
+
+/****************************************************************************
+*** Equations for module: switchdata.asm
+*****************************************************************************/
+; The following equation specify the maximum amount of possible 8-bit connections.
+; Value 0 means the module is not included
+.EQU    Max_Channel_To_Switch 256
+
+; amount of multi-switch connections: range 0..M
+; Value 0 means the feature is not included
+.EQU     MaxMultiCh           20
+
+
+/****************************************************************************
+*** Equations for module: dtmf.asm
+*****************************************************************************/
+; The following equation specifies the number of used DTMF receiver channels
+; The allowed value range is 0..4 i.e. a maximum of 4 channels is supported
+; 0 means the module is not included
+.EQU    DTMFRecAmount         0
+
+
+/****************************************************************************
+*** Equations for module: confdata.asm
+*****************************************************************************/
+; The following equations specify the maximum number of conferences and the
+; maximum number of total subscribers.
+; The allowed value range for NUMBER_OF_CONFERENCES is 0..255.
+; The allowed value range for MAX_SUBSCRIBER is 1..128.
+; If NUMBER_OF_CONFERENCES equals to 0 the module is not included.
+.EQU    NUMBER_OF_CONFERENCES 4
+.EQU    MAX_SUBSCRIBER        12
+
+
+/****************************************************************************
+*** Equations for module: multipointdata.asm
+*****************************************************************************/
+; The following equations specify the maximum number of conferences and the
+; maximum number of total subscribers regarding multi-point connections.
+; The allowed value range for MAXMULTIPOINT is 0..255.
+; The allowed value range for MAXMULTI_SUBSCRIBER is 1..128.
+; If MAXMULTIPOINT equals to 0 the module is not included.
+.EQU    MAXMULTIPOINT            0
+.EQU    MAXMULTI_SUBSCRIBER      0
+
+
+/****************************************************************************
+*** Equations for module: iom2000_mirror.asm
+*****************************************************************************/
+; The following equation specify if the IOM-2000 mirror should be used
+; 0 means the module is not included
+.EQU    UseIOM2000Mirror      0
+
+
+/****************************************************************************
+*** Equations for linker file
+*****************************************************************************/
+.EQU    UseROM

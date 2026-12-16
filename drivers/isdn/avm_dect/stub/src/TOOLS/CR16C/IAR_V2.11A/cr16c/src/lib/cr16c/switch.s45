@@ -1,0 +1,208 @@
+/////////////////////////////////////////////////////////////////////
+// Copyright 2000-2001 IAR Systems.  All rights reserved.
+// $Id: switch.s45 1.11 2002/09/20 14:45:02Z IASL Patch $
+
+/*!
+ * \file
+ * \brief Runtime support library routine for switches.
+ */
+
+
+#include "macros.m45"
+#include "cfi.m45"
+
+            XCFI_NAMES  libNames
+            XCFI_COMMON libCommon, libNames
+
+//
+// ?SwitchIndexed8
+//
+// Input:
+//  LA0
+//
+// Destroys:
+//  LAD0
+//
+
+            MODULE      ?SwitchIndexed8
+
+            PUBLIC      ?SwitchIndexed8
+            PUBLIC      ?SwitchIndexed8_end
+
+            RSEG        CODE:CODE:NOROOT(1)
+
+            _CFI        Block ?SwitchIndexed8 using libCommon
+            _CFI        Function ?SwitchIndexed8
+
+?SwitchIndexed8:
+            _CFI        LAD0L Undefined
+            _CFI        LAD0H Undefined
+
+            MOVZB       LA0, LA0
+            MOVZW       LA0, (LAD0)
+            LSHD        $2, (LAD0)
+
+            _CFI        rememberstate
+            _CFI        ?RET32 Undefined
+
+            LSHD        $1, (XRA)
+            ADDD        (LAD0), (XRA)
+            LOADD       0(XRA), (XRA)
+
+            _CFI        restorestate
+
+            JUMP        (XRA)
+
+?SwitchIndexed8_end:
+            _CFI        EndBlock ?SwitchIndexed8
+
+            ENDMOD
+
+
+//
+// ?SwitchIndexed16
+//
+// Input:
+//  LA0
+//
+// Destroys:
+//  LAD0
+//
+
+            MODULE      ?SwitchIndexed16
+
+            PUBLIC      ?SwitchIndexed16
+            PUBLIC      ?SwitchIndexed16_end
+
+            RSEG        CODE:CODE:NOROOT(1)
+
+            _CFI        Block ?SwitchIndexed16 using libCommon
+            _CFI        Function ?SwitchIndexed16
+
+?SwitchIndexed16:
+            _CFI        LAD0L Undefined
+            _CFI        LAD0H Undefined
+
+            MOVZW       LA0, (LAD0)
+            LSHD        $2, (LAD0)
+
+            _CFI        rememberstate
+            _CFI        ?RET32 Undefined
+
+            LSHD        $1, (XRA)
+            ADDD        (LAD0), (XRA)
+            LOADD       0(XRA), (XRA)
+
+            _CFI        restorestate
+
+            JUMP        (XRA)
+?SwitchIndexed16_end:
+
+            _CFI        EndBlock ?SwitchIndexed16
+
+            ENDMOD
+
+
+//
+// ?SwitchIndexed32
+//
+// Input:
+//  LAD0
+//
+// Destroys:
+//  LAD0
+//
+
+            MODULE      ?SwitchIndexed32
+
+            PUBLIC      ?SwitchIndexed32
+            PUBLIC      ?SwitchIndexed32_end
+
+            RSEG        CODE:CODE:NOROOT(1)
+
+            _CFI        Block ?SwitchIndexed32 using libCommon
+            _CFI        Function ?SwitchIndexed32
+
+?SwitchIndexed32:
+            _CFI        LAD0L Undefined
+            _CFI        LAD0H Undefined
+
+            LSHD        $2, (LAD0)
+
+            _CFI        rememberstate
+            _CFI        ?RET32 Undefined
+
+            LSHD        $1, (XRA)
+            ADDD        (LAD0), (XRA)
+            LOADD       0(XRA), (XRA)
+
+            _CFI        restorestate
+
+            JUMP        (XRA)
+
+?SwitchIndexed32_end:
+
+            _CFI        EndBlock ?SwitchIndexed32
+
+            ENDMOD
+
+
+//
+// ?KeySwitch
+//
+// Layout:
+//   # of cases.
+//
+//   n times:
+//     Case label.
+//     Case value.
+//
+//   Default case label.
+//
+
+            MODULE      ?SwitchKey32
+
+            PUBLIC      ?SwitchKey32
+            PUBLIC      ?SwitchKey32_end
+
+            RSEG        CODE:CODE:NOROOT(1)
+
+            _CFI        Block ?SwitchKey32 using libCommon
+            _CFI        Function ?SwitchKey32
+
+?SwitchKey32:
+            _CFI        LAD0L Undefined
+            _CFI        LAD0H Undefined
+            _CFI        LAD1L Undefined
+            _CFI        LAD1H Undefined
+            _CFI        LAD2L Undefined
+            _CFI        LAD2H Undefined
+
+            _CFI        rememberstate
+            _CFI        ?RET32 Undefined
+
+            LSHD        $1, (XRA)
+            LOADD       0(XRA), (LAD1)
+
+loop:       LOADD       4(XRA), (LAD2)
+            CMPD        (LAD0), (LAD2)
+            BEQ         found
+
+            ADDD        $8, (XRA)
+
+            SUBD        $1, (LAD1)
+            BNE         loop
+
+found:      LOADD       0(XRA), (XRA)
+
+            _CFI        restorestate
+
+            JUMP        (XRA)
+
+?SwitchKey32_end:
+
+            _CFI        EndBlock ?SwitchKey32
+
+            ENDMOD
+
+            END

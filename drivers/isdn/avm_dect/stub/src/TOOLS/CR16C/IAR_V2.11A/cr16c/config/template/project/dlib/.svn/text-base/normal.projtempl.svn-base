@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+
+<templategroup>
+  <description>Project for building a DLib runtime library using the Normal configuration.
+</description>
+  <displayname>Normal DLib</displayname>
+</templategroup>

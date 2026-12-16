@@ -1,0 +1,1531 @@
+
+;;-------------------------------------------------------------------------
+;; Definitions of Peripheral I/O registers and bits for National 
+;; Semiconductor's CR16C derivative SC1447x.
+;;
+;; Copyright 2001 - 2004 IAR Systems. All rights reserved.
+;;
+;; $Revision: 1.3 ;-------------------------------------------------------------------------
+
+
+;; IO Register definitions
+;; Format:   tag = 'NAME', 'zone name', address, size in bytes, base, opt bit range
+
+ 
+
+[Sfr]
+
+;; Port registers
+
+sfr = "TEST_ENV_REG",                   "Memory", 0xFFE000, 2, base=16
+sfr = "TEST_ENV_REG.BOOT          ",    "Memory", 0xFFE000, 2, base=16, bitRange=0
+sfr = "TEST_ENV_REG.              ",    "Memory", 0xFFE000, 2, base=16, bitRange=1
+sfr = "TEST_ENV_REG.ENV_JTAG      ",    "Memory", 0xFFE000, 2, base=16, bitRange=2
+sfr = "TEST_ENV_REG.ENV_REG_7_3   ",    "Memory", 0xFFE000, 2, base=16, bitRange=3-7
+
+sfr = "TEST_CTRL_REG",                  "Memory", 0xFFE002, 2, base=16
+
+sfr = "TEST_CTRL2_REG",                 "Memory", 0xFFE004, 2, base=16
+
+sfr = "BANDGAP_REG",                    "Memory", 0xFFE010, 2, base=16
+sfr = "BANDGAP_REG.BANDGAP       ",     "Memory", 0xFFE010, 2, base=16, bitRange=0-3
+
+sfr = "POWER_CTRL_REG",                 "Memory", 0xFFE012, 2, base=16
+sfr = "POWER_CTRL_REG.REG_ON        ",  "Memory", 0xFFE012, 2, base=16, bitRange=0
+sfr = "POWER_CTRL_REG.LDO_IO_ON     ",  "Memory", 0xFFE012, 2, base=16, bitRange=1
+sfr = "POWER_CTRL_REG.LDO_XTAL_ON   ",  "Memory", 0xFFE012, 2, base=16, bitRange=2
+sfr = "POWER_CTRL_REG.XTAL_SUPPLY   ",  "Memory", 0xFFE012, 2, base=16, bitRange=3
+sfr = "POWER_CTRL_REG.LDO_IO_VOLT   ",  "Memory", 0xFFE012, 2, base=16, bitRange=4-5
+sfr = "POWER_CTRL_REG.SOC_ON        ",  "Memory", 0xFFE012, 2, base=16, bitRange=6
+sfr = "POWER_CTRL_REG.SOC_CAL       ",  "Memory", 0xFFE012, 2, base=16, bitRange=7
+sfr = "POWER_CTRL_REG.DC_VOUT       ",  "Memory", 0xFFE012, 2, base=16, bitRange=8-9
+sfr = "POWER_CTRL_REG.DC_CUR        ",  "Memory", 0xFFE012, 2, base=16, bitRange=10-11
+sfr = "POWER_CTRL_REG.DC_ON         ",  "Memory", 0xFFE012, 2, base=16, bitRange=12
+sfr = "POWER_CTRL_REG.DC_MODE       ",  "Memory", 0xFFE012, 2, base=16, bitRange=13
+sfr = "POWER_CTRL_REG.DC_CLK_SEL    ",  "Memory", 0xFFE012, 2, base=16, bitRange=14-15
+
+sfr = "POWER_CHARGE_REG",               "Memory", 0xFFE014, 2, base=16
+sfr = "POWER_CHARGE_REG.CHARGER_ON     ", "Memory", 0xFFE014, 2, base=16, bitRange=0
+sfr = "POWER_CHARGE_REG.LDO_SMALL_ON   ", "Memory", 0xFFE014, 2, base=16, bitRange=1
+sfr = "POWER_CHARGE_REG.LDO_SUSP_CUR   ", "Memory", 0xFFE014, 2, base=16, bitRange=2-3
+sfr = "POWER_CHARGE_REG.CHARGE_VOLT    ", "Memory", 0xFFE014, 2, base=16, bitRange=4-7
+sfr = "POWER_CHARGE_REG.CHARGE_CUR     ", "Memory", 0xFFE014, 2, base=16, bitRange=8-10
+
+sfr = "POWER_STATUS_REG",               "Memory", 0xFFE016, 2, base=16
+sfr = "POWER_STATUS_REG.NEW_BAT       ", "Memory", 0xFFE016, 2, base=16, bitRange=0
+sfr = "POWER_STATUS_REG.GPI_WAKEUP    ", "Memory", 0xFFE016, 2, base=16, bitRange=1
+sfr = "POWER_STATUS_REG.GPIO_WAKEUP   ", "Memory", 0xFFE016, 2, base=16, bitRange=2
+sfr = "POWER_STATUS_REG.VBUS_OK       ", "Memory", 0xFFE016, 2, base=16, bitRange=3
+sfr = "POWER_STATUS_REG.AVD2_OK       ", "Memory", 0xFFE016, 2, base=16, bitRange=4
+sfr = "POWER_STATUS_REG.AVD_XTAL_OK   ", "Memory", 0xFFE016, 2, base=16, bitRange=5
+sfr = "POWER_STATUS_REG.VDDIO_OK      ", "Memory", 0xFFE016, 2, base=16, bitRange=6
+sfr = "POWER_STATUS_REG.VDD_USB_OK    ", "Memory", 0xFFE016, 2, base=16, bitRange=7
+sfr = "POWER_STATUS_REG.I_LIMIT       ", "Memory", 0xFFE016, 2, base=16, bitRange=8
+sfr = "POWER_STATUS_REG.V_LIMIT       ", "Memory", 0xFFE016, 2, base=16, bitRange=9
+
+sfr = "POWER_SOC_HIGH_REG",             "Memory", 0xFFE018, 2, base=16
+
+sfr = "POWER_SOC_LOW_REG",              "Memory", 0xFFE01A, 2, base=16
+
+;; GPIO registers
+
+sfr = "GPIO_DATA_REG",                  "Memory", 0xFFE020, 2, base=16
+
+sfr = "GPIO_SET_DATA_REG",              "Memory", 0xFFE022, 2, base=16
+
+sfr = "GPIO_RESET_DATA_REG",            "Memory", 0xFFE024, 2, base=16
+
+sfr = "GPIO_DIR_REG",                   "Memory", 0xFFE026, 2, base=16
+
+sfr = "GPIO_MODE_REG",                  "Memory", 0xFFE028, 2, base=16
+sfr = "GPIO_MODE_REG.GPIO_0_MODE   ",   "Memory", 0xFFE028, 2, base=16, bitRange=0
+sfr = "GPIO_MODE_REG.GPIO_2_MODE   ",   "Memory", 0xFFE028, 2, base=16, bitRange=1
+sfr = "GPIO_MODE_REG.GPIO_15O_MODE ",   "Memory", 0xFFE028, 2, base=16, bitRange=2
+sfr = "GPIO_MODE_REG.GPIO_5_MODE   ",   "Memory", 0xFFE028, 2, base=16, bitRange=3
+sfr = "GPIO_MODE_REG.GPIO_6_MODE   ",   "Memory", 0xFFE028, 2, base=16, bitRange=4-5
+sfr = "GPIO_MODE_REG.GPIO_7_MODE   ",   "Memory", 0xFFE028, 2, base=16, bitRange=6-7
+sfr = "GPIO_MODE_REG.GPIO_8_MODE   ",   "Memory", 0xFFE028, 2, base=16, bitRange=8-9
+sfr = "GPIO_MODE_REG.GPIO_9_MODE   ",   "Memory", 0xFFE028, 2, base=16, bitRange=10-11
+sfr = "GPIO_MODE_REG.GPIO_1312_MODE",   "Memory", 0xFFE028, 2, base=16, bitRange=12
+sfr = "GPIO_MODE_REG.GPIO_14_MODE  ",   "Memory", 0xFFE028, 2, base=16, bitRange=13
+sfr = "GPIO_MODE_REG.GPIO_15_MODE  ",   "Memory", 0xFFE028, 2, base=16, bitRange=14
+
+sfr = "GPIO_PUPD_REG",                  "Memory", 0xFFE02A, 2, base=16
+
+sfr = "GPIO_INT_EN_REG",                "Memory", 0xFFE02C, 2, base=16
+
+sfr = "GPIO_DEBOUNCE_REG",              "Memory", 0xFFE02E, 2, base=16
+sfr = "GPIO_DEBOUNCE_REG.BOUNCE_2_0      ", "Memory", 0xFFE02E, 2, base=16, bitRange=0-2
+
+sfr = "GPI_DATA_REG",                   "Memory", 0xFFE030, 2, base=16
+
+sfr = "GPI_MODE_REG",                   "Memory", 0xFFE032, 2, base=16
+
+sfr = "GPI_PUPD_REG",                   "Memory", 0xFFE034, 2, base=16
+
+sfr = "GPI_INT_EN_REG",                 "Memory", 0xFFE036, 2, base=16
+
+sfr = "GPI_ADC_PROT_REG",               "Memory", 0xFFE038, 2, base=16
+
+;; UART registers
+
+sfr = "UART_CTRL_REG",                  "Memory", 0xFFE060, 2, base=16
+sfr = "UART_CTRL_REG.UART_REN      ",   "Memory", 0xFFE060, 2, base=16, bitRange=0
+sfr = "UART_CTRL_REG.UART_TEN      ",   "Memory", 0xFFE060, 2, base=16, bitRange=1
+sfr = "UART_CTRL_REG.BAUDRATE      ",   "Memory", 0xFFE060, 2, base=16, bitRange=2-4
+sfr = "UART_CTRL_REG.TI            ",   "Memory", 0xFFE060, 2, base=16, bitRange=5
+sfr = "UART_CTRL_REG.RI            ",   "Memory", 0xFFE060, 2, base=16, bitRange=6
+sfr = "UART_CTRL_REG.              ",   "Memory", 0xFFE060, 2, base=16, bitRange=7-8
+sfr = "UART_CTRL_REG.INV_URX       ",   "Memory", 0xFFE060, 2, base=16, bitRange=9
+sfr = "UART_CTRL_REG.INV_UTX       ",   "Memory", 0xFFE060, 2, base=16, bitRange=10
+
+sfr = "UART_RX_TX_REG",                 "Memory", 0xFFE062, 2, base=16
+
+sfr = "UART_CLEAR_TX_INT_REG",          "Memory", 0xFFE064, 2, base=16
+
+sfr = "UART_CLEAR_RX_INT_REG",          "Memory", 0xFFE066, 2, base=16
+
+sfr = "UART_ERROR_REG",                 "Memory", 0xFFE068, 2, base=16
+sfr = "UART_ERROR_REG.PAR_STATUS    ",  "Memory", 0xFFE068, 2, base=16, bitRange=0
+sfr = "UART_ERROR_REG.DMA_PARITY_ERROR ", "Memory", 0xFFE068, 2, base=16, bitRange=1
+
+sfr = "ACCESS_IN_OUT_REG",              "Memory", 0xFFE080, 2, base=16
+
+sfr = "ACCESS_CTRL_REG",                "Memory", 0xFFE082, 2, base=16
+sfr = "ACCESS_CTRL_REG.EN_ACCESS_BUS ", "Memory", 0xFFE082, 2, base=16, bitRange=0
+sfr = "ACCESS_CTRL_REG.ACKn          ", "Memory", 0xFFE082, 2, base=16, bitRange=1
+sfr = "ACCESS_CTRL_REG.SCL_VAL       ", "Memory", 0xFFE082, 2, base=16, bitRange=2
+sfr = "ACCESS_CTRL_REG.SDA_VAL       ", "Memory", 0xFFE082, 2, base=16, bitRange=3
+sfr = "ACCESS_CTRL_REG.ACCESS_INT_BIT", "Memory", 0xFFE082, 2, base=16, bitRange=4
+sfr = "ACCESS_CTRL_REG.EN_ACCESS_INT ", "Memory", 0xFFE082, 2, base=16, bitRange=5
+sfr = "ACCESS_CTRL_REG.SCL_OD        ", "Memory", 0xFFE082, 2, base=16, bitRange=6
+sfr = "ACCESS_CTRL_REG.SDA_OD        ", "Memory", 0xFFE082, 2, base=16, bitRange=7
+sfr = "ACCESS_CTRL_REG.SCK_NUM       ", "Memory", 0xFFE082, 2, base=16, bitRange=8
+sfr = "ACCESS_CTRL_REG.SCK_SEL       ", "Memory", 0xFFE082, 2, base=16, bitRange=9-10
+
+sfr = "ACCESS_CLEAR_INT_REG",           "Memory", 0xFFE084, 2, base=16
+
+;; ADC registers
+
+sfr = "ADC_CTRL_REG",                   "Memory", 0xFFE0B0, 2, base=16
+sfr = "ADC_CTRL_REG.ADC_START     ",    "Memory", 0xFFE0B0, 2, base=16, bitRange=0
+sfr = "ADC_CTRL_REG.ADC_MODE      ",    "Memory", 0xFFE0B0, 2, base=16, bitRange=1-2
+sfr = "ADC_CTRL_REG.RF_BG_TRIM_EN ",    "Memory", 0xFFE0B0, 2, base=16, bitRange=3
+sfr = "ADC_CTRL_REG.ADC_SEL       ",    "Memory", 0xFFE0B0, 2, base=16, bitRange=4-7
+sfr = "ADC_CTRL_REG.ADC_TEST      ",    "Memory", 0xFFE0B0, 2, base=16, bitRange=8-11
+sfr = "ADC_CTRL_REG.ADC_INT_BIT   ",    "Memory", 0xFFE0B0, 2, base=16, bitRange=12
+sfr = "ADC_CTRL_REG.ADC_MINT      ",    "Memory", 0xFFE0B0, 2, base=16, bitRange=13
+sfr = "ADC_CTRL_REG.ADC_AUX_SEL   ",    "Memory", 0xFFE0B0, 2, base=16, bitRange=14-15
+
+sfr = "ADC_CTRL1_REG",                  "Memory", 0xFFE0B2, 2, base=16
+
+sfr = "ADC_CLEAR_INT_REG",              "Memory", 0xFFE0B4, 2, base=16
+
+sfr = "ADC_REG",                        "Memory", 0xFFE0B6, 2, base=16
+
+sfr = "TIMER_CTRL_REG",                 "Memory", 0xFFE0C0, 2, base=16
+sfr = "TIMER_CTRL_REG.T1_CTRL       ",  "Memory", 0xFFE0C0, 2, base=16, bitRange=0
+sfr = "TIMER_CTRL_REG.T1_CLK_CTRL   ",  "Memory", 0xFFE0C0, 2, base=16, bitRange=1
+sfr = "TIMER_CTRL_REG.T1_MODE       ",  "Memory", 0xFFE0C0, 2, base=16, bitRange=2
+sfr = "TIMER_CTRL_REG.T1_CLK_DIV8   ",  "Memory", 0xFFE0C0, 2, base=16, bitRange=3
+sfr = "TIMER_CTRL_REG.WDOG_CTRL     ",  "Memory", 0xFFE0C0, 2, base=16, bitRange=4
+sfr = "TIMER_CTRL_REG.T2_CTRL       ",  "Memory", 0xFFE0C0, 2, base=16, bitRange=5
+sfr = "TIMER_CTRL_REG.T3_CTRL       ",  "Memory", 0xFFE0C0, 2, base=16, bitRange=6
+sfr = "TIMER_CTRL_REG.T4_CTRL       ",  "Memory", 0xFFE0C0, 2, base=16, bitRange=7
+sfr = "TIMER_CTRL_REG.T2_SIGD_EN    ",  "Memory", 0xFFE0C0, 2, base=16, bitRange=8
+
+sfr = "T1_RELOAD_M_REG",                "Memory", 0xFFE0C2, 2, base=16
+
+sfr = "T1_RELOAD_N_REG",                "Memory", 0xFFE0C4, 2, base=16
+
+sfr = "T2_DUTY_REG",                    "Memory", 0xFFE0C6, 2, base=16
+sfr = "T2_DUTY_REG.T2_DUTY1       ",    "Memory", 0xFFE0C6, 2, base=16, bitRange=0-7
+sfr = "T2_DUTY_REG.T2_DUTY2       ",    "Memory", 0xFFE0C6, 2, base=16, bitRange=8-15
+
+sfr = "T2_PRSC_REG",                    "Memory", 0xFFE0C8, 2, base=16
+
+sfr = "T3_DUTY_REG",                    "Memory", 0xFFE0CA, 2, base=16
+sfr = "T3_DUTY_REG.T3_DUTY1       ",    "Memory", 0xFFE0CA, 2, base=16, bitRange=0-7
+sfr = "T3_DUTY_REG.T3_DUTY2       ",    "Memory", 0xFFE0CA, 2, base=16, bitRange=8-15
+
+sfr = "T3_PRSC_REG",                    "Memory", 0xFFE0CC, 2, base=16
+
+sfr = "T4_DUTY_REG",                    "Memory", 0xFFE0CE, 2, base=16
+sfr = "T4_DUTY_REG.T4_DUTY1       ",    "Memory", 0xFFE0CE, 2, base=16, bitRange=0-7
+sfr = "T4_DUTY_REG.T4_DUTY2       ",    "Memory", 0xFFE0CE, 2, base=16, bitRange=8-15
+
+sfr = "T4_PRSC_REG",                    "Memory", 0xFFE0D0, 2, base=16
+
+sfr = "WATCHDOG_REG",                   "Memory", 0xFFE0E0, 2, base=16
+
+sfr = "CLK_DIV_REG",                    "Memory", 0xFFE102, 2, base=16
+sfr = "CLK_DIV_REG.CLK_DIV       ",     "Memory", 0xFFE102, 2, base=16, bitRange=0-2
+sfr = "CLK_DIV_REG.              ",     "Memory", 0xFFE102, 2, base=16, bitRange=3
+sfr = "CLK_DIV_REG.PTRD          ",     "Memory", 0xFFE102, 2, base=16, bitRange=4
+
+sfr = "SET_FREEZE_REG",                 "Memory", 0xFFE104, 2, base=16
+sfr = "SET_FREEZE_REG.FRZ_DIP       ",  "Memory", 0xFFE104, 2, base=16, bitRange=0
+sfr = "SET_FREEZE_REG.FRZ_USB       ",  "Memory", 0xFFE104, 2, base=16, bitRange=1
+sfr = "SET_FREEZE_REG.FRZ_TIM1      ",  "Memory", 0xFFE104, 2, base=16, bitRange=2
+sfr = "SET_FREEZE_REG.FRZ_WDOG      ",  "Memory", 0xFFE104, 2, base=16, bitRange=3
+sfr = "SET_FREEZE_REG.FRZ_DMA0      ",  "Memory", 0xFFE104, 2, base=16, bitRange=4
+sfr = "SET_FREEZE_REG.FRZ_DMA1      ",  "Memory", 0xFFE104, 2, base=16, bitRange=5
+sfr = "SET_FREEZE_REG.FRZ_DMA2      ",  "Memory", 0xFFE104, 2, base=16, bitRange=6
+sfr = "SET_FREEZE_REG.FRZ_DMA3      ",  "Memory", 0xFFE104, 2, base=16, bitRange=7
+
+sfr = "RESET_FREEZE_REG",               "Memory", 0xFFE106, 2, base=16
+sfr = "RESET_FREEZE_REG.FRZ_DIP       ", "Memory", 0xFFE106, 2, base=16, bitRange=0
+sfr = "RESET_FREEZE_REG.FRZ_USB       ", "Memory", 0xFFE106, 2, base=16, bitRange=1
+sfr = "RESET_FREEZE_REG.FRZ_TIM1      ", "Memory", 0xFFE106, 2, base=16, bitRange=2
+sfr = "RESET_FREEZE_REG.FRZ_WDOG      ", "Memory", 0xFFE106, 2, base=16, bitRange=3
+sfr = "RESET_FREEZE_REG.FRZ_DMA0      ", "Memory", 0xFFE106, 2, base=16, bitRange=4
+sfr = "RESET_FREEZE_REG.FRZ_DMA1      ", "Memory", 0xFFE106, 2, base=16, bitRange=5
+sfr = "RESET_FREEZE_REG.FRZ_DMA2      ", "Memory", 0xFFE106, 2, base=16, bitRange=6
+sfr = "RESET_FREEZE_REG.FRZ_DMA3      ", "Memory", 0xFFE106, 2, base=16, bitRange=7
+
+sfr = "DEBUG_REG",                      "Memory", 0xFFE108, 2, base=16
+sfr = "DEBUG_REG.CLK100_EDGE   ",       "Memory", 0xFFE108, 2, base=16, bitRange=0
+sfr = "DEBUG_REG.CLK100_NEG    ",       "Memory", 0xFFE108, 2, base=16, bitRange=1
+sfr = "DEBUG_REG.CLK100_POS    ",       "Memory", 0xFFE108, 2, base=16, bitRange=2
+sfr = "DEBUG_REG.CLK100_SRC    ",       "Memory", 0xFFE108, 2, base=16, bitRange=3
+sfr = "DEBUG_REG.ENV_B01       ",       "Memory", 0xFFE108, 2, base=16, bitRange=4
+sfr = "DEBUG_REG.READY_MI      ",       "Memory", 0xFFE108, 2, base=16, bitRange=5-6
+sfr = "DEBUG_REG.SW_RESET      ",       "Memory", 0xFFE108, 2, base=16, bitRange=7
+sfr = "DEBUG_REG.MODE0_PD      ",       "Memory", 0xFFE108, 2, base=16, bitRange=8
+sfr = "DEBUG_REG.EN_BURST      ",       "Memory", 0xFFE108, 2, base=16, bitRange=9
+sfr = "DEBUG_REG.EN_DMACK      ",       "Memory", 0xFFE108, 2, base=16, bitRange=10
+
+sfr = "ACS3_CTRL_REG",                  "Memory", 0xFFE122, 2, base=16
+sfr = "ACS3_CTRL_REG.HRD           ",   "Memory", 0xFFE122, 2, base=16, bitRange=0
+sfr = "ACS3_CTRL_REG.HWR           ",   "Memory", 0xFFE122, 2, base=16, bitRange=1
+sfr = "ACS3_CTRL_REG.SRD           ",   "Memory", 0xFFE122, 2, base=16, bitRange=2
+sfr = "ACS3_CTRL_REG.SWR           ",   "Memory", 0xFFE122, 2, base=16, bitRange=3
+sfr = "ACS3_CTRL_REG.IPST          ",   "Memory", 0xFFE122, 2, base=16, bitRange=4
+sfr = "ACS3_CTRL_REG.LW            ",   "Memory", 0xFFE122, 2, base=16, bitRange=5
+sfr = "ACS3_CTRL_REG.W             ",   "Memory", 0xFFE122, 2, base=16, bitRange=6-8
+sfr = "ACS3_CTRL_REG.PRDY          ",   "Memory", 0xFFE122, 2, base=16, bitRange=9
+
+sfr = "MEM_CONFIG_REG",                 "Memory", 0xFFE124, 2, base=16
+sfr = "MEM_CONFIG_REG.TOTAL_FLASH_SIZE ", "Memory", 0xFFE124, 2, base=16, bitRange=0-3
+sfr = "MEM_CONFIG_REG.              ",  "Memory", 0xFFE124, 2, base=16, bitRange=4
+sfr = "MEM_CONFIG_REG.EXT_MEMORY    ",  "Memory", 0xFFE124, 2, base=16, bitRange=5
+sfr = "MEM_CONFIG_REG.INT_ROM_SIZE  ",  "Memory", 0xFFE124, 2, base=16, bitRange=6-9
+sfr = "MEM_CONFIG_REG.AD0_PD        ",  "Memory", 0xFFE124, 2, base=16, bitRange=10
+
+sfr = "PC_START_REG",                   "Memory", 0xFFE20A, 2, base=16
+sfr = "PC_START_REG.PC_START      ",    "Memory", 0xFFE20A, 2, base=16, bitRange=0-11
+
+;; Flash registers
+
+sfr = "FLASH_CNTR_REG",                 "Memory", 0xFFE130, 2, base=16
+sfr = "FLASH_CNTR_REG.PROG_MODE     ",  "Memory", 0xFFE130, 2, base=16, bitRange=0-1
+sfr = "FLASH_CNTR_REG.FLASH_SEL2    ",  "Memory", 0xFFE130, 2, base=16, bitRange=2
+sfr = "FLASH_CNTR_REG.FLASH_SEL1    ",  "Memory", 0xFFE130, 2, base=16, bitRange=3
+sfr = "FLASH_CNTR_REG.PROG_WRS      ",  "Memory", 0xFFE130, 2, base=16, bitRange=4
+sfr = "FLASH_CNTR_REG.PROG_ERS      ",  "Memory", 0xFFE130, 2, base=16, bitRange=5
+sfr = "FLASH_CNTR_REG.PROG_INFO_SEL2 ", "Memory", 0xFFE130, 2, base=16, bitRange=6
+sfr = "FLASH_CNTR_REG.PROG_INFO_SEL1 ", "Memory", 0xFFE130, 2, base=16, bitRange=7
+sfr = "FLASH_CNTR_REG.PROG_RMIN     ",  "Memory", 0xFFE130, 2, base=16, bitRange=8
+sfr = "FLASH_CNTR_REG.FLASH_WPROT   ",  "Memory", 0xFFE130, 2, base=16, bitRange=9
+sfr = "FLASH_CNTR_REG.FLASH_RPROT   ",  "Memory", 0xFFE130, 2, base=16, bitRange=10
+
+sfr = "FLASH_PTNVH1_REG",               "Memory", 0xFFE132, 2, base=16
+
+sfr = "FLASH_PTPROG_REG",               "Memory", 0xFFE134, 2, base=16
+
+sfr = "FLASH_PTERASE_REG",              "Memory", 0xFFE136, 2, base=16
+
+sfr = "FLASH_PTME_REG",                 "Memory", 0xFFE138, 2, base=16
+
+;; DMA registers
+
+sfr = "DMA0_A_STARTL_REG",              "Memory", 0xFFE180, 2, base=16
+
+sfr = "DMA0_A_STARTH_REG",              "Memory", 0xFFE182, 2, base=16
+
+sfr = "DMA0_A_IDX_REG",                 "Memory", 0xFFE184, 2, base=16
+
+sfr = "DMA0_B_STARTL_REG",              "Memory", 0xFFE186, 2, base=16
+
+sfr = "DMA0_B_STARTH_REG",              "Memory", 0xFFE188, 2, base=16
+
+sfr = "DMA0_B_IDX_REG",                 "Memory", 0xFFE18A, 2, base=16
+
+sfr = "DMA0_INT_REG",                   "Memory", 0xFFE18C, 2, base=16
+
+sfr = "DMA0_LEN_REG",                   "Memory", 0xFFE18E, 2, base=16
+
+sfr = "DMA0_CTRL_REG",                  "Memory", 0xFFE190, 2, base=16
+sfr = "DMA0_CTRL_REG.DMA_ON        ",   "Memory", 0xFFE190, 2, base=16, bitRange=0
+sfr = "DMA0_CTRL_REG.BW            ",   "Memory", 0xFFE190, 2, base=16, bitRange=1
+sfr = "DMA0_CTRL_REG.DIR           ",   "Memory", 0xFFE190, 2, base=16, bitRange=2
+sfr = "DMA0_CTRL_REG.IND           ",   "Memory", 0xFFE190, 2, base=16, bitRange=3
+sfr = "DMA0_CTRL_REG.DINT_MODE     ",   "Memory", 0xFFE190, 2, base=16, bitRange=4
+sfr = "DMA0_CTRL_REG.DREQ_MODE     ",   "Memory", 0xFFE190, 2, base=16, bitRange=5
+sfr = "DMA0_CTRL_REG.BINC          ",   "Memory", 0xFFE190, 2, base=16, bitRange=6-7
+sfr = "DMA0_CTRL_REG.AINC          ",   "Memory", 0xFFE190, 2, base=16, bitRange=8-9
+sfr = "DMA0_CTRL_REG.CIRCULAR      ",   "Memory", 0xFFE190, 2, base=16, bitRange=10
+sfr = "DMA0_CTRL_REG.DREQ_LEVEL    ",   "Memory", 0xFFE190, 2, base=16, bitRange=11
+sfr = "DMA0_CTRL_REG.DMA_PRIO      ",   "Memory", 0xFFE190, 2, base=16, bitRange=12-13
+
+sfr = "DMA1_A_STARTL_REG",              "Memory", 0xFFE1A0, 2, base=16
+
+sfr = "DMA1_A_STARTH_REG",              "Memory", 0xFFE1A2, 2, base=16
+
+sfr = "DMA1_A_IDX_REG",                 "Memory", 0xFFE1A4, 2, base=16
+
+sfr = "DMA1_B_STARTL_REG",              "Memory", 0xFFE1A6, 2, base=16
+
+sfr = "DMA1_B_STARTH_REG",              "Memory", 0xFFE1A8, 2, base=16
+
+sfr = "DMA1_B_IDX_REG",                 "Memory", 0xFFE1AA, 2, base=16
+
+sfr = "DMA1_INT_REG",                   "Memory", 0xFFE1AC, 2, base=16
+
+sfr = "DMA1_LEN_REG",                   "Memory", 0xFFE1AE, 2, base=16
+
+sfr = "DMA1_CTRL_REG",                  "Memory", 0xFFE1B0, 2, base=16
+sfr = "DMA1_CTRL_REG.DMA_ON        ",   "Memory", 0xFFE1B0, 2, base=16, bitRange=0
+sfr = "DMA1_CTRL_REG.BW            ",   "Memory", 0xFFE1B0, 2, base=16, bitRange=1
+sfr = "DMA1_CTRL_REG.DIR           ",   "Memory", 0xFFE1B0, 2, base=16, bitRange=2
+sfr = "DMA1_CTRL_REG.IND           ",   "Memory", 0xFFE1B0, 2, base=16, bitRange=3
+sfr = "DMA1_CTRL_REG.DINT_MODE     ",   "Memory", 0xFFE1B0, 2, base=16, bitRange=4
+sfr = "DMA1_CTRL_REG.DREQ_MODE     ",   "Memory", 0xFFE1B0, 2, base=16, bitRange=5
+sfr = "DMA1_CTRL_REG.BINC          ",   "Memory", 0xFFE1B0, 2, base=16, bitRange=6-7
+sfr = "DMA1_CTRL_REG.AINC          ",   "Memory", 0xFFE1B0, 2, base=16, bitRange=8-9
+sfr = "DMA1_CTRL_REG.CIRCULAR      ",   "Memory", 0xFFE1B0, 2, base=16, bitRange=10
+sfr = "DMA1_CTRL_REG.DREQ_LEVEL    ",   "Memory", 0xFFE1B0, 2, base=16, bitRange=11
+sfr = "DMA1_CTRL_REG.DMA_PRIO      ",   "Memory", 0xFFE1B0, 2, base=16, bitRange=12-13
+
+sfr = "DMA2_A_STARTL_REG",              "Memory", 0xFFE1C0, 2, base=16
+
+sfr = "DMA2_A_STARTH_REG",              "Memory", 0xFFE1C2, 2, base=16
+
+sfr = "DMA2_A_IDX_REG",                 "Memory", 0xFFE1C4, 2, base=16
+
+sfr = "DMA2_B_STARTL_REG",              "Memory", 0xFFE1C6, 2, base=16
+
+sfr = "DMA2_B_STARTH_REG",              "Memory", 0xFFE1C8, 2, base=16
+
+sfr = "DMA2_B_IDX_REG",                 "Memory", 0xFFE1CA, 2, base=16
+
+sfr = "DMA2_INT_REG",                   "Memory", 0xFFE1CC, 2, base=16
+
+sfr = "DMA2_LEN_REG",                   "Memory", 0xFFE1CE, 2, base=16
+
+sfr = "DMA2_CTRL_REG",                  "Memory", 0xFFE1D0, 2, base=16
+sfr = "DMA2_CTRL_REG.DMA_ON        ",   "Memory", 0xFFE1D0, 2, base=16, bitRange=0
+sfr = "DMA2_CTRL_REG.BW            ",   "Memory", 0xFFE1D0, 2, base=16, bitRange=1
+sfr = "DMA2_CTRL_REG.DIR           ",   "Memory", 0xFFE1D0, 2, base=16, bitRange=2
+sfr = "DMA2_CTRL_REG.IND           ",   "Memory", 0xFFE1D0, 2, base=16, bitRange=3
+sfr = "DMA2_CTRL_REG.DINT_MODE     ",   "Memory", 0xFFE1D0, 2, base=16, bitRange=4
+sfr = "DMA2_CTRL_REG.DREQ_MODE     ",   "Memory", 0xFFE1D0, 2, base=16, bitRange=5
+sfr = "DMA2_CTRL_REG.BINC          ",   "Memory", 0xFFE1D0, 2, base=16, bitRange=6-7
+sfr = "DMA2_CTRL_REG.AINC          ",   "Memory", 0xFFE1D0, 2, base=16, bitRange=8-9
+sfr = "DMA2_CTRL_REG.CIRCULAR      ",   "Memory", 0xFFE1D0, 2, base=16, bitRange=10
+sfr = "DMA2_CTRL_REG.DREQ_LEVEL    ",   "Memory", 0xFFE1D0, 2, base=16, bitRange=11
+sfr = "DMA2_CTRL_REG.DMA_PRIO      ",   "Memory", 0xFFE1D0, 2, base=16, bitRange=12-13
+
+sfr = "DMA3_A_STARTL_REG",              "Memory", 0xFFE1E0, 2, base=16
+
+sfr = "DMA3_A_STARTH_REG",              "Memory", 0xFFE1E2, 2, base=16
+
+sfr = "DMA3_A_IDX_REG",                 "Memory", 0xFFE1E4, 2, base=16
+
+sfr = "DMA3_B_STARTL_REG",              "Memory", 0xFFE1E6, 2, base=16
+
+sfr = "DMA3_B_STARTH_REG",              "Memory", 0xFFE1E8, 2, base=16
+
+sfr = "DMA3_B_IDX_REG",                 "Memory", 0xFFE1EA, 2, base=16
+
+sfr = "DMA3_INT_REG",                   "Memory", 0xFFE1EC, 2, base=16
+
+sfr = "DMA3_LEN_REG",                   "Memory", 0xFFE1EE, 2, base=16
+
+sfr = "DMA3_CTRL_REG",                  "Memory", 0xFFE1F0, 2, base=16
+sfr = "DMA3_CTRL_REG.DMA_ON        ",   "Memory", 0xFFE1F0, 2, base=16, bitRange=0
+sfr = "DMA3_CTRL_REG.BW            ",   "Memory", 0xFFE1F0, 2, base=16, bitRange=1
+sfr = "DMA3_CTRL_REG.DIR           ",   "Memory", 0xFFE1F0, 2, base=16, bitRange=2
+sfr = "DMA3_CTRL_REG.IND           ",   "Memory", 0xFFE1F0, 2, base=16, bitRange=3
+sfr = "DMA3_CTRL_REG.DINT_MODE     ",   "Memory", 0xFFE1F0, 2, base=16, bitRange=4
+sfr = "DMA3_CTRL_REG.DREQ_MODE     ",   "Memory", 0xFFE1F0, 2, base=16, bitRange=5
+sfr = "DMA3_CTRL_REG.BINC          ",   "Memory", 0xFFE1F0, 2, base=16, bitRange=6-7
+sfr = "DMA3_CTRL_REG.AINC          ",   "Memory", 0xFFE1F0, 2, base=16, bitRange=8-9
+sfr = "DMA3_CTRL_REG.CIRCULAR      ",   "Memory", 0xFFE1F0, 2, base=16, bitRange=10
+sfr = "DMA3_CTRL_REG.DREQ_LEVEL    ",   "Memory", 0xFFE1F0, 2, base=16, bitRange=11
+sfr = "DMA3_CTRL_REG.DMA_PRIO      ",   "Memory", 0xFFE1F0, 2, base=16, bitRange=12-13
+
+;; Interrupt registers
+
+sfr = "SET_INT_PENDING_REG",            "Memory", 0xFFE200, 2, base=16
+sfr = "SET_INT_PENDING_REG.ACCESS_INT_PEND ", "Memory", 0xFFE200, 2, base=16, bitRange=0
+sfr = "SET_INT_PENDING_REG.KEYB_INT_PEND   ", "Memory", 0xFFE200, 2, base=16, bitRange=1
+sfr = "SET_INT_PENDING_REG.DMA1_INT_PEND   ", "Memory", 0xFFE200, 2, base=16, bitRange=2
+sfr = "SET_INT_PENDING_REG.USB_CLASSD_INT_PEND ", "Memory", 0xFFE200, 2, base=16, bitRange=3
+sfr = "SET_INT_PENDING_REG.UART_R1_INT_PEND ", "Memory", 0xFFE200, 2, base=16, bitRange=4
+sfr = "SET_INT_PENDING_REG.UART_T1_INT_PEND ", "Memory", 0xFFE200, 2, base=16, bitRange=5
+sfr = "SET_INT_PENDING_REG.ADC_INT_PEND    ", "Memory", 0xFFE200, 2, base=16, bitRange=6
+sfr = "SET_INT_PENDING_REG.SW_INT_PEND     ", "Memory", 0xFFE200, 2, base=16, bitRange=7
+sfr = "SET_INT_PENDING_REG.TIM1_INT_PEND   ", "Memory", 0xFFE200, 2, base=16, bitRange=8
+sfr = "SET_INT_PENDING_REG.CLK100_INT_PEND ", "Memory", 0xFFE200, 2, base=16, bitRange=9
+sfr = "SET_INT_PENDING_REG.DIP_INT_PEND    ", "Memory", 0xFFE200, 2, base=16, bitRange=10
+sfr = "SET_INT_PENDING_REG.DSP_INT_PEND    ", "Memory", 0xFFE200, 2, base=16, bitRange=11
+
+sfr = "RESET_INT_PENDING_REG",          "Memory", 0xFFE202, 2, base=16
+sfr = "RESET_INT_PENDING_REG.ACCESS_INT_PEND ", "Memory", 0xFFE202, 2, base=16, bitRange=0
+sfr = "RESET_INT_PENDING_REG.KEYB_INT_PEND   ", "Memory", 0xFFE202, 2, base=16, bitRange=1
+sfr = "RESET_INT_PENDING_REG.DMA1_INT_PEND   ", "Memory", 0xFFE202, 2, base=16, bitRange=2
+sfr = "RESET_INT_PENDING_REG.USB_CLASSD_INT_PEND ", "Memory", 0xFFE202, 2, base=16, bitRange=3
+sfr = "RESET_INT_PENDING_REG.UART_RI_INT_PEND ", "Memory", 0xFFE202, 2, base=16, bitRange=4
+sfr = "RESET_INT_PENDING_REG.UART_TI_INT_PEND ", "Memory", 0xFFE202, 2, base=16, bitRange=5
+sfr = "RESET_INT_PENDING_REG.ADC_INT_PEND    ", "Memory", 0xFFE202, 2, base=16, bitRange=6
+sfr = "RESET_INT_PENDING_REG.SW_INT_PEND     ", "Memory", 0xFFE202, 2, base=16, bitRange=7
+sfr = "RESET_INT_PENDING_REG.TIM1_INT_PEND   ", "Memory", 0xFFE202, 2, base=16, bitRange=8
+sfr = "RESET_INT_PENDING_REG.CLK100_INT_PEND ", "Memory", 0xFFE202, 2, base=16, bitRange=9
+sfr = "RESET_INT_PENDING_REG.DIP_INT_PEND    ", "Memory", 0xFFE202, 2, base=16, bitRange=10
+sfr = "RESET_INT_PENDING_REG.DSP_INT_PEND    ", "Memory", 0xFFE202, 2, base=16, bitRange=11
+
+sfr = "INT0_PRIORITY_REG",              "Memory", 0xFFE204, 2, base=16
+sfr = "INT0_PRIORITY_REG.TIM1_INT_PRIO ", "Memory", 0xFFE204, 2, base=16, bitRange=0-2
+sfr = "INT0_PRIORITY_REG.              ", "Memory", 0xFFE204, 2, base=16, bitRange=3
+sfr = "INT0_PRIORITY_REG.CLK100_INT_PRIO ", "Memory", 0xFFE204, 2, base=16, bitRange=4-6
+sfr = "INT0_PRIORITY_REG.              ", "Memory", 0xFFE204, 2, base=16, bitRange=7
+sfr = "INT0_PRIORITY_REG.DIP_INT_PRIO  ", "Memory", 0xFFE204, 2, base=16, bitRange=8-10
+sfr = "INT0_PRIORITY_REG.              ", "Memory", 0xFFE204, 2, base=16, bitRange=11
+sfr = "INT0_PRIORITY_REG.DSP_INT_PRIO  ", "Memory", 0xFFE204, 2, base=16, bitRange=12-14
+
+sfr = "INT1_PRIORITY_REG",              "Memory", 0xFFE206, 2, base=16
+sfr = "INT1_PRIORITY_REG.UART_RI_INT_PRIO ", "Memory", 0xFFE206, 2, base=16, bitRange=0-2
+sfr = "INT1_PRIORITY_REG.              ", "Memory", 0xFFE206, 2, base=16, bitRange=3
+sfr = "INT1_PRIORITY_REG.UART_TI_INT_PRIO ", "Memory", 0xFFE206, 2, base=16, bitRange=4-6
+sfr = "INT1_PRIORITY_REG.              ", "Memory", 0xFFE206, 2, base=16, bitRange=7
+sfr = "INT1_PRIORITY_REG.ADC_INT_PRIO  ", "Memory", 0xFFE206, 2, base=16, bitRange=8-10
+sfr = "INT1_PRIORITY_REG.              ", "Memory", 0xFFE206, 2, base=16, bitRange=11
+sfr = "INT1_PRIORITY_REG.SW_INT_PRIO   ", "Memory", 0xFFE206, 2, base=16, bitRange=12-14
+
+sfr = "INT2_PRIORITY_REG",              "Memory", 0xFFE208, 2, base=16
+sfr = "INT2_PRIORITY_REG.ACCESS_INT_PRIO ", "Memory", 0xFFE208, 2, base=16, bitRange=0-2
+sfr = "INT2_PRIORITY_REG.              ", "Memory", 0xFFE208, 2, base=16, bitRange=3
+sfr = "INT2_PRIORITY_REG.KEYB_INT_PRIO ", "Memory", 0xFFE208, 2, base=16, bitRange=4-6
+sfr = "INT2_PRIORITY_REG.              ", "Memory", 0xFFE208, 2, base=16, bitRange=7
+sfr = "INT2_PRIORITY_REG.DMA1_INT_PRIO ", "Memory", 0xFFE208, 2, base=16, bitRange=8-10
+sfr = "INT2_PRIORITY_REG.              ", "Memory", 0xFFE208, 2, base=16, bitRange=11
+sfr = "INT2_PRIORITY_REG.USB_INT_PRIO  ", "Memory", 0xFFE208, 2, base=16, bitRange=12-14
+
+;; Codec registers
+
+sfr = "CODEC_MIC_REG",                  "Memory", 0xFFE220, 2, base=16
+sfr = "CODEC_MIC_REG.MIC_MODE      ",   "Memory", 0xFFE220, 2, base=16, bitRange=0-1
+sfr = "CODEC_MIC_REG.MIC_PD        ",   "Memory", 0xFFE220, 2, base=16, bitRange=2
+sfr = "CODEC_MIC_REG.MIC_MUTE      ",   "Memory", 0xFFE220, 2, base=16, bitRange=3
+sfr = "CODEC_MIC_REG.MIC_GAIN      ",   "Memory", 0xFFE220, 2, base=16, bitRange=4-7
+sfr = "CODEC_MIC_REG.OFFCOM_SG     ",   "Memory", 0xFFE220, 2, base=16, bitRange=8
+sfr = "CODEC_MIC_REG.OFFCOM_ON     ",   "Memory", 0xFFE220, 2, base=16, bitRange=9
+sfr = "CODEC_MIC_REG.DSP_CTRL      ",   "Memory", 0xFFE220, 2, base=16, bitRange=10
+
+sfr = "CODEC_LSR_REG",                  "Memory", 0xFFE222, 2, base=16
+sfr = "CODEC_LSR_REG.LSR_MODE      ",   "Memory", 0xFFE222, 2, base=16, bitRange=0-1
+sfr = "CODEC_LSR_REG.LSR_PD        ",   "Memory", 0xFFE222, 2, base=16, bitRange=2
+sfr = "CODEC_LSR_REG.LSREN_SE      ",   "Memory", 0xFFE222, 2, base=16, bitRange=3
+sfr = "CODEC_LSR_REG.LSRATT        ",   "Memory", 0xFFE222, 2, base=16, bitRange=4-6
+
+sfr = "CODEC_VREF_REG",                 "Memory", 0xFFE224, 2, base=16
+sfr = "CODEC_VREF_REG.VREF_PD       ",  "Memory", 0xFFE224, 2, base=16, bitRange=0
+sfr = "CODEC_VREF_REG.AGND_INIT     ",  "Memory", 0xFFE224, 2, base=16, bitRange=1
+sfr = "CODEC_VREF_REG.AGND_PD       ",  "Memory", 0xFFE224, 2, base=16, bitRange=2
+sfr = "CODEC_VREF_REG.VBUF_INIT     ",  "Memory", 0xFFE224, 2, base=16, bitRange=3
+sfr = "CODEC_VREF_REG.AMP1V5_PD     ",  "Memory", 0xFFE224, 2, base=16, bitRange=4
+sfr = "CODEC_VREF_REG.VREF_BG_PD    ",  "Memory", 0xFFE224, 2, base=16, bitRange=5
+sfr = "CODEC_VREF_REG.BIAS_PD       ",  "Memory", 0xFFE224, 2, base=16, bitRange=6
+
+sfr = "CODEC_ADDA_REG",                 "Memory", 0xFFE228, 2, base=16
+sfr = "CODEC_ADDA_REG.AD_PD         ",  "Memory", 0xFFE228, 2, base=16, bitRange=0
+sfr = "CODEC_ADDA_REG.DA_PD         ",  "Memory", 0xFFE228, 2, base=16, bitRange=1
+sfr = "CODEC_ADDA_REG.DA_DITH_OFF   ",  "Memory", 0xFFE228, 2, base=16, bitRange=2
+sfr = "CODEC_ADDA_REG.AD_DITH_OFF   ",  "Memory", 0xFFE228, 2, base=16, bitRange=3
+sfr = "CODEC_ADDA_REG.REFINT_PD     ",  "Memory", 0xFFE228, 2, base=16, bitRange=4
+sfr = "CODEC_ADDA_REG.              ",  "Memory", 0xFFE228, 2, base=16, bitRange=5-7
+sfr = "CODEC_ADDA_REG.ADDA_COFF     ",  "Memory", 0xFFE228, 2, base=16, bitRange=8
+sfr = "CODEC_ADDA_REG.              ",  "Memory", 0xFFE228, 2, base=16, bitRange=9
+sfr = "CODEC_ADDA_REG.CODEC_AUTO_SYNC ", "Memory", 0xFFE228, 2, base=16, bitRange=10
+
+sfr = "CODEC_OFFSET1_REG",              "Memory", 0xFFE22A, 2, base=16
+
+sfr = "CODEC_TEST_CTRL_REG",            "Memory", 0xFFE22C, 2, base=16
+sfr = "CODEC_TEST_CTRL_REG.TCR           ", "Memory", 0xFFE22C, 2, base=16, bitRange=0-11
+sfr = "CODEC_TEST_CTRL_REG.COR_ON        ", "Memory", 0xFFE22C, 2, base=16, bitRange=12
+sfr = "CODEC_TEST_CTRL_REG.COR_STAT      ", "Memory", 0xFFE22C, 2, base=16, bitRange=13
+
+sfr = "CODEC_OFFSET2_REG",              "Memory", 0xFFE22E, 2, base=16
+
+;; GenDSP registers
+
+sfr = "DSP_CTRL_REG",                   "Memory", 0xFFE240, 2, base=16
+sfr = "DSP_CTRL_REG.AGC_PD        ",    "Memory", 0xFFE240, 2, base=16, bitRange=0
+sfr = "DSP_CTRL_REG.COD_PD        ",    "Memory", 0xFFE240, 2, base=16, bitRange=1
+sfr = "DSP_CTRL_REG.GDSP_PD       ",    "Memory", 0xFFE240, 2, base=16, bitRange=2
+
+sfr = "DSP_STATUS_REG",                 "Memory", 0xFFE242, 2, base=16
+sfr = "DSP_STATUS_REG.VECTOR        ",  "Memory", 0xFFE242, 2, base=16, bitRange=0-12
+sfr = "DSP_STATUS_REG.              ",  "Memory", 0xFFE242, 2, base=16, bitRange=13-14
+sfr = "DSP_STATUS_REG.OVERFLOW      ",  "Memory", 0xFFE242, 2, base=16, bitRange=15
+
+sfr = "DSP_INT_MASK_REG",               "Memory", 0xFFE244, 2, base=16
+sfr = "DSP_INT_MASK_REG.M_VECTOR      ", "Memory", 0xFFE244, 2, base=16, bitRange=0-12
+sfr = "DSP_INT_MASK_REG.              ", "Memory", 0xFFE244, 2, base=16, bitRange=13-14
+sfr = "DSP_INT_MASK_REG.M_OVERFLOW    ", "Memory", 0xFFE244, 2, base=16, bitRange=15
+
+sfr = "DSP_MAIN_CNT_REG",               "Memory", 0xFFE246, 2, base=16
+
+sfr = "DSP_ADDR_REG",                   "Memory", 0xFFE258, 2, base=16
+sfr = "DSP_ADDR_REG.DSP_ADDR      ",    "Memory", 0xFFE258, 2, base=16, bitRange=0-12
+
+sfr = "DSP_CTRL2_REG",                  "Memory", 0xFFE25C, 2, base=16
+sfr = "DSP_CTRL2_REG.CODEC_AD_FORM ",   "Memory", 0xFFE25C, 2, base=16, bitRange=0
+
+sfr = "DSP_SCP_REG",                    "Memory", 0xFFE25E, 2, base=16
+sfr = "DSP_SCP_REG.DSP_SCP_PC    ",     "Memory", 0xFFE25E, 2, base=16, bitRange=0-12
+
+;; DIP/BMC registers
+
+sfr = "DIP_STACK_REG",                  "Memory", 0xFFE300, 2, base=16
+
+sfr = "DIP_PC_REG",                     "Memory", 0xFFE302, 2, base=16
+sfr = "DIP_PC_REG.DIP_PC        ",      "Memory", 0xFFE302, 2, base=16, bitRange=0-7
+sfr = "DIP_PC_REG.DIP_BANK      ",      "Memory", 0xFFE302, 2, base=16, bitRange=8
+
+sfr = "DIP_STATUS_REG",                 "Memory", 0xFFE304, 2, base=16
+sfr = "DIP_STATUS_REG.DIP_INT_VEC   ",  "Memory", 0xFFE304, 2, base=16, bitRange=0-3
+sfr = "DIP_STATUS_REG.S0011_INT     ",  "Memory", 0xFFE304, 2, base=16, bitRange=4
+sfr = "DIP_STATUS_REG.DIP_BRK_INT   ",  "Memory", 0xFFE304, 2, base=16, bitRange=5
+sfr = "DIP_STATUS_REG.PRESCALER     ",  "Memory", 0xFFE304, 2, base=16, bitRange=6
+sfr = "DIP_STATUS_REG.URST          ",  "Memory", 0xFFE304, 2, base=16, bitRange=7
+
+sfr = "DIP_CTRL_REG",                   "Memory", 0xFFE306, 2, base=16
+sfr = "DIP_CTRL_REG.DIP_INT_VEC   ",    "Memory", 0xFFE306, 2, base=16, bitRange=0-3
+sfr = "DIP_CTRL_REG.S0011_INT     ",    "Memory", 0xFFE306, 2, base=16, bitRange=4
+sfr = "DIP_CTRL_REG.DIP_BRK_INT   ",    "Memory", 0xFFE306, 2, base=16, bitRange=5
+sfr = "DIP_CTRL_REG.PRESCALER     ",    "Memory", 0xFFE306, 2, base=16, bitRange=6
+sfr = "DIP_CTRL_REG.URST          ",    "Memory", 0xFFE306, 2, base=16, bitRange=7
+
+sfr = "DIP_STATUS1_REG",                "Memory", 0xFFE308, 2, base=16
+sfr = "DIP_STATUS1_REG.DIP_VNMI_VEC  ", "Memory", 0xFFE308, 2, base=16, bitRange=0-3
+
+sfr = "DIP_CTRL1_REG",                  "Memory", 0xFFE30A, 2, base=16
+sfr = "DIP_CTRL1_REG.DIP_VNMI_VEC  ",   "Memory", 0xFFE30A, 2, base=16, bitRange=0-3
+
+sfr = "DIP_SLOT_NUMBER_REG",            "Memory", 0xFFE30C, 2, base=16
+sfr = "DIP_SLOT_NUMBER_REG.SLOT_CNTER    ", "Memory", 0xFFE30C, 2, base=16, bitRange=0-4
+
+sfr = "DIP_CTRL2_REG",                  "Memory", 0xFFE30E, 2, base=16
+sfr = "DIP_CTRL2_REG.              ",   "Memory", 0xFFE30E, 2, base=16, bitRange=0
+sfr = "DIP_CTRL2_REG.PRE_ACT       ",   "Memory", 0xFFE30E, 2, base=16, bitRange=1
+sfr = "DIP_CTRL2_REG.BRK_PRE_OVR   ",   "Memory", 0xFFE30E, 2, base=16, bitRange=2
+sfr = "DIP_CTRL2_REG.              ",   "Memory", 0xFFE30E, 2, base=16, bitRange=3
+sfr = "DIP_CTRL2_REG.S0011_INT     ",   "Memory", 0xFFE30E, 2, base=16, bitRange=4
+sfr = "DIP_CTRL2_REG.DIP_BRK       ",   "Memory", 0xFFE30E, 2, base=16, bitRange=5
+
+sfr = "DIP_USB_PHASE_REG",              "Memory", 0xFFE310, 2, base=16
+
+;; Clock divider registers
+
+sfr = "TIM_CTRL_REG",                   "Memory", 0xFFE320, 2, base=16
+sfr = "TIM_CTRL_REG.SYSMODE       ",    "Memory", 0xFFE320, 2, base=16, bitRange=0-1
+sfr = "TIM_CTRL_REG.DBUF          ",    "Memory", 0xFFE320, 2, base=16, bitRange=2
+sfr = "TIM_CTRL_REG.SYSPLUS       ",    "Memory", 0xFFE320, 2, base=16, bitRange=3
+sfr = "TIM_CTRL_REG.SYSCLK430     ",    "Memory", 0xFFE320, 2, base=16, bitRange=4
+
+sfr = "CLK_CTRL_REG",                   "Memory", 0xFFE322, 2, base=16
+sfr = "CLK_CTRL_REG.TESTMODE_SEL  ",    "Memory", 0xFFE322, 2, base=16, bitRange=0
+sfr = "CLK_CTRL_REG.CP_ON         ",    "Memory", 0xFFE322, 2, base=16, bitRange=1
+sfr = "CLK_CTRL_REG.XDIV          ",    "Memory", 0xFFE322, 2, base=16, bitRange=2
+sfr = "CLK_CTRL_REG.PLL_BYPASSn   ",    "Memory", 0xFFE322, 2, base=16, bitRange=3
+sfr = "CLK_CTRL_REG.VCO_ON        ",    "Memory", 0xFFE322, 2, base=16, bitRange=4
+sfr = "CLK_CTRL_REG.LPF_SEL       ",    "Memory", 0xFFE322, 2, base=16, bitRange=5
+sfr = "CLK_CTRL_REG.              ",    "Memory", 0xFFE322, 2, base=16, bitRange=6-15
+
+sfr = "PLL_DIV_REG",                    "Memory", 0xFFE324, 2, base=16
+sfr = "PLL_DIV_REG.XD            ",     "Memory", 0xFFE324, 2, base=16, bitRange=0-6
+sfr = "PLL_DIV_REG.DIV2          ",     "Memory", 0xFFE324, 2, base=16, bitRange=7
+sfr = "PLL_DIV_REG.DIV1          ",     "Memory", 0xFFE324, 2, base=16, bitRange=8
+sfr = "PLL_DIV_REG.VD            ",     "Memory", 0xFFE324, 2, base=16, bitRange=9-12
+sfr = "PLL_DIV_REG.DIV4          ",     "Memory", 0xFFE324, 2, base=16, bitRange=13
+sfr = "PLL_DIV_REG.DIV3          ",     "Memory", 0xFFE324, 2, base=16, bitRange=14
+
+sfr = "PER_DIV_REG",                    "Memory", 0xFFE326, 2, base=16
+sfr = "PER_DIV_REG.PER_DIV       ",     "Memory", 0xFFE326, 2, base=16, bitRange=0-5
+sfr = "PER_DIV_REG.              ",     "Memory", 0xFFE326, 2, base=16, bitRange=6
+sfr = "PER_DIV_REG.PER_CLK_SEL   ",     "Memory", 0xFFE326, 2, base=16, bitRange=7
+
+sfr = "CODEC_DIV_REG",                  "Memory", 0xFFE328, 2, base=16
+sfr = "CODEC_DIV_REG.CODEC_DIV     ",   "Memory", 0xFFE328, 2, base=16, bitRange=0-5
+sfr = "CODEC_DIV_REG.              ",   "Memory", 0xFFE328, 2, base=16, bitRange=6-15
+
+sfr = "FREQ_TRIM_REG",                  "Memory", 0xFFE32A, 2, base=16
+sfr = "FREQ_TRIM_REG.FINE_ADJ      ",   "Memory", 0xFFE32A, 2, base=16, bitRange=0-4
+sfr = "FREQ_TRIM_REG.COARSE_ADJ    ",   "Memory", 0xFFE32A, 2, base=16, bitRange=5-7
+sfr = "FREQ_TRIM_REG.CL_SEL        ",   "Memory", 0xFFE32A, 2, base=16, bitRange=8
+sfr = "FREQ_TRIM_REG.OSC_OK        ",   "Memory", 0xFFE32A, 2, base=16, bitRange=9
+
+sfr = "BMC_CTRL_REG",                   "Memory", 0xFFE380, 2, base=16
+sfr = "BMC_CTRL_REG.              ",    "Memory", 0xFFE380, 2, base=16, bitRange=0-3
+sfr = "BMC_CTRL_REG.GAUSS_REF     ",    "Memory", 0xFFE380, 2, base=16, bitRange=4
+sfr = "BMC_CTRL_REG.              ",    "Memory", 0xFFE380, 2, base=16, bitRange=5-7
+sfr = "BMC_CTRL_REG.SIO_PD        ",    "Memory", 0xFFE380, 2, base=16, bitRange=8
+sfr = "BMC_CTRL_REG.              ",    "Memory", 0xFFE380, 2, base=16, bitRange=9-12
+sfr = "BMC_CTRL_REG.BCNT_INH      ",    "Memory", 0xFFE380, 2, base=16, bitRange=13
+sfr = "BMC_CTRL_REG.              ",    "Memory", 0xFFE380, 2, base=16, bitRange=14-15
+
+sfr = "BMC_CTRL2_REG",                  "Memory", 0xFFE382, 2, base=16
+sfr = "BMC_CTRL2_REG.DAC_TEST      ",   "Memory", 0xFFE382, 2, base=16, bitRange=0-2
+sfr = "BMC_CTRL2_REG.RCV_CTR       ",   "Memory", 0xFFE382, 2, base=16, bitRange=3-7
+sfr = "BMC_CTRL2_REG.              ",   "Memory", 0xFFE382, 2, base=16, bitRange=8-15
+
+sfr = "BMC_TX_SFIELDL_REG",             "Memory", 0xFFE384, 2, base=16
+
+sfr = "BMC_TX_SFIELDH_REG",             "Memory", 0xFFE386, 2, base=16
+
+sfr = "BMC_RX_SFIELDL_REG",             "Memory", 0xFFE388, 2, base=16
+
+sfr = "BMC_RX_SFIELDH_REG",             "Memory", 0xFFE38A, 2, base=16
+
+;; USB registers
+
+sfr = "USB_MCTRL_REG",                  "Memory", 0xFFE400, 2, base=16
+sfr = "USB_MCTRL_REG.USBEN         ",   "Memory", 0xFFE400, 2, base=16, bitRange=0
+sfr = "USB_MCTRL_REG.USB_DBG       ",   "Memory", 0xFFE400, 2, base=16, bitRange=1
+sfr = "USB_MCTRL_REG.              ",   "Memory", 0xFFE400, 2, base=16, bitRange=2
+sfr = "USB_MCTRL_REG.USB_NAT       ",   "Memory", 0xFFE400, 2, base=16, bitRange=3
+sfr = "USB_MCTRL_REG.LSMODE        ",   "Memory", 0xFFE400, 2, base=16, bitRange=4
+
+sfr = "USB_XCVDIAG_REG",                "Memory", 0xFFE402, 2, base=16
+sfr = "USB_XCVDIAG_REG.USB_XCV_TEST  ", "Memory", 0xFFE402, 2, base=16, bitRange=0
+sfr = "USB_XCVDIAG_REG.USB_XCV_TXm   ", "Memory", 0xFFE402, 2, base=16, bitRange=1
+sfr = "USB_XCVDIAG_REG.USB_XCV_TXp   ", "Memory", 0xFFE402, 2, base=16, bitRange=2
+sfr = "USB_XCVDIAG_REG.USB_XCV_TXEN  ", "Memory", 0xFFE402, 2, base=16, bitRange=3
+sfr = "USB_XCVDIAG_REG.              ", "Memory", 0xFFE402, 2, base=16, bitRange=4
+sfr = "USB_XCVDIAG_REG.USB_RCV       ", "Memory", 0xFFE402, 2, base=16, bitRange=5
+sfr = "USB_XCVDIAG_REG.USB_VMIN      ", "Memory", 0xFFE402, 2, base=16, bitRange=6
+sfr = "USB_XCVDIAG_REG.USB_VPIN      ", "Memory", 0xFFE402, 2, base=16, bitRange=7
+
+sfr = "USB_TCR_REG",                    "Memory", 0xFFE404, 2, base=16
+sfr = "USB_TCR_REG.USB_CADJ      ",     "Memory", 0xFFE404, 2, base=16, bitRange=0-4
+sfr = "USB_TCR_REG.USB_VADJ      ",     "Memory", 0xFFE404, 2, base=16, bitRange=5-7
+
+sfr = "USB_UTR_REG",                    "Memory", 0xFFE406, 2, base=16
+sfr = "USB_UTR_REG.USB_UTR_RES   ",     "Memory", 0xFFE406, 2, base=16, bitRange=0-4
+sfr = "USB_UTR_REG.USB_SF        ",     "Memory", 0xFFE406, 2, base=16, bitRange=5
+sfr = "USB_UTR_REG.USB_NCRC      ",     "Memory", 0xFFE406, 2, base=16, bitRange=6
+sfr = "USB_UTR_REG.USB_DIAG      ",     "Memory", 0xFFE406, 2, base=16, bitRange=7
+
+sfr = "USB_FAR_REG",                    "Memory", 0xFFE408, 2, base=16
+sfr = "USB_FAR_REG.USB_AD        ",     "Memory", 0xFFE408, 2, base=16, bitRange=0-6
+sfr = "USB_FAR_REG.USB_AD_EN     ",     "Memory", 0xFFE408, 2, base=16, bitRange=7
+
+sfr = "USB_NFSR_REG",                   "Memory", 0xFFE40A, 2, base=16
+sfr = "USB_NFSR_REG.USB_NFS       ",    "Memory", 0xFFE40A, 2, base=16, bitRange=0-1
+
+sfr = "USB_MAEV_REG",                   "Memory", 0xFFE40C, 2, base=16
+sfr = "USB_MAEV_REG.USB_WARN      ",    "Memory", 0xFFE40C, 2, base=16, bitRange=0
+sfr = "USB_MAEV_REG.USB_ALT       ",    "Memory", 0xFFE40C, 2, base=16, bitRange=1
+sfr = "USB_MAEV_REG.USB_TX_EV     ",    "Memory", 0xFFE40C, 2, base=16, bitRange=2
+sfr = "USB_MAEV_REG.USB_FRAME     ",    "Memory", 0xFFE40C, 2, base=16, bitRange=3
+sfr = "USB_MAEV_REG.USB_NAK       ",    "Memory", 0xFFE40C, 2, base=16, bitRange=4
+sfr = "USB_MAEV_REG.USB_ULD       ",    "Memory", 0xFFE40C, 2, base=16, bitRange=5
+sfr = "USB_MAEV_REG.USB_RX_EV     ",    "Memory", 0xFFE40C, 2, base=16, bitRange=6
+sfr = "USB_MAEV_REG.USB_INTR      ",    "Memory", 0xFFE40C, 2, base=16, bitRange=7
+sfr = "USB_MAEV_REG.USB_EP0_TX    ",    "Memory", 0xFFE40C, 2, base=16, bitRange=8
+sfr = "USB_MAEV_REG.USB_EP0_RX    ",    "Memory", 0xFFE40C, 2, base=16, bitRange=9
+sfr = "USB_MAEV_REG.USB_EP0_NAK   ",    "Memory", 0xFFE40C, 2, base=16, bitRange=10
+
+sfr = "USB_MAMSK_REG",                  "Memory", 0xFFE40E, 2, base=16
+sfr = "USB_MAMSK_REG.USB_M_WARN      ", "Memory", 0xFFE40E, 2, base=16, bitRange=0
+sfr = "USB_MAMSK_REG.USB_M_ALT       ", "Memory", 0xFFE40E, 2, base=16, bitRange=1
+sfr = "USB_MAMSK_REG.USB_M_TX_EV     ", "Memory", 0xFFE40E, 2, base=16, bitRange=2
+sfr = "USB_MAMSK_REG.USB_M_FRAME     ", "Memory", 0xFFE40E, 2, base=16, bitRange=3
+sfr = "USB_MAMSK_REG.USB_M_NAK       ", "Memory", 0xFFE40E, 2, base=16, bitRange=4
+sfr = "USB_MAMSK_REG.USB_M_ULD       ", "Memory", 0xFFE40E, 2, base=16, bitRange=5
+sfr = "USB_MAMSK_REG.USB_M_RX_EV     ", "Memory", 0xFFE40E, 2, base=16, bitRange=6
+sfr = "USB_MAMSK_REG.USB_M_INTR      ", "Memory", 0xFFE40E, 2, base=16, bitRange=7
+sfr = "USB_MAMSK_REG.USB_M_EP0_TX    ", "Memory", 0xFFE40E, 2, base=16, bitRange=8
+sfr = "USB_MAMSK_REG.USB_M_EP0_RX    ", "Memory", 0xFFE40E, 2, base=16, bitRange=9
+sfr = "USB_MAMSK_REG.USB_M_EP0_NAK   ", "Memory", 0xFFE40E, 2, base=16, bitRange=10
+
+sfr = "USB_TXEV_REG",                   "Memory", 0xFFE414, 2, base=16
+sfr = "USB_TXEV_REG.USB_TXFIFO41   ",   "Memory", 0xFFE414, 2, base=16, bitRange=0-3
+sfr = "USB_TXEV_REG.USB_TXUDRRN41  ",   "Memory", 0xFFE414, 2, base=16, bitRange=4-7
+sfr = "USB_TXEV_REG.USB_TXFIFO85   ",   "Memory", 0xFFE414, 2, base=16, bitRange=8-11
+sfr = "USB_TXEV_REG.USB_TXUDRRN85  ",   "Memory", 0xFFE414, 2, base=16, bitRange=12-15
+
+sfr = "USB_TXMSK_REG",                  "Memory", 0xFFE416, 2, base=16
+sfr = "USB_TXMSK_REG.USB_M_TXFIFO41   ", "Memory", 0xFFE416, 2, base=16, bitRange=0-3
+sfr = "USB_TXMSK_REG.USB_M_TXUDRRN41  ", "Memory", 0xFFE416, 2, base=16, bitRange=4-7
+sfr = "USB_TXMSK_REG.USB_M_TXFIFO85   ", "Memory", 0xFFE416, 2, base=16, bitRange=8-11
+sfr = "USB_TXMSK_REG.USB_M_TXUDRRN85  ", "Memory", 0xFFE416, 2, base=16, bitRange=12-15
+
+sfr = "USB_RXEV_REG",                   "Memory", 0xFFE418, 2, base=16
+sfr = "USB_RXEV_REG.USB_RXFIFO41   ",   "Memory", 0xFFE418, 2, base=16, bitRange=0-3
+sfr = "USB_RXEV_REG.USB_RXOVRRN41  ",   "Memory", 0xFFE418, 2, base=16, bitRange=4-7
+sfr = "USB_RXEV_REG.USB_RXFIFO85   ",   "Memory", 0xFFE418, 2, base=16, bitRange=8-11
+sfr = "USB_RXEV_REG.USB_RXOVRRN85  ",   "Memory", 0xFFE418, 2, base=16, bitRange=12-15
+
+sfr = "USB_RXMSK_REG",                  "Memory", 0xFFE41A, 2, base=16
+sfr = "USB_RXMSK_REG.USB_M_RXFIFO41   ", "Memory", 0xFFE41A, 2, base=16, bitRange=0-3
+sfr = "USB_RXMSK_REG.USB_M_RXOVRRN41  ", "Memory", 0xFFE41A, 2, base=16, bitRange=4-7
+sfr = "USB_RXMSK_REG.USB_M_RXFIFO85   ", "Memory", 0xFFE41A, 2, base=16, bitRange=8-11
+sfr = "USB_RXMSK_REG.USB_M_RXOVRRN85  ", "Memory", 0xFFE41A, 2, base=16, bitRange=12-15
+
+sfr = "USB_NAKEV_REG",                  "Memory", 0xFFE41C, 2, base=16
+sfr = "USB_NAKEV_REG.USB_IN41       ",  "Memory", 0xFFE41C, 2, base=16, bitRange=0-3
+sfr = "USB_NAKEV_REG.USB_OUT41      ",  "Memory", 0xFFE41C, 2, base=16, bitRange=4-7
+sfr = "USB_NAKEV_REG.USB_IN85       ",  "Memory", 0xFFE41C, 2, base=16, bitRange=8-11
+sfr = "USB_NAKEV_REG.USB_OUT85      ",  "Memory", 0xFFE41C, 2, base=16, bitRange=12-15
+
+sfr = "USB_NAKMSK_REG",                 "Memory", 0xFFE41E, 2, base=16
+sfr = "USB_NAKMSK_REG.USB_M_IN41       ", "Memory", 0xFFE41E, 2, base=16, bitRange=0-3
+sfr = "USB_NAKMSK_REG.USB_M_OUT41      ", "Memory", 0xFFE41E, 2, base=16, bitRange=4-7
+sfr = "USB_NAKMSK_REG.USB_M_IN85       ", "Memory", 0xFFE41E, 2, base=16, bitRange=8-11
+sfr = "USB_NAKMSK_REG.USB_M_OUT85      ", "Memory", 0xFFE41E, 2, base=16, bitRange=12-15
+
+sfr = "USB_FWEV_REG",                   "Memory", 0xFFE420, 2, base=16
+sfr = "USB_FWEV_REG.USB_TXWARN41  ",    "Memory", 0xFFE420, 2, base=16, bitRange=0-3
+sfr = "USB_FWEV_REG.USB_RXWARN41  ",    "Memory", 0xFFE420, 2, base=16, bitRange=4-7
+sfr = "USB_FWEV_REG.USB_TXWARN85  ",    "Memory", 0xFFE420, 2, base=16, bitRange=8-11
+sfr = "USB_FWEV_REG.USB_RXWARN85  ",    "Memory", 0xFFE420, 2, base=16, bitRange=12-15
+
+sfr = "USB_FWMSK_REG",                  "Memory", 0xFFE422, 2, base=16
+sfr = "USB_FWMSK_REG.USB_M_TXWARN41  ", "Memory", 0xFFE422, 2, base=16, bitRange=0-3
+sfr = "USB_FWMSK_REG.USB_M_RXWARN41  ", "Memory", 0xFFE422, 2, base=16, bitRange=4-7
+sfr = "USB_FWMSK_REG.USB_M_TXWARN85  ", "Memory", 0xFFE422, 2, base=16, bitRange=8-11
+sfr = "USB_FWMSK_REG.USB_M_RXWARN85  ", "Memory", 0xFFE422, 2, base=16, bitRange=12-15
+
+sfr = "USB_FNH_REG",                    "Memory", 0xFFE424, 2, base=16
+sfr = "USB_FNH_REG.USB_FN_10_8   ",     "Memory", 0xFFE424, 2, base=16, bitRange=0-2
+sfr = "USB_FNH_REG.              ",     "Memory", 0xFFE424, 2, base=16, bitRange=3-4
+sfr = "USB_FNH_REG.USB_RFC       ",     "Memory", 0xFFE424, 2, base=16, bitRange=5
+sfr = "USB_FNH_REG.USB_UL        ",     "Memory", 0xFFE424, 2, base=16, bitRange=6
+sfr = "USB_FNH_REG.USB_MF        ",     "Memory", 0xFFE424, 2, base=16, bitRange=7
+
+sfr = "USB_FNL_REG",                    "Memory", 0xFFE426, 2, base=16
+
+sfr = "USB_UX20CDR_REG",                "Memory", 0xFFE43E, 2, base=16
+sfr = "USB_UX20CDR_REG.RPU_SSPROTEN   ", "Memory", 0xFFE43E, 2, base=16, bitRange=0
+sfr = "USB_UX20CDR_REG.RPU_RCDELAY    ", "Memory", 0xFFE43E, 2, base=16, bitRange=1
+sfr = "USB_UX20CDR_REG.RPU_TEST_SW1DM ", "Memory", 0xFFE43E, 2, base=16, bitRange=2
+sfr = "USB_UX20CDR_REG.               ", "Memory", 0xFFE43E, 2, base=16, bitRange=3
+sfr = "USB_UX20CDR_REG.RPU_TEST_EN    ", "Memory", 0xFFE43E, 2, base=16, bitRange=4
+sfr = "USB_UX20CDR_REG.RPU_TEST_SW1   ", "Memory", 0xFFE43E, 2, base=16, bitRange=5
+sfr = "USB_UX20CDR_REG.RPU_TEST_SW2   ", "Memory", 0xFFE43E, 2, base=16, bitRange=6
+sfr = "USB_UX20CDR_REG.RPU_TEST7      ", "Memory", 0xFFE43E, 2, base=16, bitRange=7
+
+sfr = "USB_EPC0_REG",                   "Memory", 0xFFE440, 2, base=16
+sfr = "USB_EPC0_REG.USB_EP        ",    "Memory", 0xFFE440, 2, base=16, bitRange=0-3
+sfr = "USB_EPC0_REG.              ",    "Memory", 0xFFE440, 2, base=16, bitRange=4-5
+sfr = "USB_EPC0_REG.USB_DEF       ",    "Memory", 0xFFE440, 2, base=16, bitRange=6
+sfr = "USB_EPC0_REG.USB_STALL     ",    "Memory", 0xFFE440, 2, base=16, bitRange=7
+
+sfr = "USB_TXD0_REG",                   "Memory", 0xFFE442, 2, base=16
+
+sfr = "USB_TXS0_REG",                   "Memory", 0xFFE444, 2, base=16
+sfr = "USB_TXS0_REG.USB_TCOUNT    ",    "Memory", 0xFFE444, 2, base=16, bitRange=0-4
+sfr = "USB_TXS0_REG.USB_TX_DONE   ",    "Memory", 0xFFE444, 2, base=16, bitRange=5
+sfr = "USB_TXS0_REG.USB_ACK_STAT  ",    "Memory", 0xFFE444, 2, base=16, bitRange=6
+
+sfr = "USB_TXC0_REG",                   "Memory", 0xFFE446, 2, base=16
+sfr = "USB_TXC0_REG.USB_TX_EN      ",   "Memory", 0xFFE446, 2, base=16, bitRange=0
+sfr = "USB_TXC0_REG.               ",   "Memory", 0xFFE446, 2, base=16, bitRange=1
+sfr = "USB_TXC0_REG.USB_TOGGLE_TX0 ",   "Memory", 0xFFE446, 2, base=16, bitRange=2
+sfr = "USB_TXC0_REG.USB_FLUSH      ",   "Memory", 0xFFE446, 2, base=16, bitRange=3
+sfr = "USB_TXC0_REG.USB_IGN_IN     ",   "Memory", 0xFFE446, 2, base=16, bitRange=4
+
+sfr = "USB_RXS0_REG",                   "Memory", 0xFFE44C, 2, base=16
+sfr = "USB_RXS0_REG.USB_RCOUNT    ",    "Memory", 0xFFE44C, 2, base=16, bitRange=0-3
+sfr = "USB_RXS0_REG.USB_RX_LAST   ",    "Memory", 0xFFE44C, 2, base=16, bitRange=4
+sfr = "USB_RXS0_REG.USB_TOGGLE_RX0 ",   "Memory", 0xFFE44C, 2, base=16, bitRange=5
+sfr = "USB_RXS0_REG.USB_SETUP     ",    "Memory", 0xFFE44C, 2, base=16, bitRange=6
+
+sfr = "USB_EP0_NAK_REG",                "Memory", 0xFFE448, 2, base=16
+sfr = "USB_EP0_NAK_REG.USB_EP0_INNAK  ", "Memory", 0xFFE448, 2, base=16, bitRange=0
+sfr = "USB_EP0_NAK_REG.USB_EP0_OUTNAK ", "Memory", 0xFFE448, 2, base=16, bitRange=1
+
+sfr = "USB_RXC0_REG",                   "Memory", 0xFFE44E, 2, base=16
+sfr = "USB_RXC0_REG.USB_RX_EN     ",    "Memory", 0xFFE44E, 2, base=16, bitRange=0
+sfr = "USB_RXC0_REG.USB_IGN_OUT   ",    "Memory", 0xFFE44E, 2, base=16, bitRange=1
+sfr = "USB_RXC0_REG.USB_IGN_SETUP ",    "Memory", 0xFFE44E, 2, base=16, bitRange=2
+sfr = "USB_RXC0_REG.USB_FLUSH     ",    "Memory", 0xFFE44E, 2, base=16, bitRange=3
+sfr = "USB_RXC0_REG.USB_STALL_FIX ",    "Memory", 0xFFE44E, 2, base=16, bitRange=4
+sfr = "USB_RXC0_REG.USB_SETUP_FIX ",    "Memory", 0xFFE44E, 2, base=16, bitRange=5
+
+sfr = "USB_EPC1_REG",                   "Memory", 0xFFE450, 2, base=16
+sfr = "USB_EPC1_REG.USB_EP        ",    "Memory", 0xFFE450, 2, base=16, bitRange=0-3
+sfr = "USB_EPC1_REG.USB_EP_EN     ",    "Memory", 0xFFE450, 2, base=16, bitRange=4
+sfr = "USB_EPC1_REG.USB_ISO       ",    "Memory", 0xFFE450, 2, base=16, bitRange=5
+sfr = "USB_EPC1_REG.              ",    "Memory", 0xFFE450, 2, base=16, bitRange=6
+sfr = "USB_EPC1_REG.USB_STALL     ",    "Memory", 0xFFE450, 2, base=16, bitRange=7
+
+sfr = "USB_TXD1_REG",                   "Memory", 0xFFE452, 2, base=16
+
+sfr = "USB_TXS1_REG",                   "Memory", 0xFFE454, 2, base=16
+sfr = "USB_TXS1_REG.USB_TCOUNT    ",    "Memory", 0xFFE454, 2, base=16, bitRange=0-4
+sfr = "USB_TXS1_REG.USB_TX_DONE   ",    "Memory", 0xFFE454, 2, base=16, bitRange=5
+sfr = "USB_TXS1_REG.USB_ACK_STAT  ",    "Memory", 0xFFE454, 2, base=16, bitRange=6
+sfr = "USB_TXS1_REG.USB_TX_URUN   ",    "Memory", 0xFFE454, 2, base=16, bitRange=7
+
+sfr = "USB_TXC1_REG",                   "Memory", 0xFFE456, 2, base=16
+sfr = "USB_TXC1_REG.USB_TX_EN     ",    "Memory", 0xFFE456, 2, base=16, bitRange=0
+sfr = "USB_TXC1_REG.USB_LAST      ",    "Memory", 0xFFE456, 2, base=16, bitRange=1
+sfr = "USB_TXC1_REG.USB_TOGGLE_TX ",    "Memory", 0xFFE456, 2, base=16, bitRange=2
+sfr = "USB_TXC1_REG.USB_FLUSH     ",    "Memory", 0xFFE456, 2, base=16, bitRange=3
+sfr = "USB_TXC1_REG.USB_RFF       ",    "Memory", 0xFFE456, 2, base=16, bitRange=4
+sfr = "USB_TXC1_REG.USB_TFWL      ",    "Memory", 0xFFE456, 2, base=16, bitRange=5-6
+sfr = "USB_TXC1_REG.USB_IGN_ISOMSK ",   "Memory", 0xFFE456, 2, base=16, bitRange=7-8
+
+sfr = "USB_EPC2_REG",                   "Memory", 0xFFE458, 2, base=16
+sfr = "USB_EPC2_REG.USB_EP        ",    "Memory", 0xFFE458, 2, base=16, bitRange=0-3
+sfr = "USB_EPC2_REG.USB_EP_EN     ",    "Memory", 0xFFE458, 2, base=16, bitRange=4
+sfr = "USB_EPC2_REG.USB_ISO       ",    "Memory", 0xFFE458, 2, base=16, bitRange=5
+sfr = "USB_EPC2_REG.              ",    "Memory", 0xFFE458, 2, base=16, bitRange=6
+sfr = "USB_EPC2_REG.USB_STALL     ",    "Memory", 0xFFE458, 2, base=16, bitRange=7
+
+sfr = "USB_RXD1_REG",                   "Memory", 0xFFE45A, 2, base=16
+
+sfr = "USB_RXS1_REG",                   "Memory", 0xFFE45C, 2, base=16
+sfr = "USB_RXS1_REG.USB_RCOUNT    ",    "Memory", 0xFFE45C, 2, base=16, bitRange=0-3
+sfr = "USB_RXS1_REG.USB_RX_LAST   ",    "Memory", 0xFFE45C, 2, base=16, bitRange=4
+sfr = "USB_RXS1_REG.USB_TOGGLE_RX ",    "Memory", 0xFFE45C, 2, base=16, bitRange=5
+sfr = "USB_RXS1_REG.USB_SETUP     ",    "Memory", 0xFFE45C, 2, base=16, bitRange=6
+sfr = "USB_RXS1_REG.USB_RX_ERR    ",    "Memory", 0xFFE45C, 2, base=16, bitRange=7
+
+sfr = "USB_RXC1_REG",                   "Memory", 0xFFE45E, 2, base=16
+sfr = "USB_RXC1_REG.USB_RX_EN     ",    "Memory", 0xFFE45E, 2, base=16, bitRange=0
+sfr = "USB_RXC1_REG.              ",    "Memory", 0xFFE45E, 2, base=16, bitRange=1
+sfr = "USB_RXC1_REG.USB_IGN_SETUP ",    "Memory", 0xFFE45E, 2, base=16, bitRange=2
+sfr = "USB_RXC1_REG.USB_FLUSH     ",    "Memory", 0xFFE45E, 2, base=16, bitRange=3
+sfr = "USB_RXC1_REG.              ",    "Memory", 0xFFE45E, 2, base=16, bitRange=4
+sfr = "USB_RXC1_REG.USB_RFWL      ",    "Memory", 0xFFE45E, 2, base=16, bitRange=5-6
+
+sfr = "USB_EPC3_REG",                   "Memory", 0xFFE460, 2, base=16
+sfr = "USB_EPC3_REG.USB_EP        ",    "Memory", 0xFFE460, 2, base=16, bitRange=0-3
+sfr = "USB_EPC3_REG.USB_EP_EN     ",    "Memory", 0xFFE460, 2, base=16, bitRange=4
+sfr = "USB_EPC3_REG.USB_ISO       ",    "Memory", 0xFFE460, 2, base=16, bitRange=5
+sfr = "USB_EPC3_REG.              ",    "Memory", 0xFFE460, 2, base=16, bitRange=6
+sfr = "USB_EPC3_REG.USB_STALL     ",    "Memory", 0xFFE460, 2, base=16, bitRange=7
+
+sfr = "USB_TXD2_REG",                   "Memory", 0xFFE462, 2, base=16
+
+sfr = "USB_TXS2_REG",                   "Memory", 0xFFE464, 2, base=16
+sfr = "USB_TXS2_REG.USB_TCOUNT    ",    "Memory", 0xFFE464, 2, base=16, bitRange=0-4
+sfr = "USB_TXS2_REG.USB_TX_DONE   ",    "Memory", 0xFFE464, 2, base=16, bitRange=5
+sfr = "USB_TXS2_REG.USB_ACK_STAT  ",    "Memory", 0xFFE464, 2, base=16, bitRange=6
+sfr = "USB_TXS2_REG.USB_TX_URUN   ",    "Memory", 0xFFE464, 2, base=16, bitRange=7
+
+sfr = "USB_TXC2_REG",                   "Memory", 0xFFE466, 2, base=16
+sfr = "USB_TXC2_REG.USB_TX_EN     ",    "Memory", 0xFFE466, 2, base=16, bitRange=0
+sfr = "USB_TXC2_REG.USB_LAST      ",    "Memory", 0xFFE466, 2, base=16, bitRange=1
+sfr = "USB_TXC2_REG.USB_TOGGLE_TX ",    "Memory", 0xFFE466, 2, base=16, bitRange=2
+sfr = "USB_TXC2_REG.USB_FLUSH     ",    "Memory", 0xFFE466, 2, base=16, bitRange=3
+sfr = "USB_TXC2_REG.USB_RFF       ",    "Memory", 0xFFE466, 2, base=16, bitRange=4
+sfr = "USB_TXC2_REG.USB_TFWL      ",    "Memory", 0xFFE466, 2, base=16, bitRange=5-6
+sfr = "USB_TXC2_REG.USB_IGN_ISOMSK ",   "Memory", 0xFFE466, 2, base=16, bitRange=7-8
+
+sfr = "USB_EPC4_REG",                   "Memory", 0xFFE468, 2, base=16
+sfr = "USB_EPC4_REG.USB_EP        ",    "Memory", 0xFFE468, 2, base=16, bitRange=0-3
+sfr = "USB_EPC4_REG.USB_EP_EN     ",    "Memory", 0xFFE468, 2, base=16, bitRange=4
+sfr = "USB_EPC4_REG.USB_ISO       ",    "Memory", 0xFFE468, 2, base=16, bitRange=5
+sfr = "USB_EPC4_REG.              ",    "Memory", 0xFFE468, 2, base=16, bitRange=6
+sfr = "USB_EPC4_REG.USB_STALL     ",    "Memory", 0xFFE468, 2, base=16, bitRange=7
+
+sfr = "USB_RXD2_REG",                   "Memory", 0xFFE46A, 2, base=16
+
+sfr = "USB_RXS2_REG",                   "Memory", 0xFFE46C, 2, base=16
+sfr = "USB_RXS2_REG.USB_RCOUNT    ",    "Memory", 0xFFE46C, 2, base=16, bitRange=0-3
+sfr = "USB_RXS2_REG.USB_RX_LAST   ",    "Memory", 0xFFE46C, 2, base=16, bitRange=4
+sfr = "USB_RXS2_REG.USB_TOGGLE_RX ",    "Memory", 0xFFE46C, 2, base=16, bitRange=5
+sfr = "USB_RXS2_REG.USB_SETUP     ",    "Memory", 0xFFE46C, 2, base=16, bitRange=6
+sfr = "USB_RXS2_REG.USB_RX_ERR    ",    "Memory", 0xFFE46C, 2, base=16, bitRange=7
+
+sfr = "USB_RXC2_REG",                   "Memory", 0xFFE46E, 2, base=16
+sfr = "USB_RXC2_REG.USB_RX_EN     ",    "Memory", 0xFFE46E, 2, base=16, bitRange=0
+sfr = "USB_RXC2_REG.              ",    "Memory", 0xFFE46E, 2, base=16, bitRange=1
+sfr = "USB_RXC2_REG.USB_IGN_SETUP ",    "Memory", 0xFFE46E, 2, base=16, bitRange=2
+sfr = "USB_RXC2_REG.USB_FLUSH     ",    "Memory", 0xFFE46E, 2, base=16, bitRange=3
+sfr = "USB_RXC2_REG.              ",    "Memory", 0xFFE46E, 2, base=16, bitRange=4
+sfr = "USB_RXC2_REG.USB_RFWL      ",    "Memory", 0xFFE46E, 2, base=16, bitRange=5-6
+
+sfr = "USB_EPC5_REG",                   "Memory", 0xFFE470, 2, base=16
+sfr = "USB_EPC5_REG.USB_EP        ",    "Memory", 0xFFE470, 2, base=16, bitRange=0-3
+sfr = "USB_EPC5_REG.USB_EP_EN     ",    "Memory", 0xFFE470, 2, base=16, bitRange=4
+sfr = "USB_EPC5_REG.USB_ISO       ",    "Memory", 0xFFE470, 2, base=16, bitRange=5
+sfr = "USB_EPC5_REG.              ",    "Memory", 0xFFE470, 2, base=16, bitRange=6
+sfr = "USB_EPC5_REG.USB_STALL     ",    "Memory", 0xFFE470, 2, base=16, bitRange=7
+
+sfr = "USB_TXD3_REG",                   "Memory", 0xFFE472, 2, base=16
+
+sfr = "USB_TXS3_REG",                   "Memory", 0xFFE474, 2, base=16
+sfr = "USB_TXS3_REG.USB_TCOUNT    ",    "Memory", 0xFFE474, 2, base=16, bitRange=0-4
+sfr = "USB_TXS3_REG.USB_TX_DONE   ",    "Memory", 0xFFE474, 2, base=16, bitRange=5
+sfr = "USB_TXS3_REG.USB_ACK_STAT  ",    "Memory", 0xFFE474, 2, base=16, bitRange=6
+sfr = "USB_TXS3_REG.USB_TX_URUN   ",    "Memory", 0xFFE474, 2, base=16, bitRange=7
+
+sfr = "USB_TXC3_REG",                   "Memory", 0xFFE476, 2, base=16
+sfr = "USB_TXC3_REG.USB_TX_EN     ",    "Memory", 0xFFE476, 2, base=16, bitRange=0
+sfr = "USB_TXC3_REG.USB_LAST      ",    "Memory", 0xFFE476, 2, base=16, bitRange=1
+sfr = "USB_TXC3_REG.USB_TOGGLE_TX ",    "Memory", 0xFFE476, 2, base=16, bitRange=2
+sfr = "USB_TXC3_REG.USB_FLUSH     ",    "Memory", 0xFFE476, 2, base=16, bitRange=3
+sfr = "USB_TXC3_REG.USB_RFF       ",    "Memory", 0xFFE476, 2, base=16, bitRange=4
+sfr = "USB_TXC3_REG.USB_TFWL      ",    "Memory", 0xFFE476, 2, base=16, bitRange=5-6
+sfr = "USB_TXC3_REG.USB_IGN_ISOMSK ",   "Memory", 0xFFE476, 2, base=16, bitRange=7-8
+
+sfr = "USB_EPC6_REG",                   "Memory", 0xFFE478, 2, base=16
+sfr = "USB_EPC6_REG.USB_EP        ",    "Memory", 0xFFE478, 2, base=16, bitRange=0-3
+sfr = "USB_EPC6_REG.USB_EP_EN     ",    "Memory", 0xFFE478, 2, base=16, bitRange=4
+sfr = "USB_EPC6_REG.USB_ISO       ",    "Memory", 0xFFE478, 2, base=16, bitRange=5
+sfr = "USB_EPC6_REG.              ",    "Memory", 0xFFE478, 2, base=16, bitRange=6
+sfr = "USB_EPC6_REG.USB_STALL     ",    "Memory", 0xFFE478, 2, base=16, bitRange=7
+
+sfr = "USB_RXD3_REG",                   "Memory", 0xFFE47A, 2, base=16
+
+sfr = "USB_RXS3_REG",                   "Memory", 0xFFE47C, 2, base=16
+sfr = "USB_RXS3_REG.USB_RCOUNT    ",    "Memory", 0xFFE47C, 2, base=16, bitRange=0-3
+sfr = "USB_RXS3_REG.USB_RX_LAST   ",    "Memory", 0xFFE47C, 2, base=16, bitRange=4
+sfr = "USB_RXS3_REG.USB_TOGGLE_RX ",    "Memory", 0xFFE47C, 2, base=16, bitRange=5
+sfr = "USB_RXS3_REG.USB_SETUP     ",    "Memory", 0xFFE47C, 2, base=16, bitRange=6
+sfr = "USB_RXS3_REG.USB_RX_ERR    ",    "Memory", 0xFFE47C, 2, base=16, bitRange=7
+
+sfr = "USB_RXC3_REG",                   "Memory", 0xFFE47E, 2, base=16
+sfr = "USB_RXC3_REG.USB_RX_EN     ",    "Memory", 0xFFE47E, 2, base=16, bitRange=0
+sfr = "USB_RXC3_REG.              ",    "Memory", 0xFFE47E, 2, base=16, bitRange=1
+sfr = "USB_RXC3_REG.USB_IGN_SETUP ",    "Memory", 0xFFE47E, 2, base=16, bitRange=2
+sfr = "USB_RXC3_REG.USB_FLUSH     ",    "Memory", 0xFFE47E, 2, base=16, bitRange=3
+sfr = "USB_RXC3_REG.              ",    "Memory", 0xFFE47E, 2, base=16, bitRange=4
+sfr = "USB_RXC3_REG.USB_RFWL      ",    "Memory", 0xFFE47E, 2, base=16, bitRange=5-6
+
+sfr = "USB_EPC7_REG",                   "Memory", 0xFFE480, 2, base=16
+sfr = "USB_EPC7_REG.USB_EP        ",    "Memory", 0xFFE480, 2, base=16, bitRange=0-3
+sfr = "USB_EPC7_REG.USB_EP_EN     ",    "Memory", 0xFFE480, 2, base=16, bitRange=4
+sfr = "USB_EPC7_REG.USB_ISO       ",    "Memory", 0xFFE480, 2, base=16, bitRange=5
+sfr = "USB_EPC7_REG.              ",    "Memory", 0xFFE480, 2, base=16, bitRange=6
+sfr = "USB_EPC7_REG.USB_STALL     ",    "Memory", 0xFFE480, 2, base=16, bitRange=7
+
+sfr = "USB_TXD4_REG",                   "Memory", 0xFFE482, 2, base=16
+
+sfr = "USB_TXS4_REG",                   "Memory", 0xFFE484, 2, base=16
+sfr = "USB_TXS4_REG.USB_TCOUNT    ",    "Memory", 0xFFE484, 2, base=16, bitRange=0-4
+sfr = "USB_TXS4_REG.USB_TX_DONE   ",    "Memory", 0xFFE484, 2, base=16, bitRange=5
+sfr = "USB_TXS4_REG.USB_ACK_STAT  ",    "Memory", 0xFFE484, 2, base=16, bitRange=6
+sfr = "USB_TXS4_REG.USB_TX_URUN   ",    "Memory", 0xFFE484, 2, base=16, bitRange=7
+
+sfr = "USB_TXC4_REG",                   "Memory", 0xFFE486, 2, base=16
+sfr = "USB_TXC4_REG.USB_TX_EN     ",    "Memory", 0xFFE486, 2, base=16, bitRange=0
+sfr = "USB_TXC4_REG.USB_LAST      ",    "Memory", 0xFFE486, 2, base=16, bitRange=1
+sfr = "USB_TXC4_REG.USB_TOGGLE_TX ",    "Memory", 0xFFE486, 2, base=16, bitRange=2
+sfr = "USB_TXC4_REG.USB_FLUSH     ",    "Memory", 0xFFE486, 2, base=16, bitRange=3
+sfr = "USB_TXC4_REG.USB_RFF       ",    "Memory", 0xFFE486, 2, base=16, bitRange=4
+sfr = "USB_TXC4_REG.USB_TFWL      ",    "Memory", 0xFFE486, 2, base=16, bitRange=5-6
+sfr = "USB_TXC4_REG.USB_IGN_ISOMSK ",   "Memory", 0xFFE486, 2, base=16, bitRange=7-8
+
+sfr = "USB_EPC8_REG",                   "Memory", 0xFFE488, 2, base=16
+sfr = "USB_EPC8_REG.USB_EP        ",    "Memory", 0xFFE488, 2, base=16, bitRange=0-3
+sfr = "USB_EPC8_REG.USB_EP_EN     ",    "Memory", 0xFFE488, 2, base=16, bitRange=4
+sfr = "USB_EPC8_REG.USB_ISO       ",    "Memory", 0xFFE488, 2, base=16, bitRange=5
+sfr = "USB_EPC8_REG.              ",    "Memory", 0xFFE488, 2, base=16, bitRange=6
+sfr = "USB_EPC8_REG.USB_STALL     ",    "Memory", 0xFFE488, 2, base=16, bitRange=7
+
+sfr = "USB_RXD4_REG",                   "Memory", 0xFFE48A, 2, base=16
+
+sfr = "USB_RXS4_REG",                   "Memory", 0xFFE48C, 2, base=16
+sfr = "USB_RXS4_REG.USB_RCOUNT    ",    "Memory", 0xFFE48C, 2, base=16, bitRange=0-3
+sfr = "USB_RXS4_REG.USB_RX_LAST   ",    "Memory", 0xFFE48C, 2, base=16, bitRange=4
+sfr = "USB_RXS4_REG.USB_TOGGLE_RX ",    "Memory", 0xFFE48C, 2, base=16, bitRange=5
+sfr = "USB_RXS4_REG.USB_SETUP     ",    "Memory", 0xFFE48C, 2, base=16, bitRange=6
+sfr = "USB_RXS4_REG.USB_RX_ERR    ",    "Memory", 0xFFE48C, 2, base=16, bitRange=7
+
+sfr = "USB_RXC4_REG",                   "Memory", 0xFFE48E, 2, base=16
+sfr = "USB_RXC4_REG.USB_RX_EN     ",    "Memory", 0xFFE48E, 2, base=16, bitRange=0
+sfr = "USB_RXC4_REG.              ",    "Memory", 0xFFE48E, 2, base=16, bitRange=1
+sfr = "USB_RXC4_REG.USB_IGN_SETUP ",    "Memory", 0xFFE48E, 2, base=16, bitRange=2
+sfr = "USB_RXC4_REG.USB_FLUSH     ",    "Memory", 0xFFE48E, 2, base=16, bitRange=3
+sfr = "USB_RXC4_REG.              ",    "Memory", 0xFFE48E, 2, base=16, bitRange=4
+sfr = "USB_RXC4_REG.USB_RFWL      ",    "Memory", 0xFFE48E, 2, base=16, bitRange=5-6
+
+sfr = "USB_EPC9_REG",                   "Memory", 0xFFE490, 2, base=16
+sfr = "USB_EPC9_REG.USB_EP        ",    "Memory", 0xFFE490, 2, base=16, bitRange=0-3
+sfr = "USB_EPC9_REG.USB_EP_EN     ",    "Memory", 0xFFE490, 2, base=16, bitRange=4
+sfr = "USB_EPC9_REG.USB_ISO       ",    "Memory", 0xFFE490, 2, base=16, bitRange=5
+sfr = "USB_EPC9_REG.              ",    "Memory", 0xFFE490, 2, base=16, bitRange=6
+sfr = "USB_EPC9_REG.USB_STALL     ",    "Memory", 0xFFE490, 2, base=16, bitRange=7
+
+sfr = "USB_TXD5_REG",                   "Memory", 0xFFE492, 2, base=16
+
+sfr = "USB_TXS5_REG",                   "Memory", 0xFFE494, 2, base=16
+sfr = "USB_TXS5_REG.USB_TCOUNT    ",    "Memory", 0xFFE494, 2, base=16, bitRange=0-4
+sfr = "USB_TXS5_REG.USB_TX_DONE   ",    "Memory", 0xFFE494, 2, base=16, bitRange=5
+sfr = "USB_TXS5_REG.USB_ACK_STAT  ",    "Memory", 0xFFE494, 2, base=16, bitRange=6
+sfr = "USB_TXS5_REG.USB_TX_URUN   ",    "Memory", 0xFFE494, 2, base=16, bitRange=7
+
+sfr = "USB_TXC5_REG",                   "Memory", 0xFFE496, 2, base=16
+sfr = "USB_TXC5_REG.USB_TX_EN     ",    "Memory", 0xFFE496, 2, base=16, bitRange=0
+sfr = "USB_TXC5_REG.USB_LAST      ",    "Memory", 0xFFE496, 2, base=16, bitRange=1
+sfr = "USB_TXC5_REG.USB_TOGGLE_TX ",    "Memory", 0xFFE496, 2, base=16, bitRange=2
+sfr = "USB_TXC5_REG.USB_FLUSH     ",    "Memory", 0xFFE496, 2, base=16, bitRange=3
+sfr = "USB_TXC5_REG.USB_RFF       ",    "Memory", 0xFFE496, 2, base=16, bitRange=4
+sfr = "USB_TXC5_REG.USB_TFWL      ",    "Memory", 0xFFE496, 2, base=16, bitRange=5-6
+sfr = "USB_TXC5_REG.USB_IGN_ISOMSK ",   "Memory", 0xFFE496, 2, base=16, bitRange=7-8
+
+sfr = "USB_EPC10_REG",                  "Memory", 0xFFE498, 2, base=16
+sfr = "USB_EPC10_REG.USB_EP        ",   "Memory", 0xFFE498, 2, base=16, bitRange=0-3
+sfr = "USB_EPC10_REG.USB_EP_EN     ",   "Memory", 0xFFE498, 2, base=16, bitRange=4
+sfr = "USB_EPC10_REG.USB_ISO       ",   "Memory", 0xFFE498, 2, base=16, bitRange=5
+sfr = "USB_EPC10_REG.              ",   "Memory", 0xFFE498, 2, base=16, bitRange=6
+sfr = "USB_EPC10_REG.USB_STALL     ",   "Memory", 0xFFE498, 2, base=16, bitRange=7
+
+sfr = "USB_RXD5_REG",                   "Memory", 0xFFE49A, 2, base=16
+
+sfr = "USB_RXS5_REG",                   "Memory", 0xFFE49C, 2, base=16
+sfr = "USB_RXS5_REG.USB_RCOUNT    ",    "Memory", 0xFFE49C, 2, base=16, bitRange=0-3
+sfr = "USB_RXS5_REG.USB_RX_LAST   ",    "Memory", 0xFFE49C, 2, base=16, bitRange=4
+sfr = "USB_RXS5_REG.USB_TOGGLE_RX ",    "Memory", 0xFFE49C, 2, base=16, bitRange=5
+sfr = "USB_RXS5_REG.USB_SETUP     ",    "Memory", 0xFFE49C, 2, base=16, bitRange=6
+sfr = "USB_RXS5_REG.USB_RX_ERR    ",    "Memory", 0xFFE49C, 2, base=16, bitRange=7
+
+sfr = "USB_RXC5_REG",                   "Memory", 0xFFE49E, 2, base=16
+sfr = "USB_RXC5_REG.USB_RX_EN     ",    "Memory", 0xFFE49E, 2, base=16, bitRange=0
+sfr = "USB_RXC5_REG.              ",    "Memory", 0xFFE49E, 2, base=16, bitRange=1
+sfr = "USB_RXC5_REG.USB_IGN_SETUP ",    "Memory", 0xFFE49E, 2, base=16, bitRange=2
+sfr = "USB_RXC5_REG.USB_FLUSH     ",    "Memory", 0xFFE49E, 2, base=16, bitRange=3
+sfr = "USB_RXC5_REG.              ",    "Memory", 0xFFE49E, 2, base=16, bitRange=4
+sfr = "USB_RXC5_REG.USB_RFWL      ",    "Memory", 0xFFE49E, 2, base=16, bitRange=5-6
+
+sfr = "USB_EPC11_REG",                  "Memory", 0xFFE4A0, 2, base=16
+sfr = "USB_EPC11_REG.USB_EP        ",   "Memory", 0xFFE4A0, 2, base=16, bitRange=0-3
+sfr = "USB_EPC11_REG.USB_EP_EN     ",   "Memory", 0xFFE4A0, 2, base=16, bitRange=4
+sfr = "USB_EPC11_REG.USB_ISO       ",   "Memory", 0xFFE4A0, 2, base=16, bitRange=5
+sfr = "USB_EPC11_REG.              ",   "Memory", 0xFFE4A0, 2, base=16, bitRange=6
+sfr = "USB_EPC11_REG.USB_STALL     ",   "Memory", 0xFFE4A0, 2, base=16, bitRange=7
+
+sfr = "USB_TXD6_REG",                   "Memory", 0xFFE4A2, 2, base=16
+
+sfr = "USB_TXS6_REG",                   "Memory", 0xFFE4A4, 2, base=16
+sfr = "USB_TXS6_REG.USB_TCOUNT    ",    "Memory", 0xFFE4A4, 2, base=16, bitRange=0-4
+sfr = "USB_TXS6_REG.USB_TX_DONE   ",    "Memory", 0xFFE4A4, 2, base=16, bitRange=5
+sfr = "USB_TXS6_REG.USB_ACK_STAT  ",    "Memory", 0xFFE4A4, 2, base=16, bitRange=6
+sfr = "USB_TXS6_REG.USB_TX_URUN   ",    "Memory", 0xFFE4A4, 2, base=16, bitRange=7
+
+sfr = "USB_TXC6_REG",                   "Memory", 0xFFE4A6, 2, base=16
+sfr = "USB_TXC6_REG.USB_TX_EN     ",    "Memory", 0xFFE4A6, 2, base=16, bitRange=0
+sfr = "USB_TXC6_REG.USB_LAST      ",    "Memory", 0xFFE4A6, 2, base=16, bitRange=1
+sfr = "USB_TXC6_REG.USB_TOGGLE_TX ",    "Memory", 0xFFE4A6, 2, base=16, bitRange=2
+sfr = "USB_TXC6_REG.USB_FLUSH     ",    "Memory", 0xFFE4A6, 2, base=16, bitRange=3
+sfr = "USB_TXC6_REG.USB_RFF       ",    "Memory", 0xFFE4A6, 2, base=16, bitRange=4
+sfr = "USB_TXC6_REG.USB_TFWL      ",    "Memory", 0xFFE4A6, 2, base=16, bitRange=5-6
+sfr = "USB_TXC6_REG.USB_IGN_ISOMSK ",   "Memory", 0xFFE4A6, 2, base=16, bitRange=7-8
+
+sfr = "USB_EPC12_REG",                  "Memory", 0xFFE4A8, 2, base=16
+sfr = "USB_EPC12_REG.USB_EP        ",   "Memory", 0xFFE4A8, 2, base=16, bitRange=0-3
+sfr = "USB_EPC12_REG.USB_EP_EN     ",   "Memory", 0xFFE4A8, 2, base=16, bitRange=4
+sfr = "USB_EPC12_REG.USB_ISO       ",   "Memory", 0xFFE4A8, 2, base=16, bitRange=5
+sfr = "USB_EPC12_REG.              ",   "Memory", 0xFFE4A8, 2, base=16, bitRange=6
+sfr = "USB_EPC12_REG.USB_STALL     ",   "Memory", 0xFFE4A8, 2, base=16, bitRange=7
+
+sfr = "USB_RXD6_REG",                   "Memory", 0xFFE4AA, 2, base=16
+
+sfr = "USB_RXS6_REG",                   "Memory", 0xFFE4AC, 2, base=16
+sfr = "USB_RXS6_REG.USB_RCOUNT    ",    "Memory", 0xFFE4AC, 2, base=16, bitRange=0-3
+sfr = "USB_RXS6_REG.USB_RX_LAST   ",    "Memory", 0xFFE4AC, 2, base=16, bitRange=4
+sfr = "USB_RXS6_REG.USB_TOGGLE_RX ",    "Memory", 0xFFE4AC, 2, base=16, bitRange=5
+sfr = "USB_RXS6_REG.USB_SETUP     ",    "Memory", 0xFFE4AC, 2, base=16, bitRange=6
+sfr = "USB_RXS6_REG.USB_RX_ERR    ",    "Memory", 0xFFE4AC, 2, base=16, bitRange=7
+
+sfr = "USB_RXC6_REG",                   "Memory", 0xFFE4AE, 2, base=16
+sfr = "USB_RXC6_REG.USB_RX_EN     ",    "Memory", 0xFFE4AE, 2, base=16, bitRange=0
+sfr = "USB_RXC6_REG.              ",    "Memory", 0xFFE4AE, 2, base=16, bitRange=1
+sfr = "USB_RXC6_REG.USB_IGN_SETUP ",    "Memory", 0xFFE4AE, 2, base=16, bitRange=2
+sfr = "USB_RXC6_REG.USB_FLUSH     ",    "Memory", 0xFFE4AE, 2, base=16, bitRange=3
+sfr = "USB_RXC6_REG.              ",    "Memory", 0xFFE4AE, 2, base=16, bitRange=4
+sfr = "USB_RXC6_REG.USB_RFWL      ",    "Memory", 0xFFE4AE, 2, base=16, bitRange=5-6
+
+sfr = "USB_EPC13_REG",                  "Memory", 0xFFE4B0, 2, base=16
+sfr = "USB_EPC13_REG.USB_EP        ",   "Memory", 0xFFE4B0, 2, base=16, bitRange=0-3
+sfr = "USB_EPC13_REG.USB_EP_EN     ",   "Memory", 0xFFE4B0, 2, base=16, bitRange=4
+sfr = "USB_EPC13_REG.USB_ISO       ",   "Memory", 0xFFE4B0, 2, base=16, bitRange=5
+sfr = "USB_EPC13_REG.              ",   "Memory", 0xFFE4B0, 2, base=16, bitRange=6
+sfr = "USB_EPC13_REG.USB_STALL     ",   "Memory", 0xFFE4B0, 2, base=16, bitRange=7
+
+sfr = "USB_TXD7_REG",                   "Memory", 0xFFE4B2, 2, base=16
+
+sfr = "USB_TXS7_REG",                   "Memory", 0xFFE4B4, 2, base=16
+sfr = "USB_TXS7_REG.USB_TCOUNT    ",    "Memory", 0xFFE4B4, 2, base=16, bitRange=0-4
+sfr = "USB_TXS7_REG.USB_TX_DONE   ",    "Memory", 0xFFE4B4, 2, base=16, bitRange=5
+sfr = "USB_TXS7_REG.USB_ACK_STAT  ",    "Memory", 0xFFE4B4, 2, base=16, bitRange=6
+sfr = "USB_TXS7_REG.USB_TX_URUN   ",    "Memory", 0xFFE4B4, 2, base=16, bitRange=7
+
+sfr = "USB_TXC7_REG",                   "Memory", 0xFFE4B6, 2, base=16
+sfr = "USB_TXC7_REG.USB_TX_EN     ",    "Memory", 0xFFE4B6, 2, base=16, bitRange=0
+sfr = "USB_TXC7_REG.USB_LAST      ",    "Memory", 0xFFE4B6, 2, base=16, bitRange=1
+sfr = "USB_TXC7_REG.USB_TOGGLE_TX ",    "Memory", 0xFFE4B6, 2, base=16, bitRange=2
+sfr = "USB_TXC7_REG.USB_FLUSH     ",    "Memory", 0xFFE4B6, 2, base=16, bitRange=3
+sfr = "USB_TXC7_REG.USB_RFF       ",    "Memory", 0xFFE4B6, 2, base=16, bitRange=4
+sfr = "USB_TXC7_REG.USB_TFWL      ",    "Memory", 0xFFE4B6, 2, base=16, bitRange=5-6
+sfr = "USB_TXC7_REG.USB_IGN_ISOMSK ",   "Memory", 0xFFE4B6, 2, base=16, bitRange=7-8
+
+sfr = "USB_EPC14_REG",                  "Memory", 0xFFE4B8, 2, base=16
+sfr = "USB_EPC14_REG.USB_EP        ",   "Memory", 0xFFE4B8, 2, base=16, bitRange=0-3
+sfr = "USB_EPC14_REG.USB_EP_EN     ",   "Memory", 0xFFE4B8, 2, base=16, bitRange=4
+sfr = "USB_EPC14_REG.USB_ISO       ",   "Memory", 0xFFE4B8, 2, base=16, bitRange=5
+sfr = "USB_EPC14_REG.              ",   "Memory", 0xFFE4B8, 2, base=16, bitRange=6
+sfr = "USB_EPC14_REG.USB_STALL     ",   "Memory", 0xFFE4B8, 2, base=16, bitRange=7
+
+sfr = "USB_RXD7_REG",                   "Memory", 0xFFE4BA, 2, base=16
+
+sfr = "USB_RXS7_REG",                   "Memory", 0xFFE4BC, 2, base=16
+sfr = "USB_RXS7_REG.USB_RCOUNT    ",    "Memory", 0xFFE4BC, 2, base=16, bitRange=0-3
+sfr = "USB_RXS7_REG.USB_RX_LAST   ",    "Memory", 0xFFE4BC, 2, base=16, bitRange=4
+sfr = "USB_RXS7_REG.USB_TOGGLE_RX ",    "Memory", 0xFFE4BC, 2, base=16, bitRange=5
+sfr = "USB_RXS7_REG.USB_SETUP     ",    "Memory", 0xFFE4BC, 2, base=16, bitRange=6
+sfr = "USB_RXS7_REG.USB_RX_ERR    ",    "Memory", 0xFFE4BC, 2, base=16, bitRange=7
+
+sfr = "USB_RXC7_REG",                   "Memory", 0xFFE4BE, 2, base=16
+sfr = "USB_RXC7_REG.USB_RX_EN     ",    "Memory", 0xFFE4BE, 2, base=16, bitRange=0
+sfr = "USB_RXC7_REG.              ",    "Memory", 0xFFE4BE, 2, base=16, bitRange=1
+sfr = "USB_RXC7_REG.USB_IGN_SETUP ",    "Memory", 0xFFE4BE, 2, base=16, bitRange=2
+sfr = "USB_RXC7_REG.USB_FLUSH     ",    "Memory", 0xFFE4BE, 2, base=16, bitRange=3
+sfr = "USB_RXC7_REG.              ",    "Memory", 0xFFE4BE, 2, base=16, bitRange=4
+sfr = "USB_RXC7_REG.USB_RFWL      ",    "Memory", 0xFFE4BE, 2, base=16, bitRange=5-6
+
+sfr = "USB_EPC15_REG",                  "Memory", 0xFFE4C0, 2, base=16
+sfr = "USB_EPC15_REG.USB_EP        ",   "Memory", 0xFFE4C0, 2, base=16, bitRange=0-3
+sfr = "USB_EPC15_REG.USB_EP_EN     ",   "Memory", 0xFFE4C0, 2, base=16, bitRange=4
+sfr = "USB_EPC15_REG.USB_ISO       ",   "Memory", 0xFFE4C0, 2, base=16, bitRange=5
+sfr = "USB_EPC15_REG.              ",   "Memory", 0xFFE4C0, 2, base=16, bitRange=6
+sfr = "USB_EPC15_REG.USB_STALL     ",   "Memory", 0xFFE4C0, 2, base=16, bitRange=7
+
+sfr = "USB_TXD8_REG",                   "Memory", 0xFFE4C2, 2, base=16
+
+sfr = "USB_TXS8_REG",                   "Memory", 0xFFE4C4, 2, base=16
+sfr = "USB_TXS8_REG.USB_TCOUNT    ",    "Memory", 0xFFE4C4, 2, base=16, bitRange=0-4
+sfr = "USB_TXS8_REG.USB_TX_DONE   ",    "Memory", 0xFFE4C4, 2, base=16, bitRange=5
+sfr = "USB_TXS8_REG.USB_ACK_STAT  ",    "Memory", 0xFFE4C4, 2, base=16, bitRange=6
+sfr = "USB_TXS8_REG.USB_TX_URUN   ",    "Memory", 0xFFE4C4, 2, base=16, bitRange=7
+
+sfr = "USB_TXC8_REG",                   "Memory", 0xFFE4C6, 2, base=16
+sfr = "USB_TXC8_REG.USB_TX_EN     ",    "Memory", 0xFFE4C6, 2, base=16, bitRange=0
+sfr = "USB_TXC8_REG.USB_LAST      ",    "Memory", 0xFFE4C6, 2, base=16, bitRange=1
+sfr = "USB_TXC8_REG.USB_TOGGLE_TX ",    "Memory", 0xFFE4C6, 2, base=16, bitRange=2
+sfr = "USB_TXC8_REG.USB_FLUSH     ",    "Memory", 0xFFE4C6, 2, base=16, bitRange=3
+sfr = "USB_TXC8_REG.USB_RFF       ",    "Memory", 0xFFE4C6, 2, base=16, bitRange=4
+sfr = "USB_TXC8_REG.USB_TFWL      ",    "Memory", 0xFFE4C6, 2, base=16, bitRange=5-6
+sfr = "USB_TXC8_REG.USB_IGN_ISOMSK ",   "Memory", 0xFFE4C6, 2, base=16, bitRange=7-8
+
+sfr = "USB_EPC16_REG",                  "Memory", 0xFFE4C8, 2, base=16
+sfr = "USB_EPC16_REG.USB_EP        ",   "Memory", 0xFFE4C8, 2, base=16, bitRange=0-3
+sfr = "USB_EPC16_REG.USB_EP_EN     ",   "Memory", 0xFFE4C8, 2, base=16, bitRange=4
+sfr = "USB_EPC16_REG.USB_ISO       ",   "Memory", 0xFFE4C8, 2, base=16, bitRange=5
+sfr = "USB_EPC16_REG.              ",   "Memory", 0xFFE4C8, 2, base=16, bitRange=6
+sfr = "USB_EPC16_REG.USB_STALL     ",   "Memory", 0xFFE4C8, 2, base=16, bitRange=7
+
+sfr = "USB_RXD8_REG",                   "Memory", 0xFFE4CA, 2, base=16
+
+sfr = "USB_RXS8_REG",                   "Memory", 0xFFE4CC, 2, base=16
+sfr = "USB_RXS8_REG.USB_RCOUNT    ",    "Memory", 0xFFE4CC, 2, base=16, bitRange=0-3
+sfr = "USB_RXS8_REG.USB_RX_LAST   ",    "Memory", 0xFFE4CC, 2, base=16, bitRange=4
+sfr = "USB_RXS8_REG.USB_TOGGLE_RX ",    "Memory", 0xFFE4CC, 2, base=16, bitRange=5
+sfr = "USB_RXS8_REG.USB_SETUP     ",    "Memory", 0xFFE4CC, 2, base=16, bitRange=6
+sfr = "USB_RXS8_REG.USB_RX_ERR    ",    "Memory", 0xFFE4CC, 2, base=16, bitRange=7
+
+sfr = "USB_RXC8_REG",                   "Memory", 0xFFE4CE, 2, base=16
+sfr = "USB_RXC8_REG.USB_RX_EN     ",    "Memory", 0xFFE4CE, 2, base=16, bitRange=0
+sfr = "USB_RXC8_REG.              ",    "Memory", 0xFFE4CE, 2, base=16, bitRange=1
+sfr = "USB_RXC8_REG.USB_IGN_SETUP ",    "Memory", 0xFFE4CE, 2, base=16, bitRange=2
+sfr = "USB_RXC8_REG.USB_FLUSH     ",    "Memory", 0xFFE4CE, 2, base=16, bitRange=3
+sfr = "USB_RXC8_REG.              ",    "Memory", 0xFFE4CE, 2, base=16, bitRange=4
+sfr = "USB_RXC8_REG.USB_RFWL      ",    "Memory", 0xFFE4CE, 2, base=16, bitRange=5-6
+
+;; Version
+
+sfr = "VERSION_REG0",                   "Memory", 0xFFFFFA, 1, base=16
+
+sfr = "VERSION_REG1",                   "Memory", 0xFFFFFB, 1, base=16
+
+sfr = "VERSION_REG2",                   "Memory", 0xFFFFFC, 1, base=16
+
+sfr = "VERSION_REG3",                   "Memory", 0xFFFFFD, 1, base=16
+
+sfr = "VERSION_REG4",                   "Memory", 0xFFFFFE, 1, base=16
+
+sfr = "VERSION_REG5",                   "Memory", 0xFFFFFF, 1, base=16
+
+[SfrReset]
+;; Syntax: Reset[Counter] = Address Size(in bytes) InitValue
+
+;; Port registers
+Reset0 = 0xFFE000 2 0 
+Reset1 = 0xFFE002 2 0 
+Reset2 = 0xFFE004 2 0 
+Reset3 = 0xFFE010 2 0 
+Reset4 = 0xFFE012 2 0 
+Reset5 = 0xFFE014 2 0 
+Reset6 = 0xFFE016 2 0 
+Reset7 = 0xFFE018 2 0 
+Reset8 = 0xFFE01A 2 0 
+
+;; GPIO registers
+Reset9 = 0xFFE020 2 0 
+Reset10 = 0xFFE022 2 0 
+Reset11 = 0xFFE024 2 0 
+Reset12 = 0xFFE026 2 0 
+Reset13 = 0xFFE028 2 0 
+Reset14 = 0xFFE02A 2 0 
+Reset15 = 0xFFE02C 2 0 
+Reset16 = 0xFFE02E 2 0 
+Reset17 = 0xFFE030 2 0 
+Reset18 = 0xFFE032 2 0 
+Reset19 = 0xFFE034 2 0 
+Reset20 = 0xFFE036 2 0 
+Reset21 = 0xFFE038 2 0 
+
+;; UART registers
+Reset22 = 0xFFE060 2 0 
+Reset23 = 0xFFE062 2 0 
+Reset24 = 0xFFE064 2 0 
+Reset25 = 0xFFE066 2 0 
+Reset26 = 0xFFE068 2 0 
+Reset27 = 0xFFE080 2 0 
+Reset28 = 0xFFE082 2 0 
+Reset29 = 0xFFE084 2 0 
+
+;; ADC registers
+Reset30 = 0xFFE0B0 2 0 
+Reset31 = 0xFFE0B2 2 0 
+Reset32 = 0xFFE0B4 2 0 
+Reset33 = 0xFFE0B6 2 0 
+Reset34 = 0xFFE0C0 2 0 
+Reset35 = 0xFFE0C2 2 0 
+Reset36 = 0xFFE0C4 2 0 
+Reset37 = 0xFFE0C6 2 0 
+Reset38 = 0xFFE0C8 2 0 
+Reset39 = 0xFFE0CA 2 0 
+Reset40 = 0xFFE0CC 2 0 
+Reset41 = 0xFFE0CE 2 0 
+Reset42 = 0xFFE0D0 2 0 
+Reset43 = 0xFFE0E0 2 0 
+Reset44 = 0xFFE102 2 0 
+Reset45 = 0xFFE104 2 0 
+Reset46 = 0xFFE106 2 0 
+Reset47 = 0xFFE108 2 0 
+Reset48 = 0xFFE122 2 0 
+Reset49 = 0xFFE124 2 0 
+Reset50 = 0xFFE20A 2 0 
+
+;; Flash registers
+Reset51 = 0xFFE130 2 0 
+Reset52 = 0xFFE132 2 0 
+Reset53 = 0xFFE134 2 0 
+Reset54 = 0xFFE136 2 0 
+Reset55 = 0xFFE138 2 0 
+
+;; DMA registers
+Reset56 = 0xFFE180 2 0 
+Reset57 = 0xFFE182 2 0 
+Reset58 = 0xFFE184 2 0 
+Reset59 = 0xFFE186 2 0 
+Reset60 = 0xFFE188 2 0 
+Reset61 = 0xFFE18A 2 0 
+Reset62 = 0xFFE18C 2 0 
+Reset63 = 0xFFE18E 2 0 
+Reset64 = 0xFFE190 2 0 
+Reset65 = 0xFFE1A0 2 0 
+Reset66 = 0xFFE1A2 2 0 
+Reset67 = 0xFFE1A4 2 0 
+Reset68 = 0xFFE1A6 2 0 
+Reset69 = 0xFFE1A8 2 0 
+Reset70 = 0xFFE1AA 2 0 
+Reset71 = 0xFFE1AC 2 0 
+Reset72 = 0xFFE1AE 2 0 
+Reset73 = 0xFFE1B0 2 0 
+Reset74 = 0xFFE1C0 2 0 
+Reset75 = 0xFFE1C2 2 0 
+Reset76 = 0xFFE1C4 2 0 
+Reset77 = 0xFFE1C6 2 0 
+Reset78 = 0xFFE1C8 2 0 
+Reset79 = 0xFFE1CA 2 0 
+Reset80 = 0xFFE1CC 2 0 
+Reset81 = 0xFFE1CE 2 0 
+Reset82 = 0xFFE1D0 2 0 
+Reset83 = 0xFFE1E0 2 0 
+Reset84 = 0xFFE1E2 2 0 
+Reset85 = 0xFFE1E4 2 0 
+Reset86 = 0xFFE1E6 2 0 
+Reset87 = 0xFFE1E8 2 0 
+Reset88 = 0xFFE1EA 2 0 
+Reset89 = 0xFFE1EC 2 0 
+Reset90 = 0xFFE1EE 2 0 
+Reset91 = 0xFFE1F0 2 0 
+
+;; Interrupt registers
+Reset92 = 0xFFE200 2 0 
+Reset93 = 0xFFE202 2 0 
+Reset94 = 0xFFE204 2 0 
+Reset95 = 0xFFE206 2 0 
+Reset96 = 0xFFE208 2 0 
+
+;; Codec registers
+Reset97 = 0xFFE220 2 0 
+Reset98 = 0xFFE222 2 0 
+Reset99 = 0xFFE224 2 0 
+Reset100 = 0xFFE228 2 0 
+Reset101 = 0xFFE22A 2 0 
+Reset102 = 0xFFE22C 2 0 
+Reset103 = 0xFFE22E 2 0 
+
+;; GenDSP registers
+Reset104 = 0xFFE240 2 0 
+Reset105 = 0xFFE242 2 0 
+Reset106 = 0xFFE244 2 0 
+Reset107 = 0xFFE246 2 0 
+Reset108 = 0xFFE258 2 0 
+Reset109 = 0xFFE25C 2 0 
+Reset110 = 0xFFE25E 2 0 
+
+;; DIP/BMC registers
+Reset111 = 0xFFE300 2 0 
+Reset112 = 0xFFE302 2 0 
+Reset113 = 0xFFE304 2 0 
+Reset114 = 0xFFE306 2 0 
+Reset115 = 0xFFE308 2 0 
+Reset116 = 0xFFE30A 2 0 
+Reset117 = 0xFFE30C 2 0 
+Reset118 = 0xFFE30E 2 0 
+Reset119 = 0xFFE310 2 0 
+
+;; Clock divider registers
+Reset120 = 0xFFE320 2 0 
+Reset121 = 0xFFE322 2 0 
+Reset122 = 0xFFE324 2 0 
+Reset123 = 0xFFE326 2 0 
+Reset124 = 0xFFE328 2 0 
+Reset125 = 0xFFE32A 2 0 
+Reset126 = 0xFFE380 2 0 
+Reset127 = 0xFFE382 2 0 
+Reset128 = 0xFFE384 2 0 
+Reset129 = 0xFFE386 2 0 
+Reset130 = 0xFFE388 2 0 
+Reset131 = 0xFFE38A 2 0 
+
+;; USB registers
+Reset132 = 0xFFE400 2 0 
+Reset133 = 0xFFE402 2 0 
+Reset134 = 0xFFE404 2 0 
+Reset135 = 0xFFE406 2 0 
+Reset136 = 0xFFE408 2 0 
+Reset137 = 0xFFE40A 2 0 
+Reset138 = 0xFFE40C 2 0 
+Reset139 = 0xFFE40E 2 0 
+Reset140 = 0xFFE414 2 0 
+Reset141 = 0xFFE416 2 0 
+Reset142 = 0xFFE418 2 0 
+Reset143 = 0xFFE41A 2 0 
+Reset144 = 0xFFE41C 2 0 
+Reset145 = 0xFFE41E 2 0 
+Reset146 = 0xFFE420 2 0 
+Reset147 = 0xFFE422 2 0 
+Reset148 = 0xFFE424 2 0 
+Reset149 = 0xFFE426 2 0 
+Reset150 = 0xFFE43E 2 0 
+Reset151 = 0xFFE440 2 0 
+Reset152 = 0xFFE442 2 0 
+Reset153 = 0xFFE444 2 0 
+Reset154 = 0xFFE446 2 0 
+Reset155 = 0xFFE44C 2 0 
+Reset156 = 0xFFE448 2 0 
+Reset157 = 0xFFE44E 2 0 
+Reset158 = 0xFFE450 2 0 
+Reset159 = 0xFFE452 2 0 
+Reset160 = 0xFFE454 2 0 
+Reset161 = 0xFFE456 2 0 
+Reset162 = 0xFFE458 2 0 
+Reset163 = 0xFFE45A 2 0 
+Reset164 = 0xFFE45C 2 0 
+Reset165 = 0xFFE45E 2 0 
+Reset166 = 0xFFE460 2 0 
+Reset167 = 0xFFE462 2 0 
+Reset168 = 0xFFE464 2 0 
+Reset169 = 0xFFE466 2 0 
+Reset170 = 0xFFE468 2 0 
+Reset171 = 0xFFE46A 2 0 
+Reset172 = 0xFFE46C 2 0 
+Reset173 = 0xFFE46E 2 0 
+Reset174 = 0xFFE470 2 0 
+Reset175 = 0xFFE472 2 0 
+Reset176 = 0xFFE474 2 0 
+Reset177 = 0xFFE476 2 0 
+Reset178 = 0xFFE478 2 0 
+Reset179 = 0xFFE47A 2 0 
+Reset180 = 0xFFE47C 2 0 
+Reset181 = 0xFFE47E 2 0 
+Reset182 = 0xFFE480 2 0 
+Reset183 = 0xFFE482 2 0 
+Reset184 = 0xFFE484 2 0 
+Reset185 = 0xFFE486 2 0 
+Reset186 = 0xFFE488 2 0 
+Reset187 = 0xFFE48A 2 0 
+Reset188 = 0xFFE48C 2 0 
+Reset189 = 0xFFE48E 2 0 
+Reset190 = 0xFFE490 2 0 
+Reset191 = 0xFFE492 2 0 
+Reset192 = 0xFFE494 2 0 
+Reset193 = 0xFFE496 2 0 
+Reset194 = 0xFFE498 2 0 
+Reset195 = 0xFFE49A 2 0 
+Reset196 = 0xFFE49C 2 0 
+Reset197 = 0xFFE49E 2 0 
+Reset198 = 0xFFE4A0 2 0 
+Reset199 = 0xFFE4A2 2 0 
+Reset200 = 0xFFE4A4 2 0 
+Reset201 = 0xFFE4A6 2 0 
+Reset202 = 0xFFE4A8 2 0 
+Reset203 = 0xFFE4AA 2 0 
+Reset204 = 0xFFE4AC 2 0 
+Reset205 = 0xFFE4AE 2 0 
+Reset206 = 0xFFE4B0 2 0 
+Reset207 = 0xFFE4B2 2 0 
+Reset208 = 0xFFE4B4 2 0 
+Reset209 = 0xFFE4B6 2 0 
+Reset210 = 0xFFE4B8 2 0 
+Reset211 = 0xFFE4BA 2 0 
+Reset212 = 0xFFE4BC 2 0 
+Reset213 = 0xFFE4BE 2 0 
+Reset214 = 0xFFE4C0 2 0 
+Reset215 = 0xFFE4C2 2 0 
+Reset216 = 0xFFE4C4 2 0 
+Reset217 = 0xFFE4C6 2 0 
+Reset218 = 0xFFE4C8 2 0 
+Reset219 = 0xFFE4CA 2 0 
+Reset220 = 0xFFE4CC 2 0 
+Reset221 = 0xFFE4CE 2 0 
+
+;; Version
+Reset222 = 0xFFFFFA 1 0x34 
+Reset223 = 0xFFFFFB 1 0x32 
+Reset224 = 0xFFFFFC 1 0x38 
+Reset225 = 0xFFFFFD 1 0x41 
+Reset226 = 0xFFFFFE 1 0x41 
+Reset227 = 0xFFFFFF 1 0 
+
+
+;; SFR register groups
+
+[SfrGroupInfo] 
+group = "Port registers", "TEST_ENV_REG", "TEST_CTRL_REG", "TEST_CTRL2_REG", "BANDGAP_REG", "POWER_CTRL_REG"
+group = "Port registers", "POWER_CHARGE_REG", "POWER_STATUS_REG", "POWER_SOC_HIGH_REG", "POWER_SOC_LOW_REG"
+ 
+group = "GPIO registers", "GPIO_DATA_REG", "GPIO_SET_DATA_REG", "GPIO_RESET_DATA_REG", "GPIO_DIR_REG", "GPIO_MODE_REG"
+group = "GPIO registers", "GPIO_PUPD_REG", "GPIO_INT_EN_REG", "GPIO_DEBOUNCE_REG", "GPI_DATA_REG", "GPI_MODE_REG"
+group = "GPIO registers", "GPI_PUPD_REG", "GPI_INT_EN_REG", "GPI_ADC_PROT_REG"
+ 
+group = "UART registers", "UART_CTRL_REG", "UART_RX_TX_REG", "UART_CLEAR_TX_INT_REG", "UART_CLEAR_RX_INT_REG", "UART_ERROR_REG"
+group = "UART registers", "ACCESS_IN_OUT_REG", "ACCESS_CTRL_REG", "ACCESS_CLEAR_INT_REG"
+ 
+group = "ADC registers", "ADC_CTRL_REG", "ADC_CTRL1_REG", "ADC_CLEAR_INT_REG", "ADC_REG", "TIMER_CTRL_REG"
+group = "ADC registers", "T1_RELOAD_M_REG", "T1_RELOAD_N_REG", "T2_DUTY_REG", "T2_PRSC_REG", "T3_DUTY_REG"
+group = "ADC registers", "T3_PRSC_REG", "T4_DUTY_REG", "T4_PRSC_REG", "WATCHDOG_REG", "CLK_DIV_REG"
+group = "ADC registers", "SET_FREEZE_REG", "RESET_FREEZE_REG", "DEBUG_REG", "ACS3_CTRL_REG", "MEM_CONFIG_REG"
+group = "ADC registers", "PC_START_REG"
+ 
+group = "Flash registers", "FLASH_CNTR_REG", "FLASH_PTNVH1_REG", "FLASH_PTPROG_REG", "FLASH_PTERASE_REG", "FLASH_PTME_REG"
+group = "Flash registers"
+ 
+group = "DMA registers", "DMA0_A_STARTL_REG", "DMA0_A_STARTH_REG", "DMA0_A_IDX_REG", "DMA0_B_STARTL_REG", "DMA0_B_STARTH_REG"
+group = "DMA registers", "DMA0_B_IDX_REG", "DMA0_INT_REG", "DMA0_LEN_REG", "DMA0_CTRL_REG", "DMA1_A_STARTL_REG"
+group = "DMA registers", "DMA1_A_STARTH_REG", "DMA1_A_IDX_REG", "DMA1_B_STARTL_REG", "DMA1_B_STARTH_REG", "DMA1_B_IDX_REG"
+group = "DMA registers", "DMA1_INT_REG", "DMA1_LEN_REG", "DMA1_CTRL_REG", "DMA2_A_STARTL_REG", "DMA2_A_STARTH_REG"
+group = "DMA registers", "DMA2_A_IDX_REG", "DMA2_B_STARTL_REG", "DMA2_B_STARTH_REG", "DMA2_B_IDX_REG", "DMA2_INT_REG"
+group = "DMA registers", "DMA2_LEN_REG", "DMA2_CTRL_REG", "DMA3_A_STARTL_REG", "DMA3_A_STARTH_REG", "DMA3_A_IDX_REG"
+group = "DMA registers", "DMA3_B_STARTL_REG", "DMA3_B_STARTH_REG", "DMA3_B_IDX_REG", "DMA3_INT_REG", "DMA3_LEN_REG"
+group = "DMA registers", "DMA3_CTRL_REG"
+ 
+group = "Interrupt registers", "SET_INT_PENDING_REG", "RESET_INT_PENDING_REG", "INT0_PRIORITY_REG", "INT1_PRIORITY_REG", "INT2_PRIORITY_REG"
+group = "Interrupt registers"
+ 
+group = "Codec registers", "CODEC_MIC_REG", "CODEC_LSR_REG", "CODEC_VREF_REG", "CODEC_ADDA_REG", "CODEC_OFFSET1_REG"
+group = "Codec registers", "CODEC_TEST_CTRL_REG", "CODEC_OFFSET2_REG"
+ 
+group = "GenDSP registers", "DSP_CTRL_REG", "DSP_STATUS_REG", "DSP_INT_MASK_REG", "DSP_MAIN_CNT_REG", "DSP_ADDR_REG"
+group = "GenDSP registers", "DSP_CTRL2_REG", "DSP_SCP_REG"
+ 
+group = "DIP/BMC registers", "DIP_STACK_REG", "DIP_PC_REG", "DIP_STATUS_REG", "DIP_CTRL_REG", "DIP_STATUS1_REG"
+group = "DIP/BMC registers", "DIP_CTRL1_REG", "DIP_SLOT_NUMBER_REG", "DIP_CTRL2_REG", "DIP_USB_PHASE_REG"
+ 
+group = "Clock divider registers", "TIM_CTRL_REG", "CLK_CTRL_REG", "PLL_DIV_REG", "PER_DIV_REG", "CODEC_DIV_REG"
+group = "Clock divider registers", "FREQ_TRIM_REG", "BMC_CTRL_REG", "BMC_CTRL2_REG", "BMC_TX_SFIELDL_REG", "BMC_TX_SFIELDH_REG"
+group = "Clock divider registers", "BMC_RX_SFIELDL_REG", "BMC_RX_SFIELDH_REG"
+ 
+group = "USB registers", "USB_MCTRL_REG", "USB_XCVDIAG_REG", "USB_TCR_REG", "USB_UTR_REG", "USB_FAR_REG"
+group = "USB registers", "USB_NFSR_REG", "USB_MAEV_REG", "USB_MAMSK_REG", "USB_TXEV_REG", "USB_TXMSK_REG"
+group = "USB registers", "USB_RXEV_REG", "USB_RXMSK_REG", "USB_NAKEV_REG", "USB_NAKMSK_REG", "USB_FWEV_REG"
+group = "USB registers", "USB_FWMSK_REG", "USB_FNH_REG", "USB_FNL_REG", "USB_UX20CDR_REG", "USB_EPC0_REG"
+group = "USB registers", "USB_TXD0_REG", "USB_TXS0_REG", "USB_TXC0_REG", "USB_RXS0_REG", "USB_EP0_NAK_REG"
+group = "USB registers", "USB_RXC0_REG", "USB_EPC1_REG", "USB_TXD1_REG", "USB_TXS1_REG", "USB_TXC1_REG"
+group = "USB registers", "USB_EPC2_REG", "USB_RXD1_REG", "USB_RXS1_REG", "USB_RXC1_REG", "USB_EPC3_REG"
+group = "USB registers", "USB_TXD2_REG", "USB_TXS2_REG", "USB_TXC2_REG", "USB_EPC4_REG", "USB_RXD2_REG"
+group = "USB registers", "USB_RXS2_REG", "USB_RXC2_REG", "USB_EPC5_REG", "USB_TXD3_REG", "USB_TXS3_REG"
+group = "USB registers", "USB_TXC3_REG", "USB_EPC6_REG", "USB_RXD3_REG", "USB_RXS3_REG", "USB_RXC3_REG"
+group = "USB registers", "USB_EPC7_REG", "USB_TXD4_REG", "USB_TXS4_REG", "USB_TXC4_REG", "USB_EPC8_REG"
+group = "USB registers", "USB_RXD4_REG", "USB_RXS4_REG", "USB_RXC4_REG", "USB_EPC9_REG", "USB_TXD5_REG"
+group = "USB registers", "USB_TXS5_REG", "USB_TXC5_REG", "USB_EPC10_REG", "USB_RXD5_REG", "USB_RXS5_REG"
+group = "USB registers", "USB_RXC5_REG", "USB_EPC11_REG", "USB_TXD6_REG", "USB_TXS6_REG", "USB_TXC6_REG"
+group = "USB registers", "USB_EPC12_REG", "USB_RXD6_REG", "USB_RXS6_REG", "USB_RXC6_REG", "USB_EPC13_REG"
+group = "USB registers", "USB_TXD7_REG", "USB_TXS7_REG", "USB_TXC7_REG", "USB_EPC14_REG", "USB_RXD7_REG"
+group = "USB registers", "USB_RXS7_REG", "USB_RXC7_REG", "USB_EPC15_REG", "USB_TXD8_REG", "USB_TXS8_REG"
+group = "USB registers", "USB_TXC8_REG", "USB_EPC16_REG", "USB_RXD8_REG", "USB_RXS8_REG", "USB_RXC8_REG"
+group = "USB registers"
+ 
+group = "Version", "VERSION_REG0", "VERSION_REG1", "VERSION_REG2", "VERSION_REG3", "VERSION_REG4"
+group = "Version", "VERSION_REG5"
+
+;;End of file
+
+
+
+
+
+

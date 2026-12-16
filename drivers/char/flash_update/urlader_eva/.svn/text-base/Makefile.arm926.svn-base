@@ -1,0 +1,80 @@
+##########################################################################################
+# 
+#	Makefile Davinci
+#
+##########################################################################################
+export PATH     :=  ~/bin/arm926/bin:$(PATH)
+export ARCHITECTURE	:= arm
+
+export URLADER_LINKFILE     = arm926_link
+export URLADER_START_ADDR  := 0x80600700
+ENDIAN					   := little
+
+EXTRA_CFLAGS += -DARM926 -DSTART_ADDR=$(URLADER_START_ADDR) -DLITTLE_ENDIAN -D__LITTLE_ENDIAN
+EXTRA_CFLAGS += -DMACHINE_NUMBER=901
+
+ifeq ($(ARM_UART_LOADER),1)
+EXTRA_CFLAGS += -DARM_UART_LOADER -DARM_EXT_C
+endif
+ifneq ($(ARM_UART_LOADER),1)
+EXTRA_CFLAGS += -DARM_EXT_C
+endif
+
+DISASS_FLAGS +=
+GCC_FLAGS    = -mcpu=arm926ej-s -mlittle-endian -fomit-frame-pointer -fno-strict-aliasing -fno-common \
+			   -ffixed-r8 -msoft-float -ffreestanding -isystem -pipe \
+			   -Wall -Wstrict-prototypes 
+
+######## ARM DEBUG #########
+ifneq ($(URLADER_DEBUG),1)
+GCC_FLAGS    += -Os
+endif
+				#-mthumb-interwork 	funktioniert nicht mit der vorhandenen libgcc.a 
+LDLIB		 = $(shell find $${CROSS_COMPILE%*/bin*}/lib/ -name libgcc.a) 
+CFLAGS       = $(DEBUG_FLAGS) $(GCC_FLAGS) -Wall -fno-builtin -nostdinc -Os -g -ggdb -save-temps
+AFLAGS       = $(GCC_FLAGS) -D__ASSEMBLY__ -Wall -Wno-trigraphs 
+OFORMAT		 = 
+
+##########################################################################################
+#	Object-Dateien
+##########################################################################################
+ARM926_S_OBJS = \
+		  	$(URLADER_OBJ_DIR)/boot_arm926.o \
+		  	$(URLADER_OBJ_DIR)/init_arm926.o
+
+ARM926_BASE_C_OBJS = \
+		 	$(URLADER_OBJ_DIR)/sio_arm926.o \
+		  	$(URLADER_OBJ_DIR)/arm926.o \
+		  	$(URLADER_OBJ_DIR)/i2c_arm926.o \
+		  	$(URLADER_OBJ_DIR)/stack_init_arm.o \
+		  	$(URLADER_OBJ_DIR)/exception_arm.o
+
+ifneq ($(ARM_UART_LOADER),1)
+ARM926_EXT_C_OBJS = $(URLADER_OBJ_DIR)/cpmac.o \
+				    $(URLADER_OBJ_DIR)/flash_fkt.o
+endif
+
+URLADER_OBJS  = $(ARM926_S_OBJS) $(ARM926_BASE_C_OBJS) $(ARM926_EXT_C_OBJS)
+
+
+ifneq ($(ARM_UART_LOADER),1)
+URLADER_OBJS +=  $(URLADER_EXT_C_OBJS) $(URLADER_NET_OBJS) 
+endif
+
+##########################################################################################
+#	Object-Dateien zusammenkopieren
+##########################################################################################
+$(URLADER_PRODUCTION_BIN): $(URLADER).elf
+
+	$(ECHO) $(ECHO_BLAU) 
+
+	$(OBJCOPY) -O binary $(URLADER).elf $(URLADER_PRODUCTION_BIN)
+
+ifneq ($(URLADER_DEBUG),)		# testen ob noch alles in den Flash passt
+	$(ECHO) "copy $(URLADER).elf $(URLADER_LINKFILE).elf"
+	$(CP) $(URLADER).elf $(URLADER_LINKFILE).elf				# im ARM laden wir das normale *.elf
+endif
+ 
+	$(ECHO) "urlader Fertig!!!" $(ECHO_END)
+
+

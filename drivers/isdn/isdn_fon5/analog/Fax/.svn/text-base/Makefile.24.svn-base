@@ -1,0 +1,93 @@
+include ../../FBox.mak
+
+lib:			faxlib.a
+	
+L_TARGET		:= faxlib.a
+
+ISDN_BUILD_ROOT := $(TOPDIR)/drivers/isdn/isdn_$(CONFIG_FBOX)
+
+obj-y	:= \
+					ccitt.o \
+					dataq.o \
+					eqlz.o \
+					faxmod.o \
+					globals.o \
+					hufman.o \
+					irq.o \
+					irqneu.o \
+					jbig_fax.o \
+					jbig_tab.o \
+					modbase.o \
+					modem.o \
+					modemv34.o \
+					modglobs.o \
+					modhigh.o \
+					pcm.o \
+					pcxtab.o \
+					recfax.o \
+					rx2400.o \
+					rx300.o \
+					rx4800.o \
+					rx_tabs.o \
+					rxfax.o \
+					rxfilter.o \
+					rxhdlc.o \
+					rxtonal.o \
+					rxv17.o \
+					rxv29b.o \
+					sendfax.o \
+					sff.o \
+					statglob.o \
+					t30cmd.o \
+					tonal.o \
+					tx14400.o \
+					tx14tabs.o \
+					tx2400.o \
+					tx300.o \
+					tx4800.o \
+					tx96tabs.o \
+					txfax.o \
+					txhdlc.o \
+					txsff.o \
+					txtext.o \
+					txv29.o \
+					v17decod.o \
+					v17trell.o \
+					v64k.o
+
+EXTRA_CFLAGS	:= -D__AR7__ \
+                   -DDEBUG_LEVEL=$(CONFIG_FBOX_DEBUG) \
+                   -DCONFIG_VCTRLS_NUMBER=$(CONFIG_FBOX_VCTRLS_NUMBER) \
+                   -DCONFIG_FBOX_UBIK2=$(CONFIG_FBOX_UBIK2)
+
+EXTRA_CFLAGS	+= -DDTS -DMTRACE_ACTIVE -DTARGET_32BIT -DMODEM -DRD_LINUX -DJBIG_T85 -DRD_FRITZ -DRD_64KB
+EXTRA_CFLAGS	+= -I../../stack/src -I../h -D__stdcall= -D__fastcall=
+
+ifeq ($(CONFIG_FBOX_UBIK2),1)
+EXTRA_CFLAGS    += -DCA_PRINTF=ubik2_DebugPrintf 
+endif
+ifeq ($(CONFIG_FBOX_UBIK2),2)
+EXTRA_CFLAGS    += -DCA_PRINTF=ubik2_DebugPrintf 
+endif
+ifeq ($(CONFIG_FBOX_UBIK2),3)
+EXTRA_CFLAGS    += -DCA_PRINTF=ubik2_DebugPrintf 
+endif
+ifeq ($(CONFIG_FBOX_UBIK2),4)
+endif
+
+ifeq ($(CONFIG_FBOX_FAX),y)
+EXTRA_CFLAGS	+= -DCONFIG_FBOX_FAX=$(CONFIG_FBOX_FAX) 
+endif
+
+ifeq ($(CONFIG_FBOX_VCTRLS),y)
+EXTRA_CFLAGS		+= -D__AR7_VCTRLS__
+endif
+
+ifneq ($(CONFIG_FBOX_DEBUG),y)
+EXTRA_CFLAGS		+= -DNDEBUG 
+else
+EXTRA_CFLAGS		+= -DDEBUG 
+endif
+
+include $(TOPDIR)/Rules.make
+

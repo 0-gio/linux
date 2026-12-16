@@ -1,0 +1,1 @@
+cmd_drivers/serial/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/serial/built-in.o drivers/serial/serial_core.o drivers/serial/serial_avm_8250.o ; scripts/mod/modpost drivers/serial/built-in.o

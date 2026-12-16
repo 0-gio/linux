@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+
+<template>
+  <description>Project that builds a CLib Runtime library.
+
+Code model: Small
+Data model: Medium
+</description>
+  <displayname>clcr16csm</displayname>
+</template>

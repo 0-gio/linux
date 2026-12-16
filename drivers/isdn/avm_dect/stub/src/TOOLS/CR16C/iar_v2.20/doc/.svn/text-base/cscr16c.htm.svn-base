@@ -1,0 +1,171 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+  <meta http-equiv="content-type"
+ content="text/html; charset=ISO-8859-1">
+  <title>IAR Embedded Workbench for NSC CR16C</title>
+</head>
+<body bgcolor="#ffde00">
+<h2>Release notes for the CR16C IAR C-SPY Simulator V2.20</h2>
+
+<p>CR16CSIM is the C-SPY Simulator accompanying the IAR Embedded Workbench IDE that provides the CR16C instructions and interrupt simulation.</p>
+
+<h2>Contents</h2>
+<ul>
+  <li><a href="#important">Important information</a></li>
+  <li><a href="#features">New features</a></li>
+  <li><a href="#problems">Known problems</a></li>
+  <li><a href="#pcorr">Program corrections</a></li>
+  <li><a href="manuals.htm">User guide corrections and updates</a></li>
+  <li><a href="#misc">Miscellaneous</a></li>
+  <li><a href="#history">Release history</a></li>
+</ul>
+
+<h3><a name="important"></a>Important information</h3>
+<ul>
+    <li>
+        None.</li>
+</ul>
+
+<h3><a name="features"></a>New features</h3>
+<ul>
+    <li>
+        None.</li>
+</ul>
+
+<h3><a name="problems"></a>Known problems</h3>
+<ul>
+    <li>
+	    IAR Embedded Workbench for CR16C does not support setting data breakpoints on processor registers. In spite of that, if you try to use this feature, no error message is given.<p></p>
+	</li>
+	
+	<li>
+        In the simulator the Program Counter (<tt>PC</tt>) register is defined as a 
+		32-bit register. This is not consistent with the hardware, and means that it is 
+		possible to manually set the PC (in the Register window) to addresses which are 
+		not available in the hardware. This is not meaningful, and will cause the 
+		simulator to execute an undefined instruction trap (<tt>UND</tt>) when trying 
+		to execute at that location.<p></p>
+	</li>
+</ul>
+
+<h3><a name="pcorr">Program corrections</a></h3>
+<ul>
+    <li>
+	    None.
+    </li>
+</ul>
+
+<h3><a name="misc"></a>Miscellaneous</h3>
+<ul>
+    <li>
+        Some simulator behavior is configurable. Many of these configurable settings 
+		are specified in the target-specific device description file (<tt>*.ddf</tt>). 
+		Refer to any such file in the <tt>config</tt> directory for a full description 
+		of the possibilities and the syntax used.
+	</li>
+</ul>
+
+<h3><a name="history"></a>Release history</h3>
+<h4>V2.12A - 2007-08-21</h4>
+<b>Program corrections</b>
+<ul>
+    <li>
+	    None.
+    </li>
+</ul>
+<b>New features</b>
+<ul>
+    <li>
+				In the Memory window, the memory range has been extended to 32 bits.
+    </li>
+</ul>
+
+<h4>V2.11A - 2004-05-16</h4>
+<h4>New features</h4>
+<ul>
+    <li>
+	    Improved trace performance
+	</li>
+	
+	<li>
+	    The zones <tt>DIP_RAM</tt> and <tt>DIP_RAM_2</tt>, defined in the ddf file, are now disassembled as DIP assembler.
+	</li>
+</ul>
+
+<h4>V2.10A - 2004-05-06</h4>
+<b>Program corrections</b>
+<ul>
+    <li>
+        <b>EW14305:</b> The simulation of the <tt>storm, loadm, stormp</tt>, and <tt>loadmp</tt>
+		instructions did not work correctly. The register with the address was not 
+		changed according to the software manual of CR16C.
+	</li>
+</ul>
+<h4>New features</h4>
+<ul>
+    <li>
+	    <b>Smart display of STL containers at debugging</b><br>
+		Allows objects in STL containers to be viewed and manipulated.<p></p>
+	</li>
+    <li>
+	    <b>New auto-display debugger window</b><br>
+		The Auto window displays currently active variables and objects.<p></p>
+	</li>
+	<li>
+        <b>Forced Interrupt</b><br>
+		It is now possible to generate instant interrupts in the C-SPY Simulator. The <b>Forced 
+		Interrupt</b> window available from the <b>Simulator</b> menu makes it possible to force an interrupt instantly just by selecting it in a list of all available interrupts and pressing a button.<p></p>
+	</li>
+</ul>
+
+<h4>V1.20A - 2003-05-06</h4>
+<b>Program corrections</b>
+<ul>
+    <li>
+        <b>EW13815:</b> If EWCR16C v 1.13A and EW430 v 2.10A was installed on the same location, any program simulation in C-SPY crashed.
+	</li>
+</ul>
+
+<h4>V1.13A - 2002-04-25</h4>
+<b>Program corrections</b>
+<ul>
+    <li>
+        <b>EW12419:</b> Previously, the DIP_FREEZE special function register (SFR), 
+        defined in iosc14428.ddf, had an incorrect memory address. The correct address, 
+		0xFFE104, is now used for this register.
+	</li>
+</ul>
+
+<h4>V1.12A - 2002-02-28</h4>
+<b>Program corrections</b>
+<ul>
+    <li>
+    	<b>EW11057: </b>The simulator now uses the correct number of cycles when simulating the MULSW instruction.<p></p>
+    </li>
+
+    <li>
+	    <b>EW11058: </b>The <em>Run to main()</em> option intheProject&gt;Options&gt;C-SPY menu is now selected by default.<p></p>
+	</li>
+    
+    <li>
+	    The <em>Run to xxx</em> functionality now works even when Reset is performed within C-SPY.<p></p>
+	</li>
+    <li>
+	    The debugger windows have moved to the <b>View</b> drop-down menu.<p></p>
+	</li>
+    <li>
+	    When having a Profiling window open, it was not possible to use the 'Start of new measurement' command before profiling was switched on. This caused the simulator to crash.<p></p>
+    </li>
+</ul>
+
+<h4>V1.11A - 2001-11-30</h4>
+<ul>
+  <li>First official release.</li>
+</ul>
+<p><font size="2"></font>&nbsp;</p>
+<p><font size="2">Copyright (c) 2009 IAR Systems AB.</font>
+</p>
+</body>
+</html>
+

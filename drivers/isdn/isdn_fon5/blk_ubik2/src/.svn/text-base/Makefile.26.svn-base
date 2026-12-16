@@ -1,0 +1,53 @@
+MAIN_PATH := 
+include $(MAIN_PATH)/FBox.mak
+
+ISDN_BUILD_ROOT := $(TOPDIR)/drivers/isdn/isdn_$(CONFIG_FBOX)
+
+STACK			:= stack
+STACK_ROOT		:= $(ISDN_BUILD_ROOT)/$(STACK)
+EBENE1			:= ebene1
+EBENE1_ROOT		:= $(ISDN_BUILD_ROOT)/$(EBENE1)
+OS				:= os
+OS_ROOT			:= $(ISDN_BUILD_ROOT)/$(OS)
+ISDN_AB			:= isdn_ab
+ISDN_AB_ROOT	:= $(ISDN_BUILD_ROOT)/$(ISDN_AB)
+
+EXTRA_CFLAGS	+= -I $(EBENE1_ROOT)/src -I $(STACK_ROOT)/src -I $(STACK_ROOT)/src/utils -I $(OS_ROOT)/src \
+			   -DE1_TimeBase=avm_time_base -DTARGET_32BIT -D_cdecl= -DCONTROLLER_FCC \
+			   -DC_PASSIV -D__AR7__ -DCONFIG_VCTRLS_NUMBER=$(CONFIG_FBOX_VCTRLS_NUMBER) \
+			   -DDEBUG_LEVEL=$(CONFIG_FBOX_DEBUG) -mlong-calls \
+               -DCONFIG_FBOX_UBIK2=$(CONFIG_FBOX_UBIK2)
+
+ifeq ($(CONFIG_FBOX_UBIK2),1)
+EXTRA_CFLAGS    += -DCA_PRINTF=ubik2_DebugPrintf 
+endif
+ifeq ($(CONFIG_FBOX_UBIK2),2)
+EXTRA_CFLAGS    += -DCA_PRINTF=ubik2_DebugPrintf 
+endif
+ifeq ($(CONFIG_FBOX_UBIK2),3)
+EXTRA_CFLAGS    += -DCA_PRINTF=ubik2_DebugPrintf 
+endif
+ifeq ($(CONFIG_FBOX_UBIK2),4)
+endif
+
+ifeq ($(CONFIG_FBOX_FAX),y)
+EXTRA_CFLAGS		+= -DFAX
+endif
+ifneq ($(CONFIG_FBOX_DEBUG),y)
+EXTRA_CFLAGS        += -DNDEBUG -DNO_BLK_DEBUG 
+#//EXTRA_CFLAGS        += -DDEBUG -DCA_PRINTF=printk
+else
+EXTRA_CFLAGS		+= -DDEBUG
+endif
+ifeq ($(CONFIG_FBOX_MODEM),y)
+EXTRA_CFLAGS		+= -DMODEM
+endif
+ifeq ($(CONFIG_FBOX_DTMF),y)
+EXTRA_CFLAGS		+= -DDTMF
+endif
+ifeq ($(CONFIG_FBOX_FRITZX),y)
+EXTRA_CFLAGS		+= -DFRITZX
+endif
+
+lib-y			:= blk_act.o blk_init.o blk_rx.o blk_tx.o blk_msg.o blk_link.o
+

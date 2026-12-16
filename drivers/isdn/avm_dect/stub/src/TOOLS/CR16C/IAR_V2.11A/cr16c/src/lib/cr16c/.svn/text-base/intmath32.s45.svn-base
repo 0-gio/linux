@@ -1,0 +1,501 @@
+//
+// $Id: intmath32.s45 1.10 2001/11/13 10:21:12Z IASL Patch $
+//
+
+#include "macros.m45"
+#include "cfi.m45"
+
+            XCFI_NAMES  libNames
+            XCFI_COMMON libCommon, libNames
+
+//
+// ?Mult32
+//
+// LAD0 * LAD1 => LAD0
+//
+// Destroys:
+//  LAD0, LAD1
+//
+
+
+            MODULE      ?Mul32
+            PUBLIC      ?Mul32
+
+            RSEG        CODE:CODE:NOROOT(1)
+
+            _CFI        Block ?Mul32 using libCommon
+            _CFI        Function ?Mul32
+
+?Mul32:
+            _CFI        LAD0L Undefined
+            _CFI        LAD0H Undefined
+            _CFI        LAD1L Undefined
+            _CFI        LAD1H Undefined
+
+            MULW        LAD1L, LAD0H
+
+            MULW        LAD0L, LAD1H
+            ADDW        LAD0H, LAD1H
+
+            MULUW       LAD1L, (LAD0)
+            ADDW        LAD1H, LAD0H
+
+            JUMP        (XRA)
+
+            _CFI        EndBlock ?Mul32
+
+            ENDMOD
+
+
+#define TMP LAD2
+#define REM LAD3
+#define CNT LAD4L
+#define NEGFLG LAD5
+
+
+//
+// Macro: Division32
+//
+
+// TODO: remove these, just workaround for bug in assembler.
+
+#define DendH DiH
+#define DendL DiL
+
+// TODO: This is really too slow, use the loop counter minimizer from V850,
+// or even the new algorithm?
+
+Division32  MACRO       Counter, RemH, RemL, DendH, DendL, DorH, DorL
+            LOCAL       D32_1, D32_2
+
+#define Divisor   DorH,DorL
+#define Dividend  DendH,DendL
+#define Remainder RemH,RemL
+
+            MOVW        $31, Counter          // Loop bit is set
+
+            // Rem:Quote = (Rem:Quote << 1)
+            MOVD        $0, (Remainder)
+            ADDD        (Dividend), (Dividend)
+            ADDCW       RemL, RemL
+
+D32_1:                                       
+            SUBD        (Divisor), (Remainder)
+            BCC         D32_2                  // If carry was not set
+            ADDD        (Divisor), (Remainder) //  restore the remainder
+D32_2:                                       
+            // Rem:Quote = (Rem:Quote << 1)+C
+            ADDCW       DendL, DendL
+            ADDCW       DendH, DendH
+            ADDCW       RemL, RemL
+            ADDCW       RemH, RemH
+
+            SUBW        $1, Counter
+            BCC         D32_1           // TODO: Or the opposite?
+
+            ENDM
+
+
+//
+// Function: ?Div32u
+//
+// Description: 32- by 32-bit unsigned division
+//
+// Input:
+//   LAD0 - Dividend
+//   LAD1 - Divisor
+//
+// Output:
+//   LAD0 - Result LAD0/LAD1
+//
+// Destroys:
+//   LAD0
+//
+
+// TODO: No need to store and restore LAD1, since the spec assumes
+// that it's destroyed.
+
+            MODULE      ?Div32u
+            PUBLIC      ?Div32u
+            RSEG        CODE:CODE:NOROOT
+
+            _CFI        Block ?Div32u using libCommon
+            _CFI        Function ?Div32u
+
+?Div32u:
+            _CFI        LAD0L Undefined
+            _CFI        LAD0H Undefined
+            _CFI        LAD1L Undefined
+            _CFI        LAD1H Undefined
+
+            CMPD        $0, (LAD0)
+            BEQ         same            // Dividend is 0.
+
+            CMPD        $0, (LAD1)
+            BEQ         same            // Division by zero.
+            BNE         cont
+
+            MOVD        $0, (LAD0)      // Divisor is 0.
+same:       JUMP        (XRA)
+
+            
+
+cont:       PUSH        $2, LAD1L
+
+            _CFI        LAD1L Frame(CFA_SP, -4)
+            _CFI        LAD1H Frame(CFA_SP, -2)
+            _CFI        CFA_SP SP+4
+
+            //
+            // Perform shortening until divisor no longer is
+            // dividable by two.  This enables us to, in more case,
+            // use the simplified versions of division.
+            //
+div_by_2:
+            TBIT        $0, LAD1L
+            BFS         not_div_by_2
+            LSHD        $-1, (LAD1)
+            LSHD        $-1, (LAD0)
+            BR          div_by_2
+
+not_div_by_2:
+            CMPD        $1, (LAD1)      // Divisor is power of two.
+            BEQ         psame
+
+            CMPD        (LAD0), (LAD1)  // Is Dividend > Divisor (unsigned)
+            BHI         start           //  yes, perform division
+
+            // quote = 0  when Dividend < Divisor
+            // quote = 1  when Dividend = Divisor
+
+            SEQ         LAD0L
+            MOVXW       LAD0L, (LAD0)
+
+psame:      POPRET      $2, LAD1L
+
+
+start:      
+
+            //
+            // Perform division using one of two methods:
+            //
+            // 1) Use the built-in DIVH instruction.
+            //
+            // 2) Perform a full division, "by hand".
+            //
+
+            _CFI        rememberstate
+
+            PUSH        $5, LAD2L
+
+            _CFI        LAD2L Frame(CFA_SP, -14)
+            _CFI        LAD2H Frame(CFA_SP, -12)
+            _CFI        LAD3L Frame(CFA_SP, -10)
+            _CFI        LAD3H Frame(CFA_SP, -8)
+            _CFI        LAD4L Frame(CFA_SP, -6)
+            _CFI        CFA_SP SP+14
+
+            Division32  CNT, REM, LAD0, LAD1, TMP
+            XORD        $-1, (LAD0)
+
+            POP         $5, LAD2L
+
+            _CFI        restorestate
+
+            POPRET      $2, LAD1L
+
+            _CFI        EndBlock ?Div32u
+
+            ENDMOD
+
+
+//
+// Function: ?Div32s
+//
+// Description: 32- by 32-bit signed division
+//
+// Input:
+//   LAD0 - Dividend
+//   LAD1 - Divisor
+//
+// Output:
+//   LAD0 - Result LA0/LA1
+//
+// Destroys:
+//   LAD0, LAD1
+//
+
+
+            MODULE      ?Div32s
+            PUBLIC      ?Div32s
+            RSEG        CODE:CODE:NOROOT
+
+            _CFI        Block ?Div32s using libCommon
+            _CFI        Function ?Div32s
+
+?Div32s:
+            _CFI        LAD0L Undefined
+            _CFI        LAD0H Undefined
+            _CFI        LAD1L Undefined
+            _CFI        LAD1H Undefined
+#if __REGISTER_MODE__ == __REGISTER_MODE_SHORT__
+            _CFI        R13   Undefined // R13 is not tracked, but ?RET16L is
+#endif
+
+            CMPD        $0, (LAD0)
+            BEQ         same            // Dividend is 0.
+
+            CMPD        $1, (LAD1)
+            BHS         same            // Divisor is 0 or 1.
+            BLS         start           // Jump if L=0, i.e. if 1 < LAD1.
+
+            // Divisor is 0.
+
+            MOVD        $0, (LAD0)
+same:       JUMP        (XRA)
+
+start:      
+            PUSH        $8, LAD2L
+
+            _CFI        LAD2L Frame(CFA_SP, -16)
+            _CFI        LAD2H Frame(CFA_SP, -14)
+            _CFI        LAD3L Frame(CFA_SP, -12)
+            _CFI        LAD3H Frame(CFA_SP, -10)
+            _CFI        LAD4L Frame(CFA_SP, -8)
+            _CFI        LAD4H Frame(CFA_SP, -6)
+#if __REGISTER_MODE__ == __REGISTER_MODE_SHORT__
+            _CFI        R12     Frame(CFA_SP, -4)
+            _CFI        ?RET16L Frame(CFA_SP, -2) // Same as R13.
+#else
+            _CFI        R12 Frame(CFA_SP, -4)
+#endif
+            _CFI        CFA_SP SP+16
+
+            MOVD        $0, (NEGFLG)    // Clear neg_quote flag
+
+            CMPD        $0, (LAD0)      // Is dividend >= 0
+            BLE         SLDIV1          // Branch if N=0.
+
+            XORD        $-1, (LAD0)     // No, Negate.
+            ADDD        $1, (LAD0)
+
+            MOVD        $-1, (NEGFLG)   // Set neg_quote flag
+
+SLDIV1:     
+            // If divisor is negative, negate and remember
+            // this by raising negflag.
+
+            CMPD        $0, (LAD1)
+            BLE         SLDIV2
+
+            XORD        $-1, (LAD1)     // Negate.
+            ADDD        $1, (LAD1)
+
+            XORD        $-1, (NEGFLG)   // Toggle negative flag.
+
+SLDIV2:     // Perform division if Dividend > Divisor (unsigned comparison)
+
+            CMPD        (LAD0), (LAD1)
+            BHI         SLDIV3
+
+            // Dividend > Divisor, quote = 0
+            // Dividend = Divisor, quote = 1 or -1
+
+            SEQ         LAD0L
+            MOVXW       LAD0L, (LAD0)
+            BR          condnegate
+
+SLDIV3:
+            Division32  CNT, REM, LAD0, LAD1, TMP
+            XORD        $-1, (LAD0)
+
+condnegate:
+            XORD        (NEGFLG), (LAD0) // Conditionally negate quote
+            SUBD        (NEGFLG), (LAD0)
+
+            POPRET      $8, LAD2L
+ 
+            _CFI        EndBlock ?Div32s
+
+            ENDMOD
+
+
+//
+// Function: ?Mod32u
+//
+// Description: 32- by 32-bit unsigned modulo
+//
+// Input:
+//   LAD0 - Dividend
+//   LAD1 - Divisor
+//
+// Output:
+//   LAD0 - Result LA0 % LA1
+//
+// Destroys:
+//   LAD0, LAD1
+//
+
+            MODULE      ?Mod32u
+            PUBLIC      ?Mod32u
+            RSEG        CODE:CODE:NOROOT
+
+            _CFI        Block ?Mod32u using libCommon
+            _CFI        Function ?Mod32u
+
+?Mod32u:
+
+            _CFI        LAD0L Undefined
+            _CFI        LAD0H Undefined
+            _CFI        LAD1L Undefined
+            _CFI        LAD1H Undefined
+
+            // n % 1 == 0.
+            // n % 0 == 0  (by our convention).
+
+            CMPD        $1, (LAD1)
+            BHS         zero
+
+            // Use general puropse routine only when Dividend > Divisor.
+
+            CMPD        (LAD0), (LAD1)
+            BHI         start
+
+            // When Dividend < Divisor => result = Dividend
+
+            BNE         same
+
+            // When Dividend == Divisor => result = 0
+
+zero:       MOVD        $0, (LAD0)
+same:       JUMP        (XRA)
+
+start:      //
+            // General purpose modulo routine.
+            //
+
+            PUSH        $5, LAD2L
+
+            _CFI        LAD2L Frame(CFA_SP, -10)
+            _CFI        LAD2H Frame(CFA_SP, -8)
+            _CFI        LAD3L Frame(CFA_SP, -6)
+            _CFI        LAD3H Frame(CFA_SP, -4)
+            _CFI        LAD4L Frame(CFA_SP, -2)
+            _CFI        CFA_SP SP+10
+
+            Division32  CNT, REM, LAD0, LAD1, TMP
+
+            LSHD        $-1, (REM)         // Adjust remainder
+            MOVD        (REM), (LAD0)       // Move remainder to output register
+
+            POPRET      $5, LAD2L
+
+            _CFI        EndBlock ?Mod32u
+
+            ENDMOD
+
+
+//
+// Function: ?Mod32s
+//
+// Description: 32- by 32-bit signed modulo
+//
+// Input:
+//   LAD0 - Dividend
+//   LAD1 - Divisor
+//
+// Output:
+//   LAD0 - Result LAD0 % LAD1
+//
+// Destroys:
+//   LAD0, LAD1
+//
+
+            MODULE      ?Mod32s
+            PUBLIC      ?Mod32s
+            RSEG        CODE:CODE:NOROOT
+
+            _CFI        Block ?Mod32s using libCommon
+            _CFI        Function ?Mod32s
+            
+?Mod32s:
+            _CFI        LAD0L Undefined
+            _CFI        LAD0H Undefined
+            _CFI        LAD1L Undefined
+            _CFI        LAD1H Undefined
+#if __REGISTER_MODE__ == __REGISTER_MODE_SHORT__
+            _CFI        R13   Undefined // R13 is not tracked, but ?RET16L is
+#endif
+            // n % 1 == 0.
+            // n % 0 == 0 (by our own conventoion).
+
+            CMPD        $1, (LAD1)
+            BLO         start
+
+            MOVD        $0, (LAD0)
+            JUMP        (XRA)
+
+start:
+            PUSH        $8, LAD2L
+
+            _CFI        LAD2L Frame(CFA_SP, -16)
+            _CFI        LAD2H Frame(CFA_SP, -14)
+            _CFI        LAD3L Frame(CFA_SP, -12)
+            _CFI        LAD3H Frame(CFA_SP, -10)
+            _CFI        LAD4L Frame(CFA_SP, -8)
+            _CFI        LAD4H Frame(CFA_SP, -6)
+#if __REGISTER_MODE__ == __REGISTER_MODE_SHORT__
+            _CFI        R12     Frame(CFA_SP, -4)
+            _CFI        ?RET16L Frame(CFA_SP, -2) // Same as R13.
+#else
+            _CFI        R12 Frame(CFA_SP, -4)
+#endif
+            _CFI        CFA_SP SP+16
+
+            MOVD        $0, (NEGFLG)     // Clear neg_remainder flag
+
+            // If dividend < 0 then negate it and raise the "negate" flag.
+
+            CMPD        $0, (LAD0)
+            BLE         SLMOD1
+            XORD        $-1, (LAD0)       // Negate
+            ADDD        $1, (LAD0)
+            MOVD        $-1, (NEGFLG)
+
+SLMOD1:     // if divisor is < 0 then negate it.
+
+            CMPD        $0, (LAD1)
+            BLE         SLMOD2
+
+            XORD        $-1, (LAD1)       // Negate
+            ADDD        $1, (LAD1)
+
+SLMOD2:     // Perform the division only when Dividend > Divisor (unsigned).
+
+            CMPD        (LAD0), (LAD1)
+            BHI         SLMOD3
+
+            // When Dividend < Divisor, remainder = dividend
+
+            BLO         condnegate
+
+            // when Dividend = Divisor, remainder = 0
+
+            MOVD        $0, (LAD0)
+            BR          done
+
+SLMOD3:     Division32  CNT, REM, LAD0, LAD1, TMP
+
+            LSHD        $-1, (REM)         // Adjust remainder
+            MOVD        (REM), (LAD0)        // Move result to output register
+condnegate:
+            XORD        (NEGFLG), (LAD0)     // Conditionally negate remainder
+            SUBD        (NEGFLG), (LAD0)
+done:
+            POPRET      $8, LAD2L
+
+            _CFI        EndBlock ?Mod32s
+
+            ENDMOD
+
+            END

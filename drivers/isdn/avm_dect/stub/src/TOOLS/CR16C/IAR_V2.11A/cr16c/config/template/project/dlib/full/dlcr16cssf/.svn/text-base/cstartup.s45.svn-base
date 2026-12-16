@@ -1,0 +1,247 @@
+/**************************************************
+ *
+ * Copyright 2001 IAR Systems.  All rights reserved.
+ *
+ * $Revision: 1.17 $
+ **************************************************/
+
+/*!
+ * \file
+ * \brief Startup code for CR16C.
+ */
+
+#include "macros.m45"
+#include "cfi.m45"
+
+            XCFI_NAMES  libNames
+            XCFI_COMMON libCommon, libNames
+
+            MODULE      ?cstartup1
+
+            RSEG        CSTACK(1)
+            RSEG        ISTACK(1)
+            RSEG        INDEX_BASE(1)
+            COMMON      INTVEC(1)
+
+            EXTERN      ?cstart_call_main
+
+            RSEG        CSTART:CODE:ROOT(2)
+
+            PUBLIC      __program_start
+__program_start:
+            //
+            // The interrupt vector.
+            //
+
+            MOVD        $SFB(INTVEC), (R2,R1)
+            LPRD        (R2,R1), intbase
+
+
+            //
+            // The stacks.
+            //
+
+            MOVD        $SFE(CSTACK), (SP)
+
+            MOVD        $SFE(ISTACK), (R2,R1)
+            LPRD        (R2,R1), isp
+
+#if __REGISTER_MODE__ == __REGISTER_MODE_SHORT__
+
+            //
+            // Set the short register mode flag and the ED flag.
+            // (ED defines the length of the vector table entries.)
+            //
+
+            MOVD        $0x300, (R2,R1)
+            LPRD        (R2,R1), cfg
+#else
+            //
+            // Just define the ED flag
+            //
+
+            MOVD        $0x100, (R2,R1)
+            LPRD        (R2,R1), cfg
+#endif
+
+            //
+            // Ensure that main is called.
+            //
+
+            REQUIRE     ?cstart_call_main
+
+            ENDMOD
+
+#if __REGISTER_MODE__ == __REGISTER_MODE_NORMAL__
+
+//
+// Set up the indexed base pointer.
+//
+
+            MODULE      ?cstartup2
+            RSEG        INDEX_BASE(1)
+            RSEG        CSTART:CODE:NOROOT(1)
+            PUBLIC      ?cstart_init_index_base
+
+
+            RTMODEL     "__reg_r13", "index_base"
+
+?cstart_init_index_base:
+            MOVD        $SFB INDEX_BASE, (R13)
+
+            ENDMOD
+#endif
+
+//
+// Allow the application to perform initalization before any other kind
+// of initialization.
+//
+
+            MODULE      ?cstartup3
+
+            RSEG        CSTART:CODE:NOROOT(1)
+            PUBLIC      ?cstart_call_low_level_init
+
+?cstart_call_low_level_init:
+            EXTERN      __low_level_init
+            BAL         (XRA), __low_level_init
+
+            CMPB        $0, R0
+            BEQ         ?cstart_call_main
+
+
+//
+// Perform segment initialization.
+//
+
+            //
+            // Zero-initialized variables.
+            //
+
+            RSEG        ZINIT(1)
+            RSEG        IDINIT(1)
+
+            RSEG        CSTART:CODE:NOROOT(1)
+            PUBLIC      ?cstart_init_zero
+
+?cstart_init_zero:
+            EXTERN      __segment_init_zero
+            MOVD        $SFB ZINIT, (R3, R2)
+            MOVD        $SFE ZINIT, (R5, R4)
+            BAL         (XRA), __segment_init_zero
+
+
+            //
+            // Copy-initialized variables.
+            //
+
+            RSEG        CSTART:CODE:NOROOT(1)
+            PUBLIC      ?cstart_init_copy
+
+?cstart_init_copy:
+            EXTERN      __segment_init_copy
+            MOVD        $SFB IDINIT, (R3, R2)
+            MOVD        $SFE IDINIT, (R5, R4)
+            BAL         (XRA), __segment_init_copy
+
+
+//
+// Call constructors of static objects.
+//
+
+            RSEG        DIFUNCT(1)
+
+            RSEG        CSTART:CODE:NOROOT(1)
+            PUBLIC      ?cstart_call_ctors
+
+            EXTERN      __call_ctors
+
+?cstart_call_ctors:
+#ifdef DATA_MODEL_SMALL
+            MOVW        $SFB DIFUNCT, R2
+            MOVW        $SFE DIFUNCT, R3
+#else
+            MOVD        $SFB DIFUNCT, (R3, R2)
+            MOVD        $SFE DIFUNCT, (R5, R4)
+#endif
+
+            BAL         (XRA), __call_ctors
+
+
+//
+// Call the application start function, "main".
+//
+
+            RSEG        CSTART:CODE:NOROOT(1)
+            PUBLIC      ?cstart_call_main
+
+?cstart_call_main:
+
+            EXTERN      main
+            EXTERN      exit
+
+            BAL         (XRA), main
+
+            MOVW        R0, R2
+            BAL         (XRA), exit
+
+            ENDMOD
+
+
+//
+// The base of the indexed data.
+//
+// This is an empty segment that is supposed to be placed before
+// the first of the IDATA or ZDATA for the indexed segment groups.
+//
+
+
+            MODULE      ?INDEX_BASE
+            PUBLIC      ?INDEX_BASE
+            RSEG        INDEX_BASE:CONST:NOROOT(1)
+
+?INDEX_BASE:
+
+            ENDMOD
+
+//
+// Heap limits (This should be thrown out when the compiler supports
+// SFE and SFB intrinsic functions.)
+//
+
+            MODULE      ?heap_limits
+
+            RSEG        HEAP:DATA:NOROOT(2)
+the_heap:
+
+            RSEG        DEFAULT_C:CONST:NOROOT(2)
+            PUBLIC      __heap_start
+            PUBLIC      __heap_end
+
+            REQUIRE     the_heap
+
+__heap_start:
+            DC32        SFB HEAP
+__heap_end: DC32        SFE HEAP
+
+            ENDMOD
+
+
+//
+// Dummy __low_level_init.
+//
+// Note: Nether this nor the segment part that calls __low_level_init
+// will not be included in the final application when no routine
+// has been supplied by the user.
+//
+
+            MODULE      ?low_level_init
+            RSEG        CSTART:CODE:NOROOT(1)
+            PUBLIC      __low_level_init
+
+__low_level_init:
+            JUMP        (XRA)
+
+            ENDMOD
+
+            END

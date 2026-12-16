@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+
+<helpmenuitems>
+<loc>upper</loc>
+<item>
+  <label>Release notes</label>
+  <file>$TOOLKIT_DIR$\doc\readme.htm</file>
+</item>
+<item>
+  <label>CR16C Embedded Workbench User Guide</label>
+  <file>$TOOLKIT_DIR$\doc\EWCR16C_UserGuide.pdf</file>
+</item>
+<item>
+  <label>CR16C C/C++ Compiler Reference Guide</label>
+  <file>$TOOLKIT_DIR$\doc\EWCR16C_CompilerReference.pdf</file>
+</item>
+<item>
+  <label>CR16C C/C++ Compiler Reference Addendum</label>
+  <file>$TOOLKIT_DIR$\doc\EWCR16C_CompilerReferenceAddendum.pdf</file>
+</item>
+<item>
+  <label>CR16C Assembler Reference Guide</label>
+  <file>$TOOLKIT_DIR$\doc\EWCR16C_AssemblerReference.pdf</file>
+</item>
+<item>
+  <label>SC14 Assembler Reference Guide</label>
+  <file>$TOOLKIT_DIR$\doc\SC14_AssemblerReference.pdf</file>
+</item>
+<item>
+  <label>Nexus Debugger User Guide</label>
+  <file>$TOOLKIT_DIR$\doc\CSCR16C_NexusDebuggerUserGuide.pdf</file>
+</item>
+</helpmenuitems>
+
+

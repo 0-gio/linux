@@ -1,0 +1,118 @@
+/************************************************************************/
+/*                   dectfw_secondlevel_441.xcl                                 */
+/*                                                                      */
+/*      XLINK command file to be used with the CR16 C-compiler (ICCCR16)*/
+/*                                                                      */
+/************************************************************************/
+
+/************************************************************************/
+/*      Define CPU                                                      */
+/************************************************************************/
+-ccr16c
+
+/************************************************************************/
+/*      Define Output format                                            */
+/************************************************************************/
+-OUBROF8=.dbg
+-OINTEL-EXTENDED=.hex
+
+/************************************************************************/
+/*      List of segments:                                               */
+/*                                                                      */
+/************************************************************************/
+
+/************************************************************************/
+/*      Allocate the read only segments that are mapped to ROM          */
+/*                                                                      */
+/************************************************************************/
+/* BOOTADDRESS in flash as long as this is flash */
+-Z(CODE)BOOTADDRESS=F0000
+
+/************************************************************************/
+/*      Allocate the writable segments that are mapped to RAM           */
+/*                                                                      */
+/*      NOTE:   To change the stack size, change CSTACK+200             */
+/*              to CSTACK+wanted value, e.g.: CSTACK+500                */
+/*                                                                      */
+/************************************************************************/
+/* SC14441 with 16 kByte non shared RAM */
+-Z(CODE)ASTART,DATA24_C,DATA24_ID,EXTRA_CODE_SEGMENT=0-3E80
+-Z(DATA)ISTACK+F0,CSTACK+200,DATA24_I,DATA24_N,DATA24_Z,SEG_DEBUG_BUF_OVERLAY,MAC_TRACE_DATA_SEG_OVERLAY=0-3E80
+-Z(CONST)INTTABLE=3D30-3E80
+
+/* SC14441 with 4 kByte non shared RAM */
+/* 
+ifndef USE_SIGMA_DELTA 
+-Z@(CODE)LOWLEVELINIT=9000-9BBF
+else
+*/
+-Z@(CONST)LOWLEVELINIT_DATA=9000-90A3
+-Z@(CODE)LOWLEVELINIT_DSP=90A4-9B4F
+/*
+endif
+*/
+/* Ende von ..._OVERLAYABLE_FIXED muﬂ vor Anfang von LOWLEVELINIT_2 sein,
+   weil alle ..._OVERLAYABLE_FIXED von LOWLEVELINIT_2 initialisiert werden! */
+-Z@(DATA)SEG_DATA_OVERLAYABLE_FIXED,SEG_DATA_2_OVERLAYABLE_FIXED,SEG_OS_DATA_MAIL_OVERLAYABLE_FIXED=9000-9BBF
+-Z@(CODE)LOWLEVELINIT_2,ZINIT,IDINIT=9B50-9FFF
+
+/* SC14441 with 32 kByte shared RAM */
+-Z(DATA)BMCDATARAMSEG=10000-1072C                                   
+/* 
+ifdef USE_SIGMA_DELTA 
+*/
+-Z(DATA)DSPSEGMENT,PROTECTED_UPDATE_DATA_SEG_OVERLAY=1072D-114FF
+-Z(CODE)DIFUNCT,CODE,NO_RESET,LOWLEVELINIT=11500-17FFF
+/*
+else
+-Z(DATA)DSPSEGMENT,PROTECTED_UPDATE_DATA_SEG_OVERLAY=1072D-11921
+-Z(CODE)DIFUNCT,CODE,NO_RESET=11922-17FFF
+endif
+*/
+-Z(CODE)DSPSEGMENT_1=1030000-10307df
+/* align to 16 word addr. */
+-Z(DATA)DSP_IRQ_TABLE=10307e0-10307ff
+
+
+/************************************************************************/
+/*      Select the printf/sprintf formatter to use                      */
+/*                                                                      */
+/*      See configuration section in manual                             */
+/************************************************************************/
+
+-e_small_write=_formatted_write
+
+/************************************************************************/
+/*      Select the scanf/sscanf formatter to use                        */
+/*                                                                      */
+/*      See configuration section in manual                             */
+/************************************************************************/
+
+-e_medium_read=_formatted_read
+
+/************************************************************************/
+/*      Define of BMC register address                                  */
+/*                                                                      */
+/************************************************************************/
+
+/************************************************************************/
+/*      Other Options                                                   */
+/************************************************************************/
+-B                    /* Forced dump */
+-xsmen                /* Generate detailed segment map */
+-z                    /* CODE_OVERLAY: suppresses error on overlapping segments */
+
+/************************************************************************/
+/*      End of File                                                     */
+/************************************************************************/
+
+
+
+
+
+
+
+
+
+
+		    

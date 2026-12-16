@@ -1,0 +1,43 @@
+;/**************************************************
+; *
+; * CR16C ASSEMBLER TUTORIAL
+; *
+; * Copyright 2001-2002 IAR Systems. All rights reserved.
+; *
+; * $Revision: 1.3 $
+; *
+; **************************************************/
+
+; ------------------------------
+; Label this program
+        NAME    main
+
+;-------------------------------
+; Some needed definitions
+        EXTERN  max
+
+; ------------------------------
+        RSEG    CSTART:CODE:ROOT(2)
+
+        ORG     0
+reset   BAL     (r9,r8),main
+?C_EXIT BR      ?C_EXIT
+
+; ------------------------------
+; Code for the main program
+        RSEG    CODE
+
+main    MOVD    $start,(r5,r4)    ; (r5,r4) points to 'start'
+        LOADD   0(r5,r4),(r5,r4)  ; Fetch contents of 'start' into (r5,r4)
+        MOVD    $0x300,(r7,r6)    ; Move 0x300 into (r7,r6)
+
+        ; call the max routine
+        BAL     (ra),max
+
+	; Assume return address is in (r9,r8)
+        JUMP    (r9,r8)
+
+        RSEG    CODE
+start   DC32    0x200
+
+        END

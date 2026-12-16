@@ -1,0 +1,1 @@
+cmd_drivers/cpufreq/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/cpufreq/built-in.o drivers/cpufreq/cpufreq.o drivers/cpufreq/cpufreq_stats.o drivers/cpufreq/cpufreq_performance.o drivers/cpufreq/cpufreq_ondemand.o drivers/cpufreq/freq_table.o ; scripts/mod/modpost drivers/cpufreq/built-in.o

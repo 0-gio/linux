@@ -1,0 +1,43 @@
+/**************************************************
+ *
+ * System halt function for the IAR CLIB libraray.
+ *
+ * Copyright 2002-2004 IAR Systems. All rights reserved.
+ *
+ * $Revision: 1.2 $
+ *
+ **************************************************/
+
+#include "macros.m45"
+#include "cfi.m45"
+
+        XCFI_NAMES libNames
+        XCFI_COMMON libCommon, libNames
+
+// ---------------------------------------------------------
+// __exit -- Low level application halt.
+//
+// The ?C_EXIT label is recognized by the C-Spy debugger.  When the
+// execution reaches it the debugger stops the application.
+//
+
+        MODULE  ?__exit
+
+        PUBLIC  __exit
+        PUBLIC  ?C_EXIT
+
+        RSEG    CODE:CODE:NOROOT(1)
+
+
+        CFI     Block ?__exit using libCommon
+        CFI     Function __exit
+
+__exit:
+?C_EXIT:
+        BR     $
+
+        CFI     EndBlock ?__exit
+
+        ENDMOD
+
+        END

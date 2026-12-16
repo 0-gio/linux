@@ -1,0 +1,1 @@
+cmd_drivers/isdn/isdn_fon5/analog/V110/lib.a := rm -f drivers/isdn/isdn_fon5/analog/V110/lib.a; /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ar rcs drivers/isdn/isdn_fon5/analog/V110/lib.a drivers/isdn/isdn_fon5/analog/V110/v110_neu.o

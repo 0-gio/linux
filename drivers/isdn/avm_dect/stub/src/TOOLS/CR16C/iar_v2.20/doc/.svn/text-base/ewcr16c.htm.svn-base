@@ -1,0 +1,190 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+  <meta http-equiv="content-type"
+ content="text/html; charset=ISO-8859-1">
+  <title>IAR Embedded Workbench for NSC CR16C</title>
+</head>
+<body bgcolor="#ffde00">
+<h2>Release notes for the CR16C IAR Embedded Workbench IDE V2.20</h2>
+
+
+<h2>Contents</h2>
+<ul>
+  <li><a href="#important">Important information</a></li>
+  <li><a href="#features">New features</a></li>
+  <li><a href="#problems">Known problems</a></li>
+  <li><a href="#pcorr">Program corrections</a></li>
+  <li><a href="manuals.htm">User guide corrections and updates</a></li>
+  <li><a href="#misc">Miscellaneous</a></li>
+  <li><a href="#history">Release history</a></li>
+</ul>
+
+<h3><a name="important"></a>Important information</h3>
+
+<ul>
+    <li>None</li>
+</ul>
+
+<h3><a name="features"></a>New features</h3>
+<ul>
+    <li>
+        <b>Device-specific linker command files</b><br />
+        Device-specific linker command files for SC14xxx <tt>lnk14xxx.xcl</tt> are provided.
+    <br />
+    </li>
+    
+    <li>
+        <b>Flash loader</b><br />
+        A flash loader is provided for the SC14480 device. It can be used as a template for other devices. 
+    </li>
+</ul>
+
+<h3><a name="problems"></a>Known problems</h3>
+<ul>
+    <li>None.</li>
+</ul>
+
+<h3><a name="pcorr">Program corrections</a></h3>
+<ul>
+    <li>
+    	The size of the Data24 heap can now exceed 64 Kbytes.<br />
+    	[EW19112]
+    </li>
+</ul>
+
+<h3><a name="misc"></a>Miscellaneous</h3>
+<ul>
+    <li>
+        Nothing.
+    </li>
+</ul>
+
+<h3><a name="history"></a>Release history</h3>
+<h4>V2.12A - 2007-08-21</h4>
+<b>Program corrections</b><br>
+<ul>
+    <li>
+        <b>EW13852:</b> During installation, the installation program incorrectly overwrote the license number if an old network key was found. This has been corrected.
+    </li>
+</ul>
+<b>New features</b>
+<ul>
+    <li>
+        <b>Support for automatic selection of default linker command file</b><p>
+        The IAR Embedded Workbench IDE now uses a device-specific linker command file per default, if present. For example, for SC14480, the file <tt>lnkcr16c14480.xcl</tt>
+        will be used instead of <tt>lnkcr16c.xcl</tt>. If a device-specific linker command file does not exist, <tt>lnkcr16c.xcl</tt> will be used as in earlier versions.</p>
+    </li>
+</ul>
+
+
+<h4>V2.11A - 2006-05-16</h4>
+<b>Program corrections</b><br />
+<ul>
+    <li>
+        <b>EW14651:</b> The links to the IAR Embedded Workbench user guides did not work from the PRO launcher.<p></p>
+    </li>
+    
+    <li>
+        <b>EW15691:</b> When compiling a project with the coprocessor SC14430, the <tt>-v</tt> option uses an incorrect argument.<p></p>
+    </li>
+        
+    <li>
+        <b>EW15694, EW15719, EW15983, EW16915:</b> Support files for SC14428 and SC14429 have been updated.<p></p>
+    </li>
+        
+    <li>
+        <b>EW15728:</b> EWCR16C-LE complains about the missing component <tt>CSPYBAT.EXE</tt> when a customized installation is made and the Simulator debugger is unselected.<p></p>
+    </li>
+</ul>
+
+<h4>V2.10A - 2004-05-06</h4>
+<b>Program corrections</b><br>
+<ul>
+    <li>
+        <b>EW14660:</b> The tutorial file macros.s44 file was missing in the package.<p></p>
+    </li>
+        
+    <li>
+        <b>EW14821:</b> It is not possible to build a project with a C file and an assembler file with the same name as there object files will get the same name. 
+        Earlier the following unclear error message was given:<br>
+        <tt>Build error: Multiple tools process the same file</tt>.<p>
+        Now the error message has been changed to:<br>
+        <tt>Fatal Error[e62]: File name "&lt;path&gt;\file.r43" used for multiple files</tt>
+        <p></p>
+    </li>
+</ul>
+<b>New features</b>
+<ul>
+    <li>
+        None.
+    </li>
+</ul>
+
+<h4>V1.20A - 2003-05-06</h4>
+<b>New features</b>
+<ul>
+    <li>
+        <b>The workspace concept</b><br>
+        In this version of the IAR Embedded Workbench, the workspace concept is introduced. It gives you the possibility to collect all your related projects in the same workspace.<p></p>
+    </li>
+        
+    <li>
+        <b>New user guide</b><br>
+        The user guide is rewritten to reflect the changes in this version of the product. The new guide also has an improved structure with enhanced conceptual information and detailed step-by-step descriptions.<p></p>
+    </li>
+</ul>
+<b>Program corrections</b><br>
+<ul>
+    <li>
+        <b>EW13908:</b> Using the XLINK option <b>Ignore Cstartup in library</b> in the EW environment in combination with not including a new cstartup would 
+        incorrectly bring up a dialog box saying: "An unknown error occured running the 
+        linker".
+    </li>
+</ul>
+      
+<h4>V1.13A - 2002-10-04</h4>
+<b>New features</b>
+<ul>
+    <li>
+        <b>Support for multi-byte character systems</b><br>
+        The text editor in the IAR Embedded Workbench now supports multi-byte character systems, which are used by, for example, Far Eastern languages.<p></p>
+    </li>
+    <li>
+        <b>IAR XAR Library Builder</b><br>
+        The IAR XAR Library Builder has been added to the CR16C toolkit. The IAR XAR Library Builder is a tool designed to allow you to create and maintain 
+        relocatable libraries of routines. It combines a set of UBROF object files into a single library file. The tool itself, <tt>xar.exe</tt>, is located in the <tt>common\bin</tt>
+        directory.<p></p>
+    </li>
+</ul>
+<b>Program corrections</b><br>
+<ul>
+    <li>
+        None.
+    </li>
+</ul>
+
+<h4>V1.12A - 2002-02-28</h4>
+<b>Program corrections</b><br>
+<ul>
+    <li>
+        <b>EW11058: </b>The <b>Run to main</b> option in the <b>Project&gt;Options&gt;C-SPY</b> menu is now selected by default.<p></p>
+    </li>
+</ul>
+<b>New features</b>
+<ul>
+        <li>
+            None.
+        </li>
+</ul>
+
+<h4>V1.11A - 2001-11-30</h4>
+<ul>
+  <li>First official release.</li>
+</ul>
+<p><font size="2"></font>&nbsp;</p>
+<p><font size="2">Copyright (c) 2009 IAR Systems AB.</font>
+</p>
+</body>
+</html>
+

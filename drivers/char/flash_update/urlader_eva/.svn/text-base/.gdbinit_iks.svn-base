@@ -1,0 +1,101 @@
+#! archiv/tmp-0-gcc_x86/bin/mipsel-linux-uclibc-gdb
+
+# target remote 172.16.199.208:2001
+target remote 172.16.199.201:2001
+# target remote 172.16.61.102:2001
+# set endian big
+
+# dir RELEASE_KERNEL_iks_build/kernel/linux-2.6.19.2
+
+####################################################################################
+define set_memory 
+    mem 0x80000000 0x88000000 rw 32 cache
+    mem 0xB9000000 0xB91F0000 rw 32 nocache
+    mem 0x991F0000 0x99200000 rw 32 cache
+    mem 0xB9200000 0xB9510000 rw 32 nocache
+
+    mem 0x9A000000 0x9B000000 ro 32 nocache
+
+    mem 0xBC000000 0xBD000000 ro 32 nocache
+    mem 0xBD000000 0xBE000000 ro 32 nocache
+    mem 0xBE000000 0xBF000000 ro 32 nocache
+    mem 0xBF000000 0xC0000000 ro 32 nocache
+end
+
+####################################################################################
+define eva
+    delete breakpoints
+    restore ikanos_link.elf
+    symbol-file ikanos_link.elf
+    set $pc=_start
+    set $ra=_start
+    break c_entry
+end
+
+####################################################################################
+define run_kernel
+    set $pc = kernel_entry
+    set $ra = kernel_entry
+# Kernel Parameter 
+# a0  argc
+# a1  argv
+# a3  Config Variablen
+#
+    set $a0 = 0x0000
+#    set $a1 = 0x991f0000
+#    set $a1 = "mtdram=0x80800000,0x80c00000"
+    set $a1 = 0
+    set $a2 = 0x0000
+    set $a3 = 0x0000
+    break panic
+#    printf "Enviorment: argc=%d (%s)\n", $a1, $a2
+end
+
+####################################################################################
+define load_kernel
+    monitor reset run 4000
+    symbol-file RELEASE_KERNEL_iks_build/kernel/linux-2.6.19.2/vmlinux
+    load RELEASE_KERNEL_iks_build/kernel/linux-2.6.19.2/vmlinux
+    dir RELEASE_KERNEL_iks_build/kernel/linux-2.6.19.2
+    run_kernel
+    echo Register a0, a1, a2, a3, pc und ra sind gesetzt. \n
+end 
+
+####################################################################################
+define cause
+    if $sr & 0x2
+        echo exception cause is (dec): 
+        p/x ( $cause >> 2 ) & ((1 << 5) - 1)
+        if $cause & (1 << 31) 
+            echo in delay slot\n
+        end 
+        if $cause & (1 << 9) 
+            echo software interrupt 1\n
+        end 
+        if $cause & (1 << 8) 
+            echo software interrupt 0\n
+        end 
+    else
+        echo no exception\n
+    end
+end
+
+####################################################################################
+define save_urlader
+    monitor dump 0xbf000000 0x20000 vx180_urlader_bf000000.dump
+end
+
+####################################################################################
+define erase_urlader
+    monitor erase 0xbf000000 sector
+    monitor erase 0xbf010000 sector
+end
+
+####################################################################################
+define program_urlader
+# monitor prog 0xbf000000 vx180_urlader.bin BIN
+    monitor prog 0xbf000000 urlader.Fritz_Box_Speedport_W722V.540M.eva.image
+end
+
+####################################################################################
+echo possible macros are: cause load_kernel run_kernel erase_urlader program_urlader save_urlader \n\n

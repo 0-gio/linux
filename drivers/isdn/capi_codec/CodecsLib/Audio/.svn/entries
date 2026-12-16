@@ -1,0 +1,163 @@
+10
+
+dir
+320
+svn://embeddedvm/home/SVN/appls/codecs/tags/1.1.1.0.3.53-r314-pcmrouter_codecs-FAXLIB/CodecsLib/Audio
+svn://embeddedvm/home/SVN/appls/codecs
+
+
+
+2011-05-25T09:24:34.130792Z
+313
+chuth
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+65481b6e-c611-0410-81de-a98255cf1e22
+
+CodecWrappAR7.c
+file
+
+
+
+
+2011-01-24T12:17:13.000000Z
+897e4b6dd5814b3c2912711f5720231a
+2010-10-27T07:31:24.411439Z
+272
+chuth
+
+Speex
+dir
+
+G.729.a
+dir
+
+Filter
+dir
+
+basop.c
+file
+
+
+
+
+2011-06-16T11:06:31.000000Z
+05dc61ee23c302b7a5ebffe697d50b62
+2011-05-20T09:28:02.489962Z
+310
+mbahr
+
+typedef.h
+file
+
+
+
+
+2011-01-24T12:17:13.000000Z
+a6b33bb81d1ddbba03b1e701e690c3f2
+2009-12-14T15:25:35.097019Z
+204
+mbahr
+
+CeBIT
+dir
+
+CodecWrappAR7.h
+file
+
+
+
+
+2011-02-21T10:44:41.000000Z
+51db48f09890dcfaa2a861d5bc5559a6
+2011-01-28T10:47:45.519223Z
+280
+chuth
+
+basop.h
+file
+
+
+
+
+2011-06-16T11:06:31.000000Z
+5d5583796f5f77bedfe37de3a28daa43
+2011-05-05T11:52:07.296396Z
+305
+mbahr
+
+oper_32b.c
+file
+
+
+
+
+2011-01-24T12:17:13.000000Z
+ab77b83954c1a127dc281a18e9e3b19e
+2007-08-16T08:03:29.301425Z
+34
+cestel
+
+G.711
+dir
+
+G.723.1
+dir
+
+G.722.2
+dir
+
+G.722
+dir
+
+oper_32b.h
+file
+
+
+
+
+2011-06-16T11:06:31.000000Z
+a009a1de0c8324be2eceb292cf36f096
+2011-05-05T11:52:07.296396Z
+305
+mbahr
+
+G.726
+dir
+
+CNG
+dir
+
+ILBC
+dir
+
+Makefile.am
+file
+
+
+
+
+2011-01-24T12:17:13.000000Z
+594c5541f2c063b5a23a14e61338130b
+2007-08-16T08:03:29.301425Z
+34
+cestel
+
+Linear
+dir
+
+VAD
+dir
+

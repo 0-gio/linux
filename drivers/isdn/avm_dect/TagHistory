@@ -1,0 +1,2765 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/avm_dect/tags/1.270-r2571-trunk-FAST_UOTA
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+
+!!!ACHTUNG Abhaengigkeiten!!!: dect_manager TAG 1.470 erforderlich
+
+- Feature: ab AVM HG Version 2.50: Unterstuetzung von doppelt so schnellem Update Over 
+    The Air (nicht fuer MT-D); dect_manager V 3.39 erforderlich
+- Bugfix: Erhoehung des DLC N250 Retranmit Counts auf 15, um Verbindungsabbrueche mit
+    Siemens C1 und bauaehnlichen (Sinus 701, Siemens Gigaset C32) zu vermeiden
+- intern: Info an dect_manager, wenn ein Handgeraet sein LOCATE zwischen dem Start des
+    avm_dect Treibers und dem des dect_managers gemacht hat
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/avm_dect/tags/1.269-r2562-trunk-DECTSTUB_ONDEMAND_UART_TX_OPENDRAIN
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+
+wasp: Tag notwendig, fuer umgebaute Karten (ohne Pegelwandler), damit Konsole bedienbar bleibt
+    [SC14441] P0[0-1] is forced to open drain if EE_ID_MODE[2] is 1
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/avm_dect/tags/1.268-r2558-trunk-DECT441_SLOW_STUBLOAD
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+wasp:
+    add: firstlevel_441_slow: wasp-stubload nur mit 115 KBaud
+    [SC14441] added creation of first level firmware with 115,2 kbaud uart speed
+
+all:    
+    feature: Uebertragung des SetPcmSlot->ServiceTypes in Datenverbindungen via BANDWIDTH_T an das Handgeraet (notwendig fuer longslot UOTA)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/avm_dect/tags/1.267-r2552-trunk-FIX_BIGENDIAN_NO_RXDMABUFFER_WRITE
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+aktuell nur bei puma:
+    Fix: DECT-Ctrl: im Bigendian-Fall wurde direkt im "Rx-Buffer" der ByteSwap durchgefuehrt -> "Rx-Buffer" MUSS Readonly sein
+    AKtuell wird im pcmlink-Treiber der Rx-buffer uncached verwendet, da aus dem erst jetzt bekannten Grund cached nicht ging! 
+
+all: 
+    bugfix: Coverlaengenberechnung in FpMmPrepareTerminateAccessRights in mmfp.c korrigiert, da bLength sich selber nicht enthaelt; IE FixedId wird sonst falsch gesendet
+    bugfix: Verhinderung von unplausiblen Segmentanzahlen in DLC Beschleunigung, wenn Analyzer nicht Crypt-Synchron ist
+    bugfix: blinkende LED eines Basis suchenden Repeaters, beim Deaktivieren des Repeaters ausschalten
+    - Anpassung an aktuelle ULE-Spec (getestet gegen RTX und DSPG)
+    feature: beta des 28-30 Juni 2011 dummy bearer B-Feldes eingebaut (nur bedingt eincompilierbar)
+    DECT: ERROR Trace statt Assert in SwitchCtrlTask
+    Fix: Unregister avm_Debug falls Anmelden am pcmlink schief geht
+    DECT: FAST_UOTA als neuer pcm_service
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.266-r2534-trunk-REP_FIX_BMC_UEBERPATCHUNG_QS1
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+- 14488-Stub neu generiert(Letzter Tag hatte fehlerhaften Stub)
+ (Tag 1.265 NICHT verwenden!!!)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.265-r2531-trunk-REP_FIX_BMC_UEBERPATCHUNG
+| Erzeugt mit SVN-Tagger Version 3.67.
++----------------------------------------------------------------------+
+
+    bugfix repeater: BMC Control Ueberpatchung durch Merhfachinitialisierung bei DLC Beschleunigungsabschaltung behoben
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.264-r2528-trunk-REP_PRINT_BMC_CONTROL
+| Erzeugt mit SVN-Tagger Version 3.67.
++----------------------------------------------------------------------+
+- Bugfix: letzter TAG war nicht uebersetzbar, weil 2 H-Files fehlten
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.263-r2525-trunk-REP_PRINT_BMC_CONTROL
+| Erzeugt mit SVN-Tagger Version 3.67.
++----------------------------------------------------------------------+
+
+public:
+    Zusaetzliche Testausgabe des Sitel BMCs (DECT stub) im Repeater Modus
+
+internal:
+    bugfix: Reaktiviere DSP Transfer shared-memory <-> PCM nach DLC Beschleunigungs Abschaltung erst asynchron nach Quittung vom PP
+    improved (rep): Verbesserung der Blind Slot Propagierung die bisher dazu fuehren konnte, dass phasenweise gar kein Slot mehr verfuegbar war (obwohl resourcen frei)
+    1.13 Compiler entfernt1.13 Compiler entfernt1.13 Compiler entfernt1.13 Compiler entfernt1.13 Compiler entfernt1.13 Compiler entfernt1.13 Compiler entfernt1.13 Compiler entfernt1.13 Compiler entfernt1.13 Compiler entfernt1.13 Compiler entfernt1.13 Compiler entfernt1.13 Compiler entfernt
+    scanLength initialisiert
+    DECT: ULE im Kernel vorbereiten
+    test: Testausgabe in repeater/Analyzer stub
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.262-r2517-trunk-REP_WITH_PRINTF
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+
+    improved: REPEATER_INFO_REQ checked resValue
+    rep improved: 1. Check der Auth/Cipher RES Value bei jedem REPEATER_INFO_REQ zur Basis (relock wenn falsch); 2. Verbesserte Paging Logik und Paging Queue; 3. Verbesserung der ACT_AS_FP/PP Zuordnung
+    40 Byte mehr kopieren bei MONITOR_STATUS_CFM für DECT Meter
+    fix: svn malfunktion on unprintable double ss
+    feature: Testversion (auskommentiert) fuer Sitel/RTX ULE--Module
+    bugfix: bugfix: Produktionstest benutzt allgemeine shared-memory allocation fuer LoopBackBuffer
+    bugfix: fuer (auskommentierte) Sitel/RTX ULE Testversion/Showcase
+    feature in devel: Aenderungen fuer zukeunftige Aufsplittung des stub bei 434/441
+    bugfix: give parameter of type spinlock_t in spin_lock and spin_unlock in file ksocktcp.c
+    1. debug: rep mit PRINTF;
+    2. bugfix: resync sequencenumber bei Schaltung in DLC Beschleunigung
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.261-r2496-trunk-KEINE_MODCAL_WAEHREND_AUDIOVERB
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Fuer SC14488 und SC14441 Boards: keine Modulationskalibrierung bei bestehender
+    Audioverbindung (MODCAL verursachte im 20min Zyklus einen deutlichen Knackser mindestens fuer 
+    die Gegenstelle mit leichtem Echo fuer lokales Handgeraet)
+- intern: mehr STUB Speicher frei
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.260-r2492-trunk-REP_SAFE_IN_DUMMY_PART2ACT
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+
+    #endif // STUB_TRACE_MAC_LAYER war falsch gesetzt
+    AVM_PRODTEST: Kommando zur Temperaturmessung am DECT-Chip
+    Linking, auch fuer AVM_PRODTEST linkbar
+    
+    rep fixes: 
+        1. Sicherstellen, dass Inbound Dummy Bearer in Part2ActAs Portable ist; 
+        2. Reinitialisierung beim Schalten von REP in FP Mode; 
+    Projekt (auskommentiert): ULE/ULP Messsonde von Sitel
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.259-r2486-trunk-GIGASET_AS28H_NO_EMISSION_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Die Terminal Capabilities auch im LOCATE an den dect_manager liefern (beim
+    AS28H dort geaenderte NO_EMISSION Info)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.258-r2483-trunk-441_pots_port_pins_eingaenge_offen_wert_angepasst_mit_hexfile
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+Mode der Port-Pins, die vom POTS-Integration gesetzt, werden auf richtige Default-Werte gesetzt, so dass nicht 
+bestueckter Integration-Chip richtig behandelt wird
+--> mit hexfile
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.257-r2480-trunk-441_pots_port_pins_eingaenge_offen_wert_angepasst
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+Mode der Port-Pins, die vom POTS-Integration gesetzt, werden auf richtige Default-Werte gesetzt, so dass nicht 
+bestueckter Integration-Chip richtig behandelt wird
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.256-r2478-trunk-REP_DIVERSE_FIXES
+| Erzeugt mit SVN-Tagger Version 3.65.
++----------------------------------------------------------------------+
+
+    fixes rep: diverse fixes und Ueberarbeitungen im Analyzer/Repeater Part
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.255-r2475-trunk-DISCONTINUE_ERROR_WINDOW_1_HOUR
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+TransmitError-Fkt: Fix: Ruecksetzen des ErrorCnts falls MaxError innerhalb des Errors-Zeitfensters nicht erreicht 
+                   Change: DISCONTINUE_ERROR_WINDOW auf 1 Stunde
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.254-r2472-trunk-richtiges_hexfile_fuer_441
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+falsches Hexfile fuer SC14441 war eingecheckt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.253-r2469-trunk-hexfiles_mit_neuem_tempkoeff
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+hex-Files mit neuem Temp-Koeffiz. jetzt fuer 488, 488rep, 441
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.252-r2466-trunk-temperaturkoeff_48x_441_angepasst
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+Temperatur-Koeffizienten im DECT-Chip fuer Temp.-Messung angepasst
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.251-r2460-trunk-TX_MUTEBUFFER_FIX_1
+| Erzeugt mit SVN-Tagger Version 3.65.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Bisweilen ertönt zu Beginn und beim Beenden von HD Verbindungen ein Zirpgeraeusch.
+    Hier wird an zwei potentiellen Codestellen durch einen Check verhindert, dass das passiert.
+    Ob es sich dabei um die richtigen Stellen handelt, muss im Feld geprueft werden, da sich der
+    Fehler derzeit nicht reproduzieren laesst
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.250-r2457-trunk-REP_TEST_RECALIBRATION
+| Erzeugt mit SVN-Tagger Version 3.65.
++----------------------------------------------------------------------+
+
+    rep bugsearch: Testversion zum Auffinden eines Moeglichen Fehlers in der Rekalibrierung
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.249-r2454-trunk-WAEHLTON_FUER_NON_CATIQ_HG
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: CC-SETUP_ACK mit Progress Indikator, auch wenn vom Handgeraet nie CATiQ Codec 
+    Capabilities empfangen worden sind, damit auch NON-CATiQ Handgeraete einen Waehlton bekommen
+    (fuer SV-Handgeraete ist zusaetzlich noch eine Anpassung im dect_manager erforderlich)
+- intern: Klocwork Fix
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.248-r2450-trunk-FIX_RACE_HANDOVER
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+
+    - moved DEBUG switch more to the front of makefile
+    - added info target to build script
+    handgeraetespezifisches Handover
+    DEBUG wieder funktionsfaehig
+    - added comment line to show how to enable DEBUG
+    - fixed a error for info target (don't show nonexistent variable)
+    changed panic message (disrupted communication to stub)
+    Klocwork-Fixes
+    improved: propagiere repeater stati via dummy bearer
+    1. bugfix: Massnahmen gegen race condition zwischen xbc und csf beim handover; 
+    2. improved: protrace output der von DLC verworfenen Segmente; 
+    3. rep improved: Auswertung der Repeater Stati im dummy bearer der Basis
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.247-r2438-trunk-REP_FIX_LED_IMPOVE_CRYPT
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+
+    rep improved: Vorbereitung fuer verbessertes Crypten zwischen Basis und Repeater
+    bugfix: Fehler in Authentifizierung des Vor-checkin korrigiert
+    rep improved: verbessertes Crypt rep<->fp auf Basisseite
+    rep improved: verbessertes Crypt rep<->fp auf rep Seite
+    bugfix: LED blinkt auch bei Repeater-Stubs wieder im normalen fixed part Anmeldemodus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.246-r2431-trunk-REP_FIX_RECALIBRATION
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+
+    bugfix: fixed time delta calculation for error counting
+    bugfix rep: ignoriere dummy bearer Verlegung weahrend der Rekalibrierung
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.245-r2427-trunk-REP_HIDE_SINGLE_SLOTS
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+
+    improved rep: hide single slots in blind slot mask
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.244-r2424-trunk-REP_FIX_OUT_BLIND_SLOT_MASK
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+
+    DECT: kein uninitialiserter erster Empfangspuffer mehr (Spratz bei Rufannahme durch Handgeraet fuer externen Teilnehmer vermeiden)
+    DECT: Ueberfluessigen Code aufgeraumt; Kommentar fuer initiales RxBuffer Muten hinzugefuegt
+    bugfix rep: Repeater sendet jetzt korrekte blind slot mask aus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.243-r2419-trunk-REP_ACCOUNTING_IMPROVED
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+
+    improved: repeater An- und Abmeldung ueberarbeitet
+    rep improved: alle stub firmware files
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.242-r2412-trunk-REP_PREVENT_ACCESS_ON_RPN_0
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+
+    rep fix: Verhindert, dass Handgeraete auf RPN=0 mit ACCESS/HANDOVER reinkommen, wenn noch in Linkphase zur Basis und deswegen noch keine andere RPN vergeben war
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.241-r2409-trunk-SigmaDeltaPots
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+Umstellungen nach Einführung SigmaDelta-POTS Interface
+ACHTUNG: erfordert fuer C55_FIRMWARE mindestens tags/2.50-r378-trunk-PCMA_SLOT_DECT
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.240-r2392-trunk-REP_REDUCE_DEBUG_OUTPUT
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+
+    DECT: Flag Korrektur fuer DECT_PP_CAPABILITIES_REPEATED_PP
+    POTS-Interface mit SigmaDelta-Wandler, Funktion getestet, andere Plattformen (4488/434) uebersetzbar und funktional, nur vorsichtig aufgeraeumt, noch viele defines fuer Konfiguration und Tests enthalten
+    debug: repeater debug um Spezialkommunikation mit Basis rduziert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.239-r2387-trunk-FIX_SWITCH_REP_FP
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+
+    bugfix rep: Umschaltlogik zwischen FixedPart und Repeater Ueberarbeitet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.238-r2384-trunk-REP_Stub_Copy
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+    DECT: Handgeraet darf CC-SETUP auch mit CC-RELEASE zurueckweisen
+    DECT: CC-SETUP Kollisionsbehandlung im ST_CALL_PRESENT
+    - 14488-Repeater-Stub nach Filesystem kopieren
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.237-r2379-trunk-PROP_DLC_ACC_HAND_2_REP
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+
+    bugfix: Propagiere laufende DLC-Beschleunigung waehrend Handover wieder an einen angeschlossenen Repeater
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.236-r2376-trunk-REP_TOL_FP_DUMMY_MEASURE
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+
+    DECT: CC-RELEASE vom Handgeraet auch waehred der Auth behandeln
+    DECT: CC-RELEASE-COM vom Handgeraet auch waehrend der Authentifizierung fuer zuvor empfangenes CC-SETUP behaandeln
+    feature repeater: 1. Repeater-Stub aktiviert Repeater-Mode bei Sart-Stop Value 2; 2. EEPROM Simulation im Driver mit separaten IPUI Accounts fuer repeatete Handgeraete; 3. Im Repeater-Mode 2 sind die LOCKED Funktionen zum DECT-Manager auf den repeateten IPUI Accounts wirksam
+    improved repeater: 1. Verwaltung des REPEATED_FIXED_PART eingefuehrt; 2. Alle REPEATED_IPUI (repeated Handgeraete) in der EEPROM Simulation loeschen wenn Repeater-Mode ausgeschaltet wird
+    fix repeater: mehr Toleranz gegenueber Sichtbarkeit von fremden Basen in der Dummy-Bearer RSSI Messluecke der Basis
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.235-r2362-trunk-DLC_ACC_IMPROVED
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    bugfix: keine DLC-Beschleunigungsflags uebernehmen bei Handover auf Longslot waehrend DLC-Beschleunigung laeft
+    bugfix repeater: takeover der DCL-Beschleunigungs Sequenz-Nummer verbessert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.234-r2358-trunk-REP_IMPROVED_MAC_RELEASE
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    improved Repeater: MAC Release Prozeduren verbessert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.233-r2355-trunk-LONG_SLOT_REPAGE
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Wenn in der DLC Ebene Networkframes fuer einen neue Verbindung zum Versand zum 
+    Handgeraet anstehen, waehrend gerade eine alte Verbindung MAC-seitig abgebaut wird, 
+    erfolgt der MAC Repage ggf. mit Long Slot (passierte vorher hier nur mit Full Slot 
+    und ggf. vielen Stoergeraeuschen bei Durchschaltung einer HD-Verbindung)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.232-r2352-trunk-FORCE_DSP_OFF
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+
+    new struct: Repeater Accounting um Version und Flags erweitert
+    redef struct REP: Endianes Abhaengigkeit der Repeater-Versions-Information wie bei Handgerset hergestellt
+    fix: CustomArea in EEPROM Simulation angepasst
+    feature rep: Repeater uebertraegt (fake) Version und Flags an Basis via MAC-Layer
+    feature: Vom Repeater via MAC-Layer gelieferte Versionsinfomationen und Flags werden ueber den driver zum DECT-Manager durchgeleitet und persisten in EEPROM-Simulation gespeichert
+    DECT: Primitive-Sicherheitscheck, der wartungsintensiv ist, weggeworfen
+    DECT: primitive hinzugefuegt
+    fix: cleanup allso bhandoverSlot associated pcmSlotNumber
+    debug: display dsp cpy states
+    debug: display payload buffers
+    debug: force DSP off
+    debug: force DSP off fuer COPY und ADPCM
+    debug: DSP onoff Testausgaben
+    fix/debug: pcmSlotNumber in CONNECT_AUDIO_ADPCM sicher zuruecksetzen
+    bugfix: diverse Massnahmen zur Sicherstellung der DSP Abschaltung
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.231-r2333-trunk-KEINE_NEUANMELDUNG_BEI_TERMCAP_AENDERUNG
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+DECT: 
+- intern: Bugfix REP/ANA: Verhindern von ClearState in mmfp.c bei Mitbenutzung der Authentifizierung
+- intern: reorg REP/ANA: Verlagerung der Interrupt-Auswertung von slotsw nach uni_ssw.c in universal_src
+- intern: TerminalCapabilities Anzahl Zeilen/Spalten auch beim CC-LOCATE an dect_manager hochreichen
+- intern: Stukturen und Prozeduren zur Verwaltung dynamischer Repeater via DECT-Manager eingefuehrt
+- intern: rep: Fehlercode bei Anmeldung an Basis korrekt ausgewertet
+- intern: rep: Repeater/Analyzer Sourcen aus Basis Sourcen rausgeschmissen
+- intern: primitiv.h dem Usermode zur Verfuegung stellen (fuer Umdefinitionsaktion im dect_manager)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.230-r2325-trunk-REP_RESOLVE_DUMMY_NO_TX
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    fix Repeater: Nach Umwandlung TBC->DBC TX von stand alone dummy bearer anschalten
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.229-r2322-trunk-REP_INDEX_FIX
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    reorg: Universal_MAC fuer Analyzer&Repeater in eigenes Verzeichnis ausgelagert
+    fixes Repeater: 1. Index Unterlauf Problem behoben; 1. EEPROM_IPUI bei Eliminierung auf 5*0xFF
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.228-r2317-trunk-DLC_ACC_SEQ_NR_RESYNC
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    build env: build fuer separates Repeater secondlevel hex file eingefuehrt
+    add: 488rep secondlevel hex file
+    fix/feature: DLC-Beschleunigung Sequence-Number resync bei neuem Slot/Bearer
+    fix/feature: DLC-Beschleunigung Sequence-Number resync bei neuem Slot/Bearer auch im Repeater-Code
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.227-r2311-trunk-488_STUB_STD_POST_REP_X_CRC
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    488 STUB ohne Repeater-Code (standard) compiliert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.226-r2308-trunk-488_STUB_REP_X_CRC
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+fix/feature 488 REP: 
+    1. Blind-Slot-Mask resolved fuer Lock2Base; 
+    2. X-CRC Fehler durchreichen via kurzem Radio-Slot; 
+    3. Q1 Bit Unterstuetzung; 
+    4. DLC-Sequence-Number Unterstuetzung
+
+beta: 488 STUB mit Repeater-Code compiliert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.225-r2304-trunk-488_STD_STUB_AFTER_REP_UPD
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    488 standard stub after repeater stub update
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.224-r2301-trunk-488_REP_STUB_UPDATE
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    feature: repeater stub fuer 488 update
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.223-r2298-trunk-DLC_ACC_Q1_AND_SEQUENZ_NR
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    - primitive Pruefung wieder drin
+    - improved: 1. DLC-Beschleunigung untersteutzt separate Q1 Quittungen des A-Feldes; 
+                2. DLC-Beschleunigung unterstuetzt Segment-Sequenz-Nummern
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.222-r2294-trunk-DEBUG_Variante_uebersetzbar
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+intern: vermutlich uebersetzbar fuer Kernel 32
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.221-r2290-trunk-488_STANDARD_STUB
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    feature: stub fuer SC14488 als Standard DECT-Basis uebersetzt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.220-r2287-trunk-488_REPEATER_STUB
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    feature: stub fuer SC14488 mit zusaetzlichem DECT-Repeater Code uebersetzt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.219-r2284-trunk-Interfaceaenderung_zum_dect_io
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+ACHTUNG ABHAENGIGKEITEN: benoetigt zwingend dect_io Treiber Tag 1.25
+
+- intern: Interfaceaenderung zwischen avm_dect und dect_io Treiber, um einen 
+    alloc/memcpy/free Zyklus pro Serviceprimitive zum/vom Usermode einzusparen
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.218-r2281-trunk-Fix_6360_MT_UpdateCrash
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+    analyzer/repeater: version mit crypt repeatation
+    DECT: RELEASE_COMPLETE als Reaktion auf API_FP_REJECT_REQ zum Handgerat senden
+    feature: Erweiterung der Kommunikation mit Advanced Repeatern
+    bugfix Analyzer/Repeater: Rekalibrierung kann falsche Werte kalibrieren, wenn aus Slot 10 angestossen und hohe Last (Einstieg in Slot 12 wird dann verpasst)
+    bugfix: rpn auch bei Reanmeldung eines Repeaters auf 1 setzen
+    bugfix: (6360) Crash beim Update mehrerer MT gleichzeitig
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.217-r2273-trunk-PRE_SERVICE_CALL
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    DECT: LOCATE_ACCEPT mit Versionsinfo nur fuer AVM PPs; RTX IWU Info aus LOCATE_ACCEPT raus
+    bugfix: ATTRIBUTES_T_REQ auch in basic connection Kodierung akzeptiert
+    bugfix: sende progress indicator in SETUP_ACK nur, wenn codec auch gesendet wird
+    bugfix: notify upper layers about mac on every incomming ATTRIBUTE_T_REQ
+    bugfix: kein Ueberspringen der B-Field Verarbeitung bei ATTRIBUTES_R_REQ/CONF mit goto
+    improved: Zustaende der Codec Selection on-the-first-step ueberarbeitet
+    improved: Korrektur zu: Zustaende der Codec Selection on-the-first-step ueberarbeitet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.216-r2264-trunk-DECT_API_Aktualisierung_2
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+ACHTUNG Abhaengigkeiten: benoetigt dect_io Treiber TAG 1.24
+
+DECT:
+- Bugfix: kick carrier nach NO-EMISSION Aufwachrunde von countdown=0 weg
+- intern: [STUB] enhancement: added automatically generated file who contains the last svn revision number
+- intern: enhancement: added API_FP_CALL_INFO_IND message, who contains the CALL_INFO_IE
+- intern: added API_FP_CALL_INFO_REQ to generate a CC-INFO with IE CALL-INFORMATION who contains line id, line type and call id
+- intern: feature: Vorbereitungen fuer advanced repeater communication
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.215-r2251-trunk-DLC_RESOLVE_TIMEOUT
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    SC1434: separates File f�r DSP-Programm dsp_prg_434.s45
+    bugfix: DLC Resolver mit Input-Buffer-Drop bei Receive-Timeout oder Transmit-Retransmission
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.214-r2247-trunk-DLC_OFF_BI_FLAG
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    bugfix: Reihenfolge der Ein- und Abschaltung der DLC-Beschleunigung korrigiert; 
+    intern bugfix: Analyzer erkennt DLC/CT-Segemente im B-Feld (DLC-Beschleunigung) bei Dummy-Bearer A-Feld
+    bugfix: Einschalter der DLC-Beschleunigung konservativ; erst nach kompletter Transaktion
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.213-r2243-trunk-SMALL_FIXES_2
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: (Analyzer): SlotNummer in MAC-disconnect korrigiert
+- Bugfix: Wenn bei bestehender DECT-Verbindung der dect_manager abstuerzt und das Handgeraet
+    durch Benutzer/Onhook ein Release schickt und nach Neustart des dect_managers eine 
+    Verbindung zum Handgeraet aufgebaut werden soll, wird jetzt zunaechst ein RELEASE_COMPLETE 
+    fuer die alte Verbindung gesendet
+- intern: (Analyzer): B-Felder von Long-Slots und Full-Slots konfigurierbar ueber PCM Bus
+    zum Host hochreichen
+- intern: DIP Rx Ruhebuffer waehrend DSP Ruhe mit passenden Daten fuellen (nicht mehr im 
+    Interrupt) in Vorbereitung fuer den folgenden "Nicht-Ruhe" Mode des DSP
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.212-r2237-trunk-SIEMENS_AS28H_WORKAROUND
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT:
+- Workaround fuer Siemens AS28H: nach vorangehendem HD-Call (egal ob aktiv oder passiv)
+    schickt das Handgeraet im CC_ALERT fuer den aktuellen Ruf einen ungueltigen CodecList 
+    Parameter G.722 nach G.726 in CC_SETUP. Der avm_dect Treiber prueft jetzt, ob die 
+    CodecList Parameter gueltig waeren, wenn das Handgeraet G.726 geschickt haette und erlaubt
+    dann den Ruf.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.211-r2234-trunk-INTERNATIONAL
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+DECT:
+- Feature: Sprachinfo der MT-D/MT-F Handgeraete auswerten und im Flash verwalten
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.210-r2231-trunk-Rufaufbaukollision_Netzwerkebene_2
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Aufbaukollisionsbehandlung Netzwerkebene korrigiert (bei bestehender (Service-)
+    Verbindung und Neustart des dect_managers funktionierte bei Siemenshandgeraeten der 
+    initiale Servicecall nicht)
+- intern: aussagekraeftigere Traces bezueglich MUTE und MAC Disconnect
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.209-r2228-trunk-SIEMENS_C1_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+!!!ACHTUNG: Dieser Treiber Tag wird zur Uebesetzbarkeit von dect_manager Tag 1.398 benoetigt
+    (Interfacefile mit neuem define: "./firmware kernel 1" ist notwendig)
+
+DECT:
+- intern: Erkennung der Faehigkeit von Siemens Handgeraeten zur Anzeige einer graphischen
+    Kopfzeile (notwendig fuer Gigaset C1 Support)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.208-r2225-trunk-7320_Reboot_Fix
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- 14441 Stub-FW neu generiert (letzter Tag hatte einen Generierungsfehler und damit Abstürze bei 7320) 
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.207-r2222-trunk-UMSCHALTUNG_HD_NACH_SD_OHNE_KNACKS
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT:
+- intern: im letzten Tag fehlte das aktuelle dsp_dat.c in den gebauten Firmwarestaenden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.206-r2219-trunk-KEIN_KNACKS_BEI_WECHSEL_HD_NACH_SD
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Kein Knacksen mehr bei Wechsel von HD nach SD (z.B. beim Makeln, Verbinden oder
+    Runterschalten in der Verbindung)
+- Enhancement: Timmer CC07 auf 15s erhöht -> hoffentlich in Boxlastsituatuionen weniger Verbindungsabbrüche
+- intern: SC14488,SC14441: DSP-Code in MicroCode-RAM verschoben
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.205-r2213-trunk-smal_Fix
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- Bugfix: Keine DLC Beschleunigungsdaten mehr, sobald DLC Beschleunigung Abschaltkommando ausgesendet wird
+- Bugfix: removed klockwork errors (possible buffer overflows, NULL pointer dereferencing)
+- Bugfix: removed build error for 32'er kernel
+- Intern: Firstlevel Bootloader für 441/488 mit Microcode RAM enabled
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.204-r2199-trunk-Kabel_uebersetzbar
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- Überflüssige und störende Debugausgabe raus
+- Intern: Make: EXTRA_CFLAGS option '-Wframe-larger-than=1024' hinzu - erhöht framesize-limit, ab dem bei Werror ein error erzeugt wird
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.203-r2192-trunk-PCM_Stoerung_erkennen
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- Enhancement: detection of communication error to stub
+- Bugfix: removed possible buffer overflow (klockwork errors)
+- Debugs für 441 und 434 aus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.202-r2187-trunk-CODEC_CHANGE_RSP
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Auf ein CODEC_CHANGE_REQ des dect_managers eine CODEC_CHANGE_IND zurueckliefern,
+    auch wenn der Codec nicht geaendert wurde: Problem SD-Call, Rueckfrage, intern SD-call
+- intern: Bugfix fuer DECT Analyzer: kein Verbindungsverlust bei Handover; mehr Stabilitaet
+- intern: neues tracebares Alloc/Free (zum besseren Erkennen von Speicherlecks)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.201-r2181-trunk-NO_STUB_NUM_DEBUG
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+    debug NUM: Ausgabe eliminiert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.200-r2178-trunk-AVMDECT_COMPILE_WERROR
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+    ar9: mit -Werror uebersetzbar
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.199-r2175-trunk-AVMDECT_FIX_MEMLEAKS
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+all:   fixed possible memory-leak in function: SendAccessRightsAccept_or_TerminateRequest
+       improvement: DECT-Analyzer neue Verwaltungsstruktur fuer Auth/Crypt Keys im driver
+       feature: DECT-Analyzer erste Version fuer tracen von verschluesselten Verbindungen
+                WIDEBAND_CAPABILITY
+       bugfix: 28er kernel kompatibles FpMmDataPtr assignment
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.198-r2163-trunk-FixImplicitDeclaration
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+removed implicit declaration
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.197-r2160-trunk-MemoryLeakFix
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- removed memory-leaks
+- removed compiler warnings
+- preparation for a compiler exchange to version 2.20
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.196-r2153-trunk-SIEMENS_A_SERIES_TERM_PATCH
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Siemens A-Serie Geraete liefern falsche Displaybreite (12 statt 14 zeichen) -> patchen!
+- intern: touch projcfg.c before normal build, for set the right date/tine
+- intern: CLASSD niemals an
+- intern: Code richtig mit USE_DECT_MONITOR versehen
+- intern: 441: Enh. Register nachgetragen
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.195-r2145-trunk-INTERFACEAENDERUNG_FUER_DECT_MANAGER
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT:
+- intern: Interfaceaenderung fuer dect_manager ab TAG 1.378
+- intern: weiter alte unbenoetigte RTX Sourcen eliminiert und Compilerwarnings gefixt
+- intern: UTF-8 Anpassungen
+- intern: hostseitiges X-CRC Handling fuer Empfangsframes ohne Eigenintelligenz des STUB 
+    (ueberfluessiger Code raus)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.194-r2137-trunk-Muten_und_Filtern_defekter_Empfangsdaten
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT:
+- Feature: STUB meldet Empfangsfehler an Host zur weiteren Behandlung: Filterung/Daempfung
+    (bei SC14488 nur, wenn in den Konfigurationswert Mode Bit1 gesetzt ist)
+- Bugfix: Muten von empfangenen Frames bei Syncverlust funktionierte fuer 7270v1/2 und G.726 nicht
+- Bugfix: Bildverbindungen wurden bisweilen nicht komplett fuer die Benutzung durch den
+    pictured freigeschaltet
+- intern: korrigierte Framenumber fuer DTRACE
+- intern: DECT Sniffer vorbereitet (schaltbar durch DECT aus + Define fuer STUB)
+- intern: Aufraeumen der Sourcen (weiter unbenoetigte RTX Sourcen eliminiert)
+- intern: build des STUB defaultmaessig ohne Parallelausfuehrung
+- intern: primitiv_names.c wird bei Bedarf automatisch generiert und nicht mehr eingecheckt
+- intern: Basisstationsnamen nur jeweils einmal innerhalb von 160ms nach QT FixedPartCaps mit 
+    "AccessRightsReq supported" aussenden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.193-r2109-trunk-DECT_Analyser
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT: Vorbereitet fuer Aussenden des Basisnamens waehrend der Anmeldung gemaess CATiq 2.0 (SC14434 und SC14441 noch ungetestet)
+new: synth-dip sourcen fuer DECT-Analyzer als eincompilierbare Option portiert
+ENHANCEMENT: new simple folder structure for driver
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.192-r2085-trunk-INTERFACE_2
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT:
+- intern: wird fuer Interfaceaenderung vom dect_manager Tag 1.368 benoetigt;
+- intern: Parameterauswertung bei LOCATE bereits im Treiber (und flexibel und laengengeschuetzt)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.191-r2081-trunk-HG_ABMELDUNG_SMALL_FIX_2
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT:
+- intern: Bei der Behandlung eines abgemeldeten HGs (letzter Tag) wurden verwendete Datenstrukturen
+    nicht sauber aufgeraeumt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.190-r2078-trunk-ILLEGALE_ABMELDUNG_VON_HG1
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+DECT:
+- Feature: Support fuer PP-initiierte Abmeldung (benoetigt MT-x V 2.16)
+- Bugfix: seit 1.188 wurde ein auf Anmeldeplatz 1 angemeldetes HG faelschlich rausgeworfen, 
+    wenn zuvor ein >anderes< HG in Abwesenheit boxseitig abgemeldet wurde und dann spaeter 
+    beim Wiedereinschalten nochmal abgemeldet wurde.
+- intern: neue, uebersichtlichere DECT-STUB Filestruktur und Make-Umgebung
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.189-r2050-trunk-Handover_minimierung
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+- Bugfix: check fuer DLC-off-ack, ob Handover wirklich auf long-slot war
+- Bugfix: Beim Abmelden eines Handgeraetes Konfig aufraeumen
+- Enhancement: Handoverminimierung
+- Enhancement: RX-Phasen Markierung fuer SC14441 aktiviert
+- Enhancement: Quittung nach DLC-Beschleunigung-off erst nach Rueckschalten zu long-slots via erfolgreichem Handover
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.188-r2041-trunk-DLC_NEU_AUTH_HACK_EL_TCP_TERM
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+
+    bugfix: bevorzuge lange DLC frames gegenueber kurzen
+    DECT: HG mit falschem Linkkey werden nach Auth-Fehler aus der Datenbasis geworfen; Hack eliminiert
+    DECT: ueberfluessige Testausgabe raus
+    [BUGFIX]:
+    - changed termination order of receiver tread and socket release
+    - enabled using of debug messages in protrace module (DEB_PROTRACE, DEB_KSOCK_TCP)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.187-r2035-trunk-OLD_RTX_DLC
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+
+    removed obsolete parts from stub to force the clarity
+    temporaerer Rueckgang auf alten (RTX) DLC resolver
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.186-r2031-trunk-FIX_IN_NEW_DLC_RESOLVER
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+
+    bugfix: Fehler in neuem DLC resolver behoben
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.185-r2025-trunk-NO_EM_BUFF_UND_DLC_FIXES
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+
+    added segment definition NO_RESET for Prod_Test support
+    Erweiterung des Nativen Testmode fuer RX Impedanzmessung am SC14441
+    bugfixes: diverse DLC und Segment Veraenderungen und Fixes
+    bugfix: Pufferentflechtung zwischen no-emission und normaler Nutzung in der Aufwachphase
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.184-r2015-trunk-434_ADPCM_ARBITRATION
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+    DECT: Updateverfahren geaendert fuer ausgeschaltete Encryption (benoetigt dafuer zwingend dect_manager Tag >= 1.349): dect_manager liefert R-CRC und diese wird vom STUB zum Senden der Updatebloecke verwendet
+    bugfix: SC14434 ADPCM arbitration auf PCM-Slot-Number statt Buffer-Number gesetzt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.183-r2011-trunk-SuspendModeForPcmlinkDriveActive
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+[ENHANCEMENT]
+Use suspend mode of pcmlink-driver to relieve system
+[FIX]
+Avoid of unexpected duplication of mails
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.182-r2000-trunk-FIX_PCM_UNBINDED
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+    bugfixes: keine Aufhaenger und weniger Stoergerausche bei Entkopplung der DECT-shared-memories/Instanzen<->PCM-Slots
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.181-r1997-trunk-EnableBuildForNDEBUG
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+enabled build for NDEBUG option -> todo: switch off the AVM_DEBUG in kernel configuration
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.180-r1994-trunk-AnalogRingEnable
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+feature (stub): Entkopplung der DECT-shared-memories/Instanzen gegenueber PCM-Slots 
+improvement: neuer DLC resolv algorithmis
+[enhancemend] removed obsolete primitives -> shrink driver size
+[Benito] enables P3[7] for SLIC Analog mode RING
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.179-r1983-trunk-NO_STUB_STATUS_IF_DECT_OFF
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+    bugfix: SetPCMSlot mit veraendertem ServiceType nicht lokal im driver quittieren, sondern zum Stub durchlassen
+    bugfix: keine Proliferation des DECT_STATUS vom stub, wenn DECT aus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.178-r1979-trunk-Weniger_Debug_QS1
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+- RTX_Runtime_Error_Mails ausgeben
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.177-r1975-trunk-Weniger_Debug
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+- 14441 Analog-codec-pegelanpassung
+- noch einige Debug-Error-Level entschärft
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.176-r1969-trunk-Rufkollision_Netzwerkebene
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Rufkollisionen wurden auf Netzwerkebene noch nicht behandelt (Boxreboot erforderlich
+    bei Szenario: laufende Serviceverbindung vom PP initiiert, dabei Restart des dect_managers, 
+    dann Serviceruf fuer pictured oder externer Telefonanruf)
+- Bugfix: SC14441 Anpassungen (DSP-Stack-Pointer, DSP-Daten und DSP-Code richtig gesetzt; 
+    Beschleunigung des shared memory auf null waitstates fuer CR16)
+- intern: Treibertraces lassen sich zentral ein-/ausschalten (Beschreibung siehe unten)
+- intern: BAT_CTRL_REG gemaess HW Vorgabe behandeln
+- intern: Ueberfluessigen proprietaeren RTX Code fuer Halten/Makeln/Konferenz entfernt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.175-r1951-trunk-STUBS_LAUFEN_WIEDER
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Seit Rev 1929 waren die Stubs nicht mehr einwandfrei funktionsfaehig (Bug ist im Rahmen
+    von Tests fuer die Adaption des SiTel SC14441 reingekommen)
+- intern: Multiprozessorfix
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.174-r1942-trunk-PICTURED_SUPPORT_COLLISION_FIX_2
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+DECT:
+- Bugfix: Mit dem letzten avm_dect Tag reingekommen: War bei hochgefahrener Box vor dem 
+    Aus- und Wiedereinschalten des MT-F als letztes eine DECT Verbindung vom MT-F 
+    in Richtung zur Box aufgebaut (z.B. für normale Serviceverbindung / ausgehender Ruf), 
+    dann scheiterten die ersten beiden initialen BANDWIDTH_REQ beim Wiedereinschalten.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.173-r1939-trunk-DRIVER_HANDLE_FIXES
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+    DECT: Verbesserter pictured Support: Antwort auf erstes CC-SETUP nach Einschalten des HG fuehrt nicht mehr zum boxseitigen Reject
+    DECT: Moeglichen Absturz in ProtocolMapHandleCcEvRejectInd abfangen
+    Portierung: SC14441 Radio-Kalibrierungs bug beseitigt
+    DECT: SwSubscriber war 1 Element zu klein
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.172-r1928-trunk-AVMDEBUG_SIGNAL_IF_MAILCNT_INVALID
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+    bei mailcnt invalid: pushmail 2" an ctlmgr per avm_DebugSignal(0) 
+    Achtung! Setzt avm_sammel: tags/1.26.1.51-r408-2.6.19-FUNCTION_AVMDEBUG_SIGNAL voraus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.171-r1923-trunk-RESET_SERVICE_TYPE
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+    [SC14441]
+    - updated of register definition
+    - changed initiation of BAT_CTRL_REG and TEST_CTRL4_REG
+
+    fix: reset serviceType bei mac bearer release
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.170-r1916-trunk-BandwithFix_LoopbackFix
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+- Bugfix: MAC Layer Bandwidth_Req bei PcmServiceType 1 (Daten fuer Beschleunigung, etc.) unterdruecken (CATI kann kein Bandwidth_Req/Conf)
+- Bugfix: Produktionstest geht wieder mit ungescrambelten Daten in B-Feld
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.169-r1897-trunk-NeMo_Weniger_Stoerend
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Enhancement: no emission dummy pointer carrier spreading Strategie geaendert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.168-r1891-trunk-CODECLIST_CONNECT_AVM
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+    fix: Codecliste in CONNECT fuer AVM PPs immer schicken
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.167-r1888-trunk-PCM_SERVICE_TYPE
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+    DECT: SET_PCM_SLOT ServiceEndpoint Erweiterung
+    DECT: AVM HG Version im Flash speichern
+    fix: PCM_SERVICE_TYPE von DECT-Manager zum Stub eingefuehrt
+
+ACHTUNG!!! benoetigt neuen DECT-Manager, der den PCM_SERVICE_TYPE liefert!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.166-r1883-trunk-CODEC_EA_AUTH_ALERT
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+    1.fix: EA-bit in letztem Codec einer Codec-Liste korrekt gesetzt; 
+    2.improved: AUTHENTICATE_REQ (etc.) schon nach ALERT; 
+    3.future: 14434 BMC-shared-memory ADPCM Reorganisation fuer zukuenftige Trennung Buffer-Instanz<->PCM-Slot
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.165-r1880-trunk-FIX_IPUI_NESYNC_TRACE
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+    1. bugfix: Unterdrueckung LOCKED_IND bei LOCATE Richtung DECT-Manager; 
+    2. improvement: SyncSubfield und XSync in DECT-Trace
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.164-r1876-trunk-G726not_CATiqNew_TRCneOff
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+    1. bugfix: G.726 fallback codec aus SERVICE_CHANGE_REQ entfernt (Gigaset SL79H); 
+    2. improvement: Anpassung an neue CAT-iq Spec. Codec-Liste in SETUP-Response Nachrcihten nur einmal schicken; 
+    3. improvement: MAC-Layer-Trace off in no emission mode
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.163-r1873-trunk-DSP_SYNC_PROBLEM_FIX_2
+| Erzeugt mit SVN-Tagger Version 3.54.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: fuer 7270v1/v2 / W920 bei HD Verbindungen und fuer 7240 / 7273v3 / 7390 / W504 bei 
+    SD und HD Verbindungen konnte die Audiosynchronisation bei CRC Fehlern waehrend der 
+    Verbindungsaufbauphase eines Handoverkanals verloren gehen. Ausserdem wurde fuer die 
+    o.a. Modi die Synchronisation in jedem Fall ein paar Frames zu frueh umgeschaltet.
+- Bugfix: DTRACE Support fuer 7390 (und weniger stoerende Traces)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.162-r1867-trunk-NO_EMISSION_IMPROVEMENT
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+    
+    bugfix: Umstellung des Rueckwechsels von Signalisierungsbeschleunigung auf HD (data-fullslot=>audio-longslot) auf handover
+    DECT: Kommando fuer dect_manager hinzugefuegt, um NoEmission Eigenschaft fuer AVM HG >= 2.05 zu setzen
+    improvement no emission: Anpassung des DLC Paging Retry Count und des Call Control outgoing SETUP Timer an die no emission Aufwachphase; Schlafengehen auch bei nicht rueckgemeldeten Handgeraeten (z.B. nach Basisneustart)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.161-r1860-trunk-Falsche_Call_information_nicht_senden
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+DECT: 
+- Bugfix: Umschalten des Anrufbeantworters wurde nicht richtig zum Handgeraete gesenden (IE abgeschnitten)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.160-r1856-trunk-Support_fuer_Fast_Data_2
+| Erzeugt mit SVN-Tagger Version 3.54.
++----------------------------------------------------------------------+
+DECT:
+- intern: Saubere Statebehandlung bei FastData
+- intern: Umstellung des Updatevorgangs benotigt wegen FAST_DATA Abschaltung bei Update
+    aus der Inbox jetzt unbedingt diesen Treiber
+- intern: diverse Verbindungssetuerungskommandos (SETUP/SETUP_ACK/PROC/CONNECT um neue
+    CATiQ 2.0 Parameter erweitert (mit Kompatibilitaetsmode: keine Änderung ohne aktive
+    Nutzung vom dect_manager)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.159-r1850-trunk-FAST_DATA_SUPORT
+| Erzeugt mit SVN-Tagger Version 3.54.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Fixes wie HU09 Stand
+- intern: DECT Trace socket fuer tcom und congstar nur auf 127.0.0.1 binden
+- intern: Netz und doppelten Boden fuer FAST_DATA und Update Kommandos
+- intern: 2.6.28 Kernel: uebersetzbar
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.158-r1829-trunk-Anpassungen3_an_geaendertes_linux_avm_dect_api_h
+| Erzeugt mit SVN-Tagger Version 3.54.
++----------------------------------------------------------------------+
+ACHTUNG: NICHT FUER HU09
+ACHTUNG: wird zur Uebersetzung von dect_manager ab Tag 1.297 benoetigt
+
+DECT:
+- intern: NO_EMISSION Feature: Netz und doppelter Boden fuer DECT Handgeraete, die in 
+    no emission Phasen auf anderen Frequenzen verloren wurden
+- intern: Aenderung an globalem H-File linux_avm_dect_api.h fuer 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.157-r1820-trunk-SC14488_Modulation_wieder_beruecksichtigt
+| Erzeugt mit SVN-Tagger Version 3.54.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Modulationseinstellung fuer SC14488 wird wieder beruecksichtigt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.156-r1815-trunk-WEITERENTWICKLUNGSTAG
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+ für Weiterentwicklung und Generierbarkeit anderer Module notwendig
+ NICHT für W504 oder HU09!
+
+- Bugfix:  7270v1/v2 (14434) hatte falsche Einstellung des RX-/TX-Switches
+- Enhancement: erste No Emissionimplemtierung, muß von oben aktiviert werden.
+- Enhancement: CAT-iq 2.0-Flag kann von oben aktiviert werden
+
+- Intern: DECT: extern triggerbares Audio Resync Kommando eingebaut (fuer SC14434 nur bei Long Slot)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.155-r1802-trunk-VOR_NO_EMISSION
+| Erzeugt mit SVN-Tagger Version 3.53.
++----------------------------------------------------------------------+
+tag direkt vor erstem no emission commit
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.154-r1798-trunk-temperatur_immer_senden_fix
+| Erzeugt mit SVN-Tagger Version 3.54.
++----------------------------------------------------------------------+
+-Temperatur immer senden
+-Temperaur immer > 0
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.153-r1793-trunk-MODCAL_UEBERARBEITUNG_2
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Das SiTel Anti-Hardware BUG Bit bei der Modulationskalibirerung wurde noch nicht richtig
+    gesetzt; Anzahl der parallelen Radioregisterzugriffe drastisch reduziert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.152-r1790-trunk-Kleine_Anpassungen
+| Erzeugt mit SVN-Tagger Version 3.54.
++----------------------------------------------------------------------+
+- Enhancement: IRQ-Last im Stub durch Timmer alle 10ms deutlich reduziert
+- DECT(14488): ModCal Bit fuer SiTel Hardwarebug gesetzt
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.151-r1785-trunk-MODCAL_ALS_INC_DEC
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Hin und wieder war von allen angemeldeten Handgeraeten gleichzeitig kein DECT 
+    Kontakt mehr zu einer 7270v3 bzw. 7240 mehr moeglich. Vermutete Ursache: 
+    Kalibrierungsfehler des SC14488 zur Laufzeit.
+    Workaround: die Laufzeitkalibrierung wird im Betrieb nur noch inkrementell veraendert
+    (initial werden die neu kalibrierten Werte wie bisher direkt uebernommen).
+- intern: Neukalibrierung der Modulation laesst sich durch echo dect_stub2 > /dev/debug
+    zur Laufzeit neu ausloesen (alte Werte und Zeitpunkt der letzten regulaeren 
+    Kalibrierung werden ausgegeben)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.150-r1782-trunk-del_Ar7bin_Ref
+| Erzeugt mit SVN-Tagger Version 3.53.
++----------------------------------------------------------------------+
+    AR7BIN Referenzen entfernt
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.149-r1779-trunk-DECT_AN_AUS_FIX_1
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: War bei einer 7270v3 DECT ausgeschaltet und Handgeraete angemeldet und wurde die 
+    Box so hochgefahren, dann fuehrte nachtraegliches Einschalten von DECT nicht mehr zum 
+    HG Kontakt (HGs blieben bei "Suche Basis")
+- intern: Testmode mit Loopback
+- intern: 2 Bits frueheres Einschalten von P2, P3 und P4; 3 Bits frueheres Ausschalten von P2, P3 und P4: fuer CATiQ Zulassungstests (Kapitel GAP)
+- intern: gcc-Warnings aus Treiber eliminiert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.148-r1770-trunk-SET_PCM_SLOT_FIX
+| Erzeugt mit SVN-Tagger Version 3.53.
++----------------------------------------------------------------------+
+- SET_PCM_SLOT wird jetzt auch nach Handover ad hoc responded
+- ueberfleussige BANDWIDTH_REQ beim Abschalten eliminiert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.147-r1765-trunk-Slotswitch_Fix
+| Erzeugt mit SVN-Tagger Version 3.53.
++----------------------------------------------------------------------+
+- Rollerueckwärts: initial zuerst MAC-Layer umhandeln, dann NWL-Message (SETUP_ACK/CONNECT) mit Codec G.726 schicken.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.146-r1762-trunk-RT_DECT_THREAD_PRIO_QS1
+| Erzeugt mit SVN-Tagger Version 3.53.
++----------------------------------------------------------------------+
+- Stub wieder übersetzbar und 14434 nach generiert für Codewechsel-fix
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.145-r1759-trunk-RT_DECT_THREAD_PRIO
+| Erzeugt mit SVN-Tagger Version 3.53.
++----------------------------------------------------------------------+
+
+    DECT: Erhoehung der Anzahl der an den STUB gleichzeitig uebergebbaren Segmente auf 14 (ein volles DLC Frame)
+    DECT: Bugfix: Bei MAC Abbau durch Handgeraet nicht boxseitig Verbindung fuer restliche DLC Frames wieder hochziehen
+    Bugfix Verfeinerung -on the first step- (siehe Vorcommit)
+    Bugfix in Codecwechselprozedur -auf den ersten Schritt- (von DSPG reported): MAC layer wird nicht mehr von Codec-wechselnder-Seite veraendert, sondern von Call-aufbauender-Seite; Timer fuer passive Erwartung eingezogen und Fallback via IWU-Info ermeoglicht
+    RT-Prio fuer DECT_Thread
+    Puma uebersetzungsfaehig, setzt fuer 19-er Kernel:
+     TAG: svn://EmbeddedVM/home/SVN/ar7/kernel-2.6/tags/1.1.1.0.2.0.2.205-r2522-2.6.19.2
+    voraus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.144-r1741-trunk-BIG_ENDIAN_MEGRE
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+DECT:
+- Feature: bessere Ausnutzung des PCM 0 Slots durch Konkatenieren von internen Messages 
+    (schnelleres DECT Firmwareupdate mit 2 und 3 Handgeraeten gleichzeitig)
+- intern: Treiber bigendian faehig (fuer 7390)
+- intern: Zaehler zum Erkennen von Messageverlusten in Richtung zum DECT Stub
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.143-r1737-trunk-DIP_TX_REVERT_RSSI_MON
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+- Overlay DIP TX Buffer und Encryption reverted
+- bugfix in RSSI Messung des DECT Monitors (wieder alle carrier)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.142-r1732-trunk-QT_mit_alternierender_Antenne_senden_und_doppeltes_PT_auf_schliessendem_DummyBearer
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+DECT:
+- Feature: Sendeantenne alternieren fuer die Ausstrahlung von puren Systeminfos (sollte Reichweite
+    fuer Aufbaubarkeit einer Verbindung tendenziell erhoehen)
+- Feature: Bei Dummybearerwechsel wird auf dem schliessenden Dummybearer die Info ueber 
+    Slot/Freq des neuen DummyBearer statt 1mal jetzt 2mal gesendet (pro Antenne 1 mal)
+- Bugfix: Loeschen der TX Segmentqueue nochmal beim Etablieren eines neuen MAC TBC (war 
+    moeglicherweise Ursache fuer notwendiges Reset der Box im DECT Bereich wg. STUB Problem)
+- intern: wieder MAC Traces fuer 7240 und 7270v3 Plattformen
+- intern: fuer Debugzwecke sind die Sendedaten nach aussenden analysierbar (Buffer union entflochten)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.141-r1724-trunk-PROTRACE_DLC_Korrektur
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: dem Tracer (DTRACE) wurden empfangsseitig auf DLC Ebene bereits von der Signatur 
+    gestrippte und erfolgreich checksummengetestete Frames gegeben. Tracer bekommt jetzt alles raw.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.140-r1710-trunk-MUTE_BEI_SYNCVERLUST_UND_KEIN_MUTE_BEI_TRANSCODING
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+DECT:
+- Feature: NWL Traces wenn globales debug flag eingeschaltet ist
+- Bugfix: Wenn eine Widebandverbindung nicht zustandekommt, bleibt das MUTE nicht mehr stehen
+- Bugfix: Wenn die Funkverbinung zum Handgeraet abreisst, wird der Empfang von Ruhe simuliert
+- intern: MUTE_IND vor CODEC_CHANGE_IND an dect_manager senden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.139-r1706-trunk-STUB_WIDEBAND_3_BUGFIX
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+Bugfix: fehlerhafte Verschaltung 3. HD-Call im GenDsp
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.138-r1701-trunk-14488_MACDebug_aus
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+- 14488 ohne MAC-Debugs
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.137-r1695-trunk-Hilfstag_7390_nicht_verwenden
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+    Signalisierungs-Speedup (Mitbenutzung B-Feld fuer DLC) jetzt auch auf longslot bearer aufschaltbar
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.136-r1692-trunk-SET_PCM_SLOT_DISC
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+In SET_PCM_SLOT-CONNECT_ADPCM mit Kontrolle der pcmSlotNumber und dummy-IND bei abgebautem bearer
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.135-r1685-trunk-PASSIV_ATTRIBUTE_T
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+Verkeurzung des Slots von Long auf Full in passiven ATTRIBUTE_T Prozeduren
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.134-r1682-trunk-Mail_Traces_default_aus
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+- Mail-Log initial aus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.133-r1679-trunk-RELEASE_COMPLETE_MIT_INITIALISIERTEM_REASON
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: CC_RELEASE_COMPLETE Message wurde mit einem uninitialisierten Reason gesendet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.132-r1676-trunk-DECT_TRACE_MODIFIED
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+DECT Trace modifiziert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.131-r1671-trunk-MAC_TRACE_SEL_SHORT
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+Selektives Verkeurzen des MAC Trace bei CT0, CT1 und NT MAC Layer Nachrichten
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.130-r1668-trunk-Stub_mit_Overlay_Treiber_gibt_PCM_Resource_korrekt_frei
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+DECT:
+- intern: Auch den Abbau einer PCM Resource in der Verbindung erlauben
+- intern: Umbau der Stub-FW, damit sie weiterhin in den 14434 passt akturll 4,5 kByte frei!
+- intern: MAC Trace: auch fuer 6 Handgeraete funktionsfaehig
+- intern: ungetestet auf BigEndian (IKANOS), alle Mails vom und zum STUB werden nach LittleEndian 
+    konvertiert. D.h. Checksumme, Mail-Größe, Primitive aller Mails und Mail-Teile, die größer 
+    als byte interpretiert werden, werden konvertiert.
+- intern: weniger Traceausgaben im DLC (keine MAC Traces)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.129-r1649-trunk-Monitor_mit_Slot_Typ_Korrektur
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: schleichenden Resourceverlust bei Handoversituationen behoben (Firmwareupdate
+    konnte bei schlechten Verbindungen haengenbleiben und vorzeitig abbrechen)
+- Bugfix: verwendeter Codec wurde im Monitor teilweise falsch angezeigt (z.B. im
+    Testmode)
+- Bugfix: wurde eine Verbindung vom Handgeraet initiert auf einer MAC-Verbindung, die noch
+    von der letzten Kommunikation zum Handgeraet bestand und bereits authentifiziert und
+    verschluesselt war, blieb der aufbauende Ruf haengen.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.128-r1644-trunk-multibearer_cap
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Konditioniert fuer Multibearer-Test zur Bilddatenuebertragung
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.127-r1641-trunk-RADIOFIX_14434_DECTTHREAD_PRIO
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+Ur8: Fix:     SC14434/LMX4180 Initiale Radio Parameter aus anderer Bank laden (Stoerugen durch ADPCM)
+     Changes: DECT-Thread-Prio auf -10 erhoeht
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.126-r1637-trunk-pref_last_slots
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+MAC layer preferiert die letzten Slots fuer Transport Bearer (moeglichst schmales DECT RX-Fenster)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.125-r1631-trunk-CallingName_mit_Laengenbegrenzung
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Laengenbegrenzung fuer das neue (CAT-iq) Calling Name Info Element
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.124-r1628-trunk-Zentrales_Makefile_zeigt_nicht_mehr_auf_Joerns_Umgebung
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Kein Verweis mehr im zentralen Makefile auf Joerns Umgebung
+- Feature: calling name gemaess CATiq 2.0 im Setup zum Handgeraet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.123-r1605-trunk-RX_Sync_opt
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+- RX-Sync bei 434 nun hinter dem letzten Rx-Slot
+- RX-Frame-Half Seite smarter markiert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.122-r1601-trunk-Adaptiv_DECT_Sync
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+- DECT-Sync adaptiv mit Beurteilung von DECT-Paging und MAC-First-PP mit A-CRC-Fehlern
+- DECT Trace ueber TCP-Post 51111 fuer DLC, Network und MAC-Layer
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.121-r1594-trunk-RX_Phasen_Host_Trigger
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Triggert die DECT RX-Phasen mittel GPIO P0-4 zum Hostprozessor
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.120-r1589-trunk-ECO_Mode_RX_Switch
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+ECO Mode durch RX-TX-Switch auf RX in TX-Burst
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.119-r1573-trunk-BER_geht_wieder
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Bugfix: BER-Verschaltung im DSP fuer 14488/14434 geht wieder
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.118-r1567-trunk-fix_RX_RSSI_in_TX_Slot
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Bugfix fuer RX-RSSI Messung in TX-Slots fuer alternative Dummy Bearer
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.117-r1563-trunk-BER_Test
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+-BER-Test 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.116-r1558-trunk-Klicks_Bei_Wideband_wieder_geringer
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Deutlich hoerbarer Klicks bei Verbindung HG <-> HG wieder geringer (
+    dem TAG 1.112 entsprechend); Der Klicks ist aber noch nicht bei jedem Ruf weg -> 
+    speziell nicht beim 1. HG <-> HG intern Ruf (war auch beim TAG 1.112 so)
+- intern: deutlich mehr CR16 Speicher bei 7270v1 durch Verlagerung des DIP Codes in 
+    Shared RAM; dafuer Stacks wieder im CR16 Speicher
+- intern: Multibearer Merge; Debugausgaben bei 7270v1 weitgehend ausgeblendet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.115-r1554-trunk-before_multibearer_merge
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+tag vor merge mit multibearer branch
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.114-r1552-trunk-Bitratentest
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Feature: Bitratentest (wideband) laeuft (braucht mind. MT-C Stackversion 1.80)
+- intern: SLIC Ansteuerung (7212)
+- BUG: wieder lauteres Kracks beim HD <-> HD Durchschaltung
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.113-r1539-trunk-DIP_DSP_SYNC_NEU
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Fuer 7240 und 7270v3 stimmte die Synchronisation zwischen DSP und DIP in einem 
+    Drittel der Slotverbindungen nicht. Dadurch konnte es passieren, dass nach einem 
+    Handover die Verbindung akkustisch gewonnen bzw. verloren hat unabhaengig von der
+    Existenz einer Stoerquelle. 
+- Bugfix: Bei einer seht schnellen Codecumschaltfolge von Wide auf Narrow zurueck auf Wide
+    konnte es passieren, dass der letzte Umschaltvorgang nicht korrekt ausgefuehrt wurde
+- Feature: Testmode schleift die vom Handgerat empfangenen Daten auf PCM Bus (derzeit nur
+    Wideband verwendbar) -> neuer dect_manager Tag mit fester Einstellung auf Wideband bis
+    das ueber UI steuerbar ist
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.112-r1533-trunk-Mutealgo_Korrektur_fuer_SC14434
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Korrektur fuer Mutemode war auf dem SC14434 nur teilweise wirksam (es fehlte die
+    Herausnahme des SENSE_A Bits)
+- intern: SC14488 vorbereitet fuer MAster PCM Mode (default: aus)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.111-r1524-trunk-Dect_Monitor_Variablen_Nicht_nach_Handover_loeschen
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: DECT-Monitor: Beim Slotabbau nach Handover wurden leider alle aktuellen Statistikwerte
+    geloescht (u.a. die absolute Verbindungszeit, was im UI zu Spruengen fuehrte)
+- Bugfix: Nichtkalibrierte Basisstationen sind jetzt wieder fuer HG nicht anmeldefaehig (RFPI 
+    wieder auf FF:FF:FF:FF:FF) war seit Sep. 2008 faelschlicherweise anders
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.110-r1521-trunk-Mute_nur_noch_bei_X_CRC
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix(?): Boxseitig wird beim DECT Empfang nur noch bei X-CRC Fehlern gemutet (Z-Feld 
+    bleibt unberuecksichtigt) -> Ausprobieren!!! Ausserdem wird kein A SENSE mehr gemacht ->
+    auch bei A-CRC Fehler wird das aktuelle Frame empfangen (und wie o.a. behandelt) und nicht 
+    das letzte empfangene verwendet -> Ausprobieren!!!
+- Bugfix(?): Verschiebung von PHASE_INFO auf 137 (in sicheren Bereich) -> nur fuer 7270 / W920
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.109-r1515-trunk-Facilities_weiterleiten_2
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Feature: Bitratentestsupport
+- Bugfix: Die Uebertragung von Geraetenamen und MWI Infos war nicht sicher, wenn die
+    Handgeraete kurz nach dem Hochfahren der Box eingeschaltet wurden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.108-r1510-trunk-Monitorsupport_4
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Mimik des RSSI PeekHold Timings nochmal neu gemacht
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.107-r1508-trunk-Monitorsupport_3
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Monitorsupport mit gueltigem Rssiwert auch fuer Ex-Carrier
+- Feature: Peekhold RSSI - Messungen vom Tx-Part des Dummybearers auf leere Empfangsslots veraendert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.106-r1504-trunk-Monitorsupport_3
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Die Slideerror Detection war basisseitig noch nie eingeschaltet. Jetzt wird wie bei der
+    SV Basis die maximale Anzahl an Bits im 32 Bit Syncwort (Bit 8 bis Bit 15) fuer die
+    Slideerkennung genutzt. Folge dieses Fehlers: die Basis hat dem Handgeraet noch nie
+    rechtzeitig eine derart gestoerte Verbindung signalisiert (erst bei A-Feld Problemen)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.105-r1501-trunk-Monitorsupport_2
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Die 7270v3 / 7240 RSSI Werte fuer den DECT Monitor fuer die nicht laufende 
+    Verbindung waren nicht gueltig
+- Bugfix: Handover nach Abholen zurueckgesetzt
+- intern: Eeprom Patchfeld in Vorbereitung fuer 7112 um 3 Byte groesser
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.104-r1497-trunk-Monitorsupport_1
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+DECT:
+- Feature: Support des neuen DECT Monitors; !!!ACHTUNG: braucht dect_manager tag 1.214!!!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.103-r1471-trunk-beforemultibearer
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+tag vor branch multibearer
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.102-r1465-trunk-linux_rand_fuer_auth
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+Linux get_random_bytes fuer mm authentication benutzt 
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.101-r1462-trunk-LEC_aus_Richtige_Random_Werte_imTrace
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+- Line Echo canceler in der Dect-Basis aus, dafür im PCM-Router (benötigt isdn_fon5 tag 1.116.1.124)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.100-r1456-trunk-Repeaterworkaround
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+- Workaround: Bei Repeaterbetrieb das ExtendedFixedPartCappabilities2 nicht mehr senden, wenn diese keine Nutzinfos enthalten
+              Da die Alten Repeater dieses Element leider nicht weiter reichen, war ein initiales Einbuchen in die Repeaterzelle nicht möglich.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.99-r1453-trunk-MTC_5_HG_Fix
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Unterstuetzung der Namensaufloesung und Zusatzfunktionen (TAM Signalisierung) fuer
+    max. 5 MT-C / Swissvoice Stack basierte Handgeraete (CLMS-FIXED Infos jetzt in voller
+    Laenge nutzbar)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.98-r1450-trunk-Sicherheitsfix_4
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+DECT:
+- Feature: keine unautorisierte Encryptioneinschaltung (ohne gueltigen Key) erlauben; 
+    Encryption bei Wechsel von long auf full slot nicht anfassen (letzte Korrektur war unsauber)
+- Bugfix: Bugfix in DLC resolving und acknowledge einer retransmission eines NLF im DLC active state
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.97-r1445-trunk-Sicherheitsfix_3
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Wenn gleich nach dem Einschalten des Handgeraetes eine Verbindung aufgebaut wurde 
+    (mit ID 0) konnte die Authentifizierung (und damit die Verbindung) scheitern
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.96-r1442-trunk-Sicherheitsfix_2
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+DECT:
+- Feature: Zur Erhoehung der Sicherheit gegen unbefugtes Nutzen der Boxdienste wird 
+    vor der Bearbeitung eines DECT SETUPs vom Handgeraet zuerst eine 
+    Authentifizierung und - falls kein Repeaterbetrieb ist - auch die
+    Verschluesselung eingeschaltet. -> Nachteil: zusaetliches 400ms Delay
+- entwicklungsintern: Beim Wechsel von long slot nach full slot wurde die Encryption
+    lokal immer abgeschaltet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.95-r1439-trunk-HW_Anmeldeproblem_Fix
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+DECT:
+- Workaround: Hardwareabhaeniges Anmeldeproblem beseitigt: Beim Wiederanschalten von DECT (auch:
+    initiale Anmeldung) wird der BMC nicht mehr resettet und keine neue Radioinitialisierung 
+    gemacht
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.94-r1435-trunk-Repeater_kein_CIPHER_erzwingen
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+Im Repeater Mode kein!! CIPHER erzwingen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.93-r1432-trunk-CIPHER_erzwingen
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+DECT CIPHER (Verschluesselung) erzwingen (anderenfalls erfolgt ein sofortiger Verbindungsabbau)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.92-r1428-trunk-Korrekturen_fuer_Signalisierung_ueber_B_Kanal
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+DECT:
+- entwicklungsintern: Korrektur und Schnittstellenaenderung fuer vorbereitetes
+    Senden von Signalisierungsdaten via B-Feld zum Handgeraet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.91-r1424-trunk-Anpassung_Bandbreitenumschaltung_fuer_effizienteren_Datatraffic
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: die Bandbreitenumschaltung war noch unsauber und konnte bei Effizienzsteigerung 
+  des Datentraffics scheitern
+- Entwicklungsintern: MAC-Layer B-Feld Mitbenutzung zur Erweiterung der DLC-Bandbreite 
+  (Signalisierungsbeschleunigung) vorbereitet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.90-r1420-trunk-7270_stub_zu_UOTA_geht_wieder
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+7270 secondlevel image zu UOTA geht wieder
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.89-r1417-trunk-UOTA_geht_wider
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+UOTA geht wieder (Fehler in vorhergehendem tag driver2stub_cache)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.88-r1413-trunk-driver2stub_cache
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+DLC Segment Cache fuer TX im MAC Layer (stub) implementiert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.87-r1409-trunk-DECT_MONITOR_wieder_drin
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+- DECT:
+- Bugfix: seit 1.86 war die Monitorfunktionalitaet versehentlich ausdefiniert 
+    (bewirkte u.a. langes Delay beim Anzeigen der DECT infos aus Uebersicht)
+- entwicklungsintern: PCM phasenregister ausgeben wenn interne Kommunikationsstoerung am
+    pcm Bus vorliegt
+- enticklungsintern: weniger Traces, wenn DIP in Zeitverzug kommt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.86-r1396-trunk-HD_CALLS_mit_sauberem_DSP_Aufsetzen
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+DECT:
+- HD-Calls werden jetzt basisseitig sauber aufgesynct (keine Verzerrung mehr in Richtung zum Handgeraet)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.85-r1391-trunk-PRODUKTIONSTEST_2
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+
+!!! ACHTUNG: Dies ist NUR zur Generierung einer Produktionstestversion fuer den DECT PART!!!
+NICHT FUER DIE ERSTELLUNG VON FREIGABEVERSIONEN (ausser Produktionstestvariante fuer RAFI)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.84-r1385-trunk-DLC_Workaround_fuer_lokale_MAC_LAyer_Verluste
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: DLC Timer verursacht keine sinnlosen Verbindungsabbrueche, wenn lokal ein Paket verlorengegengen ist
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.83-r1381-trunk-Network_Layer_Stackbeschleunigung
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+Network Layer Stackbeschleunigung; 
+1. Signal-IE in CONNECT integriert
+2. EscToProp-IE (von dect_manager als Mono-Nachricht) in CONNECT integriert
+3. AUTHENTICATE_REQ hinter die ersten MultiDisplay-IEs verlegt
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.82-r1378-trunk-CATI_Version_tmp_vorhalten
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+DECT:
+- Feature: Dect Treiber haelt die CATi Version vom letzten LOCATE immer vor (fuer dect_manager)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.81-r1375-trunk-CATI_nonGAP_Anmeldung_in_Rpeaterbetrieb
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+CATI kann als nonGAP auch im Repeater-Unterstuetzungs Modus angemeldet werden
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.80-r1372-trunk-Siemens_Giga4000_wieder_mit_Wippe_und_Nachrichtentaste
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix fuer Siemens Handsets: bei der Anmeldung werden wieder Wippe und Nachrichtentaste enabled
+- Entwicklungsinternes Feature: Durchleiten der Calling Party Number zum dect_manager (Vorbereitend fuer MSN Auswahl vom CATi)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.79-r1369-trunk-7240_7270_stub_bins_mit_dummy_bearer_RSSI_3
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.78-r1366-trunk-7240_7270_stub_bins_mit_dummy_bearer_RSSI_2
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+7240 und 7270 stub bins mit dummy bearer RSSI Messung; nochmal generiert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.77-r1364-trunk-7240_7270_stub_bins_mit_dummy_bearer_RSSI
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.76-r1361-trunk-dummy_bearer_RSSI_mit_stub_bins
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+dummy bearer RSSI wieder drin; TAG mit STUB bins fuer 7270 und 7240
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.75-r1359-trunk-dummy_bearer_RSSI_Messung_wieder_drin
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+dummy bearer RSSI Messung wieder drin
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.74-r1357-trunk-7240_Produktionstestvariante_mit_korrigierter_Modulationskalibrierung
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+ACHTUNG: nur Produktionstest Treiber/Stub fuer 7240 (im Stub nur Firmware eingecheckt; Makefiles sind ohne Produktionstest Define)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.73-r1349-trunk-7240_DECT_Monitor_Fix_Dummy_Bearer_Optimierung
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+- DECT: 7240 DECT-Monitor Fix + Dummyverlegungsoptimierung aufgeraeumt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.72-r1343-trunk-7240_Stub_nochmal_korrekt_generiert
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+- Eigenschaften wie zuvor, aber Firmware wurde zuvor im falschen shadow environment generiert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.71-r1340-trunk-7240_Telefoniefaehigkeit_Wideband_und_Narrowband
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+- 7240: Telefoniefaehigkeit mit Wideband und Narrowband gegeben
+- 7270: ACHTUNG: damit geht Telefonie derzeit nicht!
+- Vermeidungsstrategie wegen zu haeufugem CATi Basisverlust
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.70-r1324-trunk-Test_ohne_Prodtest_ohne_Datenpfade_7240
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+Testfirmware ohne Produktionstest und ohne DECT Datenpfade zur Reichweitenmessung angemeldeter PPs
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.69-r1320-trunk-Noch_besserer_ProduktionsTest_7240
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+Produktionstest fuer 7240 jetzt mit voller Funktionalitaet, auch mit steuerbarer Antennenauswahl
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.68-r1310-trunk-TEST_STUB_mit_Loopback_HACK
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+    - hoffentlich funktionierende Test-FW
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.67-r1305-trunk-PRODUKTIONSTEST_TREIBER_7240
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT: ACHTUNG: nur fuer 7240 PRODUKTIONSTEST
+- Kontakt mit CMD60 stabil aber Loopbackmode leider noch extrem schlecht erreichbar
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.66-r1298-trunk-7240_PRODUKTIONSTEST_TREIBER
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+ACHTUNG: Treiber nur fuer Produktionstests mit 7240 (noch nicht stabil in Loopbackmode schaltbar)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.65-r1286-trunk-MAC_Network_Layer_Kollisionsbehandlung_Korrektur_3
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+- Initial (Beim Handgeraet Einschalten oder bei der Anmeldung wurde nur jeder zweite MAC Layer Verbindungsaufbau akzeptiert (aussser beim ersten Mal nach Boxneustart); Fehler seit letztem Tag)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.64-r1264-trunk-MAC_Layer_Kollision_nochmal_korrigiert
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+- Kollisionsbehandlung MAC-Layer <-> Networklayer nochmals korrigiert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.63-r1261-trunk-MAC_DISC_PAGE_Kollisionsbehandlung_auf_fuer_temp_Handset_Id_0
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT: 
+- Bugfix: Wird fuer naechsten dect_manager Tag benoetigt!!! (Kollision auf MAC-Ebene zwischen remote DISC und Daten in Sendequeue wird jetzt auch fuer die initiale Handset Id 0 aufgeloest) -> schnellere Anzeige von Handsetname und MWI
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.62-r1255-trunk-Rueckruf_an_handset_weiterleiten
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+- Feature: Ausgabe raus: monitor_drv_stub_dect_temperature_ind
+- Bugfix: Rueckruf wird an Handset weitergeleitet (Maclayer Repage bei unerwartetem DISC vom Handset)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.61-r1250-trunk-Beim_Empfang_von_CRC_Fehlern_Voice_muten
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+- Nicht mehr bei A_CRC muten (Dropouts waren zu umfangreich)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.60-r1247-trunk-Beim_Empfang_von_CRC_Fehlern_Voice_muten
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+-DECT:
+- Bei Voiceuebertragung empfangene Frames mit CRC Fehler muten (Dropouts statt Knackser)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.59-r1244-trunk-Kein_Knackser_zum_Anrufer_bei_Umschaltung_auf_G_722
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: der Anrufer einer Widebandverbindung hoert unmittelbar nach Durchschaltung keinen Knackser mehr
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.58-r1241-trunk-CATi_Firmwareversion_bei_LOCATE_weiterleiten
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+
+- Die Firmware- und Hardwareversion des CATi wird bei jedem Einschalten abwaertskompatibel zur Box weitergeleitet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.57-r1238-trunk-CATI_Facilities_weiterleiten
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+- CC_FACILITIES (fuer Bestaetigung der Statusinfos und des Geraetenamens) werden jetzt an den dect_manager weitergeleitet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.56-r1235-trunk-Basis_liefert_AVM_Kennung_bei_Anmeldung
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+
+- AVM Basis liefert bei CATi Anmeldung MODEL_ID zurueck, damit CATi im AVM Modus arbeiten kann
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.55-r1230-trunk-CATI_Parallelupdate
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+- CATI Parallelupdate moeglich (aber langsamer als Einzelupdate)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.54-r1227-trunk-Widebandumschaltung_aus_Servicecall
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+DECT:
+- Auch aus Basisstationsseitig angenommenen Serviceverbindungen (ohne Codecangabe im CONNECT) kann jetzt nachtraeglich auf G.722 (Wideband) Codec gewechselt werden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.53-r1222-trunk-primary_rcv_carrier_weiterschaltung_wieder_raus
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- MAJOR BUGFIX: Weiterschaltung des primary recv carriers fuehrt beim CATi anscheinend zu Verbindungsverlusten -> alter Zustand wiederhergestellt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.52-r1219-trunk-kein_initialer_repeater_mode_mehr
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- MAJOR BUGFIX: kein initialer Repeatermode mehr (Fehler war seit mind. 2 Tags drin!).
+- Feature: weniger Debugausgaben -> keine mehr bei gesperrten Ints
+- Feature: geaenderter Radioregister 0x51 fuer besseren Frequenzdrift und -offset (in Absprache mit Hans-Joachim Raddant)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.51-r1216-trunk-PCM_Slotcheck
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+- interner kleiner Fix
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.50-r1213-trunk-lost_int_fix
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Im DECT Stub konnten (und sind) Interrupts verloren gegangen -> unterschiedliche Probleme
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.49-r1208-trunk-schnellerer_maildurchsatz
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+ACHTUNG: benoetig neuen dect_manager TAG 1.96
+DECT:
+- schnellere Reaktionszeiten auf DECT Events
+- Updateprotokollsupport fuer CATI laeuft
+- DECT nicht abschaltbar im Produktionstest
+- Anpassungen fuer SC14488 begonnen (Verzeichnisumbenennungen; Loader fertig)
+- Korrekturen in Temperaturerfassung
+- CONNECT_REQ parametrisierbar fuer fehlende Authentifizierung
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.48-r1176-trunk-Mailqueuefix
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Mailqueue vergroessert und Ueberschreiben verhindert (Absturzfix)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.47-r1171-trunk-syntaxfehler
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.46-r1168-trunk-Siemens_Status_Anzeige_Fix1
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Statusanzeige "Neue Nachrichten" fuer Siemens Handgeraet war unzuverlaessig
+- Entwicklungsintern: Vorbereitung fuer CATi Update im Stub
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.45-r1162-trunk-Siemens_Status_Anzeige
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Feature: Siemens Statusanzeige und Geraetenamenanzeige
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.44-r1157-trunk-Voiceverbinung_nach_Handgeraet_anschalten_moeglich
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Voiceverbindung und Handgeraetemonitorinfos auch fuer erste Verbindung in den 
+    ersten 10s nach Einschalten des Handgeraets oder in den ersten 10s nach Anmeldung des 
+    Handgeraets moeglich
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.43-r1154-trunk-Repeater_Bit_Korrektur2
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Bei Repeatermode jetzt wirklich die RFPI mit gesetztem untersten Bit ausstrahlen
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.42-r1151-trunk-RepeaterMode_modifizierte_RPN
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT: wie vorheriger Tag - nur richtig
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.41-r1147-trunk-RepeaterMode_modifizierte_RPN
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Bugfix: Im Repeatermode unterstes Bit der RFPI setzen und bearer handover unterstuetzen
+- Feature: Facilities unterstuetzt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.40-r1138-trunk-RepeaterModeSwitch
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+ - Feature: RepeaterMode Switch fuer aktuelles UI und dect_manager
+ - Feature: Bootloader (firstlevel) ohne On-Chip-ROM-Code
+ACHTUNG: baucht aktuelle ctrlmgr-plugin, dect_io Treiber und dect_manager Tags
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.39-r1132-trunk-Erster_Ruf_nach_Anmeldung_ok
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- BUGFIX: jetzt klappt auch der erste Ruf nach (Neu-)Anmeldung eines Handgeraets
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.38-r1127-trunk-gigaset_1000_erkennen
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Feature: auch Siemens Gigaset 1000 erkennen (damit FRITZ!Menu unterstuetzt wird)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.37-r1124-trunk-terminal_capability_support
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- FEATURE: In Verbindung mit neuem dect_manager 1.74 r347 wird Siemens Gigaset 4000 Compact
+  erkannt und unterstuetzt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.36-r1120-trunk-siemens_pre_gigaset_4000_model
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+->  Kompatibilitaet fuer Siemens Handgeraete vor Gigaset 4000 (kein Menuemode)
+    ACHTUNG: neuer dect_manager tag erforderlich und Neuanmeldung dieser Handgearete!
+    Neue ModelId Pre GIGASET 4000
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.35-r1112-trunk-Versuch_6_HG_klingeln_ohne_bearerverlust
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- EMC Erkennung auch fuer CN Netcom
+- Versuch, 6 Handgeraete ohne DummyBearerVerlust klingeln zu lassen
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.34-r1099-trunk-radio_timings_dect_interface_erweitert
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Radiotimings angepasst (fuer CAT-iq und non CAT-iq + Frequencydrift reduziert)
+- Interface zum dect_manager erweitert
+- Produktionstestfaehigkeit vorbereitet aber nicht freigeschaltet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.33-r1090-trunk-Monitor_6th_HS
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+- DECT-Monitor auch f�r 6. Hanger�t
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.32-r1083-trunk-Stub_Treiber_Kommunikation_korrigiert
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Korrektur in Stub -> Treiberkommunikation (evtl Absturzfix?): Treiber wird nur bei 
+  tatsaechlichem Codecwechsel informiert (und nicht bei jedem Verbindungsaufbau)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.31-r1079-trunk-EMC_SUPPORT_ohne_Filter
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Feature: Treiber findet vorhandene EMCs waehrend der Anmeldung, 
+  speichert diese kompatibel im eeprom und gibt sie an den dect_manager weiter (-> DECT Monitor)
+- Feature: Kein Filter fuer Servicecalls unbekannter EMCs mehr -> Handling im dect_manager
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.30-r1073-trunk-CATiq_ProlongedPreamble_verschoben
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Slot Timings geaendert (Wideband wirkt stoerungsunempfindlicher)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.29-r1070-trunk-CATiq_handover_ADPCM_CATIQ_unterschiedlich
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Letzte Korrektur des Handovers betrifft jetzt nur High Quality Verbindungen
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.28-r1067-trunk-CATiq_DSP_auch_nach_fehlgeschl_handover_synchron
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Kein Wabern der Sprachuebertragung nach fehlgeschlagenem Bearer Handover
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.27-r1063-trunk-CATiq_Mutekonzept_DSP_wieder_synchron
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Wichjtiger CAT-iq Fix:
+  DSP war durch Freischaltung des Mutings nicht mehr synchron bei ausgangsseitigen Rufen (wabernde Sprache)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.26-r1060-trunk-CATiq_Mutekonzept
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- CAT-iq faehiger Treiber & Stub (Probleme: Waehlton fehlt manchmal, kurze Stoerung beim Schalten nach Wideband; evtl. schlechtere Reichweite als swissvoice Branch auch mit normalslots)
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.25-r1048-trunk-encryption_enabled
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Encryption einschalten
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.24-r1041-trunk-DECT_MONITOR_encryption
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+ DECT_MONITOR: Status der Encryption, 
+ Erfordert: Tag DECT_MONITOR_encryption fuer dect_manager, dect_io
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.23-r1024-trunk-design_vereinheitlichung_mute_und_unmute
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Mute/Unmute Designvereinheitlichung: Umschaltung long slot -> full slot wird jetzt wie full 
+  slot -> long slot behandelt: durch den Wechsel wird nicht mehr automatisch gemutet, sondern
+  der eingestellte Mutemode verwendet.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.22-r1021-trunk-nachtraegliches_mute_und_unmute_funktioniert_jetzt_auch_fuer_daten_vom_handgeraet
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT:
+- Nachtraegliches Mute und Unmute funktioniert jetzt auch fuer die Daten vom Handgeraet
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.21-r1018-trunk-unmute_nach_initialem_codecwechsel
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+DECT: 
+- Unmute nach initialem Codecwechsel speziell fuer Widebandaufbau durch Siemens S67H
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.20-r1012-trunk-FirstLevelBootLoader_mit_Blockaddressierung
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+FirstLevelLoader unterst�tzt nicht zusammenhaengende Adress-Bereiche im STUB-FW-File, DECT_MONITOR, 
+nur mit Tags ab ...-PUR8_PLL3CLK_FOR_FPGA fuer kernel, Basis und Piglet verwenden  
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.19-r956-trunk-HARDIRQCONTEXT_ubik2_Treiber_Schutz
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+Schutz gegen HARDIRQ aus ubik2-Treiber: nur verwenden mit ubik2-Treiber ab Tag: 
+svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.38-r360-pcm_link_ur8-HARDIRQCONTEXT_FIXC...
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.18.1.5-r677-swissvoice-traces_drastisch_reduziert
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+DECT:
+- Ueberfluessige Traces im Treiber (und Stub) raus (es bleiben die 300175-5 Traces)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.18.1.4-r624-swissvoice-Support_von_anonymen_Rufen_per_SV
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+DECT:
+- Treiber liefert info, ob calling number unterdrueckt werden soll
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.18.1.3-r619-swissvoice-DECT_SystemPIN_aenderbar_von_SV_Handgeraet
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+DECT:
+- Die DECT Systempin ist aenderbar von Swissvoice Handset
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.18.1.2-r579-swissvoice-Stub_ohne_broadcast_Traces
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+DECT Stub ohne Traces fuer Broadcasts
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.18.1.1-r469-swissvoice-SwissVoice_Support_fuer_calllisten_telefonbuch_tam_uhrzeit
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+DECT: Treiber unterstuetzt SwissVoice spezifische GAP Erweiterungen: 
+-   Anrufliste (missed+answered)
+-   Telefonbuchkopierfunktion Handset <-> Box (als SIM!)
+-   Anrufbeantworter
+-   Uhrzeit
+-   Handsetnummer
+-   STUB sendet spezifische SwissVoice Kennung
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.18-r450-trunk-Treiber_und_STUB_vor_non_CATIQ_branch
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+DECT:
+- Treiber und STUB vor non CAT-iq Branch (mit CAT-iq eingeschaltet)
+!!!ACHTUNG: Tag nicht fuer Releasegenerierung verwenden!!!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.17-r412-trunk-DECT_Driver_fuer_Target_Tools_mit_Codec_Listen
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+Target-Tools 1.146 sind fuer diesen DECT Treiber notwendig
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.16-r361-trunk-DECT_Support_des_avm_power_Treibers
+| Erzeugt mit SVN-Tagger Version 3.15.
++----------------------------------------------------------------------+
+DECT:
+    - Support des avm_power Resource Treibers
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.15-r355-trunk-DECT_ACHTUNG_NUR_FUER_DIE_DECT_PRODUKTIONSTESTS_VERWENDEN
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+DECT:
+- Spezial DECT Firmwarestub zur Unterstuetzung der Produktionstests - nur genau dafuer zu verwenden (Version 1)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.14-r350-trunk-DECT_initial_kein_doppeltes_Anschalten
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+DECT:
+- Initial DECT nicht doppelt anschalten (== Initialisieren)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.13-r347-trunk-DECT_an_und_ausschaltbar
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+DECT:
+- DECT ist aus- und Anschaltbar
+- Initroutine hatte delay BUG (ein LMX4180 define war vergessen worden)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.12-r340-trunk-Stand_BT
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+Stand fuer BT-Showcase
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.11-r335-trunk-DECT_PIN_auf_0000
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+DECT: Default PIN 1234 auf 0000 geaendert (entsprechendes Werkseinstellungsfile dect_eeprom zusaetzlich erforderlich)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.10-r306-trunk-STUB_mit_Bugfix_Produktionstestkommandos_Treiber_Releasefaehig
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+DECT: avm_dect Treiber releasefaehig;
+DECT: Stub mit Bugfix fuer Produktionstestkommandos
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.9-r296-trunk-DECT_Telefonsupport_Laengenkodierungsfehler_beim_SETUP
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+DECT: Laengenkodierungsfehler beim SETUP zum Handset fuehrte bei vorhanderner
+CalledPartyNumber zu verstuemmelten Rufnummernanzeigen
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.8-r293-trunk-dect_fw_liefern2
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+dect_fw: (init/Make) ohne schreibfehler 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.7-r290-trunk-dect_fw_liefern
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+Internals:  dect_fw und treiber avm_dect sind untrennbar verbunden, daher wird die fw dem kernel zugeordnet und unter '/firmware/lib/modules/dect' zur Lieferung bereitgestellt
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.6-r285-trunk-Telefoniesupport__DTMF_Support_im_Stub
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+DECT: DTMF Support im STUB
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.5-r282-trunk-Telefoniesupport__Bootloaderverwaltung_unter_tags
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+DECT: -2nd Level Bootloader fuer DECT Stub wird jetzt auch per Tag im avm_dect Treiber verwaltet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.4-r279-trunk-Telefoniefunktion__weniger_Traces__keine_proprietaeren_MAC_Messages
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+DECT: - weniger Traces
+DECT: - keine zyklischen proprietaeren MAC Messages mehr senden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.3-r235-trunk-Telefoniesupport__Stub_im_Tag__RFPI_Ausgabe
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+-DECT: Stub Sourcen und Firmware im Tag
+-DECT: avm_dect Treiber mit Warnung bei ungesetzter RFPI
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.2-r231-trunk-Telefoniesupport_etwas_reduzierte_Traces
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+etwas weniger Traces
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/avm_dect/tags/1.1-r225-trunk-Telefonfunktionen
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+Support von einfachen Telefoniefunktionen, DTMF und Displaymessages.
+

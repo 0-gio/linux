@@ -1,0 +1,23 @@
+#!/bin/bash
+
+if [ -e isdn_fbox.o ]; then
+ISDNFBOX_FILE=isdn_fbox.o 
+elif [ -e zzz/isdn_fbox_fon.o ]; then
+ISDNFBOX_FILE=zzz/isdn_fbox_fon.ko 
+elif [ -e zzz/isdn_fbox_fon2.o ]; then
+ISDNFBOX_FILE=zzz/isdn_fbox_fon2.ko 
+elif [ -e zzz/isdn_fbox_fon3.o ]; then
+ISDNFBOX_FILE=zzz/isdn_fbox_fon3.ko 
+elif [ -e zzz/isdn_fbox_fon4.o ]; then
+ISDNFBOX_FILE=zzz/isdn_fbox_fon4.ko 
+elif [ -e zzz/isdn_fbox_fon5.o ]; then
+ISDNFBOX_FILE=zzz/isdn_fbox_fon5.ko 
+elif [ -e zzz/isdn_fbox_fon6.o ]; then
+ISDNFBOX_FILE=zzz/isdn_fbox_fon6.ko 
+else
+echo showrefs: driver not found
+exit
+fi
+./objdump7 --sym $ISDNFBOX_FILE | grep "UND" | sort > undef.txt
+sort krnlrefs.txt | diff undef.txt - | grep "^<"
+

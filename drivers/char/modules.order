@@ -1,0 +1,5 @@
+kernel/drivers/char/Piglet_noemif/Piglet_noemif.ko
+kernel/drivers/char/echo_lib_ubik2/echo_lib.ko
+kernel/drivers/char/ubik2/pcmlink.ko
+kernel/drivers/char/flash_update/flash_update.ko
+kernel/drivers/char/dect_io/dect_io.ko

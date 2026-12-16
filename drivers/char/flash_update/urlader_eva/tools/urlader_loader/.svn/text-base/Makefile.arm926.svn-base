@@ -1,0 +1,66 @@
+
+
+##########################################################################################
+######## ######## DaVinci ######### ######## 
+##########################################################################################
+
+EXTRA_CFLAGS += -DARM926 -DSTART_ADDR=$(URLADER_START_ADDR)
+EXTRA_CFLAGS +=	-DLITTLE_ENDIAN
+
+ifeq ($(ARM_UART_LOADER),1)
+EXTRA_CFLAGS += -DARM_UART_LOADER -DARM_EXT_C
+endif
+ifneq ($(ARM_UART_LOADER),1)
+EXTRA_CFLAGS += -DARM_EXT_C
+endif
+
+DISASS_FLAGS +=
+GCC_FLAGS    = -mcpu=arm926ej-s -mlittle-endian -fomit-frame-pointer -fno-strict-aliasing -fno-common \
+			   -ffixed-r8 -msoft-float -ffreestanding -isystem -pipe -mno-thumb-interwork \
+			   -Wall -Wstrict-prototypes 
+
+				#-mthumb-interwork 	funktioniert nicht mit der vorhandenen libgcc.a 
+LDLIB		:= $(shell find $${CROSS_COMPILE%/*}/.. -name libgcc.a)
+
+CFLAGS       = $(DEBUG_FLAGS) $(GCC_FLAGS) -Wall -fno-builtin -nostdinc
+AFLAGS       = $(GCC_FLAGS) -D__ASSEMBLY__ -Wall -Wno-trigraphs 
+OFORMAT		 = 
+
+######## ARM DEBUG #########
+ifneq ($(URLADER_DEBUG),1)
+GCC_FLAGS    += -Os
+endif
+
+##########################################################################################
+URLADER_S_OBJS = \
+		  	$(URLADER_OBJ_DIR)/boot_arm926.o \
+		  	$(URLADER_OBJ_DIR)/init_arm926.o \
+		  	$(URLADER_OBJ_DIR)/init_flash_arm926.o 
+
+URLADER_BASE_C_OBJS = \
+		  	$(URLADER_OBJ_DIR)/flash_fkt.o \
+		  	$(URLADER_OBJ_DIR)/arm926.o 
+
+URLADER_NET_C_OBJS = \
+			$(URLADER_OBJ_DIR)/cpmac.o
+
+##########################################################################################
+$(URLADER).eva.pre: 
+	$(ECHO) $(ECHO_ROT) 
+
+	$(OBJCOPY) -O binary $(URLADER).elf --only-section .text_sdram $(URLADER).eva.pre
+	$(OBJCOPY) -O binary $(URLADER).elf --only-section .flash_fkt $(URLADER)_flash_fkt.bin
+
+#### DEBUG ####
+ifeq ($(URLADER_DEBUG),1)
+
+	$(CP) $(URLADER).elf $(URLADER_LINKFILE).elf				# im ARM laden wir das normale *.elf
+
+	# für den gdb zum flashen des Urladers
+	$(CP) $(URLADER).eva.pre $(URLADER_LINKFILE).bin
+endif # ifeq ($(URLADER_DEBUG),1)
+	
+	$(ECHO) "pre_urlader Fertig!!!"
+	$(ECHO) $(ECHO_END)
+
+

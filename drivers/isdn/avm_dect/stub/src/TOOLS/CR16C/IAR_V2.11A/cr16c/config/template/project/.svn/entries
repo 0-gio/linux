@@ -1,0 +1,103 @@
+10
+
+dir
+2611
+svn://embeddedvm/home/SVN/drivers/avm_dect/tags/1.271-r2580-trunk-REP_FIX_PAYLOAD_ARBITRATION/stub/src/TOOLS/CR16C/IAR_V2.11A/cr16c/config/template/project
+svn://embeddedvm/home/SVN/drivers/avm_dect
+
+
+
+2007-11-07T17:32:53.991886Z
+405
+ugillieron
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+1ca8427c-8330-0410-8482-b037928bd53c
+
+asm
+dir
+
+c
+dir
+
+c++.projtempl
+file
+
+
+
+
+2011-01-24T12:17:03.000000Z
+d55cae757bb1754afcce032f6a5cedde
+2007-11-07T17:32:53.991886Z
+405
+ugillieron
+
+clib.projtempl
+file
+
+
+
+
+2011-01-24T12:17:03.000000Z
+55c2ff3499f431e03504f976a5139aa7
+2007-11-07T17:32:53.991886Z
+405
+ugillieron
+
+dlib.projtempl
+file
+
+
+
+
+2011-01-24T12:17:03.000000Z
+89310218f5c982649473bae8ed69335d
+2007-11-07T17:32:53.991886Z
+405
+ugillieron
+
+c++
+dir
+
+clib
+dir
+
+dlib
+dir
+
+asm.projtempl
+file
+
+
+
+
+2011-01-24T12:17:03.000000Z
+35164bbb5135b96bb71527c1e71fe3d9
+2007-11-07T17:32:53.991886Z
+405
+ugillieron
+
+c.projtempl
+file
+
+
+
+
+2011-01-24T12:17:03.000000Z
+0788915943ab2e289acf736e3a216612
+2007-11-07T17:32:53.991886Z
+405
+ugillieron
+

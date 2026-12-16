@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+
+<template>
+  <description>C project using default tool settings including an empty main.c file.</description>
+  <displayname>main</displayname>
+
+  <files>
+    <file>$PROJ_DIR$\main.c</file>
+  </files>
+
+</template>
+
+
