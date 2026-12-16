@@ -1,0 +1,14 @@
+.svn*
+*.o
+*.o.cmd
+modules.order
+*.mod.c
+*.ko
+*.ko.cmd
+*.a.cmd
+*.a
+Module.symvers
+System.map
+vmlinux
+.tmp_*
+scripts/mod/modpost
