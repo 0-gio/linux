@@ -1,0 +1,69 @@
+cmd_arch/mips/kernel/entry.o := /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_3370-gcc_x86_64/usr/bin/mips-linux-gcc -Wp,-MD,arch/mips/kernel/.entry.o.d  -nostdinc -isystem /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-vr9-gcc_x86_64/usr/bin/../lib/gcc/mips-unknown-linux-uclibc/4.6.1/include -Iinclude  -I/home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include -include include/linux/autoconf.h -D__KERNEL__ -D"VMLINUX_LOAD_ADDRESS=0xFFFFFFFF80002000" -D"DATAOFFSET=0" -D__ASSEMBLY__ -freorder-blocks-and-partition -ffunction-sections -falign-functions=32 -falign-loops=32 -falign-jumps=32  -mno-check-zero-division -mabi=32 -G 0 -mno-abicalls -fno-pic -pipe -msoft-float -ffreestanding  -march=34kc -U_MIPS_ISA -D_MIPS_ISA=_MIPS_ISA_MIPS32 -Wa,-march=34kc -Wa,--trap -Iarch/mips/include/asm/mach-infineon -I/home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/mach-generic       -c -o arch/mips/kernel/entry.o arch/mips/kernel/entry.S
+
+deps_arch/mips/kernel/entry.o := \
+  arch/mips/kernel/entry.S \
+    $(wildcard include/config/mips/mt/smtc.h) \
+    $(wildcard include/config/preempt.h) \
+    $(wildcard include/config/mips/mt/smtc/im/backstop.h) \
+    $(wildcard include/config/trace/irqflags.h) \
+    $(wildcard include/config/cpu/r3000.h) \
+    $(wildcard include/config/cpu/tx39xx.h) \
+    $(wildcard include/config/cpu/mipsr2.h) \
+    $(wildcard include/config/mips/mt.h) \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/asm.h \
+    $(wildcard include/config/printk.h) \
+    $(wildcard include/config/cpu/has/prefetch.h) \
+    $(wildcard include/config/sgi/ip28.h) \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/sgidefs.h \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/asmmacro.h \
+    $(wildcard include/config/32bit.h) \
+    $(wildcard include/config/64bit.h) \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/hazards.h \
+    $(wildcard include/config/cpu/cavium/octeon.h) \
+    $(wildcard include/config/cpu/mipsr1.h) \
+    $(wildcard include/config/mach/alchemy.h) \
+    $(wildcard include/config/cpu/loongson2.h) \
+    $(wildcard include/config/cpu/r10000.h) \
+    $(wildcard include/config/cpu/r5500.h) \
+    $(wildcard include/config/cpu/rm9000.h) \
+    $(wildcard include/config/cpu/sb1.h) \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/asmmacro-32.h \
+  include/asm/asm-offsets.h \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/regdef.h \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/fpregdef.h \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/mipsregs.h \
+    $(wildcard include/config/cpu/vr41xx.h) \
+    $(wildcard include/config/page/size/4kb.h) \
+    $(wildcard include/config/page/size/8kb.h) \
+    $(wildcard include/config/page/size/16kb.h) \
+    $(wildcard include/config/page/size/32kb.h) \
+    $(wildcard include/config/page/size/64kb.h) \
+    $(wildcard include/config/hugetlb/page.h) \
+  include/linux/linkage.h \
+  include/linux/compiler.h \
+    $(wildcard include/config/trace/branch/profiling.h) \
+    $(wildcard include/config/profile/all/branches.h) \
+    $(wildcard include/config/enable/must/check.h) \
+    $(wildcard include/config/enable/warn/deprecated.h) \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/linkage.h \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/war.h \
+    $(wildcard include/config/cpu/r4000/workarounds.h) \
+    $(wildcard include/config/cpu/r4400/workarounds.h) \
+    $(wildcard include/config/cpu/daddi/workarounds.h) \
+  arch/mips/include/asm/mach-infineon/war.h \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/stackframe.h \
+    $(wildcard include/config/cpu/has/smartmips.h) \
+    $(wildcard include/config/smp.h) \
+  include/linux/threads.h \
+    $(wildcard include/config/nr/cpus.h) \
+    $(wildcard include/config/base/small.h) \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/isadep.h \
+  /home/jpluschke/FBox/test/GPL_test/3370_05.20-22011/GPL/linux-2.6.32/arch/mips/include/asm/thread_info.h \
+    $(wildcard include/config/thread/size/order.h) \
+    $(wildcard include/config/debug/stack/usage.h) \
+    $(wildcard include/config/mips32/o32.h) \
+    $(wildcard include/config/mips32/n32.h) \
+
+arch/mips/kernel/entry.o: $(deps_arch/mips/kernel/entry.o)
+
+$(deps_arch/mips/kernel/entry.o):

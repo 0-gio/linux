@@ -1,0 +1,161 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/5.12.1.2-r1483-VR9_32er_UGW51-AVM_PA
+| Erzeugt mit SVN-Tagger Version 3.74.
++----------------------------------------------------------------------+
+
+VR9: Unterstuetzung fuer WLAN Offload auf WASP bei 7391
+AVM PA: Unterstuetzung fuer VR9.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/cpmac/tags/5.12.1.1-r1465-VR9_32er_UGW51-Anpassung_K32_und_Vorbereitung_WASP_Offload
+| Erzeugt mit SVN-Tagger Version 3.75.
++----------------------------------------------------------------------+
+[vr9]:
+    Anzahl der Interfaces wird jetzt aus cpmac_global.ports gelesen, nicht 
+    mehr statisch ueber NUM_ETH_INF
+    
+    Martins Patches fuer fuenftes eth-dev zur Kommunikation mit Wasp.
+    
+    cpmac_magpie_mdio_write|read() als Wrapper für vr9_write|read_mdio_sched()
+    hinzugefuegt. 
+    
+[vr9]:
+      .kmalloc von GFP_KERNEL auf GFP_ATOMIC geaendert, damit keine
+       "...sleeping while atomic..." mehr kommt
+
+[vr9]:
+    Napi-Schedule im 32er Kernel repariert
+
+[vr9]
+      .kompilierfaehigkeit nach ar9 wieder hergestellt
+      .spinlock-Problem geloest (falscher Variablenname)
+
+[ar9]:
+    Uebersetzungsfaehig umgestellt auf New-NAPI-Konzept von Lantiq, bLearningLimitAction entfernt, wegen Switch-Api-Aenderung
+
+
++----------------------------------------------------------------------+
+| BRANCH: svn://EmbeddedVM/home/SVN/drivers/cpmac/branches/5.12.1-VR9_32er_UGW51
+| Erzeugt mit SVN-Tagger Version 3.72.
++----------------------------------------------------------------------+
+Branch fuer die auf den 32er-Kernel angepasste UGW 5.1-Version des CPMAC
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.12-r1381-VR9-Repeater_Multicast
+| Erzeugt mit SVN-Tagger Version 3.71.
++----------------------------------------------------------------------+
+Virian:
+    - Multicast fast forward fuer Repeater
+      (entspricht -r1380 vom noweb-Branch)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.11-r1360-VR9-PHY11g_14_Fix
+| Erzeugt mit SVN-Tagger Version 3.67.
++----------------------------------------------------------------------+
+VR9:
+  - Fix: Der PHY-11G v1.4 enthaelt einige Korrekturen. Leider wurde der
+         VR9-Hardwarepolling-Mechanismus auf den fehlerhaften PHY-11G v1.3
+         angepasst.  Somit kamen keine funktionsfaehigen Links zustande. Mit
+         dem hier enthaltenen Patch von Lantiq verhaelt sich der v1.4 wieder
+         wie der v1.3 bzgl. des Pollens.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.10-r1345-VR9-3370_LAN_test_QS
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+- Uebersetzbar fuer Virian
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.9-r1335-VR9-3370_LAN_test
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+- Feature: Test auf Paketverluste per externem Loopback eingebaut. (Details s. Checkin)
+- neue GPHY Firmware kann ueber proc-interface nachgeladen werden
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.8-r1300-VR9-3370_Xmit_Fix
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+- Fix: Beim Versenden von skbs, die cloned oder user > 1 sind, konnte es bei
+       fehlenden DMA-Deskriptoren dazu kommen, dass der gleiche Buffer mehrfach
+       ans DMA uebergeben und dort freigegeben wurde.
+- Fix: Bei partiellem skb-Versand wird der skb mit NETDEV_TX_BUSY erneut
+       eingequeuet, bis alle Teile versandt wurden.
+- Feature: /proc/driver/avm_cpmac/linkstate erzeugt
+
+  (entspricht r1298 vom noweb-branch)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.7-r1292-VR9-VR9_Multicast
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+- Multicasting-Support fuer VR9
+- Fix: Beim Umschalten eines verbundenen Ports von Eco auf Disabled wurde der
+       Link neu mit Gigabit ausgehandelt.
+
+  (Entspricht r1290 vom noweb-Branch)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.6-r1282-VR9-PHY11G_EcoLinkFix
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+- Fix: Restart autonegotiation beim Umschalten zum/vom Eco-Mode kann fehl
+       schlagen. Deshalb doppelt ausfuehren.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.5-r1267-VR9-Virian_Support
+| Erzeugt mit SVN-Tagger Version 3.64.
++----------------------------------------------------------------------+
+- Virian-Support hinzugefuegt
+- Copyright-Notiz auf 2011 aktualisiert
+
+Voraussetzung fuer Virian: Kernelrevision 4333 des 32er-Kernels
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.4-r1255-VR9-3370_Link_Fix
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+- State "dormant" der Ethernetdevices kurz vor dem carrier_on wieder
+  eingefuehrt
+- Lantiq-Fix auch fuer externe PHYs anwenden
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.3-r1245-VR9-MDIO_Semaphorenschutz
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+VR9:
+- Change: Semaphoren um die MDIO-Zugriffe eingefuehrt
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.2-r1234-VR9-Fix_3370_Tx_Memleak
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+- Fix: Memleak in der Senderoutine (bei viel Traffic) behoben.
+- Fix: Beschraenke die tx_queue_len auf 64 Pakete, da sonst der Speicher knapp
+       werden kann.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/5.1-r1228-VR9-VR9_mit_CPMAC_Integration
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+- Lauffaehiger VR9-Stand mit Powermanagement, LED- und Statusansteuerung
+
+Multicast/IGMP fehlen noch
+
+ACHTUNG: Benoetigt den Kernel-Tag 7.166 oder neuer.
