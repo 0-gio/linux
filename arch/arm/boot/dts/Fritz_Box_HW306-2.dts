@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include <arm64/qcom/Fritz_Box_HW306.dts>
+
+/ {
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "306";
+		subrevision = "2";
+	};
+
+	avm-hui {
+		box-power {
+			gpios = <&tlmm 38 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
+			led-type = "box-power";
+		};
+
+		box-wlan-connect {
+			gpios = <&tlmm 39 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
+			led-type = "box-wlan-connect";
+		};
+
+		lte-rssi1 {
+			gpios = <&tlmm 17 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>, <&tlmm 28 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
+			led-type = "rssi-info_6825";
+
+			colors {
+				normal = <0x00>, <0xFF>, <0x00>;
+				error  = <0xFF>, <0x00>, <0x00>;
+			};
+		};
+
+		lte-rssi2 {
+			gpios = <&tlmm 27 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
+			led-type = "lte-rssi_6820";
+		};
+
+		lte-rssi3 {
+			gpios = <&tlmm 24 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
+			led-type = "lte-rssi_6820";
+		};
+
+		box-connect-reset {
+			gpios = <&tlmm 29 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	wwan {
+		gpios = <&tlmm 26 GPIO_ACTIVE_HIGH>,
+			<&tlmm 25 GPIO_ACTIVE_HIGH>,
+			<&tlmm 37 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&tlmm {
+	avm_led_pins: avm_led_pins {
+		mux {
+			pins = "gpio17", "gpio24", "gpio27", "gpio28", "gpio38", "gpio39";
+		};
+		mux_button {
+			pins = "gpio29";
+			bias-pull-up;
+			output-disable;
+		};
+	};
+};
