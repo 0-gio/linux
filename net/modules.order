@@ -1,0 +1,8 @@
+kernel/net/netfilter/nfnetlink_cthelper.ko
+kernel/net/netfilter/nf_conntrack_ftp.ko
+kernel/net/netfilter/nf_conntrack_irc.ko
+kernel/net/netfilter/nf_conntrack_sip.ko
+kernel/net/netfilter/nf_nat_ftp.ko
+kernel/net/netfilter/nf_nat_irc.ko
+kernel/net/netfilter/nf_nat_sip.ko
+kernel/net/nat/hw_nat/hw_nat.ko

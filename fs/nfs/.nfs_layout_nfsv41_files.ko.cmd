@@ -1,0 +1,1 @@
+cmd_fs/nfs/nfs_layout_nfsv41_files.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/jekyll/output/production/ipcentral/publication/src/linux/extracted/linux-3.10.108/scripts/module-common.lds --build-id  -o fs/nfs/nfs_layout_nfsv41_files.ko fs/nfs/nfs_layout_nfsv41_files.o fs/nfs/nfs_layout_nfsv41_files.mod.o
