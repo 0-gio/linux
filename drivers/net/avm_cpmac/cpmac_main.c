@@ -1,0 +1,729 @@
+/*------------------------------------------------------------------------------------------*\
+ *   Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation version 2 of the License.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+\*------------------------------------------------------------------------------------------*/
+
+#include <stdarg.h>
+#include <linux/interrupt.h>
+#include <linux/timer.h>
+#include <linux/skbuff.h>
+#include <linux/err.h>
+#include <linux/netdevice.h>
+#include <net/pkt_sched.h>
+
+#if !defined(CONFIG_NETCHIP_ADM69961)
+#define CONFIG_NETCHIP_ADM69961
+#endif
+#include <asm/mips-boards/prom.h>
+#include <linux/avm_event.h>
+#include <linux/avm_cpmac.h>
+#if defined(CONFIG_AVM_LED)
+#include <linux/avm_led.h>
+#endif /*--- #if defined(CONFIG_AVM_LED) ---*/
+
+#include "cpgmac_f.h"
+#include "cpmac_if.h"
+#include "cpmac_const.h"
+#include "cpmac_debug.h"
+#include "cpmac_main.h"
+#include "cpphy_const.h"
+#include "cpphy_types.h"        /* for cpphy_global_t */
+#include "cpphy_if.h"           /* for cpphy_if_tx_complete */
+#include "cpphy_adm6996.h"      /* for ADM_GET_TAG_GROUP */
+#include "cpphy_ar8216.h"       /* for ATH_GET_TAG_GROUP */
+#include "cpphy_mgmt.h"         /* for cpphy_mdio_event_dataupdate */
+#include <asm/mach_avm.h>
+
+#include <linux/if_vlan.h>
+
+#ifdef CONFIG_IP_MULTICAST_FASTFORWARD
+struct mcfw_netdriver *cpmac_mcfw_netdrv = 0;
+int cpmac_mcfw_sourceid = 0;
+#endif
+
+void *cpmac_event_handle;
+unsigned int cpmac_devices_installed;
+dev_desc_t g_dev_array[CPMAC_MAX_PHY];
+
+MODULE_AUTHOR("Maintainer: AVM GmbH");
+MODULE_DESCRIPTION("Ethernet driver for FRITZ!Box");
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpmac_main_handle_mdio_status_ind(cpmac_priv_t * cpmac_priv, unsigned int linked) {
+    struct net_device *p_dev = cpmac_priv->owner;
+
+    if(linked) {
+        if(!netif_carrier_ok(p_dev)) {
+            netif_carrier_on(cpmac_priv->owner);
+            DEB_INFO("cpmac_main_handle_mdio_status_ind, carrier on for %s\n", p_dev->name);
+        }
+        if(netif_running(p_dev) && netif_queue_stopped(p_dev)) {
+            netif_wake_queue(p_dev);
+        }
+    } else {
+        if(netif_carrier_ok(p_dev)) {
+            netif_carrier_off(p_dev);
+            DEB_INFO("cpmac_main_handle_mdio_status_ind, carrier off for %s\n", p_dev->name);
+        }
+        if(!netif_queue_stopped(p_dev)) {
+            netif_stop_queue(p_dev);    /* do not let kernel send packets anymore */
+        }
+    }
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,19)
+static irqreturn_t cpmac_main_isr(int irq, void *p_param, struct pt_regs *regs) {
+# else /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,19) ---*/
+static irqreturn_t cpmac_main_isr(int irq, void *p_param) {
+#endif /*--- # else ---*/
+    cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) p_param;
+
+    irq = irq; /* This is not used here */
+
+    if(cpmac_priv->set_to_close) {
+        DEB_INFO("cpmac_main_isr, set to close\n");
+        /* TODO: is this necessary */
+        g_dev_array[cpmac_priv->inst].service_funcs.
+                isr_end(g_dev_array[cpmac_priv->inst].phy_handle);
+    } else {
+        /* performance-impact */
+        /*--- disable_irq_nosync(cpmac_priv->intr); ---*/
+#       if defined(CPU_PROFILE_LOG)
+        ohio_simple_profiling_text("cpmac_main_isr");
+#       endif
+        tasklet_schedule(&cpmac_priv->tasklet);
+    }
+    return IRQ_HANDLED;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static unsigned int cpmac_main_setup_configuration(cpmac_capabilities_t * capabilities) {
+    unsigned int net_flags = 0;
+
+    capabilities->promiscous = CPMAC_CFG_PROMISCOUS;
+    capabilities->broadcast = CPMAC_CFG_BROADCAST;
+    capabilities->multicast = CPMAC_CFG_MULTICAST;
+    capabilities->short_frames = CPMAC_CFG_SHORT_FRAMES;
+    capabilities->long_frames = CPMAC_CFG_LONG_FRAMES;
+    capabilities->auto_negotiation = CPMAC_CFG_AUTO_NEGOTIATION;        /* ??? */
+    if(capabilities->broadcast) {
+        net_flags |= IFF_BROADCAST;
+    }
+    if(capabilities->multicast) {
+        net_flags |= IFF_MULTICAST;
+    }
+    return net_flags;
+}
+
+#if defined(CONFIG_AVM_LED)
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void cpmac_led_remove(int handle) {
+    handle = handle; /* To make the compiler happy */
+    /* FIXME Is it really necessary to do anything? */
+}
+#endif /*--- #if defined(CONFIG_AVM_LED) ---*/
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int cpmac_main_dev_open(struct net_device *p_dev) {
+    cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
+    cpmac_err_t ret;
+    cpphy_mdio_t *mdio = &((cpphy_global_t *) g_dev_array[cpmac_priv->inst].phy_handle)->mdio;
+    unsigned int i;
+    unsigned int result;
+
+    DEB_INFO("cpmac_main_dev_open, %s\n", p_dev->name);
+
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+    result = request_irq(cpmac_priv->intr, cpmac_main_isr, SA_INTERRUPT, "Cpmac Driver", cpmac_priv);
+    if(result) {
+        DEB_ERR("cpmac_main_dev_open, failed to register the irq %u for %s\n",
+                cpmac_priv->intr, p_dev->name);
+        return -EAGAIN;
+    }
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+    ur8int_set_type(UR8INT_NWSS_Tx0, ur8_interrupt_type_edge, ur8_interrupt_type_active_high);
+    ur8int_set_type(UR8INT_NWSS_Rx0, ur8_interrupt_type_edge, ur8_interrupt_type_active_high);
+    result = request_irq(UR8INT_NWSS_Tx0, cpmac_main_isr, SA_INTERRUPT, "Cpmac Driver Tx", cpmac_priv);
+    if(result) {
+        DEB_ERR("cpmac_main_dev_open, failed to register the irq %u for %s\n",
+                UR8INT_NWSS_Tx0, p_dev->name);
+        return (-1);
+    }
+    result = request_irq(UR8INT_NWSS_Rx0, cpmac_main_isr, SA_INTERRUPT, "Cpmac Driver Rx", cpmac_priv);
+    if(result) {
+        DEB_ERR("cpmac_main_dev_open, failed to register the irq %u for %s\n",
+                UR8INT_NWSS_Rx0, p_dev->name);
+        free_irq(UR8INT_NWSS_Tx0, cpmac_priv);
+        return (-1);
+    }
+#   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   warning "No IRQs requested for this architecture!"
+#   endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+
+#   if defined(CONFIG_AVM_LED)
+    if(mdio->cpmac_switch) {
+        /* Setup led handles for a switch, if it is accessible */
+        if(mdio->Mode & CPPHY_SWITCH_MODE_READ) {
+            for(i = 0; i < CPMAC_MAX_LED_HANDLES; i++) {
+                cpmac_priv->led[i].handle = avm_led_alloc_handle("cpmac", i, cpmac_led_remove);
+                if(IS_ERR((void *) cpmac_priv->led[i].handle)) {
+                    cpmac_priv->led[i].handle = 0;
+                }
+                if(cpmac_priv->led[i].handle == 0) {
+                    DEB_ERR("Error! Could not allocate LED handle %u!\n", i);
+                }
+            }
+        }
+    } else {
+        /* Setup led handle for this cpmac instance */
+        cpmac_priv->led[cpmac_priv->inst].handle = avm_led_alloc_handle("cpmac", cpmac_priv->inst, cpmac_led_remove);
+        if(IS_ERR((void *) cpmac_priv->led[cpmac_priv->inst].handle)) {
+            cpmac_priv->led[cpmac_priv->inst].handle = 0;
+        }
+        if(cpmac_priv->led[cpmac_priv->inst].handle == 0) {
+            DEB_ERR("Error! Could not allocate LED handle!\n");
+        } else {
+            cpphy_mgmt_event_dataupdate(mdio);
+        }
+    }
+#   endif /*--- #if defined(CONFIG_AVM_LED) ---*/
+
+    /* start dma */
+    if((ret = g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
+                                                                      CPMAC_CONTROL_REQ_START_DMA)) != CPMAC_ERR_NOERR) {
+        DEB_ERR("cpmac_main_dev_open, failed to start dma, %u\n", ret);
+        #warning "TODO: Free correct IRQ for UR8!"
+        free_irq(cpmac_priv->intr, cpmac_priv);
+        return -EAGAIN;
+    }
+
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+    cpmac_priv->irq_pace_handle = avm_int_ctrl_irq_pacing_register(cpmac_priv->intr);
+    cpmac_priv->irq_pace_value = 1;
+    avm_int_ctrl_irq_pacing_set(cpmac_priv->irq_pace_handle, cpmac_priv->irq_pace_value);
+#   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+
+    mdio->global_power = CPPHY_POWER_GLOBAL_ON;
+
+    netif_start_queue(p_dev);
+
+    return 0;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int cpmac_main_dev_close(struct net_device *p_dev) {
+    cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
+
+    DEB_INFO("cpmac_main_dev_close, init, %s\n", p_dev->name);
+
+    /* inform the upper layers. */
+    if(!netif_queue_stopped(p_dev)) {
+        netif_stop_queue(p_dev);
+    }
+
+    ((cpphy_global_t *) g_dev_array[cpmac_priv->inst].phy_handle)->mdio.global_power = CPPHY_POWER_GLOBAL_OFF;
+
+    /* full teardown tx/rx before free int */ /* FIXME UR8 */
+    g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
+                                                            CPMAC_CONTROL_REQ_TEARDOWN,
+                                                            CPPHY_RX_TEARDOWN | CPPHY_TX_TEARDOWN |
+                                                            CPPHY_FULL_TEARDOWN | CPPHY_BLOCKING_TEARDOWN);
+
+#   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
+    free_irq(cpmac_priv->intr, cpmac_priv);
+#   elif defined(CONFIG_MIPS_UR8) /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
+    free_irq(UR8INT_NWSS_Tx0, cpmac_priv);
+    free_irq(UR8INT_NWSS_Rx0, cpmac_priv);
+#   endif /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+
+    return (0);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int cpmac_main_dev_send(struct sk_buff *skb, struct net_device *p_dev) {
+    cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
+    unsigned int drop = 0;
+    cpmac_err_t ret = CPMAC_ERR_NOERR;
+
+    /*--- DEB_TRC("[cpmac_main_dev_send] init (%u) %:24B ... \n", skb->len, skb->data, skb->len); ---*/
+
+    /* if prio is out of range, use 0 */
+    if(cpmac_priv->devices == 1) {
+        skb->uniq_id &= 0xffffff;
+    }
+    if((skb->uniq_id >> 24) >= CPPHY_PRIO_QUEUES) {
+        DEB_TRC("[cpmac_main_dev_send] Packet with illegal prio queue in uniq_id received. Forcing prio queue 0.\n");
+        skb->uniq_id &= 0xffffff;
+    }
+
+    skb_trace(skb, 19);
+
+    if(skb->len < CPMAC_VLAN_TCI_END_OFFSET) {
+        /* drop frame shorter than 14 bytes */
+        drop = 1;
+        DEB_WARN("cpmac_main_dev_send, drop short pkt (%u bytes)\n", skb->len);
+    }
+
+    p_dev->trans_start = jiffies;
+
+    if(!drop) {
+        ret = g_dev_array[cpmac_priv->inst].service_funcs.data_to_phy(g_dev_array[cpmac_priv->inst].phy_handle, skb);
+#       ifdef CONFIG_IP_MULTICAST_FASTFORWARD
+        if(ret == CPMAC_ERR_NOERR && cpmac_mcfw_netdrv) {
+            if(CPMAC_VLAN_IS_802_1Q_FRAME(skb->data)) {
+                unsigned short vid = CPMAC_VLAN_GET_VLAN_ID(skb->data);
+                if(cpmac_priv->cppi->mdio->cpmac_switch == AVM_CPMAC_SWITCH_AR8216) {
+                    (void) mcfw_snoop_send(cpmac_mcfw_netdrv,
+                                           cpmac_priv->map_vid_portset[ATH_GET_TAG_GROUP(vid)],
+                                           skb);
+                } else {
+                    (void) mcfw_snoop_send(cpmac_mcfw_netdrv,
+                                           cpmac_priv->map_vid_portset[ADM_GET_TAG_GROUP(vid)],
+                                           skb);
+                }
+            } else {
+                /*
+                 * HW 94.0.0.0
+                 */
+                mcfw_portset set;
+                mcfw_portset_reset(&set);
+                mcfw_portset_port_add(&set, 0);
+                (void) mcfw_snoop_send(cpmac_mcfw_netdrv, set, skb);
+            }
+        }
+#       endif
+    }
+    if(ret == CPMAC_ERR_NO_BUFFER) {
+        DEB_TRC("CPMAC_ERR_NO_BUFFER\n");
+        netif_stop_queue(p_dev);
+        return NETDEV_TX_BUSY;
+    }
+    if(drop || (ret != CPMAC_ERR_NOERR)) {
+        DEB_WARN("cpmac_main_dev_send, drop, %u, %u\n", drop, ret);
+        cpphy_if_tx_complete(cpmac_priv->cppi, skb, CPMAC_ERR_DROPPED);
+    }
+    return NETDEV_TX_OK;
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#ifdef CPMAC_TX_TIMEOUT
+static void cpmac_main_tx_timeout(struct net_device *p_dev) {
+    cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
+
+    DEB_WARN("cpmac_main_tx_timeout, %s, latency: %lu\n", p_dev->name, jiffies - p_dev->trans_start);
+    g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
+                                                            CPMAC_CONTROL_REQ_TEARDOWN,
+                                                            CPPHY_TX_TEARDOWN | CPPHY_CALLBACK_TEARDOWN);
+}
+#endif
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static struct net_device_stats *cpmac_main_get_net_stats(struct net_device *p_dev) {
+    cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
+
+    /* do not access the hardware if it is in the reset state. */
+    if(!test_bit(0, &cpmac_priv->set_to_close)) {
+
+        g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
+                                                                CPMAC_CONTROL_REQ_HW_STATUS,
+                                                                &cpmac_priv->net_dev_stats);
+        cpmac_priv->net_dev_stats.rx_errors += cpmac_priv->local_stats_rx_errors;
+        cpmac_priv->net_dev_stats.rx_length_errors += cpmac_priv->local_stats_rx_length_errors;
+        cpmac_priv->net_dev_stats.tx_errors += cpmac_priv->local_stats_tx_errors;
+        cpmac_priv->net_dev_stats.tx_dropped = p_dev->qdisc->qstats.drops;
+    }
+
+    return &cpmac_priv->net_dev_stats;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void cpmac_main_multicast_set(struct net_device *p_dev) {
+    cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
+    cpmac_capabilities_t *capabilities = &cpmac_priv->capabilities;
+
+    if(p_dev->flags & IFF_PROMISC) {
+        if(capabilities->promiscous) {
+            g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
+                                                                    CPMAC_CONTROL_REQ_PROMISCOUS);
+            DEB_INFO("cpmac_main_multicast_set, %s set to promiscous mode\n", p_dev->name);
+        } else {
+            DEB_WARN("cpmac_main_multicast_set, %s not set to promiscous mode\n", p_dev->name);
+        }
+    } else if(p_dev->flags & IFF_ALLMULTI) {
+        if(capabilities->multicast) {
+            g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
+                                                                    CPMAC_CONTROL_REQ_MULTI_ALL);
+            DEB_INFO("cpmac_main_multicast_set, %s has been set to the ALL_MULTI mode\n", p_dev->name);
+        } else {
+            DEB_WARN("cpmac_main_multicast_set, %s not configured for ALL MULTI mode\n", p_dev->name);
+        }
+    } else if(capabilities->multicast) {
+        g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
+                                                                CPMAC_CONTROL_REQ_MULTI_SINGLE);
+        DEB_INFO("cpmac_main_multicast_set, %s configured for %d multicast addresses\n", p_dev->name, p_dev->mc_count);
+    } else {
+        DEB_WARN("cpmac_main_multicast_set, %s has not been configured for multicast handling\n", p_dev->name);
+    }
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int cpmac_main_ioctl(struct net_device *p_dev, struct ifreq *ifr, int cmd) {
+    cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
+    int ret = 0;
+
+    switch (cmd) {
+        case AVM_CPMAC_IOCTL_INFO:
+            {
+                struct avm_switch_info *info = (struct avm_switch_info *) ifr->ifr_data;
+
+                info->internal_ports = cpmac_devices_installed;
+                if(g_dev_array[cpmac_priv->inst].p_dev) {
+                    info->external_ports = g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
+                                                                                                   CPMAC_CONTROL_REQ_PORT_COUNT);
+                } else {
+                    DEB_WARN("cpmac_main_ioctl, info, dev %u not registered\n", cpmac_priv->inst);
+                    info->external_ports = 0;
+                }
+            }
+            break;
+        case AVM_CPMAC_IOCTL_SET_CONFIG_N:
+            if(g_dev_array[cpmac_priv->inst].p_dev) {
+                cpmac_err_t err;
+
+                if((err = g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
+                                                                                  CPMAC_CONTROL_REQ_SET_CONFIG,
+                                                                                  ifr->ifr_data)) != CPMAC_ERR_NOERR) {
+                    DEB_WARN("cpmac_main_ioctl, config, dev %u, err: %u\n", cpmac_priv->inst, err);
+                    ret = (err == CPMAC_ERR_NO_VLAN_POSSIBLE) ? -EIO : -EINVAL;
+                }
+            } else {
+                DEB_WARN("cpmac_main_ioctl, config, dev %u not registered\n", cpmac_priv->inst);
+                ret = -ENXIO;
+            }
+            break;
+        case AVM_CPMAC_IOCTL_GET_CONFIG_N:
+            if(g_dev_array[cpmac_priv->inst].p_dev) {
+                cpmac_err_t err;
+
+                if((err = g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
+                                                                                  CPMAC_CONTROL_REQ_GET_CONFIG,
+                                                                                  ifr->ifr_data)) != CPMAC_ERR_NOERR) {
+                    DEB_WARN("cpmac_main_ioctl, get config, dev %u, err: %u\n", cpmac_priv->inst, err);
+                    ret = (err == CPMAC_ERR_NO_VLAN_POSSIBLE) ? -EIO : -EINVAL;
+                }
+            } else {
+                DEB_WARN("cpmac_main_ioctl, get config, dev %u not registered\n", cpmac_priv->inst);
+                ret = -ENXIO;
+            }
+            break;
+        case AVM_CPMAC_IOCTL_GENERIC:
+            if(g_dev_array[cpmac_priv->inst].p_dev) {
+                cpmac_err_t err;
+
+                if((err = g_dev_array[cpmac_priv->inst].service_funcs.control_req(g_dev_array[cpmac_priv->inst].phy_handle,
+                                                                                  CPMAC_CONTROL_REQ_GENERIC_CONFIG,
+                                                                                  ifr->ifr_data)) != CPMAC_ERR_NOERR) {
+                    DEB_WARN("cpmac_main_ioctl, generic config, dev %u, err: %u\n", cpmac_priv->inst, err);
+                    ret = (err == CPMAC_ERR_NO_VLAN_POSSIBLE) ? -EIO : -EINVAL;
+                }
+            } else {
+                DEB_WARN("cpmac_main_ioctl, generic config, dev %u not registered\n", cpmac_priv->inst);
+                ret = -ENXIO;
+            }
+            break;
+        default:
+            DEB_ERR("cpmac_main_ioctl, unknown ioctl %u\n", cmd);
+            ret = -EINVAL;
+            break;
+    }
+
+    return ret;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpmac_main_dev_init(struct net_device *p_dev) {
+    cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
+
+    memset(cpmac_priv, 0, sizeof(cpmac_priv_t));
+    ether_setup(p_dev);
+    p_dev->open = &cpmac_main_dev_open;
+    p_dev->stop = &cpmac_main_dev_close;
+    p_dev->hard_start_xmit = &cpmac_main_dev_send;
+    p_dev->get_stats = &cpmac_main_get_net_stats;
+    p_dev->set_multicast_list = &cpmac_main_multicast_set;
+    /* to check: may this be done only when switch available? */
+    p_dev->do_ioctl = &cpmac_main_ioctl;
+#   if defined(CPMAC_TX_TIMEOUT)
+    p_dev->tx_timeout = &cpmac_main_tx_timeout;
+    p_dev->watchdog_timeo = 2 * HZ;
+#   endif /*--- #if defined(CPMAC_TX_TIMEOUT) ---*/
+    p_dev->hard_header_len += CPPHY_TOTAL_RX_RESERVED;
+    p_dev->flags &= ~(IFF_BROADCAST | IFF_MULTICAST);
+    p_dev->flags |= cpmac_main_setup_configuration(&cpmac_priv->capabilities);
+    /*
+     * nur fuer cpmac0 die Queuelen auf 0 setzen.
+     * Wenn ein eth0 erzeugt wird, wird die Queue benoetigt.
+     */
+    if (strncmp(p_dev->name, "cpmac", 5) == 0)
+        p_dev->tx_queue_len = 0;
+    netif_carrier_off(p_dev);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpmac_main_event_update(void) {
+    unsigned int i;
+    struct cpmac_event_struct *event_struct;
+
+    if(avm_event_source_check_id(cpmac_event_handle, avm_event_id_ethernet_connect_status)) {
+        if(!(event_struct = (struct cpmac_event_struct *) kmalloc(sizeof(struct cpmac_event_struct), GFP_ATOMIC))) {
+            DEB_ERR("cpmac_main_event_update, nomem for status update\n");
+        } else {
+            event_struct->ports = cpmac_devices_installed;
+            /* only the mac knows about number of registered phys */
+            /* exception: in case of switch phy overwrites .ports */
+            for(i = 0; i < CPMAC_MAX_PHY; i++) {
+                if(g_dev_array[i].p_dev) {
+                    g_dev_array[i].service_funcs.control_req(g_dev_array[i].phy_handle,
+                                                             CPMAC_CONTROL_REQ_UPDATE,
+                                                             event_struct);
+                }
+            }
+            event_struct->event_header.id = avm_event_id_ethernet_connect_status;
+            avm_event_source_trigger(cpmac_event_handle,
+                                     avm_event_id_ethernet_connect_status,
+                                     sizeof(struct cpmac_event_struct),
+                                     (void *) event_struct);
+        }
+    } else {
+        DEB_TRC("cpmac_main_event_update, no one interested in event\n");
+    }
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+  to check: lock anything (own entry point)
+  update request from application
+\*------------------------------------------------------------------------------------------*/
+void cpmac_main_event_notify(void *context, enum _avm_event_id id) {
+    context = context; /* This is not needed here */
+
+    switch(id) {
+        case avm_event_id_ethernet_connect_status:
+            cpmac_main_event_update();
+            break;
+        default:
+            DEB_WARN("cpmac_main_event_notify, unhandled id %u!\n", id);
+            break;
+    }
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+  update indication from PHY
+\*------------------------------------------------------------------------------------------*/
+/*--- void cpmac_main_handle_event_update(cpmac_priv_t *cpmac_priv) { ---*/
+    /*--- cpmac_main_event_update(); ---*/
+/*--- } ---*/
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
+
+static struct tasklet_struct cpmac_mcfw_tasklet;
+static struct sk_buff_head cpmac_mcfw_queue;
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void cpmac_mcfw_handle_tasklet(unsigned long data) {
+    struct sk_buff *skb;
+    int i = 32;
+
+    data = data; /* Avoid the warning message */
+    while(i-- > 0 && (skb = skb_dequeue(&cpmac_mcfw_queue)) != 0)
+        dev_queue_xmit(skb);
+    if(skb_queue_len(&cpmac_mcfw_queue))
+        tasklet_schedule(&cpmac_mcfw_tasklet);
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void cpmac_dev_queue_xmit(struct net_device *dev, struct sk_buff *skb) {
+    struct ethhdr *eth = (struct ethhdr *) skb->data;
+
+    memcpy(eth->h_source, dev->dev_addr, ETH_ALEN);
+    skb->dev = dev;
+
+    if(irqs_disabled()) {       /* tiatm is source */
+        skb_queue_tail(&cpmac_mcfw_queue, skb);
+        tasklet_schedule(&cpmac_mcfw_tasklet);
+    } else {
+        dev_queue_xmit(skb);
+    }
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void cpmac_mc_transmit(void *privatedata,
+                              int sourceid,
+                              mcfw_portset portset,
+                              struct sk_buff *skb) {
+    struct net_device *p_dev;
+    cpmac_priv_t *cpmac_priv;
+
+    /* TODO Right now global variables are used. This should change in the future */
+    privatedata = privatedata;
+    sourceid = sourceid;
+
+    p_dev = g_dev_array[0].p_dev;
+
+    if(p_dev == 0) {
+        dev_kfree_skb_any(skb);
+        return;
+    }
+
+    cpmac_priv = (cpmac_priv_t *) netdev_priv(p_dev);
+    /* MC streams go to the LAN */
+    skb->uniq_id &= 0xffffff;
+    skb->uniq_id |= (CPPHY_PRIO_QUEUE_LAN << 24);
+    if(cpmac_priv->enable_vlan || (cpmac_priv->cppi->mdio->cpmac_switch == AVM_CPMAC_SWITCH_AR8216)) {
+        unsigned short tag;
+        int lastport = 0xff;
+        int port;
+        for(port = 0; port < 5; port++) {
+            if(mcfw_portset_port_is_in_set(&portset, port)) {
+                if(lastport != 0xff) {
+                    struct sk_buff *nskb = skb_copy(skb, GFP_ATOMIC);
+                    tag = cpmac_priv->map_port_out[lastport];
+                    if(nskb && (nskb = __vlan_put_tag(nskb, tag)) != 0) {
+                        cpmac_dev_queue_xmit(p_dev, nskb);
+                    }
+                }
+                lastport = port;
+            }
+        }
+        if(lastport != 0xff) {
+            tag = cpmac_priv->map_port_out[lastport];
+            if((skb = __vlan_put_tag(skb, tag)) != 0) {
+                cpmac_dev_queue_xmit(p_dev, skb);
+            }
+        } else {
+            DEB_ERR("cpmac_mc_transmit: no port in portset\n");
+            dev_kfree_skb_any(skb);
+        }
+    } else {
+        cpmac_dev_queue_xmit(p_dev, skb);
+    }
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static struct mcfw_netdriver _cpmac_mcfw_netdrv = {
+    name:                  "cpmac",
+    netdriver_mc_transmit: cpmac_mc_transmit,
+    privatedata:           (void *) 0
+};
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int cpmac_mcfw_init(void) {
+    int err;
+
+    skb_queue_head_init(&cpmac_mcfw_queue);
+    tasklet_init(&cpmac_mcfw_tasklet, cpmac_mcfw_handle_tasklet, 0);
+
+    err = mcfw_netdriver_register(&_cpmac_mcfw_netdrv);
+    if(err)
+        return err;
+    cpmac_mcfw_netdrv = &_cpmac_mcfw_netdrv;
+    cpmac_mcfw_sourceid =
+            mcfw_multicast_forward_alloc_id(cpmac_mcfw_netdrv->name);
+    DEB_INFO("cpmac_mcfw_init: done\n");
+    return err;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void cpmac_mcfw_exit(void) {
+    if(cpmac_mcfw_netdrv) {
+        mcfw_netdriver_unregister(cpmac_mcfw_netdrv);
+        cpmac_mcfw_netdrv = 0;
+        mcfw_multicast_forward_free_id(cpmac_mcfw_sourceid);
+        tasklet_kill(&cpmac_mcfw_tasklet);
+        DEB_INFO("cpmac_mcfw_exit: done\n");
+    }
+}
+#endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpmac_main_probe(void) {
+    DEB_INFO("cpmac_main_probe, init\n");
+
+    cpmac_event_handle = avm_event_source_register("Ethernet status",
+                                                     /*--- (1ull << avm_event_id_ethernet_status) ---*/
+                                                   (1ull << avm_event_id_ethernet_connect_status),
+                                                   cpmac_main_event_notify, NULL);
+    if(!cpmac_event_handle) {
+        DEB_ERR("cpmac_main_probe: Could not register avm_event_source!\n");
+    }
+#   if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
+    if(cpmac_mcfw_init() != 0) {
+        DEB_ERR("cpmac_main_probe: cpmac_mcfw_init: failed!\n");
+    }
+#   endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void cpmac_main_exit(void) {
+    struct net_device *dev;
+    cpmac_priv_t *cpmac_priv;
+    unsigned int i;
+
+    DEB_INFO("cpmac_main_exit, init\n");
+#   if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
+    cpmac_mcfw_exit();
+#   endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
+    avm_event_source_release(cpmac_event_handle);
+
+    /* FIXME Code might be duplicated in cpphy_entry_exit! */
+    for(i = 0; i < CPMAC_MAX_PHY; i++) {
+        if((dev = g_dev_array[i].p_dev)) {
+            cpmac_priv = (cpmac_priv_t *) netdev_priv(dev);
+            cpmac_if_release(cpmac_priv);
+        }
+    }
+}
+
