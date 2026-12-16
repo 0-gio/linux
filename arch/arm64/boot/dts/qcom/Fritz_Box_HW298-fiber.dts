@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include "Fritz_Box_HW298.dts"
+
+/ {
+	avm-dtbsuffix = "fiber";
+
+	avm-portinfo {
+		p1 {
+			/delete-property/ description;
+			description = "qca8385_2.5G_p4_bypass";
+		};
+	};
+};
+
+&avm_rtl_gpio {
+	status = "ok";
+};
+
+&ppe_switch {
+	switch_mac_mode1 = <0xc>;
+	switch_lan_bmp = <0x7E>; /* lan port bitmap */
+	sfp_force_speed = <25>; /* force 2G5 for sfp ports. See SFP_SPEED_2500M in VENDOR */
+
+	qcom,port_phyinfo {
+		/delete-node/ port@1;
+		port@1 {
+			port_id = <2>;
+			phy_address = <30>;
+			media-type = "sfp"; /* fiber mode */
+			avm,no-forced-fc;
+		};
+	};
+};
+
+&mht_switch {
+	switch_lan_bmp = <0x1e>; /* lan port bitmap */
+	qcom,port_phyinfo {
+		port@4 {
+			port_id = <4>;
+			phy_address = <4>;
+		};
+	};
+};
+
+&fiber_port {
+	status = "ok";
+};
+
+&avm_mac_addr_maceth_4 {
+	status = "ok";
+};
+
+&gpon_on_wan_off_hog {
+	status = "ok";
+};
