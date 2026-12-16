@@ -1,0 +1,72 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.35-r106-trunk-UR8_initial
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: Powermodul im UR8, usbpower-Loesung, allerdings mit Nop-Funktionalitaet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.34-r102-trunk-7113_ADSL_212MHz_Fix
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_RELEASE: Fix: fuer 7113 (synchron): DSP-Clock bei normalen ADSL nicht vom MIPS ableiten, sondern
+                                       DSP-Quarz nutzen (211 Mhz)     
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.33-r99-trunk-Use_set_printk_7113
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+Version_7280_GU_RELEASE_7113-experimental: mit no-printk uebrsetzbar
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.32-r96-trunk-ATM_Profile
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_all: ATM-Profile: TI-ATM-Treiber braucht Normaltakt beim Overlay-Load, setzt Kernel ab svnVersion 803 vorraus 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.31-r93-trunk-Fix_BoostVoltage
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_all: Fix: falscher Registerzugriff beim Setzen der DSP-Spannung (-> wirkungslos)
+        Hatte momentan nur Einfluss beim manuellen Setzen ueber echo "MODE=dsp_maxboost >/dev/avm_power"
+        Dann wurde die Spannung einfach nicht umgesetzt.
+        Wichtig jedoch, wenn der tiatm-Treiber das Powermodul zum Umsetzen der Frequenz und Spannung nutzen soll.
+        (Momentan nicht implementiert)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.30-r90-trunk-ECO2_MAKRO_WLAN
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_..:  PowerRate-Makro fuer neuen WLAN-Treiber. Achtung dieses Tag muss dan fuer alle neuen WLAN-Treiber umgesetzt werden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.29-r87-trunk-Fix_ECO2_E1_ChangeKorrektur
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_ECO:
+GU_...:         alle die Eco-Seiten verwenden
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.28-r84-trunk-ECO_V2_DECTINFO
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_all: (wegen Schnittstelle zu isdn-Treiber!) 
+        DECT-Status integriert:DECT an, ECO, Leistungsverbrauch durch Handsetcharge
+        Bemerkung: - benötigt ctrlmgr fuer ECO Version 2 
+                   - in allen GU-Branches, da ISDN-Treiber auf Define in linux/avm_power.h angewiesen
+                   - Falls Web-ECO-Seite: "pm_info.in"-Anpassung speziell für 7150 sinnvoll (und notwendig) 
+
