@@ -1,0 +1,29 @@
+menu "General AVM Options"
+
+config AVM_WAR_FIT_PHYS_OFS
+	hex "WAR FIT PHYS OFS"
+	default 0x0
+	help
+	 Simple workaround to adjust FIT addresses. Try not to use this.
+
+config HAVE_NO_AVM_GPIO
+	bool
+	default y
+
+config GPIOLIB_AVM_EXTENSION
+	bool
+	default y
+
+config OF_AVM_DT_ENV
+	bool
+	default y
+	help
+	 Selects whether the device tree should be used as configuration
+	 source by AVM drivers.
+
+config AVM_USB_ENHANCEMENT
+	bool
+	default y
+	help
+	 Selects whether AVM enhancements for USB drivers should be active.
+endmenu
