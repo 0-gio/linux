@@ -1,0 +1,76 @@
+#include "prx_common.dtsi"
+
+&eth {
+	lan0: interface@2 {
+		status = "okay";
+		compatible = "lantiq,xrx500-pdi";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		reg = <2>;
+		intel,dp-dev-port = <4>;
+		intel,dp-port-id = <4>;
+		mac = <&gsw_mac2>;
+		intel,lct-en = <0>;
+		intel,extra-subif = <0>;
+
+		ethernet@0 {
+			compatible = "lantiq,xrx500-pdi-port";
+			reg = <0>;
+			phy-mode = "rgmii";
+			phy-handle = <&gphy>;
+			avm,name = "eth0";
+			avm,macname = "maca";
+		};
+	};
+};
+
+&gphy_fw {
+	status = "okay";
+};
+
+&gphy {
+	status = "okay";
+};
+
+&qspi0 {
+	status = "okay";
+
+	ltq-spinand@0 {
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "lantiq,spinand";
+		reg = <0 1>;
+		linux,mtd-name = "nand.0";
+		spi-max-frequency = <50000000>;
+		page-size = <2112>;
+		block-size = <17>; // 2^17, 128KB
+		spi-tx-bus-width = <1>;
+		spi-rx-bus-width = <4>;
+
+		/* Read-delay is needed for higher freq.
+		 * 2 ref_clk is chosen as value that works well upto
+		 * spi-freq 50MHz (with ref_clk 100MHz).
+		 */
+		read-delay = <2>;
+		tshsl-ns = <200>;
+		tsd2d-ns = <255>;
+		tchsh-ns = <20>;
+		tslch-ns = <20>;
+	};
+};
+
+&mpe {
+	status = "okay";
+};
+
+&cqm {
+	/* Total Number of Buffers in pool0 */
+	intel,bm-buff-num = <0xaf40>;
+	/* Size of each buffer in pool0 */
+	intel,bm-buff-size = <0x1000>;
+	/* Buffer pools are shared for DS and US, no split */
+	intel,bm-buff-split = <0x0 0x0>;
+	/* number of radios requiring 32 VAP support defined */
+	intel,radio-32-vap = <1>;
+};

@@ -1,0 +1,11 @@
+/dts-v1/;
+#include "hw273.dtsi"
+#include "prx_pon.dtsi"
+
+/ {
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "273";
+		subrevision = "0";
+	};
+};

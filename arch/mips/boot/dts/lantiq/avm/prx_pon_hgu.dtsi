@@ -1,0 +1,10 @@
+#include "prx_pon.dtsi"
+
+&vuni {
+	status = "okay";
+
+	vani@0 {
+		intel,extra-subif = "VANI0", "VUNI0_0";
+		intel,allow_subif_data_loop; /* Traffic between diff subif */
+	};
+};
