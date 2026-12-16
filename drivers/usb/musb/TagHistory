@@ -1,0 +1,100 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/usb_host20/tags/6.9-r227-musb_2_6_32-Full_Speed_Hotfix
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+
+Storage - Fix - Full Speed USB Speicher oder Speicher hinter Full Speed Hubs haben nicht richtig funktioniert.
+                Es gab häufig Fehlerbehandlungen, Resets, Timeouts oder es wurde gar nichts eingebunden.
+
+Mehr Stabilität bei USB Fehlerbehandlungen und Abbruchsituationen.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/usb_host20/tags/6.8-r223-musb_2_6_32-20110523_VIT11_RC2
+| Erzeugt mit SVN-Tagger Version 3.67.
++----------------------------------------------------------------------+
+Volle Funktionalität erreicht wie in SR10 (Kernel 2.6.19)
+ENH - Endpoint Scheduler in Software auch für Full Speed Devices (wie bei SR10)
+CHG - Bevorzugung von Massenspeichern beim Scheduling zur Geschwindigkeitserhaltung.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/usb_host20/tags/6.7-r220-musb_2_6_32-20110519_VIT11_RC1
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+
+FIX - temporäre Datenverluste/Hänger insbesondere bei paralleler Nutzung von USB Geräten 
+      oder Multi-Interface Geräten
+ENH - AVM Load Control Support eingebaut (Portierung aus PUMA5 MUSB Treiber)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/usb_host20/tags/6.6-r212-musb_2_6_32-20110426_RX_AUTOREQ_and_ZERO_PACKET
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+
+FIX - Falsche Laenge beim Empfang eines USB Zero Packets
+ENH - RX AUTOREQUEST aktiviert zur Geschwindigkeitssteigerung (vergleichbar zu SU10 )
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/usb_host20/tags/6.5-r187-musb_2_6_32-20110201_EP0_PING_Fix
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+
+FIX - EP0 PING Abschaltung ermoeglicht Enumeration von Problemsticks.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/usb_host20/tags/6.4-r172-musb_2_6_32-Reboot_Handler
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+Kernel32: ENH - Reboot_Handler eingebaut.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/usb_host20/tags/6.3-r161-musb_2_6_32-20101105_Storage_funktioniert
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+Kernel 2.6.32/UR8 only:
+TL6338 - Kernel32: USB-Speicher nicht nutzbar
+TL6327 - Kernel32: Stick&Surf funktioniert nicht 
+
+FIX - USB und DMA IRQ konnten sich gegenseitig unterbrechen. -> Spinlock
+FIX - Im DMA Mode muss die uncached Adresse genutzt werden, wenn doch keine DMA genutzt wird.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/usb_host20/tags/6.2-r158-musb_2_6_32-20100929_UR8_DMA_aktiviert
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+UR8 Kernel 2.6.32:
+
+FIX - Root Hub kann de- und reaktivert werden (wichtig, da Treiber kein Modul mehr ist).
+CHG - DMA aktiviert, da in neuem Kernel kein Dauer-IRQ mehr auftritt.
+
+DEP - Kernel 2.6.32 ab Tag 8.5
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/usb_host20/tags/6.1-r145-musb_2_6_32-20100730_MUSB_2_6_32_geht_ohne_DMA
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+
+MUSB Treiber für Kernel 2.6.32
+-  MUSB aus 32er Kernel, source files in Projekt uebernommen
+-  UR8 musb-Treiber Patches aus 19er Kernel hinzugefuegt
+- AVM UR8 Workarounds wegen VBUS-und Babble Errors aus 19er Kernel uebernommen 
+MUSB Host funktioniert (noch ohne DMA wegen request-IRQ BUG)
+Nur USB Storage sowie "Stick and Surf" getestet.
+
+DEP - CONFIG_NOP_USB_XCEIV=[y/m]
+
