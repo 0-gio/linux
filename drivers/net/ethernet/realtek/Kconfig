@@ -1,0 +1,169 @@
+#
+# Realtek device configuration
+#
+
+config NET_VENDOR_REALTEK
+	bool "Realtek devices"
+	default y
+	---help---
+	  If you have a network (Ethernet) card belonging to this class, say Y
+	  and read the Ethernet-HOWTO, available from
+	  <http://www.tldp.org/docs.html#howto>.
+
+	  Note that the answer to this question doesn't directly affect the
+	  kernel: saying N will just cause the configurator to skip all
+	  the questions about Realtek devices. If you say Y, you will be asked for
+	  your specific card in the following questions.
+
+if NET_VENDOR_REALTEK
+
+config ATP
+	tristate "AT-LAN-TEC/RealTek pocket adapter support"
+	depends on PARPORT && X86
+	select CRC32
+	---help---
+	  This is a network (Ethernet) device which attaches to your parallel
+	  port. Read <file:drivers/net/ethernet/realtek/atp.c> as well as the
+	  Ethernet-HOWTO, available from <http://www.tldp.org/docs.html#howto>,
+	  if you want to use this.  If you intend to use this driver, you
+	  should have said N to the "Parallel printer support", because the two
+	  drivers don't like each other.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called atp.
+
+config 8139CP
+	tristate "RealTek RTL-8139 C+ PCI Fast Ethernet Adapter support"
+	depends on PCI
+	select CRC32
+	select MII
+	---help---
+	  This is a driver for the Fast Ethernet PCI network cards based on
+	  the RTL8139C+ chips. If you have one of those, say Y and read
+	  the Ethernet-HOWTO, available from
+	  <http://www.tldp.org/docs.html#howto>.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called 8139cp.  This is recommended.
+
+config 8139TOO
+	tristate "RealTek RTL-8129/8130/8139 PCI Fast Ethernet Adapter support"
+	depends on PCI
+	select CRC32
+	select MII
+	---help---
+	  This is a driver for the Fast Ethernet PCI network cards based on
+	  the RTL 8129/8130/8139 chips. If you have one of those, say Y and
+	  read the Ethernet-HOWTO <http://www.tldp.org/docs.html#howto>.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called 8139too.  This is recommended.
+
+config 8139TOO_PIO
+	bool "Use PIO instead of MMIO"
+	default y
+	depends on 8139TOO
+	---help---
+	  This instructs the driver to use programmed I/O ports (PIO) instead
+	  of PCI shared memory (MMIO).  This can possibly solve some problems
+	  in case your mainboard has memory consistency issues.  If unsure,
+	  say N.
+
+config 8139TOO_TUNE_TWISTER
+	bool "Support for uncommon RTL-8139 rev. K (automatic channel equalization)"
+	depends on 8139TOO
+	---help---
+	  This implements a function which might come in handy in case you
+	  are using low quality on long cabling. It is required for RealTek
+	  RTL-8139 revision K boards, and totally unused otherwise.  It tries
+	  to match the transceiver to the cable characteristics. This is
+	  experimental since hardly documented by the manufacturer.
+	  If unsure, say Y.
+
+config 8139TOO_8129
+	bool "Support for older RTL-8129/8130 boards"
+	depends on 8139TOO
+	---help---
+	  This enables support for the older and uncommon RTL-8129 and
+	  RTL-8130 chips, which support MII via an external transceiver,
+	  instead of an internal one.  Disabling this option will save some
+	  memory by making the code size smaller.  If unsure, say Y.
+
+config 8139_OLD_RX_RESET
+	bool "Use older RX-reset method"
+	depends on 8139TOO
+	---help---
+	  The 8139too driver was recently updated to contain a more rapid
+	  reset sequence, in the face of severe receive errors.  This "new"
+	  RX-reset method should be adequate for all boards.  But if you
+	  experience problems, you can enable this option to restore the
+	  old RX-reset behavior.  If unsure, say N.
+
+config R8169
+	tristate "Realtek 8169 gigabit ethernet support"
+	depends on PCI
+	select FW_LOADER
+	select CRC32
+	select MII
+	---help---
+	  Say Y here if you have a Realtek 8169 PCI Gigabit Ethernet adapter.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called r8169.  This is recommended.
+
+config RTL_8685S_HWNAT
+	bool "Realtek RTL8685S Switch Core hardware NAT support"
+	default n
+	depends on (RTL8685S || RTL8685SB)
+
+config RTL_8676HWNAT
+	bool "Realtek RTL8676/RTL8685 Switch Core hardware NAT support"
+	default n
+	select RTL_8676NIC
+	select RTL_8685NIC
+
+config RTL_SERDES
+	bool "Serdes support"
+	default n
+	depends on RTL_8676HWNAT && !RTL_HW_PURE_SWITCH && (RTL8685 || RLE0797 || RTL8685SB)
+
+config RTL8685SB_SERDES
+	bool "RTL8685SB Serdes support"
+	default n
+	depends on RTL_SERDES && (RLE0797 || RTL8685SB)
+
+config ETHWAN
+	bool "ETHWAN"
+	help
+		ETH_WAN setting
+
+config RTL_MULTI_LAN_DEV
+	bool "Multi lan device"
+	default y if RTL_8676HWNAT
+	default n if RTL8686NIC
+	depends on (RTL_819X || RTL_8676HWNAT || RTL8686NIC)
+	help
+		support multi lan device
+
+config RTL_MULTI_ETH_WAN
+	bool "Multi WAN support"
+	default y
+	depends on RTL_MULTI_WAN && (ETHWAN||PTMWAN)
+	help
+		support multi wan device
+
+choice
+	prompt "LAN interface Mutilayer-Decision-Base Control"
+	default RTL_MULTI_ETH_WAN_VLAN_BASED
+	depends on RTL_MULTI_ETH_WAN
+	
+	config RTL_MULTI_ETH_WAN_MAC_BASED
+		bool "Match Ingress Network Interface by MAC"
+		default n
+		
+	config RTL_MULTI_ETH_WAN_VLAN_BASED
+		bool "Match Ingress Network Interface by VLAN"
+		default y
+endchoice
+
+endif # NET_VENDOR_REALTEK
