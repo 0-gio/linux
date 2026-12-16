@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# vim: set autoread filetype=make:
+#
+# Auto-generated at 1.157.1.10-release_smart24p2-v1.157.10
+# while generating for atomp7
+#
+ARCH = x86
+export ARCH
+
+# Use (cached) CC and CROSS_COMPILE from AVM's build system by default.  May be
+# overridden via command line.
+CC = i686-buildroot-linux-gnu-gcc
+export CC
+CROSS_COMPILE = i686-buildroot-linux-gnu-
+export CROSS_COMPILE
+CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
+export CONFIG_CROSS_COMPILE
+
+# Disable auto-vcs mark (e.g. "+" for not-tagged versions)
+override LOCALVERSION = $()
+export LOCALVERSION
+
+INSTALL_HDR_PATH = ../filesystem/
+INSTALL_MOD_PATH = ../filesystem/
+INSTALL_MOD_STRIP =
+
+override INSTALL_HDR_PATH := $(INSTALL_HDR_PATH)
+override INSTALL_MOD_PATH := $(INSTALL_MOD_PATH)
+export INSTALL_HDR_PATH INSTALL_MOD_PATH
+
+EXTRA_CFLAGS = 
+
+export AVM_KCONFIG_CONFIG = avm/conf/linux-5.15.atomp7
+
+# Enable reproducibility by setting 'reproducibility' to any nonempty value;
+# defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
+# where used to create the officially delivered F!OS kernel.
+#reproducibility = yes
+
+ifneq ($(reproducibility),)
+export SOURCE_DATE_EPOCH = 1762861716
+export KBUILD_BUILD_USER = kbuild-team
+export KBUILD_BUILD_HOST = core.avm.de
+export KBUILD_BUILD_TIMESTAMP = 2025-11-11
+endif
+
+# Disable diffconfig output by default.  Re-enable by un-commenting the
+# following line.
+#kgw_enable_diffconfig_output = y
+# No variables exported via $(kernelvariables_extra)
+
