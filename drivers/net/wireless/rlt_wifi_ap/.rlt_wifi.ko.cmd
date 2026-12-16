@@ -1,0 +1,1 @@
+cmd_drivers/net/wireless/rlt_wifi_ap/rlt_wifi.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /home/bill_lan/1166-GPL/aldk/build/extern/RT288x_SDK/source/linux-2.6.36.x/scripts/module-common.lds --build-id  -o drivers/net/wireless/rlt_wifi_ap/rlt_wifi.ko drivers/net/wireless/rlt_wifi_ap/rlt_wifi.o drivers/net/wireless/rlt_wifi_ap/rlt_wifi.mod.o
