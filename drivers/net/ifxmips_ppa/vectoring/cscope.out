@@ -1,0 +1,2101 @@
+cscope 15 $HOME/gen/GU_RELEASE_3370/RELEASE_KERNEL_vr9_build/kernel/linux-2.6.32/drivers/net/ifxmips_ppa/vectoring               0000012800
+	@Makefile
+
+1 
+	gobj
+-
+$
+(
+CONFIG_PTM_VECTORING
+Ë+
+ifxmùs_ve˘‹ög
+.
+o
+
+
+2 
+obj
+-
+y
+ +
+ifxmùs_ve˘‹ög_°ub
+.
+o
+
+
+3 
+i„q
+ (
+$
+(
+CONFIG_DSL_MEI_CPE_DRV
+),)
+
+4 
+	gobj
+-
+$
+(
+CONFIG_PTM_VECTORING
+Ë+
+ifxmùs_ve˘‹ög_ã°
+.
+o
+
+
+5 
+ídif
+
+
+	@built-in.mod.c
+
+1 
+	~<löux/moduÀ.h
+>
+
+2 
+	~<löux/vîmagic.h
+>
+
+3 
+	~<löux/compûî.h
+>
+
+5 
+MODULE_INFO
+(
+vîmagic
+, 
+VERMAGIC_STRING
+);
+
+7 
+moduÀ
+ 
+__this_moduÀ
+
+
+8 
+__©åibuã__
+((
+£˘i⁄
+(".gnu.linkonce.this_module"))) = {
+
+9 .
+«me
+ = 
+KBUILD_MODNAME
+,
+
+10 .
+	g¨ch
+ = 
+MODULE_ARCH_INIT
+,
+
+13 c⁄° 
+	g__moduÀ_dïíds
+[]
+
+14 
+__u£d
+
+
+15 
+__©åibuã__
+((
+£˘i⁄
+(".modinfo"))) =
+
+	@ifxmips_vectoring.c
+
+33 
+	~<löux/kî√l.h
+>
+
+34 
+	~<löux/moduÀ.h
+>
+
+35 
+	~<löux/ëhîdevi˚.h
+>
+
+40 
+	~"ifxmùs_ve˘‹ög_°ub.h
+"
+
+50 
+	#DMA_PACKET_SIZE
+ 1600
+
+	)
+
+52 
+	#ERB_MAX_BACHCHANNEL_DATA_SIZE
+ (1024 - 5)
+
+	)
+
+53 
+	#ERB_BACHCHANNEL_DATA_OFF_LLC
+ (8 + 5)
+
+	)
+
+54 
+	#ERB_MAX_PAYLOAD
+ 3600
+
+	)
+
+55 
+	#ERB_SIZE
+ (()&((
+îb_hód
+ *)0)->
+backch™√l_d©a
+)
+
+	)
+
+57 
+	#îr
+(
+f‹m©
+, 
+¨g
+...Ëdÿ{ i‡–(
+g_dbg_íabÀ
+ & 
+DBG_ENABLE_MASK_ERR
+ËË
+	`¥ötk
+(
+KERN_ERR
+ 
+__FILE__
+ ":%d:%s: " f‹m© "\n", 
+__LINE__
+, 
+__FUNCTION__
+, ##¨g); }  0 )
+
+	)
+
+58 
+	#dbg
+(
+f‹m©
+, 
+¨g
+...Ëdÿ{ i‡–(
+g_dbg_íabÀ
+ & 
+DBG_ENABLE_MASK_DEBUG_PRINT
+ËË
+	`¥ötk
+(
+KERN_WARNING
+ 
+__FILE__
+ ":%d:%s: " f‹m© "\n", 
+__LINE__
+, 
+__FUNCTION__
+, ##¨g); }  0 )
+
+	)
+
+59 
+	#ASSERT
+(
+c⁄d
+, 
+f‹m©
+, 
+¨g
+...Ëdÿ{ i‡–(
+g_dbg_íabÀ
+ & 
+DBG_ENABLE_MASK_ASSERT
+Ë&& !(c⁄dËË
+	`¥ötk
+(
+KERN_ERR
+ 
+__FILE__
+ ":%d:%s: " f‹m© "\n", 
+__LINE__
+, 
+__FUNCTION__
+, ##¨g); }  0 )
+
+	)
+
+61 
+	#DBG_ENABLE_MASK_ERR
+ (1 << 0)
+
+	)
+
+62 
+	#DBG_ENABLE_MASK_DEBUG_PRINT
+ (1 << 1)
+
+	)
+
+63 
+	#DBG_ENABLE_MASK_ASSERT
+ (1 << 2)
+
+	)
+
+64 
+	#DBG_ENABLE_MASK_DUMP_SKB_TX
+ (1 << 9)
+
+	)
+
+65 
+	#DBG_ENABLE_MASK_ALL
+ (
+DBG_ENABLE_MASK_ERR
+ | 
+DBG_ENABLE_MASK_DEBUG_PRINT
+ | 
+DBG_ENABLE_MASK_ASSERT
+ | 
+DBG_ENABLE_MASK_DUMP_SKB_TX
+)
+
+	)
+
+75 
+öt32_t
+ 
+mei_dsm_cb_func
+(
+uöt32_t
+ *
+p_îr‹_ve˘‹
+);
+
+77 
+ªgi°î_√tdev_evít_h™dÀr
+();
+
+78 
+uƒegi°î_√tdev_evít_h™dÀr
+();
+
+79 
+√tdev_evít_h™dÀr
+(
+nŸifõr_block
+ *
+nb
+, 
+evít
+, *
+√tdev
+);
+
+81 
+¥oc_ªad_dbg
+(*
+∑ge
+, **
+°¨t
+, 
+off_t
+ 
+off
+, 
+cou¡
+, *
+eof
+, *
+d©a
+);
+
+82 
+¥oc_wrôe_dbg
+(
+fûe
+ *fûe, c⁄° *
+buf
+, 
+cou¡
+, *
+d©a
+);
+
+83 
+dump_d©a
+(*
+d©a
+, 
+Àn
+, *
+tôÀ
+);
+
+84 
+dump_skb
+(
+sk_buff
+ *
+skb
+, 
+u32
+ 
+Àn
+, *
+tôÀ
+, 
+p‹t
+, 
+ch
+, 
+is_tx
+, 
+íf‹˚
+);
+
+94 
+	sîb_hód
+ {
+
+95 
+	mv˚_mac
+[6];
+
+96 
+	mvtu_r_mac
+[6];
+
+97 
+	mÀngth
+;
+
+98 
+	mŒc_hódî
+[3];
+
+99 
+	môu_t_oui
+[3];
+
+100 
+	m¥Ÿocﬁ_id
+;
+
+101 
+	mlöe_id
+;
+
+102 
+	msync_symbﬁ_cou¡
+;
+
+103 
+	m£gmít_code
+;
+
+104 
+	mbackch™√l_d©a
+[0];
+
+115 
+nŸifõr_block
+ 
+	gg_√tdev_evít_h™dÀr_nb
+ = {0};
+
+116 
+√t_devi˚
+ *
+	gg_±m_√t_dev
+ = 
+NULL
+;
+
+118 
+	gg_dbg_íabÀ
+ = 0;
+
+128 
+	$mei_dsm_cb_func
+(*
+p_îr‹_ve˘‹
+)
+
+130 
+rc
+, 
+ªt
+;
+
+131 
+sk_buff
+ *
+skb_li°
+ = 
+NULL
+;
+
+132 
+sk_buff
+ *
+skb
+;
+
+133 
+îb_hód
+ *
+îb
+;
+
+134 
+tŸÆ_size
+, 
+£¡_size
+, 
+block_size
+;
+
+135 
+num_blocks
+;
+
+136 
+£gmít_code
+;
+
+137 
+i
+;
+
+139 i‡–(
+g_dbg_íabÀ
+ & 
+DBG_ENABLE_MASK_DEBUG_PRINT
+) )
+
+141 
+	`dump_d©a
+(
+p_îr‹_ve˘‹
+, 128, "vectoringÑaw data");
+
+144 i‡–
+g_±m_√t_dev
+ =
+NULL
+ )
+
+146 
+	`îr
+("g_ptm_net_dev == NULL");
+
+147  -
+ENODEV
+;
+
+150 
+îb
+ = (
+îb_hód
+ *)(
+p_îr‹_ve˘‹
+ + 1);
+
+151 
+tŸÆ_size
+ = 
+îb
+->
+Àngth
+;
+
+152 i‡–
+tŸÆ_size
+ < 
+ERB_BACHCHANNEL_DATA_OFF_LLC
+ ||ÅŸÆ_sizê> 
+ERB_MAX_PAYLOAD
+ )
+
+154 
+	`îr
+("p_îr‹_ve˘‹[0] = %u,Érb->Àngth = %u", 
+p_îr‹_ve˘‹
+[0], 
+tŸÆ_size
+);
+
+155  -
+EINVAL
+;
+
+158 
+tŸÆ_size
+ -
+ERB_BACHCHANNEL_DATA_OFF_LLC
+;
+
+159 
+num_blocks
+ = (
+tŸÆ_size
+ + 
+ERB_MAX_BACHCHANNEL_DATA_SIZE
+ - 1) / ERB_MAX_BACHCHANNEL_DATA_SIZE;
+
+161  
+i
+ = 0; i < 
+num_blocks
+; i++ ) {
+
+162 
+skb
+ = 
+	`dev_Æloc_skb
+(
+DMA_PACKET_SIZE
+);
+
+163 i‡–!
+skb
+ ) {
+
+164  (
+skb
+ = 
+skb_li°
+Ë!
+NULL
+ ) {
+
+165 
+skb_li°
+ = skb_li°->
+√xt
+;
+
+166 
+skb
+->
+√xt
+ = 
+NULL
+;
+
+167 
+	`dev_k‰ì_skb_™y
+(
+skb
+);
+
+169 
+	`îr
+("dev_alloc_skb fail");
+
+170  -
+ENOMEM
+;
+
+173 
+skb
+->
+√xt
+ = 
+skb_li°
+;
+
+174 
+skb_li°
+ = 
+skb
+;
+
+178 
+rc
+ = 0;
+
+179 
+£¡_size
+ = 0;
+
+180 
+£gmít_code
+ = 0;
+
+181  (
+skb
+ = 
+skb_li°
+Ë!
+NULL
+ ) {
+
+182 
+skb_li°
+ = skb_li°->
+√xt
+;
+
+183 
+skb
+->
+√xt
+ = 
+NULL
+;
+
+185 
+block_size
+ = 
+	`mö
+(
+tŸÆ_size
+, 
+£¡_size
+ + 
+ERB_MAX_BACHCHANNEL_DATA_SIZE
+) - sent_size;
+
+186 
+	`skb_put
+(
+skb
+, 
+block_size
+ + 
+ERB_SIZE
+);
+
+187 
+	`mem˝y
+(
+skb
+->
+d©a
+, 
+îb
+, 
+ERB_SIZE
+);
+
+188 
+	`mem˝y
+(((
+îb_hód
+ *)
+skb
+->
+d©a
+)->
+backch™√l_d©a
+, &
+îb
+->backch™√l_d©a[
+£¡_size
+], 
+block_size
+);
+
+189 
+£¡_size
+ +
+block_size
+;
+
+191 ((
+îb_hód
+ *)
+skb
+->
+d©a
+)->
+Àngth
+ = ()(
+block_size
+ + 
+ERB_BACHCHANNEL_DATA_OFF_LLC
+);
+
+192 i‡–
+skb_li°
+ =
+NULL
+ )
+
+193 
+£gmít_code
+ |= 0xC0;
+
+194 ((
+îb_hód
+ *)
+skb
+->
+d©a
+)->
+£gmít_code
+ = segment_code;
+
+196 
+skb
+->
+cb
+[13] = 0x5A;
+
+197 
+skb
+->
+cb
+[15] = 0x00;
+
+198 
+skb
+->
+dev
+ = 
+g_±m_√t_dev
+;
+
+200 
+	`dump_skb
+(
+skb
+, ~0, "vectoring TX", 0, 0, 1, 0);
+
+202 
+ªt
+ = 
+g_±m_√t_dev
+->
+√tdev_›s
+->
+	`ndo_°¨t_xmô
+(
+skb
+, g_ptm_net_dev);
+
+203 i‡–
+rc
+ == 0 )
+
+204 
+rc
+ = 
+ªt
+;
+
+206 
+£gmít_code
+++;
+
+209 *
+p_îr‹_ve˘‹
+ = 0;
+
+211 
+	`ASSERT
+(
+rc
+ == 0, "dev_queue_xmit fail - %d",Ñc);
+
+212  
+rc
+;
+
+213 
+	}
+}
+
+215 
+	$ªgi°î_√tdev_evít_h™dÀr
+()
+
+217 
+g_√tdev_evít_h™dÀr_nb
+.
+nŸifõr_ˇŒ
+ = 
+√tdev_evít_h™dÀr
+;
+
+218 
+	`ªgi°î_√tdevi˚_nŸifõr
+(&
+g_√tdev_evít_h™dÀr_nb
+);
+
+219 
+	}
+}
+
+221 
+	$uƒegi°î_√tdev_evít_h™dÀr
+()
+
+223 
+	`uƒegi°î_√tdevi˚_nŸifõr
+(&
+g_√tdev_evít_h™dÀr_nb
+);
+
+224 
+	}
+}
+
+226 
+	$√tdev_evít_h™dÀr
+(
+nŸifõr_block
+ *
+nb
+, 
+evít
+, *
+√tdev
+)
+
+228 
+√t_devi˚
+ *
+√tif
+;
+
+230 i‡–
+evít
+ !
+NETDEV_REGISTER
+
+
+231 && 
+evít
+ !
+NETDEV_UNREGISTER
+ )
+
+232  
+NOTIFY_DONE
+;
+
+234 
+√tif
+ = (
+√t_devi˚
+ *)
+√tdev
+;
+
+235 i‡–
+	`°rcmp
+(
+√tif
+->
+«me
+, "ptm0") != 0 )
+
+236  
+NOTIFY_DONE
+;
+
+238 
+g_±m_√t_dev
+ = 
+evít
+ =
+NETDEV_REGISTER
+ ? 
+√tif
+ : 
+NULL
+;
+
+239  
+NOTIFY_OK
+;
+
+240 
+	}
+}
+
+242 
+	$¥oc_ªad_dbg
+(*
+∑ge
+, **
+°¨t
+, 
+off_t
+ 
+off
+, 
+cou¡
+, *
+eof
+, *
+d©a
+)
+
+244 
+Àn
+ = 0;
+
+246 
+Àn
+ +
+	`•rötf
+(
+∑ge
+ +Üí, "îr‹Öröà - %s\n", (
+g_dbg_íabÀ
+ & 
+DBG_ENABLE_MASK_ERR
+) ? "enabled" : "disabled");
+
+247 
+Àn
+ +
+	`•rötf
+(
+∑ge
+ +Üí, "debugÖröà - %s\n", (
+g_dbg_íabÀ
+ & 
+DBG_ENABLE_MASK_DEBUG_PRINT
+) ? "enabled" : "disabled");
+
+248 
+Àn
+ +
+	`•rötf
+(
+∑ge
+ +Üí, "as£π - %s\n", (
+g_dbg_íabÀ
+ & 
+DBG_ENABLE_MASK_ASSERT
+) ? "enabled" : "disabled");
+
+249 
+Àn
+ +
+	`•rötf
+(
+∑ge
+ +Üí, "dum∞tx skb - %s\n", (
+g_dbg_íabÀ
+ & 
+DBG_ENABLE_MASK_DUMP_SKB_TX
+) ? "enabled" : "disabled");
+
+251 *
+eof
+ = 1;
+
+252  
+Àn
+;
+
+253 
+	}
+}
+
+255 
+	$¥oc_wrôe_dbg
+(
+fûe
+ *fûe, c⁄° *
+buf
+, 
+cou¡
+, *
+d©a
+)
+
+257 c⁄° *
+dbg_íabÀ_mask_°r
+[] = {
+
+268 c⁄° 
+dbg_íabÀ_mask_°r_Àn
+[] = {
+
+275 
+u32
+ 
+dbg_íabÀ_mask
+[] = {
+
+276 
+DBG_ENABLE_MASK_ERR
+,
+
+277 
+DBG_ENABLE_MASK_DEBUG_PRINT
+,
+
+278 
+DBG_ENABLE_MASK_ASSERT
+,
+
+279 
+DBG_ENABLE_MASK_DUMP_SKB_TX
+,
+
+280 
+DBG_ENABLE_MASK_ALL
+
+
+283 
+°r
+[2048];
+
+284 *
+p
+;
+
+286 
+Àn
+, 
+æí
+;
+
+288 
+f_íabÀ
+ = 0;
+
+289 
+i
+;
+
+291 
+Àn
+ = 
+cou¡
+ < (
+°r
+) ? count : (str) - 1;
+
+292 
+æí
+ = 
+Àn
+ - 
+	`c›y_‰om_u£r
+(
+°r
+, 
+buf
+,Üen);
+
+293  
+æí
+ && 
+°r
+[rlen - 1] <= ' ' )
+
+294 
+æí
+--;
+
+295 
+°r
+[
+æí
+] = 0;
+
+296  
+p
+ = 
+°r
+; *∞&& *∞<' ';Ö++, 
+æí
+-- );
+
+297 i‡–!*
+p
+ )
+
+300 i‡–
+	`°∫ˇ£cmp
+(
+p
+, "enable", 6) == 0 )
+
+302 
+p
+ += 6;
+
+303 
+f_íabÀ
+ = 1;
+
+305 i‡–
+	`°∫ˇ£cmp
+(
+p
+, "disable", 7) == 0 )
+
+307 
+p
+ += 7;
+
+308 
+f_íabÀ
+ = -1;
+
+310 i‡–
+	`°∫ˇ£cmp
+(
+p
+, "help", 4) == 0 || *p == '?' )
+
+312 
+	`¥ötk
+("echo <enable/disable> [");
+
+313  
+i
+ = 0; i < 
+	`ARRAY_SIZE
+(
+dbg_íabÀ_mask_°r
+); i += 2 )
+
+315 i‡–
+i
+ != 0 )
+
+316 
+	`¥ötk
+("/%s", 
+dbg_íabÀ_mask_°r
+[
+i
+] + 1);
+
+318 
+	`¥ötk
+(
+dbg_íabÀ_mask_°r
+[
+i
+] + 1);
+
+320 
+	`¥ötk
+("] > /proc/vectoring\n");
+
+323 i‡–
+f_íabÀ
+ )
+
+325 i‡–*
+p
+ == 0 )
+
+327 i‡–
+f_íabÀ
+ > 0 )
+
+328 
+g_dbg_íabÀ
+ |
+DBG_ENABLE_MASK_ALL
+;
+
+330 
+g_dbg_íabÀ
+ &~
+DBG_ENABLE_MASK_ALL
+;
+
+336  
+i
+ = 0; i < 
+	`ARRAY_SIZE
+(
+dbg_íabÀ_mask_°r
+); i++ )
+
+337 i‡–
+	`°∫ˇ£cmp
+(
+p
+, 
+dbg_íabÀ_mask_°r
+[
+i
+], 
+dbg_íabÀ_mask_°r_Àn
+[i]) == 0 )
+
+339 i‡–
+f_íabÀ
+ > 0 )
+
+340 
+g_dbg_íabÀ
+ |
+dbg_íabÀ_mask
+[
+i
+ >> 1];
+
+342 
+g_dbg_íabÀ
+ &~
+dbg_íabÀ_mask
+[
+i
+ >> 1];
+
+343 
+p
+ +
+dbg_íabÀ_mask_°r_Àn
+[
+i
+];
+
+346 }  
+i
+ < 
+	`ARRAY_SIZE
+(
+dbg_íabÀ_mask_°r
+) );
+
+350  
+cou¡
+;
+
+351 
+	}
+}
+
+353 
+	$dump_d©a
+(*
+d©a
+, 
+Àn
+, *
+tôÀ
+)
+
+355 
+i
+;
+
+357 i‡–
+tôÀ
+ )
+
+358 
+	`¥ötk
+("%s\n", 
+tôÀ
+);
+
+359  
+i
+ = 1; i <
+Àn
+; i++ )
+
+361 i‡–
+i
+ % 16 == 1 )
+
+362 
+	`¥ötk
+(" %4d:", 
+i
+ - 1);
+
+363 
+	`¥ötk
+(" %02X", ()(*((*)
+d©a
+ + 
+i
+ - 1) & 0xFF));
+
+364 i‡–
+i
+ % 16 == 0 )
+
+365 
+	`¥ötk
+("\n");
+
+367 i‡–(
+i
+ - 1) % 16 != 0 )
+
+368 
+	`¥ötk
+("\n");
+
+369 
+	}
+}
+
+371 
+	$dump_skb
+(
+sk_buff
+ *
+skb
+, 
+u32
+ 
+Àn
+, *
+tôÀ
+, 
+p‹t
+, 
+ch
+, 
+is_tx
+, 
+íf‹˚
+)
+
+373 i‡–!
+íf‹˚
+ && !(
+g_dbg_íabÀ
+ & (
+is_tx
+ ? 
+DBG_ENABLE_MASK_DUMP_SKB_TX
+ : 0)) )
+
+376 i‡–
+skb
+->
+Àn
+ <Üen )
+
+377 
+Àn
+ = 
+skb
+->len;
+
+379 i‡–
+Àn
+ > 
+DMA_PACKET_SIZE
+ )
+
+381 
+	`¥ötk
+("toÿbig d©®Àngth: skb = %08x, skb->d©®%08x, skb->À¿%d\n", (
+u32
+)
+skb
+, (u32)skb->
+d©a
+, skb->
+Àn
+);
+
+385 i‡–
+ch
+ >= 0 )
+
+386 
+	`¥ötk
+("%†’‹à%d, ch %d)\n", 
+tôÀ
+, 
+p‹t
+, 
+ch
+);
+
+388 
+	`¥ötk
+("%s\n", 
+tôÀ
+);
+
+389 
+	`¥ötk
+(" skb->d©®%08X, skb->èû = %08X, skb->À¿%d\n", (
+u32
+)
+skb
+->
+d©a
+, (u32)skb->
+èû
+, ()skb->
+Àn
+);
+
+390 
+	`dump_d©a
+(
+skb
+->
+d©a
+, 
+Àn
+, 
+NULL
+);
+
+391 
+	}
+}
+
+401 
+__öô
+ 
+	$ve˘‹ög_öô
+()
+
+403 
+¥oc_dú_íåy
+ *
+ªs
+;
+
+405 
+ªs
+ = 
+	`¸óã_¥oc_íåy
+("vectoring",
+
+407 
+NULL
+);
+
+408 i‡–
+ªs
+ )
+
+410 
+ªs
+->
+ªad_¥oc
+ = 
+¥oc_ªad_dbg
+;
+
+411 
+ªs
+->
+wrôe_¥oc
+ = 
+¥oc_wrôe_dbg
+;
+
+413 
+	`¥ötk
+("ª†%p\n", 
+ªs
+);
+
+415 
+	`ªgi°î_√tdev_evít_h™dÀr
+();
+
+416 
+g_±m_√t_dev
+ = 
+	`dev_gë_by_«me
+(&
+öô_√t
+, "ptm0");
+
+417 i‡–
+g_±m_√t_dev
+ !
+NULL
+ )
+
+418 
+	`dev_put
+(
+g_±m_√t_dev
+);
+
+420 
+mei_dsm_cb_func_hook
+ = 
+mei_dsm_cb_func
+;
+
+423 
+	}
+}
+
+425 
+__exô
+ 
+	$ve˘‹ög_exô
+()
+
+427 
+mei_dsm_cb_func_hook
+ = 
+NULL
+;
+
+429 
+	`uƒegi°î_√tdev_evít_h™dÀr
+();
+
+431 
+	`ªmove_¥oc_íåy
+("ve˘‹ög", 
+NULL
+);
+
+432 
+	}
+}
+
+434 
+moduÀ_öô
+(
+ve˘‹ög_öô
+);
+
+435 
+moduÀ_exô
+(
+ve˘‹ög_exô
+);
+
+437 
+MODULE_LICENSE
+("GPL");
+
+	@ifxmips_vectoring_stub.c
+
+1 
+	~<löux/kî√l.h
+>
+
+2 
+	~<löux/moduÀ.h
+>
+
+4 
+	$öt32_t
+ (*
+mei_dsm_cb_func_hook
+)(
+uöt32_t
+ *
+p_îr‹_ve˘‹
+Ë
+NULL
+;
+
+5 
+	`EXPORT_SYMBOL
+(
+mei_dsm_cb_func_hook
+);
+
+7 
+	`MODULE_LICENSE
+("GPL");
+
+	@ifxmips_vectoring_stub.h
+
+1 #i‚de‡
+IFXMIPS_VECTORING_STUB_H
+
+
+2 
+	#IFXMIPS_VECTORING_STUB_H
+
+
+	)
+
+4 
+	$öt32_t
+ (*
+mei_dsm_cb_func_hook
+)(
+uöt32_t
+ *
+p_îr‹_ve˘‹
+);
+
+	@ifxmips_vectoring_test.c
+
+1 
+	~<löux/kî√l.h
+>
+
+2 
+	~<löux/moduÀ.h
+>
+
+3 
+	~<löux/¥oc_fs.h
+>
+
+5 
+	~"ifxmùs_ve˘‹ög_°ub.h
+"
+
+8 
+	gg_ebr_block
+[4096] = {0};
+
+11 
+	$¥oc_ªad_ve˘‹ög
+(*
+∑ge
+, **
+°¨t
+, 
+off_t
+ 
+off
+, 
+cou¡
+, *
+eof
+, *
+d©a
+)
+
+13 
+Àn
+ = 0;
+
+15 
+Àn
+ +
+	`•rötf
+(
+∑ge
+ +Üí, "mei_dsm_cb_func_hook = %p\n", 
+mei_dsm_cb_func_hook
+);
+
+16 
+Àn
+ +
+	`•rötf
+(
+∑ge
+ +Üí, "g_ebr_block = %p\n", 
+g_ebr_block
+);
+
+18 *
+eof
+ = 1;
+
+20  
+Àn
+;
+
+21 
+	}
+}
+
+23 
+	$dump
+(*
+buf„r
+, 
+size
+)
+
+25 *
+p
+;
+
+26 
+¥e˚de
+;
+
+27 
+i
+;
+
+29 
+¥e˚de
+ = ()
+buf„r
+ & 0x07;
+
+30 
+size
+ +
+¥e˚de
+;
+
+31 
+p
+ = (*)(()
+buf„r
+ & ~0x07);
+
+33  
+i
+ = 0; i < 
+¥e˚de
+; i++ )
+
+35 i‡–(
+i
+ & 0x07) == 0 )
+
+36 
+	`¥ötk
+("%p:", &
+p
+[
+i
+]);
+
+37 i‡–
+i
+ >
+¥e˚de
+ )
+
+38 
+	`¥ötk
+(" %02X", ()
+p
+[
+i
+]);
+
+39 i‡–(
+i
+ & 0x07) == 7 )
+
+40 
+	`¥ötk
+("\n");
+
+42 
+	}
+}
+
+44 
+	$¥oc_wrôe_ve˘‹ög
+(
+fûe
+ *fûe, c⁄° *
+buf
+, 
+cou¡
+, *
+d©a
+)
+
+46 *
+p
+;
+
+47 
+Àn
+;
+
+48 
+loˇl_buf
+[1024];
+
+50 
+pkt_Àn
+;
+
+51 
+ªt
+;
+
+53 
+Àn
+ = (
+loˇl_buf
+Ë< 
+cou¡
+ ? (local_buf) - 1 : count;
+
+54 
+Àn
+ =Üí - 
+	`c›y_‰om_u£r
+(
+loˇl_buf
+, 
+buf
+,Üen);
+
+55 
+loˇl_buf
+[
+Àn
+] = 0;
+
+57 
+p
+ = 
+loˇl_buf
+;
+
+58 i‡–
+	`°∫cmp
+(
+p
+, "send", 4) == 0 )
+
+60 
+pkt_Àn
+ = 
+	`sim∂e_°πoul
+(
+p
+ + 5, 
+NULL
+, 0);
+
+61 *(*)
+g_ebr_block
+ = 
+pkt_Àn
+ + 14;
+
+62 *(*)&
+g_ebr_block
+[16] = ()
+pkt_Àn
+;
+
+63 
+	`¥ötk
+("SIZE = %lu\n", *(*)
+g_ebr_block
+);
+
+64 i‡–
+mei_dsm_cb_func_hook
+ !
+NULL
+ )
+
+66 
+	`¥ötk
+("beforeÖrocess...\n");
+
+67 
+	`dump
+(
+g_ebr_block
+, 32);
+
+68 
+ªt
+ = 
+	`mei_dsm_cb_func_hook
+((*)
+g_ebr_block
+);
+
+69 
+	`¥ötk
+("a·îÖro˚ss...Ñë = %d\n", 
+ªt
+);
+
+70 
+	`dump
+(
+g_ebr_block
+, 32);
+
+74 
+	`¥ötk
+("echo send <size> > /proc/eth/vectoring\n");
+
+76  
+cou¡
+;
+
+77 
+	}
+}
+
+79 
+¥oc_dú_íåy
+ *
+	gg_¥oc_dú
+;
+
+80 
+__öô
+ 
+	$¥oc_fûe_¸óã
+()
+
+82 
+¥oc_dú_íåy
+ *
+ªs
+;
+
+86 
+ªs
+ = 
+	`¸óã_¥oc_íåy
+("eth/vectoring",
+
+88 
+g_¥oc_dú
+);
+
+89 i‡–
+ªs
+ )
+
+91 
+ªs
+->
+ªad_¥oc
+ = 
+¥oc_ªad_ve˘‹ög
+;
+
+92 
+ªs
+->
+wrôe_¥oc
+ = 
+¥oc_wrôe_ve˘‹ög
+;
+
+94 
+	}
+}
+
+96 
+__exô
+ 
+	$¥oc_fûe_dñëe
+()
+
+98 
+	`ªmove_¥oc_íåy
+("vectoring",
+
+99 
+g_¥oc_dú
+);
+
+101 
+	`ªmove_¥oc_íåy
+("ëh", 
+NULL
+);
+
+102 
+	}
+}
+
+106 
+__öô
+ 
+	$ve˘‹ög_ã°_öô
+()
+
+108 
+mac
+[] = {0xAC, 0x9A, 0x96, 0x00, 0x0C, 0x01, 0xAC, 0x9A, 0x96, 0x00, 0x0D, 0x02};
+
+109 
+i
+;
+
+111 
+	`mem˝y
+(
+g_ebr_block
+ + 4, 
+mac
+, (mac));
+
+112  
+i
+ = 31; i < (
+g_ebr_block
+); i++ )
+
+113 
+g_ebr_block
+[
+i
+] = ()(i - 31);
+
+115 
+	`¥oc_fûe_¸óã
+();
+
+118 
+	}
+}
+
+120 
+__exô
+ 
+	$ve˘‹ög_ã°_exô
+()
+
+122 
+	`¥oc_fûe_dñëe
+();
+
+123 
+	}
+}
+
+125 
+moduÀ_öô
+(
+ve˘‹ög_ã°_öô
+);
+
+126 
+moduÀ_exô
+(
+ve˘‹ög_ã°_exô
+);
+
+	@
+1
+.
+0
+6
+119
+Makefile
+built-in.mod.c
+ifxmips_vectoring.c
+ifxmips_vectoring_stub.c
+ifxmips_vectoring_stub.h
+ifxmips_vectoring_test.c
