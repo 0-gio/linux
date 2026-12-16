@@ -1,0 +1,5 @@
+
+config XGMII_PWR_CTRL
+        tristate "R/SGMII interface power control driver"
+        help
+          Say Y to control the xGMII interface power from Atom.
