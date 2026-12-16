@@ -1,0 +1,24 @@
+menu "Project Configuration"
+
+config MT_CODE
+    bool "Enable MT(Manufacturing Test) Code"
+    default n
+
+config LINKSYS_FLASH_MAP
+    bool "Enable Linksys Flash Map(Partition Table)"
+    default y
+
+config LINKSYS_ETH_LED
+    bool "Enable Linksys Ethernet LED behavior"
+    default y
+
+config CONSOLE_BR_115200
+    bool "Set console baud rate to 115200"
+    default y
+
+config SC_PORT_VLAN
+    bool "Enable port based VLAN on LAN ports"
+    default y
+
+endmenu
+

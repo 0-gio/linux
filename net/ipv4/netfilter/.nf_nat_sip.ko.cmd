@@ -1,0 +1,1 @@
+cmd_net/ipv4/netfilter/nf_nat_sip.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/austin/output/production/ipcentral/publication/src/linux/extracted/linux-2.6.36/scripts/module-common.lds --build-id  -o net/ipv4/netfilter/nf_nat_sip.ko net/ipv4/netfilter/nf_nat_sip.o net/ipv4/netfilter/nf_nat_sip.mod.o

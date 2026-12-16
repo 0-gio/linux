@@ -1,0 +1,1 @@
+cmd_drivers/char/ralink_gdma.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/austin/output/production/ipcentral/publication/src/linux/extracted/linux-2.6.36/scripts/module-common.lds --build-id  -o drivers/char/ralink_gdma.ko drivers/char/ralink_gdma.o drivers/char/ralink_gdma.mod.o
