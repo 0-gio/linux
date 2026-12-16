@@ -1,0 +1,1 @@
+cmd_arch/mips/atheros/built-in.o :=  mips-linux-uclibc-ld  -m elf32btsmip   -r -o arch/mips/atheros/built-in.o arch/mips/atheros/prom.o arch/mips/atheros/gpio.o arch/mips/atheros/tp_gpio_netlink.o arch/mips/atheros/irq.o arch/mips/atheros/setup.o arch/mips/atheros/misc.o arch/mips/atheros/platform.o arch/mips/atheros/wdt.o arch/mips/atheros/955x.o arch/mips/atheros/otp.o 
