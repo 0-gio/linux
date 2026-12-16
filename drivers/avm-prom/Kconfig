@@ -1,0 +1,52 @@
+menuconfig AVM_PROM_ENVIRONMENT
+	bool "Enable AVM PROM environment support"
+	help
+	  Enable AVM functions to access calibration data for WLAN, DECT, etc.
+	  via get_wlan_dect_config(); and the prom_getenv() function to get
+	  read-only access to variables from urlader environment.
+
+choice AVM_PROM_IMPLEMENTATION
+	depends on AVM_PROM_ENVIRONMENT
+	prompt "AVM PROM environment implementation"
+
+	config AVM_PROM_PLAT
+		bool "PROM data in Platform MTD"
+		select AVM_EFIVAR
+	help
+	  This PROM access implementation uses OEM data in the Platform Data MTD.
+
+	  Initially, this was implemented for Puma 7 based F!Bs.
+endchoice
+
+menuconfig AVM_PROM_GETENV
+	bool "Enable AVM PROM Getenv environment support"
+	help
+	  Enable AVM functions to access calibration data for WLAN, DECT, etc.
+	  via get_wlan_dect_config(); and the prom_getenv() function to get
+	  read-only access to variables from urlader environment.
+
+choice AVM_PROM_GETENV_IMPLEMENTATION
+	depends on AVM_PROM_GETENV
+	prompt "AVM PROM getenv implementation"
+	
+	config AVM_PROM_GETENV_VIA_TFFS
+		bool "Virtual prom_getenv() implementation using TFFS"
+		depends on TFFS_ENV
+	help
+	  This prom_getenv() implementation uses the TFFS function
+	  avm_urlader_getenv().
+
+	  NB: Use this implementation _only_ during board bring-up, as the
+	  provided prom_getenv() does not work before TFFS initialisation is complete.
+
+	config AVM_PROM_GETENV_VIA_EFI
+		bool "Virtual prom_getenv() implementation using EFI"
+		depends on EFI
+		select AVM_EFIVAR
+	help
+	  This prom_getenv() implementation uses EFI variables.
+endchoice
+
+config AVM_EFIVAR
+	bool
+	default n
