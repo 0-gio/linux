@@ -414,6 +414,7 @@ struct phy_device {
 	bool suspended_by_mdio_bus;
 	bool sysfs_links;
 	bool loopback_enabled;
+	bool no_auto_carrier_off;
 
 	enum phy_state state;
 
