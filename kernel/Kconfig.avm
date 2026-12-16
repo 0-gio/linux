@@ -1,0 +1,31 @@
+menuconfig AVM_KERNEL
+	bool "AVM kernel enhancements"
+
+if AVM_KERNEL
+
+config AVM_ENHANCED
+	bool "AVM collection of various enhanced kernel-features"
+	select AVM_PROM_ENVIRONMENT
+	help
+	  Be aware: For compatibility reasons AVM_ENHANCED currently might
+	  select a list of other (smaller) AVM kernel enhancements.
+
+if ARM && DOCSIS_MODEM
+config INTEL_UDP_FRAGMENT_FIX
+       bool "Enable fix for PUMA6 for accelerating fragmented UDP packets"
+       help
+        Enables acceleration of fragmented UDP packets with the Packet Processor.
+        Fix was provided by Intel but not integrated into the mainline DOCSIS SDK.
+endif # ARM && DOCSIS_MODEM
+
+config AVM_PROM_ENVIRONMENT
+	bool
+
+source "kernel/rte/Kconfig"
+
+config PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU
+	int "Ask AVM ISDN-stack (ubik2) to bind itself to the given CPU"
+	range 0 3
+	default 0
+
+endif # AVM_KERNEL

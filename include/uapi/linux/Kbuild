@@ -1,0 +1,5 @@
+header-y += if_ether.h
+header-y += posix_types.h
+header-y += types.h
+
+-include $(srctree)/avm/make/generated/uapi-compat-headers.make
