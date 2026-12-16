@@ -1,0 +1,27 @@
+#ifdef _avm_event_gen_enum_range_h_
+#define _avm_event_gen_enum_range_h_
+
+extern unsigned int avm_event_check_enum_range___avm_event_cmd(enum __avm_event_cmd E);
+extern unsigned int avm_event_check_enum_range__avm_event_ethernet_speed(enum _avm_event_ethernet_speed E);
+extern unsigned int avm_event_check_enum_range__avm_event_id(enum _avm_event_id E);
+extern unsigned int avm_event_check_enum_range__avm_event_push_button_key(enum _avm_event_push_button_key E);
+extern unsigned int avm_event_check_enum_range__avm_logtype(enum _avm_logtype E);
+extern unsigned int avm_event_check_enum_range__avm_remote_wdt_cmd(enum _avm_remote_wdt_cmd E);
+extern unsigned int avm_event_check_enum_range__avm_remotepcmlinktype(enum _avm_remotepcmlinktype E);
+extern unsigned int avm_event_check_enum_range__avm_rpctype(enum _avm_rpctype E);
+extern unsigned int avm_event_check_enum_range__cputype(enum _cputype E);
+extern unsigned int avm_event_check_enum_range__powermanagment_device(enum _powermanagment_device E);
+extern unsigned int avm_event_check_enum_range__powermanagment_status_type(enum _powermanagment_status_type E);
+extern unsigned int avm_event_check_enum_range_avm_event_firmware_type(enum avm_event_firmware_type E);
+extern unsigned int avm_event_check_enum_range_avm_event_internet_new_ip_param_sel(enum avm_event_internet_new_ip_param_sel E);
+extern unsigned int avm_event_check_enum_range_avm_event_led_id(enum avm_event_led_id E);
+extern unsigned int avm_event_check_enum_range_avm_event_msg_type(enum avm_event_msg_type E);
+extern unsigned int avm_event_check_enum_range_avm_event_powermanagment_remote_action(enum avm_event_powermanagment_remote_action E);
+extern unsigned int avm_event_check_enum_range_avm_event_switch_type(enum avm_event_switch_type E);
+extern unsigned int avm_event_check_enum_range_avm_event_telephony_param_sel(enum avm_event_telephony_param_sel E);
+extern unsigned int avm_event_check_enum_range_avm_event_tffs_call_type(enum avm_event_tffs_call_type E);
+extern unsigned int avm_event_check_enum_range_avm_event_tffs_notify_event(enum avm_event_tffs_notify_event E);
+extern unsigned int avm_event_check_enum_range_avm_event_tffs_open_mode(enum avm_event_tffs_open_mode E);
+extern unsigned int avm_event_check_enum_range_ePLCState(enum ePLCState E);
+
+#endif /*--- #ifdef _avm_event_gen_enum_range_h_ ---*/
