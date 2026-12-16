@@ -1,0 +1,40 @@
+#!/bin/sh
+echo
+echo AVMNET
+echo --------
+for dumpfile in \
+    /sys/kernel/debug/cbm_stats \
+    /sys/kernel/debug/cbm_alloc_stats \
+    /proc/dp/port \
+    /proc/dp/rmon \
+    /proc/tmu/queue1 \
+    /proc/cbm/cbmenq \
+    /proc/cbm/cbmdeq \
+    /proc/dp/pce \
+    /proc/dp/route \
+    /proc/ppa/api/session \
+    /proc/ppa/api/bridged_flow_learning \
+    /proc/driver/ltq_toe/lro_stats \
+    /proc/ppa/api/netif \
+    /proc/netif_tree \
+    /proc/dpipe_netdevs_alive \
+    /proc/dpipe_netdevs_dead
+do 
+if [ -e ${dumpfile} ] ; then  
+    echo -------------
+    echo ${dumpfile}
+    echo -------------
+    cat ${dumpfile}
+
+    if [ x"${dumpfile}" = x/proc/dp/rmon ]
+    then
+        echo "delay 3s and show ${dumpfile} again:"
+        sleep 3
+        cat ${dumpfile}
+    fi
+    echo
+fi
+done
+
+
+

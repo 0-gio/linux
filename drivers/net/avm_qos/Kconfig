@@ -1,0 +1,23 @@
+config AVM_QOS
+	bool "AVM HW QoS Abstraction"
+	depends on NET_SCHED
+	default y
+	select AVM_QOS_GRX_TMU if LTQ_PPA_GRX500
+	help
+	  Basic HW QoS interface to support LLQ scheduling and TBF
+
+choice
+	prompt "AVM HW QoS Backend"
+	default AVM_QOS_GRX_TMU
+
+	config AVM_QOS_GRX_TMU
+		depends on AVM_QOS
+		depends on LTQ_PPA_GRX500
+		depends on LTQ_PPA_QOS_RATE_SHAPING
+		depends on LTQ_PPA_QOS_WFQ
+		bool "Lantiq GRX350/550"
+		help
+		  Queues configured by this backend may be inspected via
+		  /proc/tmu/queue1
+endchoice
+
