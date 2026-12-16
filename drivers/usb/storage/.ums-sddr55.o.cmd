@@ -1,0 +1,1 @@
+cmd_drivers/usb/storage/ums-sddr55.o := mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/usb/storage/ums-sddr55.o drivers/usb/storage/sddr55.o ; scripts/mod/modpost drivers/usb/storage/ums-sddr55.o

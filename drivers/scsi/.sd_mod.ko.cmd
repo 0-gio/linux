@@ -1,0 +1,1 @@
+cmd_drivers/scsi/sd_mod.ko := mips-openwrt-linux-uclibc-ld -r  -m elf32btsmip -T /home/dev/newUI_vr200v/lantiq/build_dir/linux-ltqcpe_AC750/linux-2.6.32.42/scripts/module-common.lds --build-id -o drivers/scsi/sd_mod.ko drivers/scsi/sd_mod.o drivers/scsi/sd_mod.mod.o

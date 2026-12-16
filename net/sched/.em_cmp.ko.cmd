@@ -1,0 +1,1 @@
+cmd_net/sched/em_cmp.ko := mips-openwrt-linux-uclibc-ld -r  -m elf32btsmip -T /home/dev/linux_lantiq_vr9IAD/lantiq.bak/UGW-5.4-SW-CD/Software/Sources/UGW-5.4/build_dir/linux-ltqcpe_AC750/linux-2.6.32.42/scripts/module-common.lds --build-id -o net/sched/em_cmp.ko net/sched/em_cmp.o net/sched/em_cmp.mod.o

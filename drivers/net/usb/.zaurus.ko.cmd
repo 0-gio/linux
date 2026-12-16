@@ -1,0 +1,1 @@
+cmd_drivers/net/usb/zaurus.ko := mips-openwrt-linux-uclibc-ld -r  -m elf32btsmip -T /home/dev/newUI_vr200v/lantiq/build_dir/linux-ltqcpe_AC750/linux-2.6.32.42/scripts/module-common.lds --build-id -o drivers/net/usb/zaurus.ko drivers/net/usb/zaurus.o drivers/net/usb/zaurus.mod.o

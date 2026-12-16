@@ -1,0 +1,1 @@
+../../../../../../../../target/linux/ltqcpe/files-2.6.32/include/asm-mips/ifx/amazon_se/boards/amazon_se_ref_board.c

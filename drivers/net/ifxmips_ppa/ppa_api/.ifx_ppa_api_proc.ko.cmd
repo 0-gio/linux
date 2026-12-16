@@ -1,0 +1,1 @@
+cmd_drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_proc.ko := mips-openwrt-linux-uclibc-ld -r  -m elf32btsmip -T /home/dev/newUI_vr200v/lantiq/build_dir/linux-ltqcpe_AC750/linux-2.6.32.42/scripts/module-common.lds --build-id -o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_proc.ko drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_proc.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_proc.mod.o

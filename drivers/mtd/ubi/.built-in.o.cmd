@@ -1,0 +1,1 @@
+cmd_drivers/mtd/ubi/built-in.o :=  mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/mtd/ubi/built-in.o drivers/mtd/ubi/ubi.o drivers/mtd/ubi/gluebi.o ; scripts/mod/modpost drivers/mtd/ubi/built-in.o

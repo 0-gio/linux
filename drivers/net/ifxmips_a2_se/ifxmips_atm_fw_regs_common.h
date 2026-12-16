@@ -1,0 +1,1 @@
+../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/net/ifxmips_a2_se/ifxmips_atm_fw_regs_common.h

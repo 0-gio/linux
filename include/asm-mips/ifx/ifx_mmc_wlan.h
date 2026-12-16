@@ -1,0 +1,1 @@
+../../../../../../target/linux/ltqcpe/files-2.6.32/include/asm-mips/ifx/ifx_mmc_wlan.h

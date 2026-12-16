@@ -1,0 +1,1 @@
+../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/atm/ifxmips_atm/ifxmips_atm_fw_regs_amazon_se.h

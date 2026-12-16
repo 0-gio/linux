@@ -1,0 +1,1 @@
+cmd_arch/mips/infineon/ar10/built-in.o :=  mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o arch/mips/infineon/ar10/built-in.o arch/mips/infineon/ar10/ar10.o arch/mips/infineon/ar10/ifxmips_clk.o arch/mips/infineon/ar10/mtlk_init.o arch/mips/infineon/ar10/ar10_ref_board.o 
