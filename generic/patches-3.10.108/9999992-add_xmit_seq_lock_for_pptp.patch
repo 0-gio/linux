@@ -1,0 +1,42 @@
+--- a/drivers/net/ppp/pptp.c	2021-12-07 22:47:35.638510360 -0500
++++ b/drivers/net/ppp/pptp.c	2021-12-08 00:00:49.555414350 -0500
+@@ -48,6 +48,7 @@
+ static struct pppox_sock __rcu **callid_sock;
+ 
+ static DEFINE_SPINLOCK(chan_lock);
++static DEFINE_SPINLOCK(xmit_seq_lock);
+ 
+ static struct proto pptp_sk_proto __read_mostly;
+ static const struct ppp_channel_ops pptp_chan_ops;
+@@ -225,6 +226,7 @@
+ 		return 0;
+ 
+ 	/* locked by ppp chan ? */
++	spin_lock_bh(&xmit_seq_lock);
+ 	header_len = sizeof(*greh);
+ 	opt = &po->proto.pptp;
+ 	seq_recv = opt->seq_recv;
+@@ -246,6 +248,7 @@
+ 		greh->ack  = htonl(seq_recv);
+ 		opt->ack_sent = seq_recv;
+ 	}
++	spin_unlock_bh(&xmit_seq_lock);
+ 	/* unlocked by ppp chan ? */
+ 
+ 	sock_put(sk_pppox(po));
+@@ -320,6 +323,7 @@
+ 
+ 	len = skb->len;
+ 
++	spin_lock_bh(&xmit_seq_lock);
+ 	seq_recv = opt->seq_recv;
+ 
+ 	if (opt->ack_sent == seq_recv)
+@@ -343,6 +347,7 @@
+ 		opt->ack_sent = seq_recv;
+ 	}
+ 	hdr->payload_len = htons(len);
++	spin_unlock_bh(&xmit_seq_lock);
+ 
+ 	/*	Push down and install the IP header. */
+ 

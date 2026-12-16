@@ -1,0 +1,55 @@
+--- a/net/ipv4/arp.c	2018-09-03 10:15:18.000000000 +0800
++++ b/net/ipv4/arp.c	2021-10-28 21:46:11.848348980 +0800
+@@ -113,6 +113,7 @@
+ #include <net/arp.h>
+ #include <net/ax25.h>
+ #include <net/netrom.h>
++#include <net/ip_fib.h>
+ 
+ #include <linux/uaccess.h>
+ 
+@@ -730,6 +731,10 @@
+ 	int addr_type;
+ 	struct neighbour *n;
+ 	struct net *net = dev_net(dev);
++	struct fib_result res;
++	struct flowi4 fl4;
++	int err = -EINVAL;
++	unsigned int tbid = 0;
+ 
+ 	/* arp_rcv below verifies the ARP header and verifies the device
+ 	 * is ARP'able.
+@@ -844,6 +849,21 @@
+ 
+ 		rt = skb_rtable(skb);
+ 		addr_type = rt->rt_type;
++		//通过fib_lookup()找到命中路由，判断是否是VPN路由表的条目，若是则进入ARP代理流程
++		fl4.flowi4_oif = 0;
++		fl4.flowi4_iif = dev->ifindex;
++		fl4.flowi4_mark = skb->mark;
++		fl4.flowi4_tos = IPTOS_RT_MASK;
++		fl4.flowi4_scope = RT_SCOPE_UNIVERSE;
++		fl4.daddr = tip;
++		fl4.saddr = sip;
++		rcu_read_lock();
++		err = fib_lookup(net, &fl4, &res);
++		rcu_read_unlock();
++
++		if (err == 0) {
++			tbid = res.table->tb_id;
++		}
+ 
+ 		if (addr_type == RTN_LOCAL) {
+ 			int dont_send;
+@@ -862,8 +882,10 @@
+ 			}
+ 			goto out;
+ 		} else if (IN_DEV_FORWARD(in_dev)) {
++			//此处的tb_id 25是策略路由中VPN专用路由表的table id，若是有变更，此处也请进行相应的修改
+ 			if (addr_type == RTN_UNICAST  &&
+-			    (arp_fwd_proxy(in_dev, dev, rt) ||
++			    (tbid == 25 ||
++			     arp_fwd_proxy(in_dev, dev, rt) ||
+ 			     arp_fwd_pvlan(in_dev, dev, rt, sip, tip) ||
+ 			     (rt->dst.dev != dev &&
+ 			      pneigh_lookup(&arp_tbl, net, &tip, dev, 0)))) {

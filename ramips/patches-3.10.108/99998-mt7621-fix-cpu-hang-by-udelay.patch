@@ -1,0 +1,17 @@
+--- a/drivers/net/raeth/raether.c	2022-01-14 04:26:05.188106679 -0500
++++ b/drivers/net/raeth/raether.c	2022-01-14 04:38:06.054087198 -0500
+@@ -2901,11 +2901,12 @@
+ 	val_0 &= 0xffffff9f;
+ 	val_0 |= (0x1 << 5);
+ 	sysRegWrite(CLK_CFG_0, val_0);
+-	mdelay(1);
++	udelay(250);
++	
+ 	val_0 = sysRegRead(CLK_CFG_0);
+-	printk("set CLK_CFG_0 = 0x%x!!!!!!!!!!!!!!!!!!1\n",val_0);
+ 	val = val & ~(RALINK_FE_RST | RALINK_ETH_RST);
+ 	sysRegWrite(RSTCTRL, val);
++	printk("afterset CLK_CFG_0 = 0x%x!!!!!!!!!!!!!!!!!!1\n",val_0);
+ }
+ 
+ void trgmii_set_7530(void)

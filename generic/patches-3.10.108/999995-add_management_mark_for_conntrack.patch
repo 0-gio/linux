@@ -1,0 +1,98 @@
+--- a/net/netfilter/Kconfig	2021-07-16 03:03:07.204303218 -0400
++++ b/net/netfilter/Kconfig	2021-10-18 20:11:33.353075415 -0400
+@@ -52,6 +52,14 @@
+ 
+ if NF_CONNTRACK
+ 
++config NF_CONNTRACK_NOLIMIT_MARK
++        int "Gateway conntrack no limit mark/mask for skb."
++        depends on NF_CONNTRACK_MARK
++        default "2048"
++        help
++          The default value is 0x800 (bit 12). Only change this if you know
++          what you are doing.
++
+ config NF_CONNTRACK_MARK
+ 	bool  'Connection mark tracking support'
+ 	depends on NETFILTER_ADVANCED
+--- a/net/netfilter/nf_conntrack_core.c	2021-10-19 04:49:00.665638276 -0400
++++ b/net/netfilter/nf_conntrack_core.c	2021-10-19 04:50:25.189857173 -0400
+@@ -638,7 +638,12 @@
+ 		hlist_nulls_for_each_entry_rcu(h, n, &net->ct.hash[hash],
+ 					 hnnode) {
+ 			tmp = nf_ct_tuplehash_to_ctrack(h);
++#if !defined(CONFIG_NF_CONNTRACK_NOLIMIT_MARK) || !defined(CONFIG_NF_CONNTRACK_MARK)
+ 			if (!test_bit(IPS_ASSURED_BIT, &tmp->status))
++#else
++			if (!test_bit(IPS_ASSURED_BIT, &tmp->status) && 
++				!(CONFIG_NF_CONNTRACK_NOLIMIT_MARK & tmp->mark))
++#endif
+ 				ct = tmp;
+ 			cnt++;
+ 		}
+@@ -693,7 +698,11 @@
+ __nf_conntrack_alloc(struct net *net, u16 zone,
+ 		     const struct nf_conntrack_tuple *orig,
+ 		     const struct nf_conntrack_tuple *repl,
++#if !defined(CONFIG_NF_CONNTRACK_NOLIMIT_MARK) || !defined(CONFIG_NF_CONNTRACK_MARK)
+ 		     gfp_t gfp, u32 hash)
++#else
++		     gfp_t gfp, u32 hash, u32 mark)
++#endif
+ {
+ 	struct nf_conn *ct;
+ 
+@@ -708,7 +717,12 @@
+ 
+ 	if (nf_conntrack_max &&
+ 	    unlikely(atomic_read(&net->ct.count) > nf_conntrack_max)) {
++#if !defined(CONFIG_NF_CONNTRACK_NOLIMIT_MARK) || !defined(CONFIG_NF_CONNTRACK_MARK)
+ 		if (!early_drop(net, hash_bucket(hash, net))) {
++#else
++		if (!(CONFIG_NF_CONNTRACK_NOLIMIT_MARK & mark) &&
++			!early_drop(net, hash_bucket(hash, net))) {
++#endif
+ 			atomic_dec(&net->ct.count);
+ 			net_warn_ratelimited("nf_conntrack: table full, dropping packet\n");
+ 			return ERR_PTR(-ENOMEM);
+@@ -770,7 +784,11 @@
+ 				   const struct nf_conntrack_tuple *repl,
+ 				   gfp_t gfp)
+ {
++#if !defined(CONFIG_NF_CONNTRACK_NOLIMIT_MARK) || !defined(CONFIG_NF_CONNTRACK_MARK)
+ 	return __nf_conntrack_alloc(net, zone, orig, repl, gfp, 0);
++#else
++	return __nf_conntrack_alloc(net, zone, orig, repl, gfp, 0, 0);
++#endif
+ }
+ EXPORT_SYMBOL_GPL(nf_conntrack_alloc);
+ 
+@@ -810,8 +828,13 @@
+ 		return NULL;
+ 	}
+ 
++#if !defined(CONFIG_NF_CONNTRACK_NOLIMIT_MARK) || !defined(CONFIG_NF_CONNTRACK_MARK)
+ 	ct = __nf_conntrack_alloc(net, zone, tuple, &repl_tuple, GFP_ATOMIC,
+ 				  hash);
++#else
++	ct = __nf_conntrack_alloc(net, zone, tuple, &repl_tuple, GFP_ATOMIC,
++				  hash, skb->mark);
++#endif
+ 	if (IS_ERR(ct))
+ 		return (struct nf_conntrack_tuple_hash *)ct;
+ 
+@@ -869,7 +892,13 @@
+ 		__nf_ct_try_assign_helper(ct, tmpl, GFP_ATOMIC);
+ 		NF_CT_STAT_INC(net, new);
+ 	}
+-
++#ifdef CONFIG_NF_CONNTRACK_MARK
++#ifdef CONFIG_NF_CONNTRACK_NOLIMIT_MARK
++	if (CONFIG_NF_CONNTRACK_NOLIMIT_MARK & skb->mark) {
++		ct->mark = (ct->mark | CONFIG_NF_CONNTRACK_NOLIMIT_MARK);
++	}
++#endif
++#endif
+ 	/* Overload tuple linked list to put us in unconfirmed list. */
+ 	hlist_nulls_add_head_rcu(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode,
+ 		       &net->ct.unconfirmed);
