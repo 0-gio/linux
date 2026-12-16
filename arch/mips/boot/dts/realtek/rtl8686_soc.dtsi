@@ -1,0 +1,80 @@
+/*
+ * Realtek Semiconductor Corp.
+ *
+ * Device Tree Structure
+ *
+ * Tony Wu (tonywu@realtek.com)
+ */
+
+#include <dt-bindings/interrupt-controller/mips-gic.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+//#include <dt-bindings/soc/rtl8686_irqs.h>
+/ {
+
+	clocks {
+		apro_soc_clk: apro_soc_clk {
+			compatible = "rtk,apro-ocpclk";
+			#clock-cells = <1>;
+		};
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu@0 {
+			compatible = "rtk,5281";
+			device_type = "cpu";
+			reg = <0>;
+		};
+	};
+
+	ictl: ictl@18003000 {
+	      compatible = "rtk,rtl8686-ictl";
+	      reg = <0x18003000 0x2c>;
+	      interrupt-controller;
+	      #interrupt-cells = <1>;
+	};
+
+	uart0: serial@18002000 {
+		compatible = "ns16550a";
+		reg = <0x18002000 0x20>;
+		reg-shift = <2>;
+		reg-io-width = <1>;
+		clock-frequency = <197235200>;
+	};
+
+	 gpio-controller@0x18003000 {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		compatible = "rtk,gpio";
+		reg = <0x18003308 0x54>;
+
+		gpio0: bank@0 {
+			gpio-controller;
+			interrupt-controller;
+			reg = <0>;
+			ngpios = <32>;
+			#gpio-cells = <2>;
+			interrupt-parent = <&ictl>;
+			interrupts = <42>;
+		};
+
+		gpio1: bank@1 {
+			gpio-controller;
+			interrupt-controller;
+			reg = <1>;
+			ngpios = <32>;
+			#gpio-cells = <2>;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&ictl>;
+			interrupts = <41>;
+		};
+	 };
+
+	/* Create a initramfs region at 0x83000000, and the size is 16MB. */
+	chosen {
+		bootargs = "console=ttyS0,115200 init=/init rd_start=0x83000000 rd_size=0x01000000";
+		stdout-path = &uart0;
+	};
+};
