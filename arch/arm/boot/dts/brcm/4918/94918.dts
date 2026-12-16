@@ -1,0 +1,14 @@
+#include "4918.dtsi"
+
+&spinand {
+	status = "disabled";
+};
+
+&spinor {
+	status = "disabled";
+};
+
+
+&hsspi {
+	status = "disabled";
+};

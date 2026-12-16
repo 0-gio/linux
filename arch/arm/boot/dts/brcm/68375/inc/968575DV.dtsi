@@ -1,0 +1,332 @@
+#include "68375.dtsi"
+
+/ {
+        memory_controller {
+                memcfg = <(BP1_DDR_MCBSEL_FORMAT_VER1   | \
+                           BP1_DDR_TYPE_LPDDR4         | \
+                           BP1_DDR_SPEED_2133_36_39_39 | \
+                           BP1_DDR_WIDTH_32BIT         | \
+                           BP1_DDR_TOTAL_SIZE_16Gb      | \
+                           BP1_DDR_SSC_CONFIG_1 )>;
+        };
+
+        buttons {
+            compatible = "brcm,buttons";
+            reset_button {
+            ext_irq-gpio = <&gpioc 2 GPIO_ACTIVE_LOW>;
+            interrupt-parent = <&gpioc>;
+            interrupts = <2 IRQ_TYPE_EDGE_FALLING>;
+            press {
+                print = "Button Press -- Hold for 5s to do restore to default";
+            };
+            hold {
+                rst_to_dflt = <5>;
+            };
+            release {
+                reset = <0>;
+            };
+        };
+        ses_button {
+            ext_irq-gpio = <&gpioc 1 GPIO_ACTIVE_LOW>;
+            interrupt-parent = <&gpioc>;
+            interrupts = <1 IRQ_TYPE_EDGE_FALLING>;
+            press {
+                print = "Session Button pressed";
+            };
+            release {
+                ses_short_period = <0>;
+                ses_long_period = <3>;
+            };
+        };
+    };
+};
+
+&wdt {
+    status = "okay";
+};
+
+&uart0 {
+    status = "okay";
+};
+
+&i2c0 {
+    pinctrl-0 = <&bsc_m0_scl_pin_28 &bsc_m0_sda_pin_29>;
+    pinctrl-names = "default";
+    status = "okay";
+
+    gpiocext_boardid: gpio@1e {
+        compatible = "nxp,pca9557";
+        reg = <0x1e>;
+        #gpio-cells = <2>;
+        gpio-controller;
+        polarity = <0x00>;
+        status = "okay";
+    };
+
+    gpiocext0: gpio@20 {
+        compatible = "nxp,pca9555";
+        reg = <0x20>;
+        #gpio-cells = <2>;
+        gpio-controller;
+        polarity = <0x00>;
+        status = "okay";
+    };
+
+    gpiocext1: gpio@27 {
+        compatible = "nxp,pca9555";
+        reg = <0x27>;
+        #gpio-cells = <2>;
+        gpio-controller;
+        polarity = <0x00>;
+        status = "okay";
+    };
+
+    ina236@41 {
+        compatible = "ti,ina236";
+        reg = <0x41>;
+        shunt-resistor = <7000>;
+        status = "okay";
+    };
+};
+
+&usb_ctrl {
+    pinctrl-names = "default";
+    pinctrl-0 = <&usb0_pwr_pins &usb1_pwr_pins>;
+    xhci-enable;
+    status = "okay";
+};
+
+&usb0_xhci {
+    status = "okay";
+
+    usb_port1: port1 {
+        reg = <1>;
+        #trigger-source-cells = <0>;
+    };
+
+    usb_port2: port2 {
+        reg = <2>;
+        #trigger-source-cells = <0>;
+    };
+};
+
+&hsspi {
+    status = "okay";
+};
+
+&i2s {
+    pinctrl-names = "default";
+    pinctrl-0 = <&b_i2s_tx_mclk_pin_77 &b_i2s_rx_sclk_pin_78 &b_i2s_rx_lrck_pin_79 &b_i2s_rx_mclk_pin_80>;
+    status = "okay";
+};
+
+&ethphytop {
+    wakeup-trigger-pin-gpio = <&gpioc 2 GPIO_ACTIVE_LOW>;
+    status = "okay";
+};
+
+&xport {
+    status = "okay";
+};
+
+&serdes {
+    status = "okay";
+};
+
+&mdio {
+    status = "okay";
+};
+
+&phy_wan_serdes {
+    status = "okay";
+};
+
+&cpufreq {
+    op-mode = "dvfs";
+};
+
+&led_ctrl {
+    pinctrl-names = "default";
+    pinctrl-0 = <&c_ser_led_data_pin_55 &c_ser_led_clk_pin_56 &c_ser_led_mask_pin_57>;
+    serial-shifters-installed = <3>;
+
+    led0: serial-port_xphy0-led_1 {
+        active_low;
+        crossbar-output = <2>;
+        activity = <(LED_SPEED_ALL)>;
+        status = "okay";
+    };
+
+    led1: serial-port_xphy0-led_0 {
+        active_low;
+        crossbar-output = <3>;
+        link = <(LED_SPEED_ALL)>;
+        status = "okay";
+    };
+
+    led2: serial-port_xphy1-led_1 {
+        active_low;
+        crossbar-output = <1>;
+        activity = <(LED_SPEED_ALL)>;
+        status = "okay";
+    };
+
+    led3: serial-port_xphy1-led_0 {
+        active_low;
+        crossbar-output = <7>;
+        link = <(LED_SPEED_ALL)>;
+        status = "okay";
+    };
+
+    led4: serial-port_xphy2-led_1 {
+        active_low;
+        crossbar-output = <14>;
+        activity = <(LED_SPEED_ALL)>;
+        status = "okay";
+    };
+
+    led5: serial-port_xphy2-led_0 {
+        active_low;
+        crossbar-output = <0>;
+        link = <(LED_SPEED_ALL)>;
+        status = "okay";
+    };
+
+    led6: serial-port_xphy3-led_1 {
+        active_low;
+        crossbar-output = <12>;
+        activity = <(LED_SPEED_ALL)>;
+        status = "okay";
+    };
+
+    led7: serial-port_xphy3-led_0 {
+        active_low;
+        crossbar-output = <13>;
+        link = <(LED_SPEED_ALL)>;
+        status = "okay";
+    };
+
+    led8: serial-port_slan-led_1 {
+        active_low;
+        crossbar-output = <11>;
+        activity = <(LED_SPEED_ALL)>;
+        status = "okay";
+    };
+
+    led9: serial-port_slan-led_0 {
+        active_low;
+        crossbar-output = <15>;
+        link = <(LED_SPEED_ALL)>;
+        status = "okay";
+    };
+
+    led10: serial-port_xphy4-led_1 {
+        active_low;
+        crossbar-output = <9>;
+        activity = <(LED_SPEED_ALL)>;
+        status = "okay";
+    };
+
+    led11: serial-port_xphy4-led_0 {
+        active_low;
+        crossbar-output = <10>;
+        link = <(LED_SPEED_ALL)>;
+        status = "okay";
+    };
+
+    led14: sw_serial_led_31 {
+        active_low;
+        label = "WAN";
+        crossbar-output = <4>;
+        status = "okay";
+    };
+
+    led15: sw_serial_led_30 {
+        active_low;
+        label = "ALARM";
+        crossbar-output = <5>;
+        status = "okay";
+    };
+
+    led16: sw_serial_led_29 {
+        active_low;
+        label = "PON";
+        crossbar-output = <6>;
+        status = "okay";
+    };
+
+    led19: sw_serial_led_24 {
+        active_low;
+        crossbar-output = <18>;
+        label = "WPS";
+        status = "okay";
+    };
+
+    led20: sw_serial_led_23 {
+        active_low;
+        crossbar-output = <19>;
+        label = "VOIP2";
+        status = "okay";
+    };
+
+    led21: sw_serial_led_22 {
+        active_low;
+        crossbar-output = <20>;
+        label = "VOIP1";
+        status = "okay";
+    };
+
+    led22: sw_serial_led_21 {
+        active_low;
+        crossbar-output = <21>;
+        label = "USB0";
+        trigger-sources = <&usb_port1>;
+        linux,default-trigger = "usbport";
+        status = "okay";
+    };
+
+    led23: sw_serial_led_20 {
+        active_low;
+        crossbar-output = <22>;
+        label = "USB1";
+        trigger-sources = <&usb_port2>;
+        linux,default-trigger = "usbport";
+        status = "okay";
+    };
+};
+
+&ext_pwr_ctrl {
+    pwr-ctrl-0-gpios = <&gpioc 90 GPIO_ACTIVE_HIGH>; 
+    phy-pwr-ctrl-gpios = <&gpioc 89 GPIO_ACTIVE_HIGH>; 
+};
+
+#if defined(CONFIG_BCM_PCIE_HCD) || defined(CONFIG_BCM_PCIE_HCD_MODULE)
+/**********************************************************************/
+/* GPIO: Add one define per PCIE (individual or shared) regulator     */
+/*       - Skip if no GPIO regulators in use                          */
+/**********************************************************************/
+#define PCIE_REG_GPIOC     gpiocext1       /* External (nxp,pca9557) */
+#define PCIE0_REG_GPIO     2               /* PCIE0_WIFI_PWR_EN_L (PCIE0) */
+#define PCIE0_REG_POLARITY  GPIO_ACTIVE_LOW /* enable is active low */
+#define PCIE1_REG_GPIO     3               /* PCIE12_WIFI_PWR_EN_L (PCIE1,2) */
+#define PCIE1_REG_POLARITY  GPIO_ACTIVE_LOW /* enable is active low */
+#define PCIE2_REG_GPIO     3               /* PCIE12_WIFI_PWR_EN_L (PCIE1,2) */
+#define PCIE2_REG_POLARITY  GPIO_ACTIVE_LOW /* enable is active low */
+
+#include "../../bcm_pcie_regulator.dtsi"
+
+/**********************************************************************/
+/* PCIe: Add status = "okay" for each PCIe slots of this board        */
+/**********************************************************************/
+&pcie0 {
+      status = "okay";
+};
+
+&pcie1 {
+      status = "okay";
+};
+
+&pcie2 {
+      status = "okay";
+};
+#endif // defined(CONFIG_BCM_PCIE_HCD) || defined(CONFIG_BCM_PCIE_HCD_MODULE)
