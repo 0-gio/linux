@@ -1,0 +1,6 @@
+#!bash
+#
+# Configuration file for AVM's bitbucket checkpatch "build"
+
+# Do not ignore any checkpatch message types
+IGNORED_TYPES=
