@@ -1,0 +1,3 @@
+/dts-v1/;
+#include "hw264.dtsi"
+#include "prx_aon_hgu.dtsi"

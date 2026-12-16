@@ -1,0 +1,165 @@
+#include "prx_common.dtsi"
+
+/ {
+	model = "AVM FRITZ!Box 5590";
+
+	reserved-memory {
+		/delete-node/ bm_pool@40000000;
+
+		bm_pool0_reserved: bm_pool@21000000 {
+			reg = <0x21000000 0x0F000000>;
+			compatible = "shared-dma-pool";
+			reusable;
+		};
+	};
+
+	sfp {
+		compatible = "avm,sfp", "avm,gpio-aggregator";
+
+		gpios = <&gpio0 28 GPIO_ACTIVE_HIGH>,
+			<&gpio0 23 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "mod_present", "rate_sel0";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&pinctrl_sfp_gpio>;
+	};
+
+	isc {
+		compatible = "avm,inter-soc-communication", "avm,gpio-aggregator";
+
+		gpios = <&gpio0 12 GPIO_ACTIVE_HIGH>,
+			<&gpio0 17 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "fm_alive", "urlader_rdy";
+	};
+
+	companion-panic {
+		compatible = "avm,companion-panic";
+
+		in-gpio = <&gpio0 19 GPIO_ACTIVE_HIGH>; /* hk_panic */
+		out-gpio = <&gpio0 14 GPIO_ACTIVE_HIGH>; /* fm_panic */
+	};
+
+	dt-urlader-env {
+		compatible = "avm,dt-urlader-env";
+
+		avm,urlader-env-names = "HWRevision", "HWSubRevision", "annex",
+					"bootloaderVersion", "maca", "macb",
+					"macdsl", "gpon_serial", "firmware_info",
+					"firmware_version", "linux_fs_start",
+					"linux_fs_status";
+	};
+};
+
+&ramoops {
+	pmsg-size = <0x40000 0x40000>;
+};
+
+&gpio0 {
+	sfp_power {
+		gpio-hog;
+		gpios = <21 0>;
+		output-low;
+		line-name = "sfp_power";
+	};
+
+	sfp_tx_pwdn {
+		gpio-hog;
+		gpios = <29 0>;
+		output-low;
+		line-name = "sfp_tx_pwdn";
+	};
+};
+
+&cb0phy0 {
+	status = "okay";
+	intel,mode = <1>; /*0-pcie, 1-xpcs*/
+};
+
+&eth {
+	lan1: interface@1 {
+		status = "okay";
+		compatible = "lantiq,xrx500-pdi";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		reg = <1>;
+		intel,dp-dev-port = <3>;
+		intel,dp-port-id = <3>;
+		mac = <&gsw_mac1>;
+
+		ethernet@0 {
+			compatible = "lantiq,xrx500-pdi-port";
+			reg = <0>;
+			avm,name = "eth0";
+			/* TODO: use a static mac different from maca for
+			 *       non-hgu boxes:
+			 * avm,macname = "...";
+			 */
+		};
+
+		ethernet@1 {
+			compatible = "avm,xrx500-pdi-subif";
+			reg = <1>;
+			avm,is-lct;
+			avm,shared-deq-port;
+			avm,name = "eth0_1_lct";
+			/* statically allocated in JZ-98290 for HW273 */
+			mac-address = [1c ed 6f 8c 44 b8];
+			avm,link-partner-mac-address = [1c ed 6f 8c 44 b7];
+		};
+	};
+};
+
+&lan_xpcs0 {
+	status = "okay";
+	xpcs-mode = <0>; /* <0> - 10G_KR_MODE, <1> - 10G_XAUI_MODE, <2> - 1G_XAUI_MODE, <3> - 2P5G_GMII_MODE */
+	xpcs-conn = <0>; /* <0> DISABLE ANEG, <1> MAC-SIDE SGMII, <2> PHY-SIDE SGMII */
+	power-save = <0>;
+};
+
+
+&gsw_core {
+	gsw_mode = <1>; // shortcut qos
+};
+
+/delete-node/ &pinctrl_reserved;
+
+&pinctrl_uart1 {
+	status = "okay";
+};
+
+&pinctrl {
+	pinctrl_sfp_gpio: sfp_gpio {
+		intel,pins = <28>; /* MOD_PRESENT */
+		intel,function = "gpio";
+		intel,mux = <EQBR_MUX_0>;
+		intel,groups = "sfp_gpio";
+		intel,pullup = <1>;
+	};
+};
+
+&asc1 {
+	status = "okay";
+};
+
+/* do not pull the GLB_SW RESET, so we halt instead of rebooting */
+&rcu0 {
+	intel,global-reset =	<&rcu0 0x10 29>, /* GPHY_INTO_RESET */
+				<&rcu0 0x48 27>, /* GPHY_POWER_DOWN */
+				<&rcu0 0x48 28>; /* GPHY_CDB_RST */
+};
+
+&watchdog {
+	avm,stop-on-restart;
+};
+
+&cqm {
+	/* Total Number of Buffers in pools 0-3 */
+	intel,bm-buff-num = <0x2240 0x340 0x284C0 0x3B80>;
+	/* Size of each buffer in pools 0-3 */
+	intel,bm-buff-size = <0x400 0x1000 0x400 0x1000>;
+};
+
+&qos0 {
+	/* Total Number of available buffers (SRAM + BM-pools) */
+	wred-total-resources = <0x31D40>;
+};

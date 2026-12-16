@@ -1,0 +1,3 @@
+/dts-v1/;
+#include "hw257-4.dtsi"
+#include "prx_aon_hgu.dtsi"
