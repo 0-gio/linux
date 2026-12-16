@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+/dts-v1/;
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	model = "FRITZ!Box 6690";
+	compatible = "arm,puma7", "puma7";
+
+	memory {
+		device_type = "memory";
+		reg = <0x00000000 0x04500000>;
+	};
+
+	chosen {
+	};
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "267";
+		subrevision = "0";
+	};
+
+	avm-portinfo {
+	};
+};
+
+
+
