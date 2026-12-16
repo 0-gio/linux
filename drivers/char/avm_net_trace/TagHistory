@@ -1,0 +1,37 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/net_trace/tags/1.4-r25-trunk-prepared_for_new_capture
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+- Enh - AVM_NET_TRACE um einen Ioctl (ANT_IOCTL_GET_DEVICES) erweitert.
+        Der Ioctl wird zum Auslesen der registrierten Interfaces benoetigt.
+- Fix - Fehlende spin_unlock_irqrestore() beim Register und Deregister hinzugefuegt.
+- Fix - Fehler bei der dynamischer Registrierung.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/net_trace/tags/1.3-r16-trunk-20090525_Version_2
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+
+- Version 2
+--> Device Minor wird jetzt nach Anforderung fest oder dynamisch vergeben
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/net_trace/tags/1.2-r11-trunk-20070912_Fix_Header_File
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+Fehlendes 'endif' im Header-File ergaenzt.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/net_trace/tags/1.1-r8-trunk-20070911_Initialiale_Freigabe
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+- Initiale Version der generischen Schnittstelle zum Mitschneiden von Netzwerkpaketen
+- Benoetigt 'Generate' mit Rev >= 779  von '1.16.1_r77-trunk-USE'
+
