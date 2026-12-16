@@ -1,0 +1,110 @@
+
+
+config NET_VENDOR_LANTIQ
+        bool "Lantiq network devices"
+        default n
+        ---help---
+          If you have a network (Ethernet) card belonging to this class, say Y
+          and read the Ethernet-HOWTO, available from
+          <http://www.tldp.org/docs.html#howto>.
+
+if NET_VENDOR_LANTIQ
+
+config LANTIQ_VRX320
+	tristate "VRX320 SmartPHY PCIe EP driver"
+	default n
+	---help---
+	Supported VRX320 smartPHY PCIe EP
+
+config LANTIQ_VRX320_TEST
+	tristate "VRX320 SmartPHY PCIe EP driver test module"
+	default n
+	---help---
+	VRX320 smartPHY PCIe EP test module
+
+source "drivers/net/ethernet/lantiq/switch-api/Kconfig"
+
+#
+# DirectConnect Datapath Driver
+#
+config LTQ_DIRECTCONNECT_DP
+        tristate "Lantiq DirectConnect Datapath driver"
+        default n
+        depends on LTQ_DATAPATH
+        ---help---
+          DirectConnect Datapath driver. DirectConnect provides a common
+          interface for network devices to receive partial or full acceleration
+          services from the underlaying packet acceleration engine.
+
+config DIRECTCONNECT_DP_XRX750
+        tristate "DirectConnect Datapath driver for Puma7"
+        default n
+        depends on LTQ_DIRECTCONNECT_DP && LTQ_DATAPATH_GRX750
+        ---help---
+          Lantiq DirectConnect Datapath driver for Puma7. Provides common
+          interface for network devices to get partial or full acceleration
+          services from the Puma7 packet processor.
+
+config DIRECTCONNECT_DP_API
+        tristate "DirectConnect Datapath driver API"
+        default n
+        depends on LTQ_DIRECTCONNECT_DP
+        ---help---
+          DirectConnect Datapath driver API version II. This flag provides API
+          support for DirectConnect Datapath Driver version II. This API is
+          exposed to WiFi driver to register with Directconnect mechanism and
+          configure the full or partial offload parameters. Currently only
+          full offload is supported with this API.
+
+config DIRECTCONNECT_DP_LITEPATH
+        tristate "DirectConnect Datapath driver Litepath Support"
+        default n
+        depends on LTQ_DIRECTCONNECT_DP
+        ---help---
+          DirectConnect Datapath driver LitePath Support. This flag provides
+          LitePath API support in Directconnect for WiFi drivers using full or
+          partial offload mechanism. Currently, only full offload is supported.
+
+config DIRECTCONNECT_DP_DBG
+        tristate "DirectConnect Datapath driver Debug Tool"
+        default n
+        depends on LTQ_DIRECTCONNECT_DP
+        ---help---
+          Directconnect Datapath Debug Tool is used to provide simple debug proc tool
+          Each flag can be enabled/disabled easily.
+          Once this flag is enabled, the debugging information will be printed out
+          otherwise, no debugging information for this flag will be printed.
+
+#
+# Datapath Lib
+#
+config LTQ_DATAPATH
+        bool "Datapath Lib"
+        default n
+	depends on !PUMA_LITEPATH && WIFI_PROXY
+        ---help---
+        Datapath Lib is to provide common rx/tx wrapper API without taking
+        care of much HW knowledge and also provide common interface for legacy
+        devices and different HW like to CBM or LRO.
+        Take note: All devices need to register to datapath API first
+
+config LTQ_DATAPATH_GRX750
+        bool "Datapath Lib for GRX750"
+        depends on LTQ_DATAPATH
+        default n
+        ---help---
+        Datapath Lib for GRX750 platform. This option enables the datapath
+        library implementation for GRX750. This library provides an abstraction
+        layer above GRX750 cppi interface for partial or full offload.
+
+config LTQ_DATAPATH_DBG
+        bool "Datapath Debug Tool"
+        default y
+        depends on LTQ_DATAPATH
+        ---help---
+        Datapath Debug Tool is used to provide simple debug proc tool
+        Each flag can be enabled/disabled easily
+        Once this flag is enabled, the debugging information will be printed out
+        otherwise, no debugging information for this flag will be printed
+
+endif # NET_VENDOR_LANTIQ
