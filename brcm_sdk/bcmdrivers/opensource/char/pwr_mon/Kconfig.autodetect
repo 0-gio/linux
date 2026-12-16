@@ -1,0 +1,9 @@
+config BCM_PWR_MON
+	tristate 'Support for Runner Data Path Monitoring Feature'
+	depends on BCM_RDPA
+
+config BCM_PWR_MON_IMPL
+	int "Implementaion version of pwr_mon driver"
+	depends on BCM_PWR_MON
+	default 1
+
