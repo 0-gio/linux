@@ -10,6 +10,42 @@
 #include <linux/of_net.h>
 #include <linux/phy.h>
 #include <linux/export.h>
+#include <linux/mtd/mtd.h>
+
+#ifndef CHAR_BIT
+	#define CHAR_BIT 8
+#endif
+
+/** Convert hex mac address to uint64_t
+ *  @param[in] hwaddr hex mac address
+ *  @return mac address as uint64_t
+ */
+static uint64_t mac2int(const uint8_t hwaddr[])
+{
+    int8_t i;
+    uint64_t ret = 0;
+    const uint8_t *p = hwaddr;
+
+    for (i = 5; i >= 0; i--) {
+        ret |= (uint64_t) *p++ << (CHAR_BIT * i);
+    }
+
+    return ret;
+}
+
+/** Convert uint64_t mac address to hex
+ * @param[in] mac uint64_t mac address
+ * @param[out] hwaddr hex mac address
+ */
+static void int2mac(const uint64_t mac, uint8_t *hwaddr)
+{
+    int8_t i;
+    uint8_t *p = hwaddr;
+
+    for (i = 5; i >= 0; i--) {
+        *p++ = mac >> (CHAR_BIT * i);
+    }
+}
 
 /**
  * of_get_phy_mode - Get phy mode for given device_node
@@ -38,12 +74,89 @@ int of_get_phy_mode(struct device_node *np)
 }
 EXPORT_SYMBOL_GPL(of_get_phy_mode);
 
-static const void *of_get_mac_addr(struct device_node *np, const char *name)
+static void *of_get_mac_addr(struct device_node *np, const char *name)
 {
 	struct property *pp = of_find_property(np, name, NULL);
 
 	if (pp && pp->length == ETH_ALEN && is_valid_ether_addr(pp->value))
 		return pp->value;
+	return NULL;
+}
+
+static const void *of_get_mac_address_mtd(struct device_node *np)
+{
+#ifdef CONFIG_MTD
+	struct device_node *mtd_np = NULL;
+	struct property *prop;
+	size_t retlen;
+	int size, ret;
+	struct mtd_info *mtd;
+	const char *part;
+	const __be32 *list;
+	phandle phandle;
+	u32 mac_inc = 0;
+	uint64_t mac_int = 0;
+	u8 mac[ETH_ALEN];
+	void *addr;
+	u32 inc_idx;
+
+	list = of_get_property(np, "mtd-mac-address", &size);
+	if (!list || (size != (2 * sizeof(*list))))
+		return NULL;
+
+	phandle = be32_to_cpup(list++);
+	if (phandle)
+		mtd_np = of_find_node_by_phandle(phandle);
+
+	if (!mtd_np)
+		return NULL;
+
+	part = of_get_property(mtd_np, "label", NULL);
+	if (!part)
+		part = mtd_np->name;
+
+	mtd = get_mtd_device_nm(part);
+	if (IS_ERR(mtd))
+		return NULL;
+
+	ret = mtd_read(mtd, be32_to_cpup(list), 6, &retlen, mac);
+	put_mtd_device(mtd);
+
+	if (of_property_read_u32(np, "mtd-mac-address-increment-byte", &inc_idx))
+		inc_idx = 5;
+	if (inc_idx > 5)
+		return NULL;
+
+	if (!of_property_read_u32(np, "mtd-mac-address-increment", &mac_inc)){
+		mac_int = mac2int(mac);
+		mac_int += mac_inc << ((5-inc_idx) * CHAR_BIT);
+		int2mac(mac_int,mac);
+	}
+
+	if (!is_valid_ether_addr(mac))
+		return NULL;
+
+	addr = of_get_mac_addr(np, "mac-address");
+	if (addr) {
+		memcpy(addr, mac, ETH_ALEN);
+		return addr;
+	}
+
+	prop = kzalloc(sizeof(*prop), GFP_KERNEL);
+	if (!prop)
+		return NULL;
+
+	prop->name = "mac-address";
+	prop->length = ETH_ALEN;
+	prop->value = kmemdup(mac, ETH_ALEN, GFP_KERNEL);
+	if (!prop->value || of_add_property(np, prop))
+		goto free;
+
+	return prop->value;
+free:
+	kfree(prop->value);
+	kfree(prop);
+#endif
 	return NULL;
 }
 
@@ -64,10 +177,17 @@ static const void *of_get_mac_addr(struct device_node *np, const char *name)
  * addresses.  Some older U-Boots only initialized 'local-mac-address'.  In
  * this case, the real MAC is in 'local-mac-address', and 'mac-address' exists
  * but is all zeros.
+ *
+ * If a mtd-mac-address property exists, try to fetch the MAC address from the
+ * specified mtd device, and store it as a 'mac-address' property
 */
 const void *of_get_mac_address(struct device_node *np)
 {
 	const void *addr;
+
+	addr = of_get_mac_address_mtd(np);
+	if (addr)
+		return addr;
 
 	addr = of_get_mac_addr(np, "mac-address");
 	if (addr)
