@@ -1,0 +1,1 @@
+obj-$(CONFIG_ANTENNA_GPIO)			+= antenna-gpio.o

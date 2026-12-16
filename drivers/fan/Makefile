@@ -1,0 +1,1 @@
+obj-$(CONFIG_FAN_GPIO)			+= fan-gpio.o
