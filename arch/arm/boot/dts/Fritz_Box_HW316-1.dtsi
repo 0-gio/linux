@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+/ {
+	model = "FRITZ!Box 7695";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "316";
+		subrevision = "1";
+	};
+};
+
