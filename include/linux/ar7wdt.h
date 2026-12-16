@@ -1,0 +1,1 @@
+/home/hjortmann/VIT11/GPL/RELEASE_KERNEL_iks_build/kernel/linux-2.6.28/drivers/char/avm_new/linux_ar7wdt.h
