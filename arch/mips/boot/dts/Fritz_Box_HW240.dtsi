@@ -1,0 +1,122 @@
+/ {
+	model = "AVM FRITZ!Repeater 600";
+	nmi-relocation = <1>;
+
+	aliases {
+		serial0 = "/ahb/apb/uart@18020000";
+		eth0 = "/ahb/ethernet@19000000";
+		eth1 = "/ahb/ethernet@1a000000";
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x2000000>;
+	};
+
+	chosen {
+		bootargs = "console=ttyS0,115200n8r nor_size=0 sflash_size=16MB nand_size=0MB";
+	};
+
+	avm-gpio{
+		compatible = "avm,avm_gpio_generic";
+
+		gpio_avm_led_power {
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+			value = <0>;
+		};
+		gpio_avm_led_info {
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+			value = <5>;
+		};
+		gpio_avm_led_gelb {
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+			value = <10>;
+		};
+		gpio_avm_button_wlan {
+			value = <1>;
+			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_HIGH>;
+		};
+
+		gpio_avm_uart_rx {
+			value = <18>;
+			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_HIGH>;
+			/* reg 0 ofs 8 */
+			in-function = <1>;
+		};
+		gpio_avm_uart_tx {
+			value = <22>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
+			out-function = <22>;
+		};
+
+		gpio_avm_i2c_clk {
+			value = <3>;
+			param = <AVM_DEF_HW_PARAM_GPIO_IN_OUT_ACTIVE_LOW>;
+			out-function = <73>;
+			/* reg 4 ofs 16 */
+			in-function = <18>;
+		};
+
+		gpio_avm_i2c_data {
+			value = <2>;
+			param = <AVM_DEF_HW_PARAM_GPIO_IN_OUT_ACTIVE_LOW>;
+			out-function = <77>;
+			/* reg 4 ofs 24 */
+			in-function = <19>;
+		};
+
+		gpio_avm_lm75_os {
+			value = <5>;
+			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+		};
+	};
+
+	extosc: oscillator {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <25000000>;
+	};
+
+	ahb {
+		apb {
+			uart@18020000 {
+				status = "okay";
+			};
+
+			pll-controller@18050000 {
+				clocks = <&extosc>;
+			};
+
+
+			i2c0: i2c@18018000 {
+				status = "okay";
+				clock-frequency = <100000>;
+
+				lm75: lm75@48 {
+					compatible = "national,lm75";
+					reg = <0x48>;
+				};
+			};
+
+		};
+
+		spi_0: spi@1f000000 {
+			status = "okay";
+		};
+	};
+
+	wifi0: wifi@b8100000 {
+		compatible = "qca,wifi-ar550x";
+		reg = <0xb8100000 0x20000>;
+		core-id = <0x0>;
+
+		interrupt-parent = <&ip2_int>;
+		interrupts = <1>;
+		interrupt-names = "legacy";
+		status = "ok";
+	};
+
+	avm_pmu@18116CC0 {
+		reg = <0x18116cC0 0x8>;
+	};
+};
