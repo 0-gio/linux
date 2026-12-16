@@ -1,0 +1,61 @@
+/dts-v1/;
+#include <linux/avm_hw_config_def.h>
+
+/ {
+	avm-hw-revision{
+		compatible = "avm,avm_hw_revision";
+		revision = "180";
+	};
+	avm-gpio{
+		compatible = "avm,avm_gpio_generic";
+		gpio_avm_button_wlan{
+			value = <4>;
+			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+		};
+		gpio_avm_button_dect{
+			value = <16>;
+			param = <AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW>;
+		};
+		gpio_avm_led_power{
+			value = <18>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+		gpio_avm_led_dect{
+			value = <19>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+		gpio_avm_led_wlan{
+			value = <20>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+		gpio_avm_led_internet{
+			value = <22>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+		gpio_avm_led_info{
+			value = <21>;
+			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+		};
+		gpio_avm_dect_reset{
+			value = <11>;
+		};
+		gpio_avm_dect_rd{
+			value = <9>;
+		};
+		gpio_slic_pcm_fs{
+			value = <12>;
+		};
+		gpio_slic_pcm_clk{
+			value = <13>;
+		};
+		gpio_slic_pcm_do{
+			value = <14>;
+		};
+		gpio_slic_pcm_di{
+			value = <15>;
+		};
+		usb_hub_available{
+			value = <1>;
+		};
+	};
+};
