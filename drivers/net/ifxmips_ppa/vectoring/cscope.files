@@ -1,0 +1,6 @@
+./Makefile
+./ifxmips_vectoring_stub.h
+./ifxmips_vectoring_test.c
+./ifxmips_vectoring.c
+./ifxmips_vectoring_stub.c
+./built-in.mod.c
