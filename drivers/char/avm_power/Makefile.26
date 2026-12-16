@@ -1,0 +1,18 @@
+#####################################################################################
+#
+#   vim: noexpandtab
+#
+#####################################################################################
+
+obj-$(CONFIG_AVM_POWER) += avm_power.o 
+
+ifneq ($(CONFIG_AVM_POWER),n)
+avm_power-objs	:=   avm_power_file.o \
+					 wyatt_earp.o \
+					 we_ethernet.o \
+					 we_xilinx.o \
+					 we_usb.o \
+					 we_isdn.o \
+					 we_led.o \
+					 we_wlan.o
+endif
