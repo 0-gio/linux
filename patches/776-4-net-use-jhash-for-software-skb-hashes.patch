@@ -1,0 +1,25 @@
+From 9c9fb8e5b8c0745d7bf9a6818a5a65b32fe60292 Mon Sep 17 00:00:00 2001
+From: OpenEmbedded <oe.patch@oe>
+Date: Tue, 3 Dec 2024 12:45:56 +0200
+Subject: [PATCH] meta-teltonika-bsp: add initial linux-mainline recipe
+
+On low end devices with sparse amount of cpus, cryptographic hash functions
+are tad overkill for calculating flow hashes, and take a lot of cpu time too.
+---
+ net/core/flow_dissector.c | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/net/core/flow_dissector.c b/net/core/flow_dissector.c
+index e9ba7aaf2..1c084815e 100644
+--- a/net/core/flow_dissector.c
++++ b/net/core/flow_dissector.c
+@@ -1781,8 +1781,7 @@ static inline u32 __flow_hash_from_keys(struct flow_keys *keys,
+ 
+ 	__flow_hash_consistentify(keys);
+ 
+-	hash = siphash(flow_keys_hash_start(keys),
+-		       flow_keys_hash_length(keys), keyval);
++	hash = jhash(flow_keys_hash_start(keys), flow_keys_hash_length(keys), *(u32*)keyval);
+ 	if (!hash)
+ 		hash = 1;
+ 

@@ -1,0 +1,24 @@
+restart_syscall() does nothing here, as its return value is ignored. 
+rtnl_trylock() was needed when qmi_wwan_disconnect was called from sysfs, 
+it is no longer the case.
+
+---
+ drivers/net/usb/qmi_wwan.c | 5 +----
+ 1 file changed, 1 insertion(+), 4 deletions(-)
+
+diff --git a/drivers/net/usb/qmi_wwan.c b/drivers/net/usb/qmi_wwan.c
+index c52ea27e2..8bdfe8533 100644
+--- a/drivers/net/usb/qmi_wwan.c
++++ b/drivers/net/usb/qmi_wwan.c
+@@ -2011,10 +2011,7 @@ static void qmi_wwan_disconnect(struct usb_interface *intf)
+ 		return;
+ 	info = (void *)&dev->data;
+ 	if (info->flags & QMI_WWAN_FLAG_MUX) {
+-		if (!rtnl_trylock()) {
+-			restart_syscall();
+-			return;
+-		}
++		rtnl_lock();
+ 		rcu_read_lock();
+ 		netdev_for_each_upper_dev_rcu(dev->net, ldev, iter)
+ 			unregister_netdevice_queue(ldev, &list);

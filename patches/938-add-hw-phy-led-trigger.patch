@@ -1,0 +1,40 @@
+From 522f3a75c7152f8c4dff2f77fdc7303bc0b94919 Mon Sep 17 00:00:00 2001
+From: OpenEmbedded <oe.patch@oe>
+Date: Fri, 30 May 2025 10:22:42 +0300
+Subject: [PATCH] Resolve "bump RUTOS kernel version"
+
+---
+ drivers/leds/trigger/Kconfig  | 7 +++++++
+ drivers/leds/trigger/Makefile | 1 +
+ 2 files changed, 8 insertions(+)
+
+diff --git a/drivers/leds/trigger/Kconfig b/drivers/leds/trigger/Kconfig
+index 2a57328ec..5730123c6 100644
+--- a/drivers/leds/trigger/Kconfig
++++ b/drivers/leds/trigger/Kconfig
+@@ -132,6 +132,13 @@ config LEDS_TRIGGER_NETDEV
+ 	  This allows LEDs to be controlled by network device activity.
+ 	  If unsure, say Y.
+ 
++config LEDS_TRIGGER_HW_PHY
++	tristate "LED Hw-Phy Trigger"
++	depends on NET
++	help
++	  This allows LEDs to be controlled directly by PHY device (derived from Netdev trigger).
++	  If unsure, say N.
++
+ config LEDS_TRIGGER_PATTERN
+ 	tristate "LED Pattern Trigger"
+ 	help
+diff --git a/drivers/leds/trigger/Makefile b/drivers/leds/trigger/Makefile
+index 25c4db97c..a099bc520 100644
+--- a/drivers/leds/trigger/Makefile
++++ b/drivers/leds/trigger/Makefile
+@@ -13,6 +13,7 @@ obj-$(CONFIG_LEDS_TRIGGER_TRANSIENT)	+= ledtrig-transient.o
+ obj-$(CONFIG_LEDS_TRIGGER_CAMERA)	+= ledtrig-camera.o
+ obj-$(CONFIG_LEDS_TRIGGER_PANIC)	+= ledtrig-panic.o
+ obj-$(CONFIG_LEDS_TRIGGER_NETDEV)	+= ledtrig-netdev.o
++obj-$(CONFIG_LEDS_TRIGGER_HW_PHY)	+= ledtrig-hw-phy.o
+ obj-$(CONFIG_LEDS_TRIGGER_PATTERN)	+= ledtrig-pattern.o
+ obj-$(CONFIG_LEDS_TRIGGER_AUDIO)	+= ledtrig-audio.o
+ obj-$(CONFIG_LEDS_TRIGGER_TTY)		+= ledtrig-tty.o

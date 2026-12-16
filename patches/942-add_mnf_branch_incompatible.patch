@@ -1,0 +1,70 @@
+From 6280f70ba3552754023dfdf9c09c895ae0a16d3c Mon Sep 17 00:00:00 2001
+From: Linas Perkauskas <linas.perkauskas@teltonika.lt>
+Date: Thu, 14 May 2026 18:11:19 +0300
+Subject: [PATCH] add bunch of missing kmods for RUTX
+
+---
+ drivers/of/base.c | 43 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 43 insertions(+)
+
+diff --git a/drivers/of/base.c b/drivers/of/base.c
+index 51db6b28c..2a4c63ec0 100644
+--- a/drivers/of/base.c
++++ b/drivers/of/base.c
+@@ -499,6 +499,46 @@ bool __of_mnf_branch_is_compatible(const struct device_node *device) {
+ 	return false;
+ }
+ 
++bool __of_mnf_branch_is_incompatible(const struct device_node *device) {
++	size_t l;
++	int i;
++	const char *p, *end, *branch;
++	const struct property *prop;
++
++	prop = __of_find_property(device, "tlt-mnf,incompatible_branch" , NULL);
++	if (!prop)
++		return true;
++
++	if (!prop->value) {
++		pr_err("%s:%d %s->%s has no value\n", __func__, __LINE__, device->full_name, prop->name);
++		return false;
++	}
++
++	if (!(branch = mnf_info_get_branch())) {
++		pr_debug("%s:%d Failed to get hw branch\n", __func__, __LINE__);
++		return true;
++	}
++
++	p = prop->value;
++	end = p + prop->length;
++
++	for (i = 0; p < end; i++, p += l) {
++		l = strnlen(p, end - p) + 1;
++		if (p + l > end) {
++			pr_err("%s:%d Parsing failure for %s->%s\n", __func__, __LINE__, device->full_name, prop->name);
++			return false;
++		}
++
++		if (strstr(branch, p)) {
++			pr_debug("%s:%d Incompatible %s->%s=%s \n", __func__, __LINE__, device->full_name, prop->name, branch);
++			return false; /* Found it */
++		}
++	}
++	pr_debug("%s:%d Compatible %s->%s=%s \n", __func__, __LINE__, device->full_name, prop->name, branch);
++
++	return true;
++}
++
+ bool __of_mnf_hwver_is_compatible(const struct device_node *device) {
+ 	int cur_hwver = 0, i, len;
+ 	const __be32 *val;
+@@ -564,6 +604,9 @@ static bool __of_device_is_mnf_compatible(const struct device_node *device)
+ 	if (!__of_mnf_hwver_is_compatible(device))
+ 		goto err;
+ 
++	if (!__of_mnf_branch_is_incompatible(device))
++		goto err;
++
+ 	return true;
+ err:
+ 	pr_debug("%s:%d Incompatible device=%s\n", __func__, __LINE__, device->full_name);
