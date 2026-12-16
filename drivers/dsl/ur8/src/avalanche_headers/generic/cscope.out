@@ -1,0 +1,16740 @@
+cscope 15 $HOME/gen/ur8/GU_RELEASE2/kernel_ur8_build/kernel/linux-2.6.13.1/include/asm-mips/mach-avalanche/generic               0000103399
+	@_tistdtypes.h
+
+36 #i‚de‡
+_TI_STD_TYPES
+
+
+37 
+	#_TI_STD_TYPES
+
+
+	)
+
+54 
+	gFÆ£
+ = 0,
+
+55 
+	gTrue
+ = 1
+
+56 } 
+	tBoﬁ
+;
+
+58 
+	tI¡
+;
+
+59 
+	tUns
+;
+
+60 
+	tUöt
+;
+
+61 
+	tCh¨
+;
+
+62 * 
+	tSåög
+;
+
+63 * 
+	tPå
+;
+
+66 
+	tI¡32
+;
+
+67 
+	tI¡16
+;
+
+68 sig√d 
+	tI¡8
+;
+
+71 
+	tUöt32
+;
+
+72 
+	tUöt16
+;
+
+73 
+	tUöt8
+;
+
+	@adam2_env.h
+
+7 #i‚de‡
+_INCLUDE_ADAM2_ENV_H_
+
+
+8 
+	#_INCLUDE_ADAM2_ENV_H_
+
+
+	)
+
+31 
+	#FLASH_ENV_ENTRY_SIZE
+ 128
+
+	)
+
+32 
+	#MAX_ENV_ENTRY
+ 80
+
+	)
+
+34 
+	#MAX_ENV_ERRORS
+ 16
+
+	)
+
+38 *
+	g«me
+;
+
+39 *
+	gvÆ
+;
+
+40 }
+	tt_ív_v¨
+;
+
+42 *
+adam2_ív_gë_vÆue
+(*
+v¨
+);
+
+43 *
+adam2_ív_gë_v¨übÀ
+(
+idx
+);
+
+44 
+adam2_ív_£t_v¨übÀ
+(*
+v¨
+, *
+vÆ
+);
+
+45 
+adam2_ív_un£t_v¨übÀ
+(*
+v¨
+);
+
+46 
+adam2_ív_de‰ag
+();
+
+48 *
+adam2_ív_gë_vÆue_dúe˘
+(*
+v¨
+);
+
+51 *
+ív_gë_ba£
+(*
+block_size
+);
+
+52 
+sys_un£ãnv
+(*);
+
+53 
+sys_£ãnv
+(*, *);
+
+54 *
+sys_gëív
+(*);
+
+55 
+sh_¥öãnv
+();
+
+56 
+öô_ív
+();
+
+57 
+sys_de‰agív
+();
+
+58 
+sys_öôív
+();
+
+59 * 
+sys_gëõnv
+(
+v¨_num
+);
+
+60 * 
+sys_gëiv¨
+ (
+v¨_num
+);
+
+61 
+gë_ív°rög
+(
+ödex
+, *
+buf„r
+);
+
+	@avalanche_dma.h
+
+9 #i‚de‡
+__ASM_MIPS_AVALANCHE_DMA_H
+
+
+10 
+	#__ASM_MIPS_AVALANCHE_DMA_H
+
+
+	)
+
+12 
+	~<löux/c⁄fig.h
+>
+
+13 
+	~<asm/io.h
+>
+
+14 
+	~<löux/•ölock.h
+>
+
+15 
+	~<löux/dñay.h
+>
+
+16 
+	~<asm/sy°em.h
+>
+
+17 
+	~<asm/mach-avÆ™che/gíîic/∑l.h
+>
+
+19 #ifde‡
+HAVE_REALLY_SLOW_DMA_CONTROLLER
+
+
+20 
+	#dma_outb
+ 
+outb_p
+
+
+	)
+
+22 
+	#dma_oué
+ 
+oué
+
+
+	)
+
+25 
+	#dma_öl
+ 
+öl
+
+
+	)
+
+28 
+	#MAX_DMA_CHANNELS
+ 5
+
+	)
+
+36 
+	#MAX_DMA_ADDRESS
+ (
+PAGE_OFFSET
+ + 0x1fffffff)
+
+	)
+
+41 
+	#DMA_CHANNEL0
+ 0x0
+
+	)
+
+42 
+	#DMA0_SOURCE_ADDR
+ 
+AVALANCHE_MCDMA0_CTRL_BASE
+ + 0x0
+
+	)
+
+43 
+	#DMA0_DEST_ADDR
+ 
+AVALANCHE_MCDMA0_CTRL_BASE
+ + 0x4
+
+	)
+
+44 
+	#DMA0_TRANS_CTRL
+ 
+AVALANCHE_MCDMA0_CTRL_BASE
+ + 0x8
+
+	)
+
+47 
+	#DMA_CHANNEL1
+ 0x1
+
+	)
+
+48 
+	#DMA1_SOURCE_ADDR
+ 
+AVALANCHE_MCDMA0_CTRL_BASE
+ + 0x40
+
+	)
+
+49 
+	#DMA1_DEST_ADDR
+ 
+AVALANCHE_MCDMA0_CTRL_BASE
+ + 0x44
+
+	)
+
+50 
+	#DMA1_TRANS_CTRL
+ 
+AVALANCHE_MCDMA0_CTRL_BASE
+ + 0x48
+
+	)
+
+53 
+	#DMA_CHANNEL2
+ 0x2
+
+	)
+
+54 
+	#DMA2_SOURCE_ADDR
+ 
+AVALANCHE_MCDMA0_CTRL_BASE
+ + 0x80
+
+	)
+
+55 
+	#DMA2_DEST_ADDR
+ 
+AVALANCHE_MCDMA0_CTRL_BASE
+ + 0x84
+
+	)
+
+56 
+	#DMA2_TRANS_CTRL
+ 
+AVALANCHE_MCDMA0_CTRL_BASE
+ + 0x88
+
+	)
+
+59 
+	#DMA_CHANNEL3
+ 0x3
+
+	)
+
+60 
+	#DMA3_SOURCE_ADDR
+ 
+AVALANCHE_MCDMA0_CTRL_BASE
+ + 0xC0
+
+	)
+
+61 
+	#DMA3_DEST_ADDR
+ 
+AVALANCHE_MCDMA0_CTRL_BASE
+ + 0xC4
+
+	)
+
+62 
+	#DMA3_TRANS_CTRL
+ 
+AVALANCHE_MCDMA0_CTRL_BASE
+ + 0xC8
+
+	)
+
+65 
+	#DMA_BURST_MODE_1_WORD
+ 0<<(20+0Ë
+
+	)
+
+66 
+	#DMA_BURST_MODE_2_WORD
+ 1<<(20+1Ë
+
+	)
+
+67 
+	#DMA_BURST_MODE_4_WORD
+ 1<<(20+2Ë
+
+	)
+
+69 
+	#DMA_SRC_ADDR_MODE_INCR
+ 0<<(22+0Ë
+
+	)
+
+70 
+	#DMA_SRC_ADDR_MODE_FIXED
+ 1<<(22+2Ë
+
+	)
+
+72 
+	#DMA_DST_ADDR_MODE_INCR
+ 0<<(24+0Ë
+
+	)
+
+73 
+	#DMA_DST_ADDR_MODE_FIXED
+ 1<<(24+2Ë
+
+	)
+
+75 
+	#DMA_CHANNEL_ACTIVE
+ 1<<(30)
+
+	)
+
+76 
+	#DMA_TRANSFER_START
+ 1<<(31Ë
+
+	)
+
+77 
+	#DMA_TRANSFER_LENGTH
+ (0x3FFFC)
+
+	)
+
+79 
+	#DMA_SOURCE
+ 1
+
+	)
+
+80 
+	#DMA_DEST
+ 0
+
+	)
+
+83 
+•ölock_t
+ 
+dma_•ö_lock
+;
+
+85 
+__ölöe__
+ 
+	$˛aim_dma_lock
+()
+
+87 
+Êags
+;
+
+88 
+	`•ö_lock_úqßve
+(&
+dma_•ö_lock
+, 
+Êags
+);
+
+89  
+Êags
+;
+
+90 
+	}
+}
+
+92 
+__ölöe__
+ 
+	$ªÀa£_dma_lock
+(
+Êags
+)
+
+94 
+	`•ö_u∆ock_úqª°‹e
+(&
+dma_•ö_lock
+, 
+Êags
+);
+
+95 
+	}
+}
+
+98 
+__ölöe__
+ 
+	$íabÀ_dma
+(
+dm™r
+)
+
+100 
+dm™r
+)
+
+102 (
+DMA_CHANNEL0
+):
+
+103 
+	`dma_oué
+((
+	`dma_öl
+(
+DMA0_TRANS_CTRL
+Ë| 
+DMA_TRANSFER_START
+), DMA0_TRANS_CTRL);
+
+105 (
+DMA_CHANNEL1
+):
+
+106 
+	`dma_oué
+((
+	`dma_öl
+(
+DMA1_TRANS_CTRL
+Ë| 
+DMA_TRANSFER_START
+), DMA1_TRANS_CTRL);
+
+108 (
+DMA_CHANNEL2
+):
+
+109 
+	`dma_oué
+((
+	`dma_öl
+(
+DMA2_TRANS_CTRL
+Ë| 
+DMA_TRANSFER_START
+), DMA2_TRANS_CTRL);
+
+111 (
+DMA_CHANNEL3
+):
+
+112 
+	`dma_oué
+((
+	`dma_öl
+(
+DMA3_TRANS_CTRL
+Ë| 
+DMA_TRANSFER_START
+), DMA3_TRANS_CTRL);
+
+115 
+	}
+}
+
+117 
+__ölöe__
+ 
+	$dißbÀ_dma
+(
+dm™r
+)
+
+119 
+dm™r
+)
+
+121 (
+DMA_CHANNEL0
+):
+
+122 
+	`dma_oué
+((
+	`dma_öl
+(
+DMA0_TRANS_CTRL
+Ë& ~
+DMA_TRANSFER_START
+), DMA0_TRANS_CTRL);
+
+124 (
+DMA_CHANNEL1
+):
+
+125 
+	`dma_oué
+((
+	`dma_öl
+(
+DMA1_TRANS_CTRL
+Ë& ~
+DMA_TRANSFER_START
+), DMA1_TRANS_CTRL);
+
+127 (
+DMA_CHANNEL2
+):
+
+128 
+	`dma_oué
+((
+	`dma_öl
+(
+DMA2_TRANS_CTRL
+Ë& ~
+DMA_TRANSFER_START
+), DMA2_TRANS_CTRL);
+
+130 (
+DMA_CHANNEL3
+):
+
+131 
+	`dma_oué
+((
+	`dma_öl
+(
+DMA3_TRANS_CTRL
+Ë& ~
+DMA_TRANSFER_START
+), DMA3_TRANS_CTRL);
+
+134 
+	}
+}
+
+144 
+__ölöe__
+ 
+	$£t_dma_mode
+(
+dm™r
+, 
+mode
+)
+
+146 
+dm™r
+)
+
+148 (
+DMA_CHANNEL0
+):
+
+149 
+	`dma_oué
+(((
+	`dma_öl
+(
+DMA0_TRANS_CTRL
+Ë& ~0x03F00000Ë| 
+mode
+), DMA0_TRANS_CTRL);
+
+151 (
+DMA_CHANNEL1
+):
+
+152 
+	`dma_oué
+(((
+	`dma_öl
+(
+DMA1_TRANS_CTRL
+Ë& ~0x03f00000Ë| 
+mode
+), DMA1_TRANS_CTRL);
+
+154 (
+DMA_CHANNEL2
+):
+
+155 
+	`dma_oué
+(((
+	`dma_öl
+(
+DMA2_TRANS_CTRL
+Ë& ~0x03f00000Ë| 
+mode
+), DMA2_TRANS_CTRL);
+
+157 (
+DMA_CHANNEL3
+):
+
+158 
+	`dma_oué
+(((
+	`dma_öl
+(
+DMA3_TRANS_CTRL
+Ë& ~0x03f00000Ë| 
+mode
+), DMA3_TRANS_CTRL);
+
+161 
+	}
+}
+
+163 
+__ölöe__
+ 
+	$£t_dma_addr
+(
+dm™r
+, 
+a
+, 
+§c_de°
+)
+
+165 
+dm™r
+)
+
+167 (
+DMA_CHANNEL0
+):
+
+168 if(
+§c_de°
+ =
+DMA_SOURCE
+)
+
+169 
+	`dma_oué
+–
+a
+, 
+DMA0_SOURCE_ADDR
+);
+
+171 
+	`dma_oué
+–
+a
+, 
+DMA0_DEST_ADDR
+);
+
+173 (
+DMA_CHANNEL1
+):
+
+174 if(
+§c_de°
+ =
+DMA_SOURCE
+)
+
+175 
+	`dma_oué
+–
+a
+, 
+DMA1_SOURCE_ADDR
+);
+
+177 
+	`dma_oué
+–
+a
+, 
+DMA1_DEST_ADDR
+);
+
+179 (
+DMA_CHANNEL2
+):
+
+180 if(
+§c_de°
+ =
+DMA_SOURCE
+)
+
+181 
+	`dma_oué
+(
+a
+, 
+DMA2_SOURCE_ADDR
+);
+
+183 
+	`dma_oué
+(
+a
+, 
+DMA2_DEST_ADDR
+);
+
+185 (
+DMA_CHANNEL3
+):
+
+186 if(
+§c_de°
+ =
+DMA_SOURCE
+)
+
+187 
+	`dma_oué
+–
+a
+, 
+DMA3_SOURCE_ADDR
+);
+
+189 
+	`dma_oué
+–
+a
+, 
+DMA3_DEST_ADDR
+);
+
+192 
+	}
+}
+
+195 
+__ölöe__
+ 
+	$£t_dma_cou¡
+(
+dm™r
+, 
+cou¡
+)
+
+197 
+dm™r
+)
+
+199 (
+DMA_CHANNEL0
+):
+
+200 
+	`dma_oué
+(((
+	`dma_öl
+(
+DMA0_TRANS_CTRL
+Ë& ~0x3FFFFË| 
+cou¡
+), DMA0_TRANS_CTRL);
+
+202 (
+DMA_CHANNEL1
+):
+
+203 
+	`dma_oué
+(((
+	`dma_öl
+(
+DMA1_TRANS_CTRL
+Ë& ~0x3FFFFË| 
+cou¡
+), DMA1_TRANS_CTRL);
+
+205 (
+DMA_CHANNEL2
+):
+
+206 
+	`dma_oué
+(((
+	`dma_öl
+(
+DMA2_TRANS_CTRL
+Ë& ~0x3FFFFË| 
+cou¡
+), DMA2_TRANS_CTRL);
+
+208 (
+DMA_CHANNEL3
+):
+
+209 
+	`dma_oué
+(((
+	`dma_öl
+(
+DMA3_TRANS_CTRL
+Ë& ~0x3FFFFË| 
+cou¡
+), DMA3_TRANS_CTRL);
+
+212 
+	}
+}
+
+223 
+__ölöe__
+ 
+	$gë_dma_ªsidue
+(
+dm™r
+)
+
+226 
+dm™r
+)
+
+228 (
+DMA_CHANNEL0
+):
+
+229  (
+	`dma_öl
+(
+DMA0_TRANS_CTRL
+Ë& 
+DMA_TRANSFER_LENGTH
+);
+
+230 (
+DMA_CHANNEL1
+):
+
+231  (
+	`dma_öl
+(
+DMA1_TRANS_CTRL
+Ë& 
+DMA_TRANSFER_LENGTH
+);
+
+232 (
+DMA_CHANNEL2
+):
+
+233  (
+	`dma_öl
+(
+DMA2_TRANS_CTRL
+Ë& 
+DMA_TRANSFER_LENGTH
+);
+
+234 (
+DMA_CHANNEL3
+):
+
+235  (
+	`dma_öl
+(
+DMA3_TRANS_CTRL
+Ë& 
+DMA_TRANSFER_LENGTH
+);
+
+239 
+	}
+}
+
+245 
+ªque°_dma
+(
+dm™r
+, c⁄° * 
+devi˚_id
+);
+
+246 
+‰ì_dma
+(
+dm™r
+);
+
+248 #ifde‡
+CONFIG_PCI
+
+
+249 
+iß_dma_bridge_buggy
+;
+
+251 
+	#iß_dma_bridge_buggy
+ (0)
+
+	)
+
+	@avalanche_intc.h
+
+26 #i‚de‡
+_AVALANCHE_INTC_H
+
+
+27 
+	#_AVALANCHE_INTC_H
+
+
+	)
+
+29 
+	#MIPS_EXCEPTION_OFFSET
+ 8
+
+	)
+
+32 
+	~<löux/öãºu±.h
+>
+
+33 
+	~<asm/mach-avÆ™che/gíîic/∑l.h
+>
+
+38 
+	#AVINTNUM
+(
+x
+Ë((xË- 
+MIPS_EXCEPTION_OFFSET
+)
+
+	)
+
+44 
+	#LNXINTNUM
+(
+x
+)((xË+ 
+MIPS_EXCEPTION_OFFSET
+)
+
+	)
+
+48 
+	#AVALANCHE_INT_END_PRIMARY
+ (40 + 
+MIPS_EXCEPTION_OFFSET
+)
+
+	)
+
+49 
+	#AVALANCHE_INT_END_SECONDARY
+ (32 + 
+AVALANCHE_INT_END_PRIMARY
+)
+
+	)
+
+51 
+	#AVALANCHE_INT_END_PRIMARY_REG1
+ 32
+
+	)
+
+52 
+	#AVALANCHE_INT_END_PRIMARY_REG2
+ 40
+
+	)
+
+54 
+	#AVALANCHE_INTC_END
+ 
+AVALANCHE_INT_END_SECONDARY
+
+
+	)
+
+56 #i‡
+deföed
+(
+CONFIG_MIPS_AVALANCHE_VLYNQ
+)
+
+57 
+	#AVALANCHE_INT_END_LOW_VLYNQ
+ (
+AVALANCHE_INTC_END
+ + 32)
+
+	)
+
+59 #ifde‡
+AVALANCHE_VLYNQ_HIGH_CONTROL_BASE
+
+
+60 
+	#AVALANCHE_INT_END_VLYNQ
+ (
+AVALANCHE_INTC_END
+ + 32 * 2)
+
+	)
+
+62 
+	#AVALANCHE_INT_END_VLYNQ
+ (
+AVALANCHE_INTC_END
+ + 32 * 1)
+
+	)
+
+65 #i‡
+deföed
+–
+CONFIG_MIPS_AVALANCHE_PCI
+ )
+
+66 
+	#AVALANCHE_INT_PCI_BEGIN
+ ( 
+AVALANCHE_INT_END_VLYNQ
+ + 1 )
+
+	)
+
+67 
+	#AVALANCHE_INT_PCI_END
+ ( 
+AVALANCHE_INT_PCI_BEGIN
+ + 4 )
+
+	)
+
+68 
+	#AVALANCHE_INT_END
+ 
+AVALANCHE_INT_PCI_END
+
+
+	)
+
+69 
+	#AV_PCI_INTA_SWIRQ
+ 
+AVALANCHE_INT_PCI_BEGIN
+
+
+	)
+
+70 
+	#AV_PCI_INTD_SWIRQ
+ 
+AVALANCHE_INT_PCI_END
+
+
+	)
+
+72 
+	#AVALANCHE_INT_END
+ 
+AVALANCHE_INT_END_VLYNQ
+
+
+	)
+
+75 #i‡
+deföed
+–
+CONFIG_MIPS_AVALANCHE_PCI
+ )
+
+76 
+	#AVALANCHE_INT_PCI_BEGIN
+ ( 
+AVALANCHE_INTC_END
+ + 1 )
+
+	)
+
+77 
+	#AVALANCHE_INT_PCI_END
+ ( 
+AVALANCHE_INT_PCI_BEGIN
+ + 4 )
+
+	)
+
+78 
+	#AVALANCHE_INT_END
+ 
+AVALANCHE_INT_PCI_END
+
+
+	)
+
+79 
+	#AV_PCI_INTA_SWIRQ
+ 
+AVALANCHE_INT_PCI_BEGIN
+
+
+	)
+
+80 
+	#AV_PCI_INTD_SWIRQ
+ 
+AVALANCHE_INT_PCI_END
+
+
+	)
+
+82 
+	#AVALANCHE_INT_END
+ 
+AVALANCHE_INTC_END
+
+
+	)
+
+89 
+	savÆ™che_ötc_¥iv©e_t
+
+
+91 (*
+	mav_£t_úq_pﬁ_‚
+)(, );
+
+92 (*
+	mav_gë_úq_pﬁ_‚
+)();
+
+93 (*
+	mav_£t_úq_ty≥_‚
+)(, );
+
+94 (*
+	mav_gë_úq_ty≥_‚
+)();
+
+96 (*
+	mav_dis_úq_‚
+)();
+
+97 (*
+	mav_í_úq_‚
+)();
+
+98 (*
+	mav_ªq_úq_‚
+)(, 
+úqªtu∫_t
+ (*
+h™dÀr
+)(, *, 
+	m±_ªgs
+ *), , const * , * );
+
+99 (*
+	mav_‰ì_úq_‚
+)(, *);
+
+100 (*
+	mav_úq_li°_‚
+)(*);
+
+104 
+	savÆ™che_ötc_ve˘_t
+
+
+106 
+úq_desc_t
+ *
+	múq_desc
+;
+
+107 
+avÆ™che_ötc_¥iv©e_t
+ *
+	m¥iv
+;
+
+111 
+avÆ™che_ötc_£t_desc
+(
+úq_n
+, 
+avÆ™che_ötc_ve˘_t
+ 
+ve˘
+);
+
+112 
+avÆ™che_ötc_ve˘_t
+* 
+avÆ™che_ötc_gë_desc
+(
+úq_n
+);
+
+121 
+	#AVALANCHE_ICTRL_REGS_BASE
+ 
+AVALANCHE_INTC_BASE
+
+
+	)
+
+126 
+	#AVALANCHE_ECTRL_REGS_BASE
+ (
+AVALANCHE_ICTRL_REGS_BASE
+ + 0x80)
+
+	)
+
+132 
+	#AVALANCHE_IPACE_REGS_BASE
+ (
+AVALANCHE_ICTRL_REGS_BASE
+ + 0xA0)
+
+	)
+
+139 
+	#AVALANCHE_CHCTRL_REGS_BASE
+ (
+AVALANCHE_ICTRL_REGS_BASE
+ + 0x200)
+
+	)
+
+142 
+	savÆ™che_i˘æ_ªgs
+
+
+144 vﬁ©ûê
+	möt§1
+;
+
+145 vﬁ©ûê
+	möt§2
+;
+
+146 vﬁ©ûê
+	munu£d1
+;
+
+147 vﬁ©ûê
+	munu£d2
+;
+
+148 vﬁ©ûê
+	möt¸1
+;
+
+149 vﬁ©ûê
+	möt¸2
+;
+
+150 vﬁ©ûê
+	munu£d3
+;
+
+151 vﬁ©ûê
+	munu£d4
+;
+
+152 vﬁ©ûê
+	möã§1
+;
+
+153 vﬁ©ûê
+	möã§2
+;
+
+154 vﬁ©ûê
+	munu£d5
+;
+
+155 vﬁ©ûê
+	munu£d6
+;
+
+156 vﬁ©ûê
+	möã¸1
+;
+
+157 vﬁ©ûê
+	möã¸2
+;
+
+158 vﬁ©ûê
+	munu£d7
+;
+
+159 vﬁ©ûê
+	munu£d8
+;
+
+160 vﬁ©ûê
+	mpötú
+;
+
+161 vﬁ©ûê
+	mötm§
+;
+
+162 vﬁ©ûê
+	munu£d9
+;
+
+163 vﬁ©ûê
+	munu£d10
+;
+
+164 vﬁ©ûê
+	möçﬁr1
+;
+
+165 vﬁ©ûê
+	möçﬁr2
+;
+
+166 vﬁ©ûê
+	munu£d11
+;
+
+167 vﬁ©ûê
+	munu£d12
+;
+
+168 vﬁ©ûê
+	möây¥1
+;
+
+169 vﬁ©ûê
+	möây¥2
+;
+
+172 
+	savÆ™che_ex˘æ_ªgs
+
+
+174 vﬁ©ûê
+	mex§
+;
+
+175 vﬁ©ûê
+	mª£rved
+;
+
+176 vﬁ©ûê
+	mex¸
+;
+
+177 vﬁ©ûê
+	mª£rved1
+;
+
+178 vﬁ©ûê
+	mexõ§
+;
+
+179 vﬁ©ûê
+	mª£rved2
+;
+
+180 vﬁ©ûê
+	mexõ¸
+;
+
+182 
+	savÆ™che_ùa˚_ªgs
+
+
+185 vﬁ©ûê
+	mùa˚p
+;
+
+186 vﬁ©ûê
+	mùa˚m≠
+;
+
+187 vﬁ©ûê
+	mùa˚max
+;
+
+189 
+	savÆ™che_ch™√l_öt_numbî
+
+
+191 vﬁ©ûê
+	mcöär
+[40];
+
+194 
+	savÆ™che_öãºu±_löe_to_ch™√l
+
+
+196 
+	möt_löe
+[40];
+
+202 
+avÆ™che_öt_£t
+(
+ch™√l
+, 
+löe
+);
+
+204 #i‡
+deföed
+(
+CONFIG_AVALANCHE_INTC_PACING
+)
+
+205 
+avÆ™che_ªque°_öå_∑cög
+(
+úq_ƒ
+, 
+blk_num
+,
+
+206 
+∑˚_vÆue
+);
+
+207 
+avÆ™che_‰ì_öå_∑cög
+(
+blk_num
+);
+
+210 #i‡
+deföed
+(
+CONFIG_AVALANCHE_INTC_TYPE
+)
+
+211 
+avÆ™che_öå_ty≥_£t
+(
+úq_ƒ
+, 
+ty≥_vÆ
+);
+
+212 
+avÆ™che_öå_ty≥_gë
+(
+úq_ƒ
+);
+
+215 
+avÆ™che_öå_pﬁ¨ôy_£t
+(
+úq_ƒ
+, 
+ty≥_vÆ
+);
+
+216 
+avÆ™che_öå_pﬁ¨ôy_gë
+(
+úq_ƒ
+);
+
+	@avalanche_pci.h
+
+1 #i‡!
+deföed
+ ( 
+__AVALANCHE_PCI_H_
+ )
+
+2 
+	#__AVALANCHE_PCI_H_
+
+
+	)
+
+4 
+	~"asm/mach-avÆ™che/gíîic/∑l.h
+"
+
+6 
+	#AV_PCI_HWIRQ
+ 
+AVALANCHE_PCI
+
+
+	)
+
+7 
+	#AV_PCI_HW_BASE
+ 
+AV_PCI_HWIRQ
+
+
+	)
+
+8 
+	#AV_PCI_HW_END
+ 
+AV_PCI_HWIRQ
+
+
+	)
+
+9 
+	#AV_Y_INTA_BIT
+ 16
+
+	)
+
+11 
+	#AV_PCI_SPEED
+ 33
+
+	)
+
+12 
+	#AV_PCI_MAX_GRANT
+ 255
+
+	)
+
+22 
+	#AV_PCI_BASE
+ 
+AVALANCHE_PCI_CFG_BASE
+
+
+	)
+
+23 
+	#AV_PCI_MASTER_CONTROL
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x310 ) )
+
+	)
+
+24 
+	#AV_PCI_ARBITER_CONTROL
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x184 ) )
+
+	)
+
+25 
+	#AV_PCI_COMMAND
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x308 ) )
+
+	)
+
+26 
+	#AV_PCI_ADDRESS
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x304 ) )
+
+	)
+
+27 
+	#AV_PCI_DATA
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x300 ) )
+
+	)
+
+28 
+	#AV_PCI_INTR_CLEAR
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x14 ) )
+
+	)
+
+29 
+	#AV_PCI_INTR_STATE
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x10 ) )
+
+	)
+
+30 
+	#AV_PCI_INTR_ENABLE
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x20 ) )
+
+	)
+
+31 
+	#AV_PCI_INTR_DISABLE
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x24 ) )
+
+	)
+
+32 
+	#AV_PCI_BE_INTR_ENABLE
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x30 ) )
+
+	)
+
+33 
+	#AV_PCI_BE_INTR_DISABLE
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x34 ) )
+
+	)
+
+34 
+	#AV_PCI_SLAVE_CACHE
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x10C ) )
+
+	)
+
+35 
+	#AV_PCI_SLAVE_MASK_0
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x110 ) )
+
+	)
+
+36 
+	#AV_PCI_SLAVE_TRANS_0
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x1c0 ) )
+
+	)
+
+37 
+	#AV_PCI_CFG_DONE_REG
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x180 ) )
+
+	)
+
+38 
+	#AV_PCI_SLAVE_CONTROL
+ 
+AV_PCI_CFG_DONE_REG
+
+
+	)
+
+39 
+	#AV_PCI_READ_CFG
+ 0x1
+
+	)
+
+40 
+	#AV_PCI_WRITE_CFG
+ 0x0
+
+	)
+
+41 
+	#AV_PCI_READ_IO
+ 0x5
+
+	)
+
+42 
+	#AV_PCI_WRITE_IO
+ 0x4
+
+	)
+
+43 
+	#AV_PCI_RUN_COMMAND
+ 0x2
+
+	)
+
+44 
+	#AV_PCI_BUSY_MASK
+ 0x80000000
+
+	)
+
+45 
+	#AV_PCI_BUSY
+ 0
+
+	)
+
+46 
+	#AV_PCIIF_MASTER_DEVICE
+ 0x10000
+
+	)
+
+47 
+	#AV_PCI_ALL_BYTES
+ 0xf0
+
+	)
+
+48 
+	#AV_PCI_CFG_DONE
+ 0x1
+
+	)
+
+49 
+	#AV_PCI_ENABLE_BUSMASTER
+ 0x700
+
+	)
+
+50 
+	#AV_PCI_ARBITER_ON
+ 0x8000000‡
+
+	)
+
+51 
+	#AV_PCI_VBUS_SPACE_BEGIN
+ 0x40000000
+
+	)
+
+52 
+	#AV_PCI_VBUS_SPACE_END
+ 0x7fffffff
+
+	)
+
+53 
+	#AV_PCI_MASTER_ABORT
+ 0x4
+
+	)
+
+54 
+	#AV_PCI_TARGET_ABORT
+ 0x2
+
+	)
+
+56 
+	#AV_PCI_SLAVE_0_ENABLE
+ 0x00010000
+
+	)
+
+57 
+	#AV_PCI_SLAVE_1_ENABLE
+ 0x00020000
+
+	)
+
+58 
+	#AV_PCI_SLAVE_2_ENABLE
+ 0x00040000
+
+	)
+
+59 
+	#AV_PCI_SLAVE_3_ENABLE
+ 0x00080000
+
+	)
+
+60 
+	#AV_PCI_SLAVE_4_ENABLE
+ 0x00100000
+
+	)
+
+61 
+	#AV_PCI_SLAVE_5_ENABLE
+ 0x00200000
+
+	)
+
+63 
+	#AV_PCI_SLAVE_MASK_VALUE
+ 0xe0000000
+
+	)
+
+64 
+	#AV_PCI_SLAVE_0_MIRROR
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x1e0 ) )
+
+	)
+
+65 
+	#AV_PCI_SLAVE_0_BASE
+ 0x00000000
+
+	)
+
+66 
+	#AV_PCI_SLAVE_CMD_STATUS
+ (*(vﬁ©ûê*Ë–
+AV_PCI_BASE
+ + 0x104 ) )
+
+	)
+
+67 
+	#AV_PCI_SLAVE_RUN_CMD
+ 0xf0000006
+
+	)
+
+68 
+	#AV_PCI_BUSMASTER_ENABLE
+ 0x4
+
+	)
+
+69 
+	#AV_PCI_MEMRESPONSE_ENABLE
+ 0x2
+
+	)
+
+70 
+	#AV_PCI_IORESPONSE_ENABLE
+ 0x1
+
+	)
+
+71 
+	#AV_PCI_PREFETCH_ENABLE
+ (1<<3)
+
+	)
+
+72 
+	#PREFETCH_SIZE_32
+ (1<<5)
+
+	)
+
+73 
+	#AV_PCI_SLAVE_START
+ ( 
+AV_PCI_BUSMASTER_ENABLE
+ | 
+AV_PCI_MEMRESPONSE_ENABLE
+ | 
+AV_PCI_IORESPONSE_ENABLE
+ )
+
+	)
+
+	@avalanche_vlynq_config.h
+
+1 #i‚de‡
+_AV_VL_CFG_H_
+
+
+2 
+	#_AV_VL_CFG_H_
+
+
+	)
+
+4 
+	~"∑l.h
+"
+
+6 * (*
+	tAV_VL_GETENV
+)(*
+	tív
+);
+
+7 (*
+	tAV_VL_PRINTF
+)(*
+	tf‹m©
+, ...);
+
+9 
+I¡32
+ 
+	`avÆ™che_vlynq_£t_hw_ª£t_öfo
+(
+Uöt32
+ 
+roŸ_ba£_addr
+, Uöt32 
+zîo_ba£d_h›
+,
+
+10 
+Uöt32
+ 
+gpio_bô
+, 
+Boﬁ
+ 
+gpio_pﬁ
+);
+
+12 
+I¡32
+ 
+	`avÆ™che_vlynq_íumî©e
+(
+Uöt32
+ 
+cvr
+, Uöt32 
+roŸ_vlynq_vút_ba£
+,
+
+13 
+Uöt32
+ 
+tx_vút_p‹èl
+);
+
+	@avalanche_vlynq_intc.h
+
+1 #i‚de‡
+_AVALANCHE_VLYNQ_INTC_H_
+
+
+2 
+	#_AVALANCHE_VLYNQ_INTC_H_
+
+
+	)
+
+4 
+	~<löux/c⁄fig.h
+>
+
+5 
+	~<asm/úq.h
+>
+
+6 
+	~<asm/mach-avÆ™che/gíîic/∑l_vlynq.h
+>
+
+7 
+	~<asm/mach-avÆ™che/gíîic/avÆ™che_ötc.h
+>
+
+9 
+avÆ™che_vlynq_gë_sys_úq_num
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+úq
+);
+
+11 
+	#VLYNQINTNUM
+(
+vlynq
+, 
+úq
+Ë
+	`avÆ™che_vlynq_gë_sys_úq_num
+(vlynq, irq)
+
+	)
+
+13 
+avÆ™che_vlynq_dißbÀ_úq
+(
+úq
+);
+
+14 
+avÆ™che_vlynq_íabÀ_úq
+(
+úq
+);
+
+16 
+avÆ™che_vlynq_ªque°_úq
+(
+úq
+, 
+	$úqªtu∫_t
+ (*
+h™dÀr
+)(, *, 
+±_ªgs
+ *),
+
+17 
+úqÊags
+, c⁄° * 
+dev«me
+, *
+dev_id
+);
+
+18 
+	`avÆ™che_vlynq_‰ì_úq
+(
+úq
+, *
+dev_id
+);
+
+20 
+	`avÆ™che_vlynq_£t_úq_pﬁ¨ôy
+(
+úq
+, 
+pﬁ
+);
+
+21 
+	`avÆ™che_vlynq_gë_úq_pﬁ¨ôy
+(
+úq
+);
+
+23 
+	`avÆ™che_vlynq_£t_úq_ty≥
+(
+úq
+, 
+vÆ
+);
+
+24 
+	`avÆ™che_vlynq_gë_úq_ty≥
+(
+úq
+);
+
+26 
+	`avÆ™che_vlynq_úq_li°
+(*
+buf
+);
+
+28 
+	`avÆ™che_vlynq_gë_úq_cou¡
+();
+
+	@csl_defs.h
+
+30 #i‚de‡
+__CSL_DEFS_H__
+
+
+31 
+	#__CSL_DEFS_H__
+
+
+	)
+
+33 
+	~"_ti°dty≥s.h
+"
+
+43 
+	#CSL_IOCTL_SHIFT
+ (0)
+
+	)
+
+45 
+	#CSL_IOCTL_MASK
+ (0xFF)
+
+	)
+
+48 
+	#CSL_IOCTL
+(
+io˘l
+Ë((io˘»& 
+CSL_IOCTL_MASK
+Ë>> 
+CSL_IOCTL_SHIFT
+)
+
+	)
+
+50 * 
+	tCSL_ResH™dÀ
+;
+
+51 
+I¡16
+ 
+	tCSL_ModuÀId
+;
+
+52 
+Uöt16
+ 
+	tCSL_BôMask16
+;
+
+53 
+Uöt32
+ 
+	tCSL_BôMask32
+;
+
+62 vﬁ©ûê
+	tUöt16
+ 
+	tCSL_Reg16
+;
+
+63 vﬁ©ûê
+	tUöt32
+ 
+	tCSL_Reg32
+;
+
+65 
+I¡16
+ 
+	tCSL_Sètus
+;
+
+66 
+I¡16
+ 
+	tCSL_In°Num
+;
+
+67 
+I¡16
+ 
+	tCSL_ChaNum
+;
+
+71 
+	gCSL_FAIL
+ = 0,
+
+72 
+	gCSL_PASS
+ = 1
+
+73 } 
+	tCSL_Te°
+;
+
+75 #i‚de‡
+NULL
+
+
+76 
+	#NULL
+ ((*)0Ë
+
+	)
+
+79 
+	#CFG_INCLUDE_CSL_RESOURCE_CHECK
+ 1
+
+	)
+
+81 #ifde‡
+CFG_INCLUDE_CSL_RESOURCE_CHECK
+
+
+83 
+I¡16
+ 
+	tCSL_Uid
+;
+
+84 
+Uöt32
+ 
+	tCSL_Xio
+;
+
+88 
+CSL_Uid
+ 
+	guid
+;
+
+89 
+CSL_Xio
+ 
+	gxio
+;
+
+90 } 
+	tCSL_ResAârs
+;
+
+146 
+	#CSL_FMK
+(
+PER_REG_FIELD
+, 
+vÆ
+Ë\
+
+	)
+
+147 (((
+	gvÆ
+Ë<< 
+	gCSL_
+##
+	gPER_REG_FIELD
+##
+	g_SHIFT
+Ë& CSL_##PER_REG_FIELD##
+	g_MASK
+)
+
+160 
+	#CSL_FMKT
+(
+PER_REG_FIELD
+, 
+TOKEN
+Ë\
+
+	)
+
+161 
+CSL_FMK
+(
+PER_REG_FIELD
+, 
+CSL_
+##PER_REG_FIELD##
+_
+##
+TOKEN
+)
+
+175 
+	#CSL_FMKR
+(
+msb
+, 
+lsb
+, 
+vÆ
+Ë\
+
+	)
+
+176 (((
+	gvÆ
+Ë& ((1 << ((
+	gmsb
+Ë- (
+	glsb
+) + 1)) - 1)) << (lsb))
+
+194 
+	#CSL_FEXT
+(
+ªg
+, 
+PER_REG_FIELD
+Ë\
+
+	)
+
+195 (((
+	gªg
+Ë& 
+	gCSL_
+##
+	gPER_REG_FIELD
+##
+	g_MASK
+Ë>> CSL_##PER_REG_FIELD##
+	g_SHIFT
+)
+
+209 
+	#CSL_FEXTR
+(
+ªg
+, 
+msb
+, 
+lsb
+Ë\
+
+	)
+
+210 (((
+	gªg
+Ë>> (
+	glsb
+)Ë& ((1 << ((
+	gmsb
+) - (lsb) + 1)) - 1))
+
+260 
+	#CSL_FINS
+(
+ªg
+, 
+PER_REG_FIELD
+, 
+vÆ
+Ë\
+
+	)
+
+261 ((
+	gªg
+Ë((
+ªg
+Ë& ~
+CSL_
+##
+PER_REG_FIELD
+##
+_MASK
+)\
+
+262 | 
+CSL_FMK
+(
+PER_REG_FIELD
+, 
+vÆ
+))
+
+264 
+	#CSL_FINST
+(
+ªg
+, 
+PER_REG_FIELD
+, 
+TOKEN
+)\
+
+	)
+
+265 
+CSL_FINS
+((
+ªg
+), 
+PER_REG_FIELD
+, 
+CSL_
+##PER_REG_FIELD##
+_
+##
+TOKEN
+)
+
+267 
+	#CSL_FINSR
+(
+ªg
+, 
+msb
+, 
+lsb
+, 
+vÆ
+)\
+
+	)
+
+268 ((
+	gªg
+Ë((
+ªg
+Ë&~ (((1 << ((
+msb
+Ë- (
+lsb
+) + 1)) - 1) << (lsb)))\
+
+269 | 
+CSL_FMKR
+(
+msb
+, 
+lsb
+, 
+vÆ
+))
+
+290 
+	#CSL_SOK
+ (1Ë
+
+	)
+
+291 
+	#CSL_ESYS_FAIL
+ (-1Ë
+
+	)
+
+292 
+	#CSL_ESYS_INUSE
+ (-2Ë
+
+	)
+
+293 
+	#CSL_ESYS_XIO
+ (-3Ë
+
+	)
+
+294 
+	#CSL_ESYS_OVFL
+ (-4Ë
+
+	)
+
+295 
+	#CSL_ESYS_BADHANDLE
+ (-5Ë
+
+	)
+
+296 
+	#CSL_ESYS_INVPARAMS
+ (-6Ë
+
+	)
+
+297 
+	#CSL_ESYS_INVCMD
+ (-7Ë
+
+	)
+
+298 
+	#CSL_ESYS_INVQUERY
+ (-8Ë
+
+	)
+
+299 
+	#CSL_ESYS_NOTSUPPORTED
+ (-9Ë
+
+	)
+
+300 
+	#CSL_ESYS_LAST
+ (-32Ë
+
+	)
+
+	@cslr_cppi4.h
+
+30 #i‚de‡
+__CSLR_CPPI4_MGR_H__
+
+
+31 
+	#__CSLR_CPPI4_MGR_H__
+
+
+	)
+
+33 
+	~"c¶_defs.h
+"
+
+47 
+CSL_Reg32
+ 
+	mQueue
+[4];
+
+49 } 
+	tCSL_Tx_Ch_Push_Queue_Regs
+;
+
+56 
+CSL_Tx_Ch_Push_Queue_Regs
+* 
+	tCSL_Tx_PushQ_RegsOvly
+;
+
+70 
+CSL_Reg32
+ 
+	mQueue
+[4];
+
+72 } 
+	tCSL_Rx_Ch_P›_Queue_Regs
+;
+
+79 
+CSL_Rx_Ch_P›_Queue_Regs
+* 
+	tCSL_Rx_P›Q_RegsOvly
+;
+
+93 
+CSL_Reg32
+ 
+	mQueue
+;
+
+94 
+CSL_Reg32
+ 
+	mª£rved
+;
+
+96 } 
+	tCSL_Rx_Fªe_Queue_Regs
+;
+
+103 
+CSL_Rx_Fªe_Queue_Regs
+* 
+	tCSL_Rx_FªeQ_RegsOvly
+;
+
+117 
+CSL_Reg32
+ 
+	mRe£rved
+[128];
+
+120 
+CSL_Rx_Fªe_Queue_Regs
+ 
+	mRx_Fªe_Desc_Queue
+[4];
+
+122 
+CSL_Reg32
+ 
+	mRe£rved6
+[888];
+
+125 
+CSL_Reg32
+ 
+	mTx_Com∂ëi⁄_Queue_I¡_Mask_Së
+;
+
+126 
+CSL_Reg32
+ 
+	mTx_Com∂ëi⁄_Queue_I¡_Mask_CÀ¨
+;
+
+127 
+CSL_Reg32
+ 
+	mTx_Com∂ëi⁄_Queue_I¡_EOI
+;
+
+128 
+CSL_Reg32
+ 
+	mRe£rved7
+[13];
+
+129 
+CSL_Reg32
+ 
+	mRx_Queue_I¡_Mask_Së
+;
+
+130 
+CSL_Reg32
+ 
+	mRx_Queue_I¡_Mask_CÀ¨
+;
+
+131 
+CSL_Reg32
+ 
+	mRx_Queue_I¡_EOI
+;
+
+132 
+CSL_Reg32
+ 
+	mRe£rved8
+[1];
+
+133 
+CSL_Reg32
+ 
+	mRx_Fªe_Buf„r_Desc_Sèrv_Cou¡
+;
+
+134 
+CSL_Reg32
+ 
+	mRe£rved9
+[9];
+
+135 
+CSL_Reg32
+ 
+	mRevisi⁄
+;
+
+136 
+CSL_Reg32
+ 
+	mSo·_Re£t
+;
+
+137 
+CSL_Reg32
+ 
+	mRe£rved10
+[4064];
+
+141 
+CSL_Tx_Ch_Push_Queue_Regs
+ 
+	mTx_Queue
+[18];
+
+184 
+CSL_Reg32
+ 
+	mRe£rved26
+[1976];
+
+187 
+CSL_Reg32
+ 
+	mTx_Com∂ëi⁄_Queue
+[4];
+
+188 
+CSL_Reg32
+ 
+	mRe£rved27
+[508];
+
+192 
+CSL_Rx_Ch_P›_Queue_Regs
+ 
+	mRx_Queue
+[8];
+
+194 } 
+	tCSL_QueueMgr_Regs
+;
+
+201 
+CSL_QueueMgr_Regs
+ *
+	tCSL_QueueMgr_RegsOvly
+;
+
+215 
+CSL_Reg32
+ 
+	mCfgA
+;
+
+216 
+CSL_Reg32
+ 
+	mCfgB
+;
+
+218 } 
+	tCSL_Ch_Cfg_A_B_Regs
+;
+
+232 
+CSL_Ch_Cfg_A_B_Regs
+ 
+	mTx_Ch_Cfg
+;
+
+233 
+CSL_Ch_Cfg_A_B_Regs
+ 
+	mRx_Ch_Cfg
+;
+
+236 } 
+	tCSL_Ch_Cfg_Regs
+;
+
+251 
+CSL_Ch_Cfg_Regs
+ 
+	mCh_Cfg
+[18];
+
+252 
+CSL_Reg32
+ 
+	mRe£rved
+[952];
+
+254 
+CSL_Reg32
+ 
+	mTórdown_Desc_Aºay_På
+;
+
+255 
+CSL_Reg32
+ 
+	mTórdown_Desc_Size
+;
+
+256 
+CSL_Reg32
+ 
+	mRe£rved29
+[1];
+
+257 
+CSL_Reg32
+ 
+	mRevisi⁄
+;
+
+258 } 
+	tCSL_Cµi4Dma_Regs
+;
+
+260 
+	#REG_A
+ 0
+
+	)
+
+261 
+	#REG_B
+ 1
+
+	)
+
+264 
+	#TXCFG_DESC_COPY_BYTECOUNT_MASK
+ (0x7F << 0)
+
+	)
+
+265 
+	#TXCFG_DESC_COPY_BYTECOUNT_SHIFT
+ 0
+
+	)
+
+266 
+	#TXCFG_ENABLE_MASK
+ (0x1 << 31)
+
+	)
+
+267 
+	#TXCFG_ENABLE_SHIFT
+ 31
+
+	)
+
+268 
+	#TXCFG_TEARDOWN_MASK
+ (0x1 << 30)
+
+	)
+
+269 
+	#TXCFG_TEARDOWN_SHIFT
+ 30
+
+	)
+
+270 
+	#TXCFG_ENDIAN_MASK
+ (0x1 << 16)
+
+	)
+
+271 
+	#TXCFG_ENDIAN_SHIFT
+ 16
+
+	)
+
+272 
+	#TXCFG_CHMODE_MASK
+ (0x1 << 12)
+
+	)
+
+273 
+	#TXCFG_CHMODE_SHIFT
+ 12
+
+	)
+
+274 
+	#TXCFG_PKTTYPE_MASK
+ (0xF << 8)
+
+	)
+
+275 
+	#TXCFG_PKTTYPE_SHIFT
+ 8
+
+	)
+
+276 
+	#TXCFG_CQINDEX_MASK
+ (0x7 << 0)
+
+	)
+
+277 
+	#TXCFG_CQINDEX_SHIFT
+ 0
+
+	)
+
+278 
+	#RXCFG_FBQ3INDEX_MASK
+ (0x3 << 24)
+
+	)
+
+279 
+	#RXCFG_FBQ3INDEX_SHIFT
+ 24
+
+	)
+
+280 
+	#RXCFG_FBQ2INDEX_MASK
+ (0x3 << 16)
+
+	)
+
+281 
+	#RXCFG_FBQ2INDEX_SHIFT
+ 16
+
+	)
+
+282 
+	#RXCFG_FBQ1INDEX_MASK
+ (0x3 << 8)
+
+	)
+
+283 
+	#RXCFG_FBQ1INDEX_SHIFT
+ 8
+
+	)
+
+284 
+	#RXCFG_FBQ0INDEX_MASK
+ (0x3 << 0)
+
+	)
+
+285 
+	#RXCFG_FBQ0INDEX_SHIFT
+ 0
+
+	)
+
+286 
+	#RXCFG_ENABLE_MASK
+ (0x1 << 31)
+
+	)
+
+287 
+	#RXCFG_ENABLE_SHIFT
+ 31
+
+	)
+
+288 
+	#RXCFG_TEARDOWN_MASK
+ (0x1 << 30)
+
+	)
+
+289 
+	#RXCFG_TEARDOWN_SHIFT
+ 30
+
+	)
+
+290 
+	#RXCFG_ENDIAN_MASK
+ (0x1 << 26)
+
+	)
+
+291 
+	#RXCFG_ENDIAN_SHIFT
+ 26
+
+	)
+
+292 
+	#RXCFG_CHMODE_MASK
+ (0x1 << 25)
+
+	)
+
+293 
+	#RXCFG_CHMODE_SHIFT
+ 25
+
+	)
+
+294 
+	#RXCFG_ERRHANDLING_MASK
+ (0x1 << 24)
+
+	)
+
+295 
+	#RXCFG_ERRHANDLING_SHIFT
+ 24
+
+	)
+
+296 
+	#RXCFG_SOPOFFSET_MASK
+ (0xFF << 16)
+
+	)
+
+297 
+	#RXCFG_SOPOFFSET_SHIFT
+ 16
+
+	)
+
+298 
+	#RXCFG_FDPINDEX_MASK
+ (0x1 << 12)
+
+	)
+
+299 
+	#RXCFG_FDPINDEX_SHIFT
+ 12
+
+	)
+
+300 
+	#RXCFG_RQINDEX_MASK
+ (0xFFF << 0)
+
+	)
+
+301 
+	#RXCFG_RQINDEX_SHIFT
+ 0
+
+	)
+
+307 vﬁ©ûê
+	tCSL_Cµi4Dma_Regs
+ *
+	tCSL_Cµi4Dma_RegsOvly
+;
+
+	@env.h
+
+28 #i‚de‡
+_ENV_H_
+
+
+29 
+	#_ENV_H_
+
+
+	)
+
+31 #ifde‡
+_STANDALONE
+
+
+32 
+	~"sysc⁄f.h
+"
+
+35 
+EnvInô
+();
+
+36 *
+ív_gë_ba£
+(*
+block_size
+);
+
+37 
+sys_un£ãnv
+(const *);
+
+38 
+sys_£ãnv
+(const *, const *);
+
+39 *
+sys_gëív
+(const *);
+
+40 
+sh_¥öãnv
+();
+
+41 
+öô_ív
+();
+
+42 
+sys_de‰agív
+();
+
+43 
+sys_öôív
+();
+
+44 * 
+sys_gëõnv
+(
+v¨_num
+);
+
+45 * 
+sys_gëiv¨
+ (
+v¨_num
+);
+
+46 
+gë_ív°rög
+(
+ödex
+, *
+buf„r
+);
+
+48 
+	st_ív_v¨
+ {
+
+49 
+	mv¨
+;
+
+50 * 
+	mvÆ
+;
+
+51 }
+	tt_ív_v¨
+;
+
+53 #ifde‡
+FTP_SERVER_SUPPORT
+
+
+54 #i‚de‡
+ENV_SPACE_SIZE
+
+
+55 
+	#ENV_SPACE_SIZE
+ (10 * 1024)
+
+	)
+
+58 
+	#AUTO_DEFRAG_ENVIRONMENT
+ 
+TRUE
+
+
+	)
+
+	@env_backcmpt.h
+
+10 
+	~<sbl/ív.h
+>
+
+11 
+	~<sbl/°ddef.h
+>
+
+18 
+	sADAM2ENVDESC
+ {
+
+19 *
+	m√w_nm
+;
+
+20 *
+	mnm
+;
+
+21 } 
+	tADAM2ENVDESC
+;
+
+22 
+ADAM2ENVDESC
+ 
+	gív_adam2_Æüs
+[] = {
+
+	@haltypes.h
+
+15 #i‚de‡
+__HAL_TYPES_H__
+
+
+16 
+	#__HAL_TYPES_H__
+
+
+	)
+
+18 
+	tINT8
+;
+
+19 
+	tINT16
+;
+
+20 
+	tINT32
+;
+
+22 
+	tUINT8
+;
+
+23 
+	tUINT16
+;
+
+24 
+	tUINT32
+;
+
+26 
+	tUCHAR
+;
+
+27 
+	tUSHORT
+;
+
+28 
+	tUINT
+;
+
+29 
+	tULONG
+;
+
+31 
+	tBOOL
+;
+
+32 
+	tSTATUS
+;
+
+34 #i‚de‡
+FALSE
+
+
+35 
+	#FALSE
+ 0
+
+	)
+
+38 #i‚de‡
+TRUE
+
+
+39 
+	#TRUE
+ 1
+
+	)
+
+42 #i‚de‡
+NULL
+
+
+43 
+	#NULL
+ 0
+
+	)
+
+	@if_port.h
+
+11 #i‚de‡
+_IF_PORT_H_
+
+
+12 
+	#_IF_PORT_H_
+
+
+	)
+
+14 
+	#AVALANCHE_CPMAC_LOW_PORT_ID
+ 0
+
+	)
+
+15 
+	#AVALANCHE_CPMAC_HIGH_PORT_ID
+ 1
+
+	)
+
+16 
+	#AVALANCHE_USB_PORT_ID
+ 2
+
+	)
+
+17 
+	#AVALANCHE_WLAN_PORT_ID
+ 3
+
+	)
+
+20 
+	#AVALANCHE_MARVELL_BASE_PORT_ID
+ 4
+
+	)
+
+	@ioctl_api.h
+
+12 #i‚de‡
+_IOCTL_API_H_
+
+
+13 
+	#_IOCTL_API_H_
+
+
+	)
+
+18 
+	#MIB2_TRUTH_VALUE_TRUE
+ 1
+
+	)
+
+19 
+	#MIB2_TRUTH_VALUE_FALSE
+ 2
+
+	)
+
+25 
+	#MIB2_STATUS_UP
+ 1
+
+	)
+
+26 
+	#MIB2_STATUS_DOWN
+ 2
+
+	)
+
+27 
+	#MIB2_STATUS_TEST
+ 3
+
+	)
+
+28 
+	#MIB2_STATUS_UNKNOWN
+ 4
+
+	)
+
+29 
+	#MIB2_STATUS_DORMANT
+ 5
+
+	)
+
+31 #i‚de‡
+OS_IOCTL_OFFSET
+
+
+32 
+	#OS_IOCTL_OFFSET
+ 0
+
+	)
+
+39 
+	#TI_SIOCGINTFCOUNTERS
+ (
+OS_IOCTL_OFFSET
+Ë+ 0x01
+
+	)
+
+40 
+	#TI_SIOCGINTFPARAMS
+ (
+OS_IOCTL_OFFSET
+Ë+ 0x02
+
+	)
+
+45 
+	#TI_SIOCSINTFADMINSTATUS
+ (
+OS_IOCTL_OFFSET
+Ë+ 0x03
+
+	)
+
+52 
+	#TI_SIOCGETHERCOUNTERS
+ (
+OS_IOCTL_OFFSET
+Ë+0x04
+
+	)
+
+53 
+	#TI_SIOCGETHERPARAMS
+ (
+OS_IOCTL_OFFSET
+Ë+0x05
+
+	)
+
+59 
+	gmib2_ifCou¡îs
+
+
+61 
+	göByãsLow
+;
+
+62 
+	göByãsHigh
+;
+
+63 
+	göUniˇ°PktsLow
+;
+
+64 
+	göUniˇ°PktsHigh
+;
+
+65 
+	göMu…iˇ°PktsLow
+;
+
+66 
+	göMu…iˇ°PktsHigh
+;
+
+67 
+	göBrﬂdˇ°PktsLow
+;
+
+68 
+	göBrﬂdˇ°PktsHigh
+;
+
+69 
+	göDisˇrdPkts
+;
+
+70 
+	göEº‹Pkts
+;
+
+71 
+	göUnknownPrŸPkts
+;
+
+72 
+	goutByãsLow
+;
+
+73 
+	goutByãsHigh
+;
+
+74 
+	goutUniˇ°PktsLow
+;
+
+75 
+	goutUniˇ°PktsHigh
+;
+
+76 
+	goutMu…iˇ°PktsLow
+;
+
+77 
+	goutMu…iˇ°PktsHigh
+;
+
+78 
+	goutBrﬂdˇ°PktsLow
+;
+
+79 
+	goutBrﬂdˇ°PktsHigh
+;
+
+80 
+	goutDisˇrdPkts
+;
+
+81 
+	goutEº‹Pkts
+;
+
+84 
+	gmib2_ifHCCou¡îs
+
+
+86 
+mib2_ifCou¡îs
+ 
+	gMib2IfCou¡î
+;
+
+87 
+	göByãsHC
+;
+
+88 
+	göUniˇ°PktsHC
+;
+
+89 
+	göMu…iˇ°PktsHC
+;
+
+90 
+	göBrﬂdˇ°PktsHC
+;
+
+91 
+	goutByãsHC
+;
+
+92 
+	goutUniˇ°PktsHC
+;
+
+93 
+	goutMu…iˇ°PktsHC
+;
+
+94 
+	goutBrﬂdˇ°PktsHC
+;
+
+95 
+	göByãs
+;
+
+96 
+	göUniˇ°Pkts
+;
+
+97 
+	göMu…iˇ°Pkts
+;
+
+98 
+	göBrﬂdˇ°Pkts
+;
+
+99 
+	goutByãs
+;
+
+100 
+	goutUniˇ°Pkts
+;
+
+101 
+	goutMu…iˇ°Pkts
+;
+
+102 
+	goutBrﬂdˇ°Pkts
+;
+
+105 
+	gmib2_ifP¨ams
+
+
+107 
+	gifS≥ed
+;
+
+108 
+	gifHighS≥ed
+;
+
+109 
+	gifO≥rSètus
+;
+
+110 
+	gifPromiscuousMode
+;
+
+113 
+	gmib2_ifComm™d
+
+
+115 
+	gifAdmöSètus
+;
+
+121 
+	#MIB2_UNKNOWN_DUPLEX
+ 1
+
+	)
+
+122 
+	#MIB2_HALF_DUPLEX
+ 2
+
+	)
+
+123 
+	#MIB2_FULL_DUPLEX
+ 3
+
+	)
+
+128 
+	gmib2_phyCou¡îs
+
+
+130 
+	gëhAlignmítEº‹s
+;
+
+131 
+	gëhFCSEº‹s
+;
+
+132 
+	gëhSögÀCﬁlisi⁄s
+;
+
+133 
+	gëhMu…ùÀCﬁlisi⁄s
+;
+
+134 
+	gëhSQETe°Eº‹s
+;
+
+135 
+	gëhDe„ºedTxFømes
+;
+
+136 
+	gëhL©eCﬁlisi⁄s
+;
+
+137 
+	gëhEx˚ssiveCﬁlisi⁄s
+;
+
+138 
+	gëhI¡î«lMacTxEº‹s
+;
+
+139 
+	gëhC¨rõrSí£Eº‹s
+;
+
+140 
+	gëhTooL⁄gRxFømes
+;
+
+141 
+	gëhI¡î«lMacRxEº‹s
+;
+
+142 
+	gëhSymbﬁEº‹s
+;
+
+145 
+	gmib2_ëhP¨ams
+
+
+147 
+	gëhDu∂exSètus
+;
+
+	@keypad.h
+
+18 #i‚de‡
+_TI_KEYPAD_H_
+
+
+19 
+	#_TI_KEYPAD_H_
+
+
+	)
+
+22 
+	skey_evít
+ {
+
+23 
+	mrow
+;
+
+24 
+	mcﬁumn
+;
+
+25 
+	mkey_¥ess_time
+;
+
+31 }
+	tKEY_EVENT
+;
+
+35 
+	#TI_KEY_DEBOUNCE_VALUE
+ 1
+
+	)
+
+39 #ifde‡
+CONFIG_MIPS_TNETV1050SDB
+
+
+40 
+	#COLUMN_MAP
+ 0x0F00
+
+	)
+
+41 
+	#ROW_MAP
+ 0x003F
+
+	)
+
+43 #ifde‡
+CONFIG_MIPS_TNETV1050RDB
+
+
+44 
+	#COLUMN_MAP
+ 0x00FF
+
+	)
+
+45 
+	#ROW_MAP
+ 0x0F00
+
+	)
+
+47 
+	#DEBOUNCE_TIME
+ (20Ë
+
+	)
+
+48 
+	#BUFFER_SIZE
+ (256)
+
+	)
+
+	@lcd.h
+
+18 #i‚de‡
+_TI_LCD_H_
+
+
+19 
+	#_TI_LCD_H_
+
+
+	)
+
+21 
+	slcd_pos
+ {
+
+22 
+	mrow
+;
+
+23 
+	mcﬁumn
+;
+
+24 } 
+	tLCD_POS
+;
+
+26 
+	slcd_pul£_¨g
+ {
+
+27 
+	mis_up
+;
+
+28 
+	m˙t
+;
+
+29 } 
+	tLCD_PULSE_ARG
+;
+
+32 
+	#MAX_ROWS
+ (4)
+
+	)
+
+33 
+	#MAX_COLS
+ (40)
+
+	)
+
+34 
+	#DEFAULT_ROWS
+ (2)
+
+	)
+
+35 
+	#DEFAULT_COLS
+ (24)
+
+	)
+
+36 
+	#NO_LCD_DEVICES
+ (1)
+
+	)
+
+39 
+	#TI_LIDD_CLEAR_SCREEN
+ 1
+
+	)
+
+40 
+	#TI_LIDD_CURSOR_HOME
+ 2
+
+	)
+
+41 
+	#TI_LIDD_GOTO_XY
+ 3
+
+	)
+
+42 
+	#TI_LIDD_DISPLAY
+ 4
+
+	)
+
+43 
+	#TI_LIDD_BLINK
+ 5
+
+	)
+
+44 
+	#TI_LIDD_CURSOR_STATE
+ 6
+
+	)
+
+45 
+	#TI_LIDD_DISPLAY_SHIFT
+ 7
+
+	)
+
+46 
+	#TI_LIDD_CURSOR_SHIFT
+ 8
+
+	)
+
+47 
+	#TI_LIDD_CURSOR_MOVE
+ 9
+
+	)
+
+48 
+	#TI_LIDD_DISPLAY_MOVE
+ 10
+
+	)
+
+49 
+	#TI_LIDD_WR_CHAR
+ 11
+
+	)
+
+50 
+	#TI_LIDD_RD_CHAR
+ 12
+
+	)
+
+51 
+	#TI_LIDD_LINE_WRAP
+ 13
+
+	)
+
+52 
+	#TI_LIDD_RD_CMD
+ 14
+
+	)
+
+53 
+	#TI_LIDD_PULSE_CMD
+ 15
+
+	)
+
+55 
+	#RIGHT
+ 1
+
+	)
+
+56 
+	#LEFT
+ 0
+
+	)
+
+57 
+	#ON
+ 1
+
+	)
+
+58 
+	#OFF
+ 0
+
+	)
+
+	@led_hal.h
+
+13 #i‚de‡
+_LED_HAL_H_
+
+
+14 
+	#_LED_HAL_H_
+
+
+	)
+
+16 
+	~"_ti°dty≥s.h
+"
+
+18 
+	#MAX_STATES_PER_MOD
+ 25
+
+	)
+
+23 
+	sÀd_cfg
+
+
+25 
+Uöt32
+ 
+	mdomaö
+;
+
+26 
+Uöt32
+ 
+	mpos_m≠
+[2];
+
+27 } 
+	tLED_CFG_T
+;
+
+29 
+	s°©e_cfg
+
+
+31 
+Uöt32
+ 
+	mid
+;
+
+32 
+Uöt32
+ 
+	mmode
+;
+
+33 
+Uöt32
+ 
+	m∑øm1
+;
+
+34 
+Uöt32
+ 
+	m∑øm2
+;
+
+35 
+Uöt32
+ 
+	mÀd_vÆ
+[2];
+
+36 
+LED_CFG_T
+ 
+	mÀd_cfg
+;
+
+37 } 
+	tSTATE_CFG_T
+;
+
+39 
+	smod_cfg
+
+
+41 
+I¡8
+ 
+	m«me
+[50];
+
+42 
+Uöt32
+ 
+	mö°™˚
+;
+
+43 
+STATE_CFG_T
+ 
+	m°©e_cfg
+;
+
+45 } 
+	tMOD_CFG_T
+;
+
+47 
+	sÀd_funcs
+
+
+49 
+Uöt32
+ 
+	mdomaö
+;
+
+50 
+Uöt32
+ 
+	mpos_m≠
+[2];
+
+51 
+Uöt32
+ 
+	moff_vÆ
+[2];
+
+52 
+I¡32
+ (*
+outVÆ
+)(
+Uöt32
+ 
+	mÀd_vÆ
+, Uöt32 
+	mpos_m≠
+, Uöt32 
+	mödex
+);
+
+54 } 
+	tLED_FUNCS_T
+;
+
+59 
+	tMOD_OBJ_HND
+;
+
+60 
+	tLED_OBJ_HND
+;
+
+62 
+MOD_OBJ_HND
+* 
+Àd_hÆ_ªgi°î
+(
+I¡8
+ *
+«me
+, 
+Uöt32
+ 
+ö°™˚
+);
+
+63 
+Àd_hÆ_uƒegi°î
+(
+MOD_OBJ_HND
+ *
+mod
+);
+
+64 
+I¡32
+ 
+Àd_hÆ_a˘i⁄
+(
+MOD_OBJ_HND
+ *
+mod
+, 
+Uöt32
+ 
+°©e_id
+);
+
+65 
+LED_OBJ_HND
+* 
+Àd_hÆ_ö°Æl_ˇŒbacks
+(
+LED_FUNCS_T
+ *
+Àd_funcs
+);
+
+66 
+I¡32
+ 
+Àd_hÆ_unö°Æl_ˇŒbacks
+(
+LED_OBJ_HND
+ *
+Àd
+);
+
+67 
+I¡32
+ 
+Àd_hÆ_c⁄figuª_mod
+(
+MOD_CFG_T
+ *
+cfg
+);
+
+68 
+I¡32
+ 
+Àd_hÆ_dump_cfg_öfo
+(
+I¡8
+ *
+buf
+, I¡32 
+size
+);
+
+70 
+I¡32
+ 
+Àd_hÆ_öô
+( );
+
+71 
+I¡32
+ 
+Àd_hÆ_exô
+( );
+
+	@led_manager.h
+
+12 #i‚de‡
+__LED_MANAGER__
+
+
+13 
+	#__LED_MANAGER__
+
+
+	)
+
+15 
+	~<Àd_hÆ.h
+>
+
+17 
+	gÀd_m™agî_u£r_moduÀ
+
+
+19 *
+	g«me
+;
+
+20 
+	gö°™˚
+;
+
+21 
+	gh™dÀ
+;
+
+24 
+	gÀd_m™agî_u£r_a˘i⁄
+
+
+26 
+	gh™dÀ
+;
+
+27 
+	g°©e_id
+;
+
+30 
+	#LED_MANAGER_MAGIC
+ 0xD1
+
+	)
+
+32 
+	#LED_MANAGER_CONFIG
+ 
+	`_IOW
+(
+LED_MANAGER_MAGIC
+, 1, 
+MOD_CFG_T
+)
+
+	)
+
+33 
+	#LED_MANAGER_REGISTER
+ 
+	`_IOWR
+(
+LED_MANAGER_MAGIC
+, 2, 
+Àd_m™agî_u£r_moduÀ
+)
+
+	)
+
+34 
+	#LED_MANAGER_UNREGISTER
+ 
+	`_IOW
+(
+LED_MANAGER_MAGIC
+, 3, *)
+
+	)
+
+35 
+	#LED_MANAGER_ACTION
+ 
+	`_IOW
+(
+LED_MANAGER_MAGIC
+, 4, 
+Àd_m™agî_u£r_a˘i⁄
+)
+
+	)
+
+37 
+Àd_m™agî_u£r_moduÀ
+ 
+	tLED_MODULE_T
+;
+
+38 
+Àd_m™agî_u£r_a˘i⁄
+ 
+	tLED_STATE_T
+;
+
+40 
+	#LED_CONFIG
+ 
+LED_MANAGER_CONFIG
+
+
+	)
+
+41 
+	#LED_GET_HANDLE
+ 
+LED_MANAGER_REGISTER
+
+
+	)
+
+42 
+	#LED_ACTION
+ 
+LED_MANAGER_ACTION
+
+
+	)
+
+43 
+	#LED_RELEASE_HANDLE
+ 
+LED_MANAGER_UNREGISTER
+
+
+	)
+
+45 
+	#avÆ™che_Àd_ªgi°î
+ 
+Àd_m™agî_ªgi°î_moduÀ
+
+
+	)
+
+46 
+	#avÆ™che_Àd_a˘i⁄
+ 
+Àd_m™agî_Àd_a˘i⁄
+
+
+	)
+
+47 
+	#avÆ™che_Àd_uƒegi°î
+ 
+Àd_m™agî_uƒegi°î_moduÀ
+
+
+	)
+
+50 
+MOD_OBJ_HND
+ *
+Àd_m™agî_ªgi°î_moduÀ
+(*
+moduÀ_«me
+, 
+ö°™˚
+ );
+
+51 
+Àd_m™agî_uƒegi°î_moduÀ
+–*
+moduÀ_h™dÀ
+ );
+
+52 
+LED_OBJ_HND
+ * 
+Àd_m™agî_ö°Æl_ˇŒbacks
+(
+LED_FUNCS_T
+ * 
+funcs
+);
+
+53 
+Àd_m™agî_Àd_a˘i⁄
+–*
+moduÀ_h™dÀ
+, 
+°©e_id
+ );
+
+54 
+Àd_m™agî_unö°Æl_ˇŒbacks
+–*
+moduÀ_h™dÀ
+);
+
+55 
+Àd_m™agî_cfg_mod
+–
+MOD_CFG_T
+ *
+mod_cfg
+);
+
+	@led_platform.h
+
+18 #i‚de‡
+__LED_PLATFORM__
+
+
+19 
+	#__LED_PLATFORM__
+
+
+	)
+
+21 
+	~<löux/¶ab.h
+>
+
+22 
+	~<∑l.h
+>
+
+23 
+	~<pf‹mCfg.h
+>
+
+25 
+	#os_°rcmp
+ 
+os_°rˇ£cmp
+
+
+	)
+
+26 
+	#os_°r˝y
+ 
+°r˝y
+
+
+	)
+
+30 #i‡
+deföed
+(
+LED_HAL_DEBUG
+)
+
+31 
+	#log_msg
+(...Ë
+	`¥ötk
+(
+__VA_ARGS__
+)
+
+	)
+
+33 
+	#log_msg
+(...)
+
+	)
+
+37 
+__ölöe__
+ 
+	$os_°æí
+(*
+°r
+)
+
+39 
+i
+;
+
+40 
+i
+=0;
+°r
+[i];i++);
+
+41  
+i
+;
+
+42 
+	}
+}
+
+45 
+	#LOWER
+(
+x
+Ë((x < 'a'Ë? (x - 'A' + 'a'):(x))
+
+	)
+
+46 
+	#ISALPHA
+(
+x
+Ë((–x >'a'Ë&& (x <'z')Ë|| (–x >'A'Ë&& (x <'Z')))
+
+	)
+
+47 
+	#COMP
+(
+x
+,
+y
+Ë((x =yË|| ((
+	`ISALPHA
+(xË&& ISALPHA(y)Ë&& (
+	`LOWER
+(xË=LOWER(y))))
+
+	)
+
+49 
+	#OS_TIMER_ADD
+–
+func
+, 
+h™dÀ
+, 
+dñay
+, 
+¨g
+ ) 
+	`os_timî_add
+–h™dÀ, dñay,árg )
+
+	)
+
+51 
+__ölöe__
+ 
+	$os_°rˇ£cmp
+(*
+°r1
+, *
+°r2
+)
+
+53 
+i
+;
+
+55 
+i
+=0;
+°r1
+[i] && 
+°r2
+[i];i++)
+
+57 
+x
+,
+y
+;
+
+59 
+x
+ = 
+°r1
+[
+i
+];
+
+60 
+y
+ = 
+°r2
+[
+i
+];
+
+62 if(!
+	`COMP
+(
+x
+,
+y
+))
+
+66 (
+°r1
+[
+i
+] || 
+°r2
+[i]);
+
+67 
+	}
+}
+
+70 
+__ölöe__
+ * 
+os_timî_öô
+((*
+func
+)())
+
+72 
+timî_li°
+ *
+±imî
+;
+
+73 
+±imî
+ = (
+timî_li°
+ *Ë
+	`kmÆloc
+((timî_li°),
+GFP_KERNEL
+);
+
+74 
+	`öô_timî
+–
+±imî
+ );
+
+75 (*)
+±imî
+->
+fun˘i⁄
+ = (*)
+func
+;
+
+76  (*)
+±imî
+;
+
+77 
+	}
+}
+
+79 
+__ölöe__
+ 
+	$os_timî_add
+(*
+timî_h™dÀ
+,
+mûi£c
+,
+¨g
+)
+
+81 
+timî_li°
+ *
+±imî
+=
+timî_h™dÀ
+;
+
+82 
+±imî
+->
+expúes
+ = ((
+HZ
+ * 
+mûi£c
+)/1000Ë+ 
+jiffõs
+;
+
+83 
+±imî
+->
+d©a
+ = 
+¨g
+;
+
+84 
+	`add_timî
+(
+±imî
+);
+
+86 
+	}
+}
+
+88 
+__ölöe__
+ 
+	$os_timî_dñëe
+(*
+timî_h™dÀ
+)
+
+90 
+timî_li°
+ *
+±imî
+=
+timî_h™dÀ
+;
+
+91 
+	`dñ_timî
+(
+±imî
+);
+
+93 
+	}
+}
+
+95 
+__ölöe__
+ 
+	$os_timî_de°roy
+(*
+timî_h™dÀ
+)
+
+97 
+timî_li°
+ *
+±imî
+=
+timî_h™dÀ
+;
+
+98 
+	`dñ_timî_sync
+(
+±imî
+);
+
+99 
+	`k‰ì
+(
+±imî
+);
+
+101 
+	}
+}
+
+	@mcdma.h
+
+32 #i‚de‡
+__MCDMA_H__
+
+
+33 
+	#__MCDMA_H__
+
+
+	)
+
+36 
+	gMCDMA_CHANNEL_èg
+
+
+38 
+	gMCDMA_CHANNEL_0
+ = 0,
+
+39 
+	gMCDMA_CHANNEL_1
+,
+
+40 
+	gMCDMA_CHANNEL_2
+,
+
+41 
+	gMCDMA_CHANNEL_3
+,
+
+43 } 
+	tMCDMA_CHANNEL_T
+;
+
+45 
+	gMCDMA_CTRL_èg
+
+
+47 
+	gMCDMA_STOP
+ = 0,
+
+48 
+	gMCDMA_START
+
+
+50 } 
+	tMCDMA_CTRL_T
+;
+
+52 
+	gMCDMA_ADDR_MODE_èg
+
+
+54 
+	gMCDMA_INCREMENTING
+ = 0,
+
+55 
+	gMCDMA_FIXED
+ = 2
+
+57 } 
+	tMCDMA_ADDR_MODE_T
+;
+
+59 
+	gMCDMA_BURST_MODE_èg
+
+
+61 
+	gMCDMA_1_WORD_BURST
+ = 0,
+
+62 
+	gMCDMA_2_WORD_BURST
+ = 1,
+
+63 
+	gMCDMA_4_WORD_BURST
+ = 2,
+
+65 } 
+	tMCDMA_BURST_MODE_T
+;
+
+68 
+mcdma_öô
+(
+UINT32
+ 
+ba£_addr
+);
+
+69 
+mcdma_c⁄åﬁ
+(
+MCDMA_CHANNEL_T
+ 
+mcdma_ch
+, 
+MCDMA_CTRL_T
+ 
+mcdma_˘æ
+);
+
+70 
+INT32
+ 
+mcdma_£tdm≠¨ams
+ (
+MCDMA_CHANNEL_T
+ 
+mcdma_ch
+,
+
+71 
+UINT32
+ 
+§c_addr
+,
+
+72 
+UINT32
+ 
+d°_addr
+,
+
+73 
+UINT32
+ 
+Àngth
+,
+
+74 
+MCDMA_BURST_MODE_T
+ 
+bur°_mode
+,
+
+75 
+MCDMA_ADDR_MODE_T
+ 
+§c_addr_mode
+,
+
+76 
+MCDMA_ADDR_MODE_T
+ 
+d°_addr_mode
+);
+
+	@mibIoctl.h
+
+39 #i‚de‡
+_MIB_IOCTL_H_
+
+
+40 
+	#_MIB_IOCTL_H_
+
+
+	)
+
+45 
+	gcmd
+;
+
+46 
+	gp‹t
+;
+
+47 *
+	gd©a
+;
+
+48 } 
+	tTI_SNMP_CMD_T
+;
+
+56 
+	#MIB2_TRUTH_VALUE_TRUE
+ 1
+
+	)
+
+57 
+	#MIB2_TRUTH_VALUE_FALSE
+ 2
+
+	)
+
+63 
+	#MIB2_STATUS_UP
+ 1
+
+	)
+
+64 
+	#MIB2_STATUS_DOWN
+ 2
+
+	)
+
+65 
+	#MIB2_STATUS_TEST
+ 3
+
+	)
+
+66 
+	#MIB2_STATUS_UNKNOWN
+ 4
+
+	)
+
+67 
+	#MIB2_STATUS_DORMANT
+ 5
+
+	)
+
+73 
+	#SIOCGINTFCOUNTERS
+ (0x1Ë
+
+	)
+
+74 
+	#SIOCGINTFPARAMS
+ (0x2Ë
+
+	)
+
+79 
+	#SIOCSINTFADMINSTATUS
+ (0x3Ë
+
+	)
+
+84 
+	gmib2_ifCou¡îs
+
+
+86 
+	göByãsLow
+;
+
+87 
+	göByãsHigh
+;
+
+88 
+	göUniˇ°PktsLow
+;
+
+89 
+	göUniˇ°PktsHigh
+;
+
+90 
+	göMu…iˇ°PktsLow
+;
+
+91 
+	göMu…iˇ°PktsHigh
+;
+
+92 
+	göBrﬂdˇ°PktsLow
+;
+
+93 
+	göBrﬂdˇ°PktsHigh
+;
+
+94 
+	göDisˇrdPkts
+;
+
+95 
+	göEº‹Pkts
+;
+
+96 
+	göUnknownPrŸPkts
+;
+
+97 
+	goutByãsLow
+;
+
+98 
+	goutByãsHigh
+;
+
+99 
+	goutUniˇ°PktsLow
+;
+
+100 
+	goutUniˇ°PktsHigh
+;
+
+101 
+	goutMu…iˇ°PktsLow
+;
+
+102 
+	goutMu…iˇ°PktsHigh
+;
+
+103 
+	goutBrﬂdˇ°PktsLow
+;
+
+104 
+	goutBrﬂdˇ°PktsHigh
+;
+
+105 
+	goutDisˇrdPkts
+;
+
+106 
+	goutEº‹Pkts
+;
+
+109 
+	gmib2_ifP¨ams
+
+
+111 
+	gifS≥ed
+;
+
+112 
+	gifHighS≥ed
+;
+
+113 
+	gifO≥rSètus
+;
+
+114 
+	gifPromiscuousMode
+;
+
+117 
+	gmib2_ifComm™d
+
+
+119 
+	gifAdmöSètus
+;
+
+125 
+	#MIB2_UNKNOWN_DUPLEX
+ 1
+
+	)
+
+126 
+	#MIB2_HALF_DUPLEX
+ 2
+
+	)
+
+127 
+	#MIB2_FULL_DUPLEX
+ 3
+
+	)
+
+133 
+	#SIOCGETHERCOUNTERS
+ (0x4Ë
+
+	)
+
+134 
+	#SIOCGETHERPARAMS
+ (0x5Ë
+
+	)
+
+139 
+	gmib2_phyCou¡îs
+
+
+141 
+	gëhAlignmítEº‹s
+;
+
+142 
+	gëhFCSEº‹s
+;
+
+143 
+	gëhSögÀCﬁlisi⁄s
+;
+
+144 
+	gëhMu…ùÀCﬁlisi⁄s
+;
+
+145 
+	gëhSQETe°Eº‹s
+;
+
+146 
+	gëhDe„ºedTxFømes
+;
+
+147 
+	gëhL©eCﬁlisi⁄s
+;
+
+148 
+	gëhEx˚ssiveCﬁlisi⁄s
+;
+
+149 
+	gëhI¡î«lMacTxEº‹s
+;
+
+150 
+	gëhC¨rõrSí£Eº‹s
+;
+
+151 
+	gëhTooL⁄gRxFømes
+;
+
+152 
+	gëhI¡î«lMacRxEº‹s
+;
+
+153 
+	gëhSymbﬁEº‹s
+;
+
+156 
+	gmib2_ëhP¨ams
+
+
+158 
+	gëhDu∂exSètus
+;
+
+164 
+	#MIB2_USB_POWER_UNKNOWN
+ 1
+
+	)
+
+165 
+	#MIB2_USB_POWER_SELF
+ 2
+
+	)
+
+166 
+	#MIB2_USB_POWER_BUS
+ 3
+
+	)
+
+167 
+	#MIB2_USB_ACTIVE_CLASS_OTHER
+ 1
+
+	)
+
+168 
+	#MIB2_USB_ACTIVE_CLASS_CDC
+ 2
+
+	)
+
+169 
+	#MIB2_USB_STATUS_UNATTACHED
+ 1
+
+	)
+
+170 
+	#MIB2_USB_STATUS_ATTACHED
+ 2
+
+	)
+
+171 
+	#MIB2_USB_STATUS_POWERED
+ 3
+
+	)
+
+172 
+	#MIB2_USB_STATUS_DEFAULT
+ 4
+
+	)
+
+173 
+	#MIB2_USB_STATUS_ADDRESS
+ 5
+
+	)
+
+174 
+	#MIB2_USB_STATUS_CONFIGURED
+ 6
+
+	)
+
+175 
+	#MIB2_USB_STATUS_SUSPENDED
+ 7
+
+	)
+
+176 
+	#MIB2_USB_SUBCLASS_OTHER
+ 0
+
+	)
+
+177 
+	#MIB2_USB_SUBCLASS_DIRECTLINE
+ 1
+
+	)
+
+178 
+	#MIB2_USB_SUBCLASS_ACM
+ 2
+
+	)
+
+179 
+	#MIB2_USB_SUBCLASS_TELEPHONY
+ 3
+
+	)
+
+180 
+	#MIB2_USB_SUBCLASS_MCHANNEL
+ 4
+
+	)
+
+181 
+	#MIB2_USB_SUBCLASS_CAPI
+ 5
+
+	)
+
+182 
+	#MIB2_USB_SUBCLASS_ETHERNET
+ 6
+
+	)
+
+183 
+	#MIB2_USB_SUBCLASS_ATM
+ 7
+
+	)
+
+184 
+	#MIB2_USB_TX_TYPE_SYNC
+ 1
+
+	)
+
+185 
+	#MIB2_USB_TX_TYPE_ASYNC
+ 2
+
+	)
+
+191 
+	#SIOCGUSBCOUNTERS
+ (0x6Ë
+
+	)
+
+192 
+	#SIOCGUSBPARAMS
+ (0x7Ë
+
+	)
+
+203 
+	gmib2_usbP¨ams
+
+
+205 
+	gusbDevi˚Powî
+;
+
+206 
+	gusbDevi˚Víd‹ID
+;
+
+207 
+	gusbDevi˚Produ˘ID
+;
+
+208 
+	gusbDevi˚NumbîC⁄figuøti⁄s
+;
+
+209 
+	gusbDevi˚A˘iveCœss
+;
+
+210 
+	gusbDevi˚Sètus
+;
+
+211 
+	gusbDevi˚NumEnumCou¡î
+;
+
+212 
+	gusbDevi˚RemŸeWakeup
+;
+
+213 
+	gusbDevi˚RemŸeWakeupOn
+;
+
+214 
+	gusbCDCSub˛ass
+;
+
+215 
+	gusbCDCD©aTøns„rTy≥
+;
+
+216 
+	gusbCDCEndpoöts
+;
+
+217 
+	gusbCDCSèŒs
+;
+
+218 *
+	gusbCDCEthîPackëFûãr
+;
+
+219 
+	gusbCDCEthîPackëFûãrLígth
+;
+
+220 *
+	gusbCDCEthîSètC≠abûôõs
+;
+
+221 
+	gusbCDCEthîSètC≠abûôõsLígth
+;
+
+222 
+	gusbCDCVîsi⁄
+;
+
+	@mib_ioctl.h
+
+1 #i‚de‡
+_MIB_IOCTL_H_
+
+
+2 
+	#_MIB_IOCTL_H_
+
+
+	)
+
+4 
+	~"io˘l_≠i.h
+"
+
+8 
+	mcmd
+;
+
+9 
+	mp‹t
+;
+
+10 *
+	md©a
+;
+
+11 } 
+	tTI_SNMP_CMD_T
+;
+
+14 
+	#SIOTIMIB2
+ 
+SIOCDEVPRIVATE
+ + 1
+
+	)
+
+	@nsp_single_image.h
+
+19 #i‚de‡
+_NSPIMGHDR_H_
+
+
+20 
+	#_NSPIMGHDR_H_
+
+
+	)
+
+31 
+	sn•_img_hdr_hód
+
+
+33 
+	mmagic
+;
+
+34 
+	mboŸ_off£t
+;
+
+35 
+	mÊags
+;
+
+36 
+	mhdr_vîsi⁄
+;
+
+37 
+	mhdr_size
+;
+
+38 
+	m¥od_id
+;
+
+39 
+	mªl_id
+;
+
+40 
+	mvîsi⁄
+;
+
+41 
+	mimage_size
+;
+
+42 
+	möfo_off£t
+;
+
+43 
+	m£˘_öfo_off£t
+;
+
+44 
+	mchksum_off£t
+;
+
+45 
+	msig«tuª_off£t
+;
+
+56 
+	#NSP_IMG_FLAG_INDIVIDUAL
+ 0x00000001
+
+	)
+
+59 
+	#NSP_IMG_FLAG_SIGNED
+ 0x00000002
+
+	)
+
+62 
+	#NSP_IMG_FLAG_FAILBACK_MASK
+ 0xF8000000
+
+	)
+
+65 
+	#NSP_IMG_FLAG_FAILBACK_1
+ 0x08000000
+
+	)
+
+68 
+	#NSP_IMG_FLAG_FAILBACK_2
+ 0x10000000
+
+	)
+
+71 
+	#NSP_IMG_FLAG_FAILBACK_3
+ 0x20000000
+
+	)
+
+74 
+	#NSP_IMG_FLAG_FAILBACK_4
+ 0x40000000
+
+	)
+
+77 
+	#NSP_IMG_FLAG_FAILBACK_5
+ 0x80000000
+
+	)
+
+80 
+	#NSP_IMG_MAGIC_NUMBER
+ 0x4D544443
+
+	)
+
+83 
+	sn•_img_hdr_öfo
+
+
+85 
+	mªÀa£_«me
+[64];
+
+86 
+	mimage_fûíame
+[64];
+
+89 
+	sn•_img_hdr_£˘i⁄_öfo
+
+
+91 
+	mnum_£˘s
+;
+
+93 
+	m£˘_size
+;
+
+94 
+	m£˘i⁄s_off£t
+;
+
+100 
+	sn•_img_hdr_£˘i⁄s
+
+
+102 
+	moff£t
+;
+
+103 
+	mtŸÆ_size
+;
+
+104 
+	møw_size
+;
+
+105 
+	mÊags
+;
+
+106 
+	mchksum
+;
+
+107 
+	mty≥
+;
+
+109 
+	m«me
+[16];
+
+112 
+	#NSP_IMG_SECTION_TYPE_KERNEL
+ 1
+
+	)
+
+113 
+	#NSP_IMG_SECTION_TYPE_FILESYSTEM_ROOT
+ 2
+
+	)
+
+114 
+	#NSP_IMG_SECTION_TYPE_FILESYSTEM
+ 3
+
+	)
+
+116 
+	sn•_img_hdr
+
+
+118 
+n•_img_hdr_hód
+ 
+	mhód
+;
+
+119 
+n•_img_hdr_öfo
+ 
+	möfo
+;
+
+120 
+n•_img_hdr_£˘i⁄_öfo
+ 
+	m£˘_öfo
+;
+
+121 
+n•_img_hdr_£˘i⁄s
+ 
+	m£˘i⁄s
+;
+
+126 
+	sn•_img_hdr_chksum
+
+
+128 
+	mhdr_chksum
+;
+
+132 
+n•_img_hdr_£˘i⁄s
+ *
+n•_img_hdr_gë_£˘i⁄_±r_by_«me
+(
+n•_img_hdr
+ *
+hdr
+, *
+«me
+);
+
+133 
+n•_img_hdr_gë_£˘i⁄_off£t_by_«me
+(
+n•_img_hdr
+ *
+hdr
+, *
+«me
+);
+
+134 
+n•_img_hdr_gë_£˘i⁄_size_by_«me
+(
+n•_img_hdr
+ *
+hdr
+, *
+«me
+);
+
+	@pal.h
+
+30 #i‚de‡
+_PAL_H_
+
+
+31 
+	#_PAL_H_
+
+
+	)
+
+33 
+	~"pf‹mCfg.h
+"
+
+34 
+	~"∑l_defs.h
+"
+
+35 
+	~"c¶_defs.h
+"
+
+37 
+	~"∑l_os.h
+"
+
+39 
+	~"∑l_sys.h
+"
+
+	@pal_cppi4.h
+
+51 #i‚de‡
+__PAL_CPPI4_H__
+
+
+52 
+	#__PAL_CPPI4_H__
+
+
+	)
+
+54 
+	~"∑l.h
+"
+
+55 
+	~"∑l_˝pi4Cfg.h
+"
+
+56 
+	~"c¶r_˝pi4.h
+"
+
+73 
+	#CPPI4_DEVICE_CODE
+ 0xFF
+
+	)
+
+74 
+	#CPPI4_ERR_DEV_ALREADY_INSTANTIATED
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 1)
+
+	)
+
+75 
+	#CPPI4_ERR_DEV_NOT_INSTANTIATED
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 2)
+
+	)
+
+76 
+	#CPPI4_ERR_DEV_NOT_OPEN
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 3)
+
+	)
+
+77 
+	#CPPI4_INVALID_PARAM
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 4)
+
+	)
+
+78 
+	#CPPI4_ERR_CH_INVALID
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 5)
+
+	)
+
+79 
+	#CPPI4_ERR_DEV_ALREADY_OPEN
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 6)
+
+	)
+
+80 
+	#CPPI4_ERR_DEV_ALREADY_CLOSED
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 7)
+
+	)
+
+81 
+	#CPPI4_ERR_RX_BUFFER_FREE_FAIL
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 8)
+
+	)
+
+82 
+	#CPPI4_ERR_RX_BUFFER_ALLOC_FAIL
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 9)
+
+	)
+
+83 
+	#CPPI4_ERR_INVALID_DESC_QUEUE
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 10)
+
+	)
+
+84 
+	#CPPI4_ERR_GENERAL
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 11)
+
+	)
+
+85 
+	#CPPI4_ERR_TX_CH_ALREADY_OPENED
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 12)
+
+	)
+
+86 
+	#CPPI4_ERR_RX_CH_ALREADY_OPENED
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 13)
+
+	)
+
+87 
+	#CPPI4_ERR_TX_CH_ALREADY_CLOSED
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 14)
+
+	)
+
+88 
+	#CPPI4_ERR_RX_CH_ALREADY_CLOSED
+ 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_PAL
+, 
+CPPI4_DEVICE_CODE
+, 15)
+
+	)
+
+95 
+	#CPPI4_PAL_IOCTL_GET_SWVER
+ 0
+
+	)
+
+96 
+	#CPPI4_PAL_IOCTL_GET_HWVER
+ 1
+
+	)
+
+110 
+I¡
+ 
+	mchNum
+;
+
+111 
+Boﬁ
+ 
+	mídün
+;
+
+112 
+Boﬁ
+ 
+	mchMode
+;
+
+113 } 
+	tCµi4ChInfo
+;
+
+122 
+Cµi4ChInfo
+ 
+	mchInfo
+;
+
+123 
+I¡
+ 
+	mdescC›yByãCou¡
+;
+
+126 
+I¡
+ 
+	mpktTy≥
+;
+
+130 
+I¡
+ 
+	mcqIndex
+;
+
+132 } 
+	tCµi4TxChInfo
+;
+
+143 
+Cµi4ChInfo
+ 
+	mchInfo
+;
+
+144 
+I¡
+ 
+	mfbqIndex
+[4];
+
+146 
+Boﬁ
+ 
+	mîrH™dlög
+;
+
+148 
+I¡
+ 
+	ms›Off£t
+;
+
+150 
+Boﬁ
+ 
+	mfdpIndex
+;
+
+152 
+I¡
+ 
+	mrqIndex
+;
+
+153 } 
+	tCµi4RxChInfo
+;
+
+165 
+Uöt32
+ 
+	mqmRegs_Addr
+;
+
+166 
+Uöt32
+ 
+	mdmaRegs_Addr
+;
+
+167 
+Uöt32
+ 
+	mª£tLöe
+;
+
+168 } 
+	tCµi4InôC⁄fig
+;
+
+177 
+	tPAL_H™dÀ
+;
+
+178 
+	tPAL_Cµi4TxChHnd
+;
+
+179 
+	tPAL_Cµi4RxChHnd
+;
+
+180 
+Uöt32
+ 
+	tPAL_Cµi4BD
+;
+
+211 
+PAL_H™dÀ
+ *
+PAL_˝pi4Inô
+ (
+Cµi4InôC⁄fig
+ * 
+öôCfg
+, 
+På
+ 
+∑øm
+);
+
+235 
+PAL_Resu…
+ 
+PAL_˝pi4C⁄åﬁ
+ (
+PAL_H™dÀ
+ * 
+hnd
+, 
+Uöt32
+ 
+cmd
+, 
+På
+ 
+cmdArg
+,
+
+236 
+På
+ 
+∑øm
+);
+
+257 
+PAL_Resu…
+ 
+PAL_˝pi4Exô
+ (
+PAL_H™dÀ
+ * 
+hnd
+, 
+På
+ 
+∑øm
+);
+
+278 
+PAL_Cµi4TxChHnd
+ *
+PAL_˝pi4TxChO≥n
+ (
+PAL_H™dÀ
+ * 
+hnd
+, 
+Cµi4TxChInfo
+ * 
+öfo
+,
+
+279 
+På
+ 
+chO≥nArgs
+);
+
+301 
+PAL_Resu…
+ 
+PAL_˝pi4E«bÀTxCh™√l
+ (
+PAL_Cµi4TxChHnd
+ * 
+hnd
+, 
+På
+ 
+chClo£Args
+);
+
+322 
+PAL_Cµi4RxChHnd
+ *
+PAL_˝pi4RxChO≥n
+ (
+PAL_H™dÀ
+ * 
+hnd
+, 
+Cµi4RxChInfo
+ * 
+öfo
+,
+
+323 
+På
+ 
+chO≥nArgs
+);
+
+346 
+PAL_Resu…
+ 
+PAL_˝pi4E«bÀRxCh™√l
+ (
+PAL_Cµi4RxChHnd
+ * 
+hnd
+, 
+På
+ 
+chClo£Args
+);
+
+370 
+PAL_Resu…
+ 
+PAL_˝pi4TxChClo£
+ (
+PAL_Cµi4TxChHnd
+ * 
+hnd
+, 
+På
+ 
+chClo£Args
+);
+
+394 
+PAL_Resu…
+ 
+PAL_˝pi4RxChClo£
+ (
+PAL_Cµi4RxChHnd
+ * 
+hnd
+, 
+På
+ 
+chClo£Args
+);
+
+417 
+PAL_Resu…
+ 
+PAL_˝pi4DißbÀTxCh™√l
+ (
+PAL_Cµi4TxChHnd
+ * 
+hnd
+,
+
+418 
+På
+ 
+chClo£Args
+);
+
+440 
+PAL_Resu…
+ 
+PAL_˝pi4DißbÀRxCh™√l
+ (
+PAL_Cµi4RxChHnd
+ * 
+hnd
+,
+
+441 
+På
+ 
+chClo£Args
+);
+
+455 
+PAL_Resu…
+ 
+PAL_˝pi4TxPush
+ (
+PAL_Cµi4TxChHnd
+ * 
+hnd
+, 
+PAL_Cµi4BD
+ * 
+bdAddr
+,
+
+456 
+Uöt32
+ 
+queuePri‹ôy
+, 
+På
+ 
+∑øm
+);
+
+474 
+PAL_Cµi4BD
+ *
+PAL_˝pi4TxD⁄eP›
+ (
+PAL_Cµi4TxChHnd
+ * 
+hnd
+, 
+På
+ 
+∑øm
+);
+
+491 
+PAL_Cµi4BD
+ *
+PAL_˝pi4RxP›
+ (
+PAL_Cµi4RxChHnd
+ * 
+hnd
+, 
+Uöt32
+ 
+queuePri‹ôy
+,
+
+492 
+På
+ 
+∑øm
+);
+
+509 
+PAL_Resu…
+ 
+PAL_˝pi4RxFªeBDPush
+ (
+PAL_Cµi4RxChHnd
+ * 
+hnd
+,
+
+510 
+PAL_Cµi4BD
+ * 
+bdAddr
+, 
+På
+ 
+∑øm
+);
+
+533 
+PAL_˝pi4TxEOI
+ (
+PAL_Cµi4TxChHnd
+ * 
+hnd
+, 
+På
+ 
+∑øm
+);
+
+556 
+PAL_˝pi4RxEOI
+ (
+PAL_Cµi4RxChHnd
+ * 
+hnd
+, 
+På
+ 
+∑øm
+);
+
+571 
+PAL_Cµi4BD
+ *
+PAL_˝pi4TxFlush
+ (
+PAL_Cµi4TxChHnd
+ * 
+hnd
+, 
+Uöt32
+ 
+queuePri‹ôy
+,
+
+572 
+På
+ 
+∑øm
+);
+
+590 
+PAL_Cµi4BD
+ *
+PAL_˝pi4RxFªeBDFlush
+ (
+PAL_Cµi4RxChHnd
+ * 
+hnd
+, 
+På
+ 
+∑øm
+);
+
+604 
+PAL_Resu…
+ 
+PAL_˝pi4E«bÀTxI¡r
+ (
+PAL_Cµi4TxChHnd
+ * 
+hnd
+, 
+På
+ 
+∑øm
+);
+
+618 
+PAL_Resu…
+ 
+PAL_˝pi4DißbÀTxI¡r
+ (
+PAL_Cµi4TxChHnd
+ * 
+hnd
+, 
+På
+ 
+∑øm
+);
+
+632 
+PAL_Resu…
+ 
+PAL_˝pi4E«bÀRxI¡r
+ (
+PAL_Cµi4RxChHnd
+ * 
+hnd
+, 
+På
+ 
+∑øm
+);
+
+646 
+PAL_Resu…
+ 
+PAL_˝pi4DißbÀRxI¡r
+ (
+PAL_Cµi4RxChHnd
+ * 
+hnd
+, 
+På
+ 
+∑øm
+);
+
+662 
+PAL_Resu…
+ 
+PAL_˝pi4RódRxSèrveCou¡
+ (
+PAL_Cµi4RxChHnd
+ * 
+hnd
+, 
+Uöt32
+ * 
+vÆue
+,
+
+663 
+På
+ 
+∑øm
+);
+
+677 
+PAL_Cµi4BD
+ *
+PAL_˝pi4GëRxTórdownBD
+ (
+PAL_Cµi4RxChHnd
+ * 
+hnd
+, 
+På
+ 
+∑øm
+);
+
+691 
+PAL_Cµi4BD
+ *
+PAL_˝pi4GëTxTórdownBD
+ (
+PAL_Cµi4TxChHnd
+ * 
+hnd
+, 
+På
+ 
+∑øm
+);
+
+708 
+PAL_Resu…
+ 
+PAL_˝pi4GëCh™√l
+(
+PAL_Cµi4BD
+ * 
+˝pi4TdBD
+, 
+Uöt32
+ * 
+ch™√lNo
+, Uöt32 * 
+ch™√lTy≥
+);
+
+	@pal_cppi4Cfg.h
+
+28 #i‚de‡
+__PAL_CPPI4_CFG_H__
+
+
+29 
+	#__PAL_CPPI4_CFG_H__
+
+
+	)
+
+32 
+	#CPPI4_RESET_WAIT
+ 1
+
+	)
+
+33 
+	#CPPI4_MAX_CHANNELS
+ 18
+
+	)
+
+34 
+	#CPPI4_MAX_SAR_CHANNEL
+ 15
+
+	)
+
+35 
+	#CPPI4_MIN_MAC_CHANNEL
+ 16
+
+	)
+
+36 
+	#CPPI4_NUM_RX_POP_QUEUES
+ 8
+
+	)
+
+37 
+	#CPPI4_NUM_RX_PRI_LEVELS
+ 4
+
+	)
+
+39 
+	#CPPI4_NUM_TX_PRI_LEVELS
+ 4
+
+	)
+
+41 
+	#CPPI4_NUM_RX_PUSH_QUEUES
+ 4
+
+	)
+
+42 
+	#CPPI4_NUM_TX_POP_QUEUES
+ 4
+
+	)
+
+44 
+	#CPPI4_NUM_TX_PUSH_QUEUES
+ 23
+
+	)
+
+51 #ifde‡
+CPPI4_PAL_MIPS_OPTIMIZED
+
+
+52 
+	#PAL_CPPI4_VIRT_2_PHYS
+(
+addr
+Ë(((
+Uöt
+)◊ddr)Ë&~ 0xE0000000)
+
+	)
+
+53 
+	#PAL_CPPI4_PHYS_2_VIRT
+(
+addr
+Ë((
+På
+)(((
+Uöt
+)◊ddr)Ë| 0x80000000))
+
+	)
+
+54 
+	#PAL_CPPI4_VIRT_NOCACHE
+(
+addr
+Ë((
+På
+)((
+	`PAL_CPPI4_VIRT_2_PHYS
+◊ddr)Ë| 0xA0000000))
+
+	)
+
+56 
+	#PAL_CPPI4_VIRT_2_PHYS
+(
+addr
+Ë
+	`PAL_osMemVút2Phy
+((
+På
+)◊ddr))
+
+	)
+
+57 
+	#PAL_CPPI4_PHYS_2_VIRT
+(
+addr
+Ë
+	`PAL_osMemPhy2Vút
+((
+På
+)◊ddr))
+
+	)
+
+58 
+	#PAL_CPPI4_VIRT_NOCACHE
+(
+addr
+Ë
+	`PAL_osMemVút2VútNoCache
+((
+På
+)◊ddr))
+
+	)
+
+	@pal_cppi4Pvt.h
+
+29 #i‚de‡
+__PAL_CPPI4_PVT_H__
+
+
+30 
+	#__PAL_CPPI4_PVT_H__
+
+
+	)
+
+34 
+	#CPPI4_PAL
+
+
+	)
+
+44 
+	~"∑l_˝pi4.h
+"
+
+54 
+	#CPPI4_DEBUG_FUNCTION_ENTRY
+ (0x1 << 1)
+
+	)
+
+55 
+	#CPPI4_DEBUG_FUNCTION_EXIT
+ (0x1 << 2)
+
+	)
+
+56 
+	#CPPI4_DEBUG_BUSY_FUNCTION_ENTRY
+ (0x1 << 3)
+
+	)
+
+57 
+	#CPPI4_DEBUG_BUSY_FUNCTION_EXIT
+ (0x1 << 4)
+
+	)
+
+58 
+	#CPPI4_DEBUG_TEARDOWN
+ (0x1 << 5)
+
+	)
+
+60 #ifde‡
+CPPI4_PAL_DEBUG
+
+
+61 
+	#CPPI4_PAL_LOGERR
+(
+f‹m©
+, 
+¨gs
+...Ë
+	`¥ötf
+(f‹m©, ##¨gs);
+
+	)
+
+62 
+	#CPPI4_PAL_LOGMSG
+(
+Êag
+, 
+f‹m©
+, 
+¨gs
+... ) { i‡(Êag & 
+Cµi4PALDebug
+Ë
+	`¥ötf
+(f‹m©, ##árgs); }
+
+	)
+
+65 
+	#CPPI4_PAL_LOGERR
+(
+f‹m©
+, 
+¨gs
+...)
+
+	)
+
+66 
+	#CPPI4_PAL_LOGMSG
+(
+Êag
+, 
+f‹m©
+, 
+¨gs
+... )
+
+	)
+
+70 
+	gCµi4PALObj_t
+;
+
+78 
+	sPAL_Cµi4TxChObj_t
+
+
+80 
+CSL_Tx_PushQ_RegsOvly
+ 
+	mtxQueue
+;
+
+81 
+CSL_Reg32
+ * 
+	mtxCompQueue
+;
+
+82 
+CSL_Reg32
+ * 
+	mtxCompQueueI¡rEOI
+;
+
+84 
+Uöt32
+ 
+	mchNum
+;
+
+85 
+Boﬁ
+ 
+	mídün
+;
+
+86 
+Boﬁ
+ 
+	mchMode
+;
+
+87 
+Uöt32
+ 
+	mdescC›yC¡
+;
+
+88 
+Uöt32
+ 
+	mpktTy≥
+;
+
+89 
+Uöt32
+ 
+	mcqIndex
+;
+
+90 
+Cµi4PALObj_t
+ *
+	m∑lCµi4Obj
+;
+
+92 
+Boﬁ
+ 
+	misO≥n
+;
+
+93 
+Boﬁ
+ 
+	misE«bÀd
+;
+
+95 #ifde‡
+CPPI4_PAL_GETSTATS
+
+
+96 
+Uöt32
+ 
+	mtxP›Cou¡
+;
+
+97 
+Uöt32
+ 
+	mtxPushCou¡
+[
+CPPI4_NUM_TX_PRI_LEVELS
+];
+
+98 
+BOOL
+ 
+	mtxI¡îru±DißbÀ
+;
+
+101 } 
+	tPAL_Cµi4TxChObj
+;
+
+109 
+	sPAL_Cµi4RxChObj_t
+
+
+111 
+CSL_Rx_P›Q_RegsOvly
+ 
+	mrxQueue
+;
+
+112 
+CSL_Rx_FªeQ_RegsOvly
+ 
+	mrxFªeQueue
+;
+
+113 
+CSL_Reg32
+ * 
+	mrxQueueI¡rEOI
+;
+
+115 
+Uöt32
+ 
+	mchNum
+;
+
+116 
+Boﬁ
+ 
+	mídün
+;
+
+117 
+Boﬁ
+ 
+	mchMode
+;
+
+118 
+Uöt32
+ 
+	mfbqIndex
+[4];
+
+119 
+Uöt32
+ 
+	ms›Off£t
+;
+
+120 
+Uöt32
+ 
+	mfdbIndex
+;
+
+121 
+Uöt32
+ 
+	mîrH™dlög
+;
+
+122 
+Uöt32
+ 
+	mrqIndex
+;
+
+123 
+Cµi4PALObj_t
+ *
+	m∑lCµi4Obj
+;
+
+125 
+Boﬁ
+ 
+	misO≥n
+;
+
+126 
+Boﬁ
+ 
+	misE«bÀd
+;
+
+128 #ifde‡
+CPPI4_PAL_GETSTATS
+
+
+129 
+Uöt32
+ 
+	mrxP›Cou¡
+[
+CPPI4_NUM_RX_PRI_LEVELS
+];
+
+130 
+Uöt32
+ 
+	mrxPushCou¡
+;
+
+133 } 
+	tPAL_Cµi4RxChObj
+;
+
+135 
+	sTórdown_DescSize_t
+
+
+137 
+I¡32
+ 
+	m√xtPktPå
+;
+
+138 
+Uöt16
+ 
+	mch™√lNo
+;
+
+139 
+Uöt16
+ 
+	mch™√lTy≥
+;
+
+140 }
+	tTórdown_DescSize_t
+;
+
+149 
+	sCµi4PALObj_t
+
+
+151 
+Uöt32
+ 
+	mvîsi⁄Id
+;
+
+152 
+Uöt32
+ 
+	mª£tLöe
+;
+
+153 
+PAL_Cµi4RxChObj
+ 
+	mrxCh
+[
+CPPI4_MAX_CHANNELS
+];
+
+154 
+PAL_Cµi4TxChObj
+ 
+	mtxCh
+[
+CPPI4_MAX_CHANNELS
+];
+
+157 
+CSL_QueueMgr_RegsOvly
+ 
+	mqmRegs
+;
+
+158 
+CSL_Cµi4Dma_RegsOvly
+ 
+	mdmaRegs
+;
+
+160 
+Tórdown_DescSize_t
+ * 
+	mtdDescAºay
+;
+
+162 } 
+	tCµi4PALObj
+;
+
+	@pal_defs.h
+
+29 #i‚de‡
+__PAL_DEFS_H__
+
+
+30 
+	#__PAL_DEFS_H__
+
+
+	)
+
+33 
+	~"_ti°dty≥s.h
+"
+
+44 
+I¡
+ 
+	tPAL_Resu…
+;
+
+47 
+	#PAL_FÆ£
+ ((
+Boﬁ
+)0)
+
+	)
+
+48 
+	#PAL_True
+ ((
+Boﬁ
+)1)
+
+	)
+
+51 
+	#PAL_MAX
+(
+a
+,
+b
+Ë(◊Ë> (bË? (aË: (b))
+
+	)
+
+52 
+	#PAL_MIN
+(
+a
+,
+b
+Ë(◊Ë< (bË? (aË: (b))
+
+	)
+
+55 
+	#PAL_DIM
+(
+¨øy
+Ë(◊ºay)/◊ºay[0]))
+
+	)
+
+59 
+	#PAL_MK_UINT16
+(
+high8
+,
+low8
+) \
+
+60 ((
+Uöt16
+)–((Uöt16)(
+high8
+Ë<< 8Ë| (Uöt16)(
+low8
+Ë))
+
+	)
+
+62 
+	#PAL_UINT16_LOW8
+(
+a
+) \
+
+63 ((
+Uöt8
+)((
+a
+Ë& 0x00FF))
+
+	)
+
+65 
+	#PAL_UINT16_HIGH8
+(
+a
+) \
+
+66 ((
+Uöt8
+)(((
+a
+Ë>> 8Ë& 0x00FF))
+
+	)
+
+68 
+	#PAL_MK_UINT32
+(
+high16
+,
+low16
+) \
+
+69 ((
+Uöt32
+)–((Uöt32)(
+high16
+Ë<< 16Ë| (Uöt32)(
+low16
+Ë))
+
+	)
+
+71 
+	#PAL_MK_UINT32_FROM8S
+(
+high8
+,
+med_high8
+,
+med_low8
+,
+low8
+) \
+
+72 
+	`PAL_MK_UINT32
+(
+	`PAL_MK_UINT16
+(
+high8
+,
+med_high8
+), PAL_MK_UINT16(
+med_low8
+, 
+low8
+))
+
+	)
+
+74 
+	#PAL_UINT32_LOW16
+(
+u32
+) \
+
+75 ((
+Uöt16
+)((
+u32
+Ë& 0xFFFF))
+
+	)
+
+77 
+	#PAL_UINT32_HIGH16
+(
+u32
+) \
+
+78 ((
+Uöt16
+)(((
+u32
+Ë>> 16Ë& 0xFFFF))
+
+	)
+
+80 
+	#PAL_UINT32_LOW8
+(
+u32
+) \
+
+81 ((
+Uöt8
+)((
+u32
+Ë& 0x00FF))
+
+	)
+
+83 
+	#PAL_UINT32_MED_LOW8
+(
+u32
+) \
+
+84 ((
+Uöt8
+)(((
+u32
+Ë>> 8Ë& 0xFF))
+
+	)
+
+86 
+	#PAL_UINT32_MED_HIGH8
+(
+u32
+) \
+
+87 ((
+Uöt8
+)(((
+u32
+Ë>> 16Ë& 0xFF))
+
+	)
+
+89 
+	#PAL_UINT32_HIGH8
+(
+u32
+) \
+
+90 ((
+Uöt8
+)(((
+u32
+Ë>> 24Ë& 0xFF))
+
+	)
+
+92 
+	#PAL_SWAP_UINT16
+(
+w
+) \
+
+93 (
+	`PAL_MK_UINT16
+(
+	`PAL_UINT16_LOW8
+(
+w
+), 
+	`PAL_UINT16_HIGH8
+(w)))
+
+	)
+
+95 
+	#PAL_SWAP_UINT32
+(
+u32
+) \
+
+96 (
+	`PAL_MK_UINT32_FROM8S
+( \
+
+97 
+	`PAL_UINT32_LOW8
+(
+u32
+), \
+
+98 
+	`PAL_UINT32_MED_LOW8
+(
+u32
+), \
+
+99 
+	`PAL_UINT32_MED_HIGH8
+(
+u32
+), \
+
+100 
+	`PAL_UINT32_HIGH8
+(
+u32
+)))
+
+	)
+
+109 #ifde‡
+PAL_NATIVE_ENDIAN_BIG
+
+
+111 
+	#PAL_UINT16_LE
+(
+w
+Ë
+	`PAL_SWAP_UINT16
+(w)
+
+	)
+
+112 
+	#PAL_UINT16_BE
+(
+w
+Ë(w)
+
+	)
+
+113 
+	#PAL_UINT32_LE
+(
+d
+Ë
+	`PAL_SWAP_UINT32
+(d)
+
+	)
+
+114 
+	#PAL_UINT32_BE
+(
+d
+Ë(d)
+
+	)
+
+118 
+	#PAL_UINT16_LE
+(
+w
+Ë(w)
+
+	)
+
+119 
+	#PAL_UINT16_BE
+(
+w
+Ë
+	`PAL_SWAP_UINT16
+(w)
+
+	)
+
+120 
+	#PAL_UINT32_LE
+(
+d
+Ë(d)
+
+	)
+
+121 
+	#PAL_UINT32_BE
+(
+d
+Ë
+	`PAL_SWAP_UINT32
+(d)
+
+	)
+
+146 
+	#PAL_INFO
+ (0)
+
+	)
+
+147 
+	#PAL_WARNING
+ (1)
+
+	)
+
+148 
+	#PAL_MINOR_ERROR
+ (2)
+
+	)
+
+149 
+	#PAL_MAJOR_ERROR
+ (3)
+
+	)
+
+150 
+	#PAL_CRITICAL_ERROR
+ (4)
+
+	)
+
+153 
+	#PAL_ERROR_SRC_CSL
+ (0)
+
+	)
+
+154 
+	#PAL_ERROR_SRC_DRV
+ (1)
+
+	)
+
+155 
+	#PAL_ERROR_SRC_PAL
+ (2)
+
+	)
+
+156 
+	#PAL_ERROR_SRC_SRV
+ (3)
+
+	)
+
+158 
+	#PAL_ERROR_FLAG
+ (0x80000000Ë
+
+	)
+
+162 
+	#PAL_SOK
+ (0x0)
+
+	)
+
+167 
+	#PAL_ERROR_SEVERITY_SHIFT
+ (28)
+
+	)
+
+168 
+	#PAL_ERROR_SEVERITY_MASK
+ (0x70000000)
+
+	)
+
+170 
+	#PAL_ERROR_SRC_SHIFT
+ (24)
+
+	)
+
+171 
+	#PAL_ERROR_SRC_MASK
+ (0x0F000000)
+
+	)
+
+173 
+	#PAL_ERROR_QUAL_SHIFT
+ 16
+
+	)
+
+174 
+	#PAL_ERROR_QUAL_MASK
+ (0x00FF0000)
+
+	)
+
+176 
+	#PAL_ERROR_NUM_SHIFT
+ (0)
+
+	)
+
+177 
+	#PAL_ERROR_NUM_MASK
+ (0x0000FFFF)
+
+	)
+
+186 
+	#PAL_ERROR
+(
+£vîôy
+, 
+§c
+, 
+quÆ
+, 
+num
+) \
+
+187 –
+PAL_ERROR_FLAG
+ | \
+
+188 (
+PAL_ERROR_SEVERITY_MASK
+ & (
+£vîôy
+ << 
+PAL_ERROR_SEVERITY_SHIFT
+)) | \
+
+189 (
+PAL_ERROR_SRC_MASK
+ & (
+§c
+ << 
+PAL_ERROR_SRC_SHIFT
+)) | \
+
+190 (
+PAL_ERROR_QUAL_MASK
+ & (
+quÆ
+ << 
+PAL_ERROR_QUAL_SHIFT
+)) | \
+
+191 (
+PAL_ERROR_NUM_MASK
+ & (
+num
+ << 
+PAL_ERROR_NUM_SHIFT
+)))
+
+	)
+
+197 
+	#PAL_ERROR_NUM
+(
+code
+Ë((codê& 
+PAL_ERROR_NUM_MASK
+Ë>> 
+PAL_ERROR_NUM_SHIFT
+)
+
+	)
+
+198 
+	#PAL_ERROR_QUAL
+(
+code
+Ë((codê& 
+PAL_ERROR_QUAL_MASK
+Ë>> 
+PAL_ERROR_QUAL_SHIFT
+)
+
+	)
+
+199 
+	#PAL_ERROR_SRC
+(
+code
+Ë((codê& 
+PAL_ERROR_SRC_MASK
+Ë>> 
+PAL_ERROR_SRC_SHIFT
+)
+
+	)
+
+200 
+	#PAL_ERROR_SEVERITY
+(
+code
+Ë((codê& 
+PAL_ERROR_SEVERITY_MASK
+Ë>> 
+PAL_ERROR_SEVERITY_SHIFT
+)
+
+	)
+
+207 
+	#PAL_ERROR_CSLSTATUS
+(
+c¶îr
+) \
+
+208 
+	`PAL_ERROR
+(
+PAL_MAJOR_ERROR
+, 
+PAL_ERROR_SRC_CSL
+, 0, (
+c¶îr
+ & 0x7F))
+
+	)
+
+	@pal_os.h
+
+30 #i‚de‡
+__PAL_OS_H__
+
+
+31 
+	#__PAL_OS_H__
+
+
+	)
+
+33 
+	~"∑l_osCfg.h
+"
+
+40 
+	#PAL_OS_COMMON_ERR
+ (0)
+
+	)
+
+41 
+	#PAL_OSMEM_ERR
+ (1)
+
+	)
+
+42 
+	#PAL_OSBUF_ERR
+ (2)
+
+	)
+
+43 
+	#PAL_OSSEM_ERR
+ (3)
+
+	)
+
+44 
+	#PAL_OSMUTEX_ERR
+ (4)
+
+	)
+
+45 
+	#PAL_OSWAIT_ERR
+ (5)
+
+	)
+
+46 
+	#PAL_OSLIST_ERR
+ (6)
+
+	)
+
+47 
+	#PAL_OSPROTECT_ERR
+ (7)
+
+	)
+
+50 
+	#PAL_OS_COMMON_ERROR_CREATE
+(
+x
+Ë(
+	`PAL_ERROR
+(
+PAL_CRITICAL_ERROR
+, 
+PAL_OS_COMMON_ERR
+, 0, (x)))
+
+	)
+
+53 
+	#PAL_OS_ERROR_INVALID_PARAM
+ (
+	`PAL_OS_COMMON_ERROR_CREATE
+(1))
+
+	)
+
+56 
+	#PAL_OS_ERROR_NOT_SUPPORTED
+ (
+	`PAL_OS_COMMON_ERROR_CREATE
+(2))
+
+	)
+
+59 
+	#PAL_OS_ERROR_NO_RESOURCES
+ (
+	`PAL_OS_COMMON_ERROR_CREATE
+(3))
+
+	)
+
+62 
+	#PAL_OS_ERROR_OS_SPECIFIC
+ (
+	`PAL_OS_COMMON_ERROR_CREATE
+(4))
+
+	)
+
+69 
+	#PAL_OSMEM_DEFAULT_SEGID
+ 0
+
+	)
+
+72 #ifde‡
+INLINE
+
+
+73 
+	#PAL_INLINE
+ 
+ölöe
+
+
+	)
+
+75 
+	#PAL_INLINE
+
+
+	)
+
+78 #ifde‡
+PAL_INCLUDE_OSMEM
+
+
+79 
+	~"∑l_osMem.h
+"
+
+82 #ifde‡
+PAL_INCLUDE_OSBUF
+
+
+83 
+	~"∑l_osBuf.h
+"
+
+86 #ifde‡
+PAL_INCLUDE_OSSEM
+
+
+87 
+	~"∑l_osSem.h
+"
+
+90 #ifde‡
+PAL_INCLUDE_OSMUTEX
+
+
+91 
+	~"∑l_osMuãx.h
+"
+
+94 #ifde‡
+PAL_INCLUDE_OSWAIT
+
+
+95 
+	~"∑l_osWaô.h
+"
+
+98 #ifde‡
+PAL_INCLUDE_OSLIST
+
+
+99 
+	~"∑l_osLi°.h
+"
+
+102 #ifde‡
+PAL_INCLUDE_OSPROTECT
+
+
+103 
+	~"∑l_osPrŸe˘.h
+"
+
+106 #ifde‡
+PAL_INCLUDE_OSCACHE
+
+
+107 
+	~"∑l_osCache.h
+"
+
+110 #ifde‡
+INLINE
+
+
+112 #ifde‡
+PAL_INCLUDE_OSBUF
+
+
+113 
+	~"∑l_osBuf_ölöe.h
+"
+
+116 #ifde‡
+PAL_INCLUDE_OSMEM
+
+
+117 
+	~"∑l_osMem_ölöe.h
+"
+
+120 #ifde‡
+PAL_INCLUDE_OSMUTEX
+
+
+121 
+	~"∑l_osMuãx_ölöe.h
+"
+
+124 #ifde‡
+PAL_INCLUDE_OSSEM
+
+
+125 
+	~"∑l_osSem_ölöe.h
+"
+
+128 #ifde‡
+PAL_INCLUDE_OSWAIT
+
+
+129 
+	~"∑l_osWaô_ölöe.h
+"
+
+132 #ifde‡
+PAL_INCLUDE_OSPROTECT
+
+
+133 
+	~"∑l_osPrŸe˘_ölöe.h
+"
+
+136 #ifde‡
+PAL_INCLUDE_OSLIST
+
+
+137 
+	~"∑l_osLi°_ölöe.h
+"
+
+140 #ifde‡
+PAL_INCLUDE_OSCACHE
+
+
+141 
+	~"∑l_osCache_ölöe.h
+"
+
+	@pal_osBuf.h
+
+41 #i‚de‡
+__PAL_OSBUF_H__
+
+
+42 
+	#__PAL_OSBUF_H__
+
+
+	)
+
+44 
+	~"∑l_defs.h
+"
+
+45 
+	~"∑l_os.h
+"
+
+72 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osBufInô
+(
+På
+ 
+∑øm
+);
+
+76 
+I¡
+ 
+	gÆignmít
+;
+
+77 } 
+	tPAL_OsBufAârs
+;
+
+99 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osBufPoﬁDeföe
+(c⁄° * 
+«me
+,
+
+100 
+Uöt32
+ 
+£gId
+,
+
+101 
+Uöt
+ 
+maxBufs
+,
+
+102 
+Uöt32
+ 
+byãsPîBuf
+,
+
+103 
+PAL_OsBufAârs
+ *
+©ås
+,
+
+104 
+Uöt32
+ *
+pBufPoﬁId
+);
+
+114 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osBufPoﬁUndeföe
+(
+Uöt32
+ 
+pBufPoﬁId
+);
+
+125 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osBufAŒoc
+(
+Uöt32
+ 
+bufPoﬁId
+, 
+På
+ *
+bufAddr
+);
+
+136 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osBufFªe
+(
+Uöt32
+ 
+bufPoﬁId
+, 
+På
+ 
+bufAddr
+);
+
+145 
+Uöt32
+ 
+	gbufByãsSz
+;
+
+146 
+Uöt32
+ 
+	gpoﬁByãsSz
+;
+
+147 
+Uöt
+ 
+	gmaxBufs
+;
+
+148 
+Uöt
+ 
+	gbufsU£d
+;
+
+149 } 
+	tPAL_OsBufRï‹t
+;
+
+162 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osBufRï‹t
+(
+Uöt32
+ 
+bufPoﬁId
+, 
+PAL_OsBufRï‹t
+ *
+ªp‹t
+, 
+Ch¨
+* 
+buf
+);
+
+	@pal_osBuf_inline.h
+
+38 #i‚de‡
+__PAL_OSBUF_INLINE_H__
+
+
+39 
+	#__PAL_OSBUF_INLINE_H__
+
+
+	)
+
+41 
+	~"∑l_os.h
+"
+
+42 
+	~"∑l_defs.h
+"
+
+43 
+	~"∑l_osCfg.h
+"
+
+44 
+	~<asm/∑ge.h
+>
+
+45 
+	~<löux/¶ab.h
+>
+
+46 
+	~<löux/mm.h
+>
+
+60 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osBufInô
+(
+På
+ 
+∑øm
+)
+
+62  
+	gPAL_SOK
+;
+
+79 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osBufPoﬁDeföe
+–c⁄° * 
+«me
+,
+
+80 
+Uöt32
+ 
+£gId
+,
+
+81 
+Uöt
+ 
+maxBufs
+,
+
+82 
+Uöt32
+ 
+byãsPîBuf
+,
+
+83 
+PAL_OsBufAârs
+ *
+©ås
+,
+
+84 
+Uöt32
+ *
+pBufPoﬁId
+)
+
+86 
+Uöt
+ 
+	gÊags
+ = 0;
+
+88 if(
+	g£gId
+ != 0)
+
+90  
+PAL_OS_ERROR_INVALID_PARAM
+;
+
+96 if(
+	g©ås
+)
+
+98 
+	gÊags
+ = 
+SLAB_HWCACHE_ALIGN
+;
+
+101 *
+	gpBufPoﬁId
+ = (
+Uöt32
+Ë
+kmem_ˇche_¸óã
+(
+«me
+, 
+byãsPîBuf
+, 0, 
+Êags
+,
+
+102 
+NULL
+, NULL);
+
+104 if(!(*
+	gpBufPoﬁId
+))
+
+106  
+	gPAL_OS_ERROR_NO_RESOURCES
+;
+
+109  
+	gPAL_SOK
+;
+
+115 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osBufPoﬁUndeföe
+ (
+Uöt32
+ 
+bufPoﬁId
+)
+
+117 if(!
+	gbufPoﬁId
+)
+
+119  
+	gPAL_OS_ERROR_INVALID_PARAM
+;
+
+122 if(
+kmem_ˇche_de°roy
+((
+kmem_ˇche_t
+*)
+bufPoﬁId
+) != 0)
+
+124  
+PAL_OS_ERROR_OS_SPECIFIC
+;
+
+127  
+	gPAL_SOK
+;
+
+133 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osBufAŒoc
+(
+Uöt32
+ 
+bufPoﬁId
+, 
+På
+ *
+bufAddr
+)
+
+135 *
+	gbufAddr
+ = 
+kmem_ˇche_Æloc
+((
+kmem_ˇche_t
+*)
+bufPoﬁId
+, 
+GFP_KERNEL
+);
+
+137 if(*
+	gbufAddr
+ =
+NULL
+)
+
+139  
+PAL_OS_ERROR_NO_RESOURCES
+;
+
+142  
+	gPAL_SOK
+;
+
+148 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osBufFªe
+(
+Uöt32
+ 
+bufPoﬁId
+, 
+På
+ 
+bufAddr
+)
+
+150 
+kmem_ˇche_‰ì
+((
+kmem_ˇche_t
+*)
+bufPoﬁId
+, 
+bufAddr
+);
+
+152  
+	gPAL_SOK
+;
+
+159 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osBufRï‹t
+(
+Uöt32
+ 
+bufPoﬁId
+, 
+PAL_OsBufRï‹t
+ *
+ªp‹t
+, 
+Ch¨
+* 
+buf
+)
+
+161  
+	gPAL_OS_ERROR_NOT_SUPPORTED
+;
+
+	@pal_osCache.h
+
+27 #i‚de‡
+__PAL_OSCACHE_H__
+
+
+28 
+	#__PAL_OSCACHE_H__
+
+
+	)
+
+30 
+	~"∑l_defs.h
+"
+
+31 
+	~"∑l_osMem.h
+"
+
+54 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osCacheInvÆid©e
+(
+PAL_OsMemAddrS∑˚
+ 
+ty≥
+, 
+Uöt32
+ 
+°¨t
+, Uöt32 
+size
+);
+
+65 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osCacheFlush
+(
+PAL_OsMemAddrS∑˚
+ 
+ty≥
+, 
+Uöt32
+ 
+°¨t
+, Uöt32 
+size
+);
+
+	@pal_osCache_inline.h
+
+27 #i‚de‡
+__PAL_OSCACHE_INLINE_H__
+
+
+28 
+	#__PAL_OSCACHE_INLINE_H__
+
+
+	)
+
+30 
+	~"∑l_defs.h
+"
+
+31 
+	~"∑l_os.h
+"
+
+32 
+	~<asm/io.h
+>
+
+55 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osCacheInvÆid©e
+(
+PAL_OsMemAddrS∑˚
+ 
+ty≥
+, 
+Uöt32
+ 
+°¨t
+, Uöt32 
+size
+)
+
+57 
+Uöt
+ 
+	gi
+;
+
+58 
+Uöt32
+ 
+	gmemEndAddr
+ = 
+size
+ + (
+°¨t
+ & 0xf);
+
+59 if(
+	gty≥
+ =
+PAL_OSMEM_ADDR_DAT
+)
+
+61 
+dma_ˇche_öv
+(
+°¨t
+, 
+size
+);
+
+63 if(
+	gty≥
+ =
+PAL_OSMEM_ADDR_PRG
+)
+
+65 
+i
+=0; 
+	gi
+<
+	gmemEndAddr
+; i+=16, 
+	g°¨t
++=16)
+
+67 
+__asm__
+ 
+__vﬁ©ûe__
+(
+
+74 : "r" (
+°¨t
+));
+
+78  
+	gPAL_OS_ERROR_INVALID_PARAM
+;
+
+80  
+	gPAL_SOK
+;
+
+92 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osCacheFlush
+(
+PAL_OsMemAddrS∑˚
+ 
+ty≥
+, 
+Uöt32
+ 
+°¨t
+, Uöt32 
+size
+)
+
+94 
+Uöt
+ 
+	gi
+;
+
+95 
+Uöt32
+ 
+	gmemEndAddr
+ = 
+size
+ + (
+°¨t
+ & 0xf);
+
+96 if(
+	gty≥
+ =
+PAL_OSMEM_ADDR_DAT
+)
+
+98 
+dma_ˇche_wback_öv
+(
+°¨t
+, 
+size
+);
+
+100 if(
+	gty≥
+ =
+PAL_OSMEM_ADDR_PRG
+)
+
+102 
+i
+=0; 
+	gi
+<
+	gmemEndAddr
+; i+=16, 
+	g°¨t
++=16)
+
+104 
+__asm__
+ 
+__vﬁ©ûe__
+(
+
+111 : "r" (
+°¨t
+));
+
+116  
+	gPAL_OS_ERROR_INVALID_PARAM
+;
+
+118  
+	gPAL_SOK
+;
+
+	@pal_osCfg.h
+
+29 #i‚de‡
+__PAL_OSCFG_H__
+
+
+30 
+	#__PAL_OSCFG_H__
+
+
+	)
+
+32 
+	#INLINE
+
+
+	)
+
+34 
+	#PAL_INCLUDE_OSMEM
+
+
+	)
+
+35 
+	#PAL_INCLUDE_OSBUF
+
+
+	)
+
+36 
+	#PAL_INCLUDE_OSSEM
+
+
+	)
+
+37 
+	#PAL_INCLUDE_OSMUTEX
+
+
+	)
+
+38 
+	#PAL_INCLUDE_OSWAIT
+
+
+	)
+
+39 
+	#PAL_INCLUDE_OSLIST
+
+
+	)
+
+40 
+	#PAL_INCLUDE_OSPROTECT
+
+
+	)
+
+41 
+	#PAL_INCLUDE_OSCACHE
+
+
+	)
+
+	@pal_osList.h
+
+36 #i‚de‡
+__PAL_OSLIST_H__
+
+
+37 
+	#__PAL_OSLIST_H__
+
+
+	)
+
+39 
+	~"∑l_defs.h
+"
+
+40 
+	~"∑l_os.h
+"
+
+61 
+På
+ 
+	g√xt
+;
+
+62 
+På
+ 
+	g¥ev
+;
+
+63 } 
+	tPAL_OsLi°NodeHódî
+;
+
+77 
+	#PAL_OSLIST_MKNODE
+(
+hNode
+Ëdÿ{ \
+
+	)
+
+78 ((
+	gPAL_OsLi°NodeHódî
+*)
+	ghNode
+)->
+	g√xt
+ = 
+hNode
+; \
+
+79 ((
+	gPAL_OsLi°NodeHódî
+*)
+	ghNode
+)->
+	g¥ev
+ = 
+hNode
+; \
+
+91 
+PAL_INLINE
+ 
+PAL_osLi°Aµíd
+(
+På
+ 
+hLi°Hód
+, På 
+hNewNode
+);
+
+103 
+PAL_INLINE
+ 
+PAL_osLi°In£π
+(
+På
+ 
+hLi°Node
+, På 
+hNewNode
+);
+
+115 
+PAL_INLINE
+ 
+På
+ 
+PAL_osLi°Remove
+(På 
+hLi°Node
+);
+
+127 
+PAL_INLINE
+ 
+På
+ 
+PAL_osLi°Pª≥nd
+(På 
+hLi°Hód
+, På 
+hNewNode
+);
+
+	@pal_osList_inline.h
+
+39 #i‚de‡
+__PAL_OSLIST_INLINE_H__
+
+
+40 
+	#__PAL_OSLIST_INLINE_H__
+
+
+	)
+
+42 
+	~"∑l_os.h
+"
+
+43 
+	~"∑l_defs.h
+"
+
+44 
+	~"∑l_osCfg.h
+"
+
+49 
+PAL_INLINE
+ 
+PAL_osLi°Aµíd
+ (
+På
+ 
+hód
+, På 
+√wNode
+)
+
+51 
+Uöt32
+ 
+	gcookõ
+;
+
+52 
+PAL_OsLi°NodeHódî
+ *
+	ghódPå
+ = 
+hód
+;
+
+53 
+PAL_OsLi°NodeHódî
+ *
+	g√wNodePå
+ = 
+√wNode
+;
+
+56 
+PAL_osPrŸe˘E¡ry
+(
+PAL_OSPROTECT_INTERRUPT
+, &
+cookõ
+);
+
+58 
+	g√wNodePå
+->
+	g√xt
+ = 
+hódPå
+;
+
+59 
+	g√wNodePå
+->
+	g¥ev
+ = 
+hódPå
+->
+¥ev
+;
+
+60 ((
+	gPAL_OsLi°NodeHódî
+ *)(
+	ghódPå
+->
+	g¥ev
+))->
+	g√xt
+ = 
+√wNodePå
+;
+
+61 
+	ghódPå
+->
+	g¥ev
+ = 
+√wNodePå
+;
+
+63 
+PAL_osPrŸe˘Exô
+(
+PAL_OSPROTECT_INTERRUPT
+, 
+cookõ
+);
+
+70 
+PAL_INLINE
+ 
+PAL_osLi°In£π
+ (
+På
+ 
+node
+, På 
+√wNode
+)
+
+72 
+Uöt32
+ 
+	gcookõ
+;
+
+73 
+PAL_OsLi°NodeHódî
+ *
+	gnodePå
+ = 
+node
+;
+
+74 
+PAL_OsLi°NodeHódî
+ *
+	g√wNodePå
+ = 
+√wNode
+;
+
+77 
+PAL_osPrŸe˘E¡ry
+(
+PAL_OSPROTECT_INTERRUPT
+, &
+cookõ
+);
+
+79 
+	g√wNodePå
+->
+	g¥ev
+ = 
+nodePå
+;
+
+80 
+	g√wNodePå
+->
+	g√xt
+ = 
+nodePå
+->
+√xt
+;
+
+81 
+	gnodePå
+->
+	g√xt
+ = 
+√wNodePå
+;
+
+82 ((
+	gPAL_OsLi°NodeHódî
+ *)(
+	g√wNodePå
+->
+	g√xt
+))->
+	g¥ev
+ = 
+√wNodePå
+;
+
+84 
+PAL_osPrŸe˘Exô
+(
+PAL_OSPROTECT_INTERRUPT
+, 
+cookõ
+);
+
+91 
+PAL_INLINE
+ 
+På
+ 
+PAL_osLi°Remove
+(På 
+node
+)
+
+93 
+Uöt32
+ 
+	gcookõ
+;
+
+94 
+PAL_OsLi°NodeHódî
+ *
+	gtmpNode
+;
+
+95 
+PAL_OsLi°NodeHódî
+ *
+	gnodePå
+ = 
+node
+;
+
+97 i‡(
+	gnodePå
+->
+	g√xt
+ =
+nodePå
+)
+
+99  
+nodePå
+;
+
+103 
+PAL_osPrŸe˘E¡ry
+(
+PAL_OSPROTECT_INTERRUPT
+, &
+cookõ
+);
+
+105 
+	gtmpNode
+ = 
+nodePå
+->
+√xt
+;
+
+106 ((
+	gPAL_OsLi°NodeHódî
+ *)(
+	gnodePå
+->
+	g¥ev
+))->
+	g√xt
+ = 
+nodePå
+->
+√xt
+;
+
+107 ((
+	gPAL_OsLi°NodeHódî
+ *)(
+	gnodePå
+->
+	g√xt
+))->
+	g¥ev
+ = 
+nodePå
+->
+¥ev
+;
+
+109 
+PAL_OSLIST_MKNODE
+(
+nodePå
+);
+
+111 
+PAL_osPrŸe˘Exô
+(
+PAL_OSPROTECT_INTERRUPT
+, 
+cookõ
+);
+
+113  
+	gtmpNode
+;
+
+120 
+PAL_INLINE
+ 
+På
+ 
+PAL_osLi°Pª≥nd
+ (På 
+hód
+, På 
+√wNode
+)
+
+122 
+Uöt32
+ 
+	gcookõ
+;
+
+123 
+PAL_OsLi°NodeHódî
+ *
+	ghódPå
+ = 
+hód
+;
+
+124 
+PAL_OsLi°NodeHódî
+ *
+	g√wNodePå
+ = 
+√wNode
+;
+
+126 if(
+	g√wNodePå
+)
+
+130 
+PAL_osPrŸe˘E¡ry
+(
+PAL_OSPROTECT_INTERRUPT
+, &
+cookõ
+);
+
+132 if(!
+	ghódPå
+)
+
+134 
+	g√wNodePå
+->
+	g√xt
+ = 
+√wNodePå
+->
+¥ev
+ =ÇewNodePtr;
+
+138 
+	g√wNodePå
+->
+	g√xt
+ = 
+hódPå
+;
+
+139 
+	g√wNodePå
+->
+	g¥ev
+ = 
+hódPå
+->
+¥ev
+;
+
+140 
+	ghódPå
+->
+	g¥ev
+ = 
+√wNodePå
+;
+
+141 ((
+	gPAL_OsLi°NodeHódî
+ *)(
+	g√wNodePå
+->
+	g¥ev
+))->
+	g√xt
+ = 
+√wNodePå
+;
+
+144 
+PAL_osPrŸe˘Exô
+(
+PAL_OSPROTECT_INTERRUPT
+, 
+cookõ
+);
+
+146  
+	g√wNodePå
+;
+
+150  
+	ghódPå
+;
+
+	@pal_osMem.h
+
+31 #i‚de‡
+__PAL_OSMEM_H__
+
+
+32 
+	#__PAL_OSMEM_H__
+
+
+	)
+
+34 
+	~"∑l_defs.h
+"
+
+35 
+	~"∑l_os.h
+"
+
+63 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemInô
+(
+På
+ 
+∑øm
+);
+
+72 
+	gPAL_OSMEM_ADDR_PRG
+ = 0,
+
+73 
+	gPAL_OSMEM_ADDR_DAT
+ = 1,
+
+74 
+	gPAL_OSMEM_ADDR_IO
+ = 2,
+
+75 
+	gPAL_OSMEM_ADDR_PRGDAT
+ = 3,
+
+76 
+	gPAL_OSMEM_ADDR_PRGIO
+ = 4,
+
+77 
+	gPAL_OSMEM_ADDR_DATIO
+ = 5,
+
+78 
+	gPAL_OSMEM_ADDR_UNIFIED
+ = 6,
+
+79 
+	gPAL_OSMEM_ADDR_SPECIAL
+ = 7
+
+80 } 
+	tPAL_OsMemAddrS∑˚
+;
+
+89 
+PAL_OsMemAddrS∑˚
+ 
+	gaddrS∑˚
+;
+
+90 } 
+	tPAL_OsMemAârs
+;
+
+110 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemSegDeföe
+(c⁄° * 
+«me
+,
+
+111 
+Uöt32
+ 
+°¨tAddr
+,
+
+112 
+Uöt32
+ 
+numByãs
+,
+
+113 
+PAL_OsMemAârs
+ *
+©ås
+,
+
+114 
+Uöt32
+ *
+£gId
+);
+
+125 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemSegUndeföe
+(
+Uöt32
+ 
+£gId
+);
+
+145 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemAŒoc
+(
+Uöt32
+ 
+£gId
+,
+
+146 
+Uöt32
+ 
+numByãs
+,
+
+147 
+Uöt16
+ 
+Æignmít
+,
+
+148 
+På
+ *
+memAddr
+);
+
+163 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemFªe
+(
+Uöt32
+ 
+£gId
+, 
+På
+ 
+memAddr
+, Uöt32 
+numByãs
+);
+
+178 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemC›y
+(
+På
+ 
+de°
+, c⁄° På 
+§c
+, 
+Uöt32
+ 
+numByãs
+);
+
+192 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemSë
+(
+På
+ 
+memAddr
+, 
+Ch¨
+ 
+fûlVÆ
+, 
+Uöt32
+ 
+numByãs
+);
+
+211 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemLock
+(
+På
+ 
+memAddr
+,
+
+212 
+Uöt32
+ 
+byãLí
+,
+
+213 
+Uöt32
+ *
+cookõ
+);
+
+229 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemU∆ock
+(
+På
+ 
+memAddr
+,
+
+230 
+Uöt32
+ 
+byãLí
+,
+
+231 
+Uöt32
+ *
+cookõ
+);
+
+246 
+PAL_INLINE
+ 
+Uöt32
+ 
+PAL_osMemVút2Phy
+(
+På
+ 
+vútAddªss
+);
+
+260 
+PAL_INLINE
+ 
+På
+ 
+PAL_osMemPhy2Vút
+(
+Uöt32
+ 
+phyAddªss
+);
+
+270 
+I¡
+ 
+	g£gByãsSz
+;
+
+271 
+I¡
+ 
+	g£gByãsU£d
+;
+
+272 
+I¡
+ 
+	gnumBufs
+;
+
+273 
+I¡
+ 
+	gmaxLígthFªe
+;
+
+274 
+I¡
+ 
+	gmaxLígthAŒoˇãd
+;
+
+275 } 
+	tPAL_OsMemRï‹t
+;
+
+290 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemRï‹t
+(
+Uöt32
+ 
+£gId
+, 
+PAL_OsMemRï‹t
+ *
+ªp‹t
+, 
+Ch¨
+* 
+buf
+);
+
+	@pal_osMem_inline.h
+
+29 #i‚de‡
+__PAL_OSMEM_INLINE_H__
+
+
+30 
+	#__PAL_OSMEM_INLINE_H__
+
+
+	)
+
+32 
+	~"∑l_os.h
+"
+
+33 
+	~"∑l_defs.h
+"
+
+34 
+	~<asm/∑ge.h
+>
+
+35 
+	~<löux/¶ab.h
+>
+
+36 
+	~<löux/mm.h
+>
+
+41 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemInô
+ (
+På
+ 
+∑øm
+)
+
+43  
+	gPAL_SOK
+;
+
+52 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemSegDeföe
+ ( c⁄° * 
+«me
+,
+
+53 
+Uöt32
+ 
+°¨tAddr
+,
+
+54 
+Uöt32
+ 
+numByãs
+,
+
+55 
+PAL_OsMemAârs
+ * 
+©ås
+,
+
+56 
+Uöt32
+ *
+£gId
+)
+
+61 *
+	g£gId
+ = 0;
+
+62  
+	gPAL_SOK
+;
+
+69 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemSegUndeföe
+ (
+Uöt32
+ 
+£gId
+)
+
+71  
+	gPAL_SOK
+;
+
+84 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemAŒoc
+ (
+
+85 
+Uöt32
+ 
+£gId
+,
+
+86 
+Uöt32
+ 
+numByãs
+,
+
+87 
+Uöt16
+ 
+Æignmít
+,
+
+88 
+På
+* 
+memAddr
+)
+
+90 *
+	gmemAddr
+ = 
+kmÆloc
+(
+numByãs
+, 
+GFP_KERNEL
+);
+
+92 if(*
+	gmemAddr
+ =
+NULL
+)
+
+94  
+PAL_OS_ERROR_NO_RESOURCES
+;
+
+97  
+	gPAL_SOK
+;
+
+104 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemFªe
+ (
+Uöt32
+ 
+£gId
+, 
+På
+ 
+memAddr
+, Uöt32 
+numByãs
+)
+
+106 
+k‰ì
+(
+memAddr
+);
+
+107  
+	gPAL_SOK
+;
+
+114 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemC›y
+ (
+På
+ 
+de°
+, c⁄° På 
+§c
+, 
+Uöt32
+ 
+numByãs
+)
+
+116 
+mem˝y
+(
+de°
+, 
+§c
+, 
+numByãs
+);
+
+117  
+	gPAL_SOK
+;
+
+124 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemSë
+ (
+På
+ 
+memAddr
+, 
+Ch¨
+ 
+fûlVÆ
+, 
+Uöt32
+ 
+numByãs
+)
+
+126 
+mem£t
+(
+memAddr
+, 
+fûlVÆ
+, 
+numByãs
+);
+
+127  
+	gPAL_SOK
+;
+
+136 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemLock
+ (
+På
+ 
+memAddr
+, 
+Uöt32
+ 
+byãLí
+, Uöt32 *
+cookõ
+)
+
+138 
+Uöt32
+ 
+	gãmp
+;
+
+144 
+	gãmp
+ = (
+Uöt32
+)
+memAddr
+;Åem∞< 
+PAGE_ALIGN
+((Uöt32)memAddr+
+byãLí
+);Åem∞+
+PAGE_SIZE
+)
+
+146 
+SëPageRe£rved
+(
+vút_to_∑ge
+(
+ãmp
+));
+
+148  
+	gPAL_SOK
+;
+
+157 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemU∆ock
+ (
+På
+ 
+memAddr
+, 
+Uöt32
+ 
+byãLí
+, Uöt32 *
+cookõ
+)
+
+159 
+Uöt32
+ 
+	gãmp
+;
+
+165 
+	gãmp
+ = (
+Uöt32
+)
+memAddr
+;Åem∞< 
+PAGE_ALIGN
+((Uöt32)memAddr+
+byãLí
+);Åem∞+
+PAGE_SIZE
+)
+
+167 
+CÀ¨PageRe£rved
+(
+vút_to_∑ge
+(
+ãmp
+));
+
+169  
+	gPAL_SOK
+;
+
+175 
+PAL_INLINE
+ 
+Uöt32
+ 
+PAL_osMemVút2Phy
+ (
+På
+ 
+vútAddªss
+)
+
+177  
+CPHYSADDR
+(
+vútAddªss
+);
+
+183 
+PAL_INLINE
+ 
+På
+ 
+PAL_osMemPhy2Vút
+ (
+Uöt32
+ 
+phyAddªss
+)
+
+185  
+__va
+(
+phyAddªss
+);
+
+192 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMemRï‹t
+ (
+Uöt32
+ 
+£gId
+, 
+PAL_OsMemRï‹t
+ * 
+ªp‹t
+, 
+Ch¨
+ *
+buf
+)
+
+194  
+	gPAL_OS_ERROR_NOT_SUPPORTED
+;
+
+	@pal_osMutex.h
+
+32 #i‚de‡
+__PAL_OSMUTEX_H__
+
+
+33 
+	#__PAL_OSMUTEX_H__
+
+
+	)
+
+35 
+	~"∑l_defs.h
+"
+
+36 
+	~"∑l_os.h
+"
+
+51 
+	#PAL_OSMUTEX_NO_TIMEOUT
+ (-1)
+
+	)
+
+66 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMuãxInô
+(
+På
+ 
+∑øm
+);
+
+76 
+	gPAL_OSMUTEX_TYPE_FIFO
+ = 0,
+
+77 
+	gPAL_OSMUTEX_TYPE_PRIORITY
+ = 1
+
+78 } 
+	tPAL_OsMuãxTy≥
+;
+
+80 
+På
+ 
+	tPAL_OsMuãxH™dÀ
+;
+
+84 
+PAL_OsMuãxTy≥
+ 
+	gty≥
+;
+
+85 
+Uöt32
+ 
+	gmemSegId
+;
+
+86 } 
+	tPAL_OsMuãxAârs
+;
+
+99 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMuãxCª©e
+(c⁄° 
+Ch¨
+* 
+«me
+,
+
+100 
+PAL_OsMuãxAârs
+ *
+©ås
+,
+
+101 
+PAL_OsMuãxH™dÀ
+ *
+hMuãx
+);
+
+112 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMuãxDñëe
+(
+PAL_OsMuãxH™dÀ
+ 
+hMuãx
+);
+
+127 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMuãxLock
+(
+PAL_OsMuãxH™dÀ
+ 
+hMuãx
+, 
+I¡32
+ 
+mSecTimeout
+);
+
+136 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMuãxU∆ock
+(
+PAL_OsMuãxH™dÀ
+ 
+hMuãx
+);
+
+145 
+Ch¨
+* 
+	g«me
+;
+
+146 
+Boﬁ
+ 
+	g‰ì
+;
+
+147 
+PAL_OsMuãxAârs
+ 
+	g©ås
+;
+
+148 } 
+	tPAL_OsMuãxRï‹t
+;
+
+162 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMuãxRï‹t
+(
+PAL_OsMuãxH™dÀ
+ 
+hMuãx
+, 
+PAL_OsMuãxRï‹t
+ *
+ªp‹t
+, 
+Ch¨
+* 
+buf
+);
+
+	@pal_osMutex_inline.h
+
+32 #i‚de‡
+__PAL_OSMUTEX_INLINE_H__
+
+
+33 
+	#__PAL_OSMUTEX_INLINE_H__
+
+
+	)
+
+35 
+	~"∑l_os.h
+"
+
+36 
+	~"∑l_defs.h
+"
+
+37 
+	~"∑l_osCfg.h
+"
+
+38 
+	~<asm/£m≠h‹e.h
+>
+
+39 
+	~<löux/¶ab.h
+>
+
+57 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMuãxInô
+(
+På
+ 
+∑øm
+)
+
+59  
+	gPAL_SOK
+;
+
+65 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMuãxCª©e
+–c⁄° 
+Ch¨
+* 
+«me
+,
+
+66 
+PAL_OsMuãxAârs
+ *
+©ås
+,
+
+67 
+PAL_OsMuãxH™dÀ
+* 
+hMuãx
+)
+
+69 *
+	ghMuãx
+ = 
+kmÆloc
+((
+£m≠h‹e
+), 
+GFP_KERNEL
+);
+
+70 if(*
+	ghMuãx
+ =
+NULL
+)
+
+72  
+PAL_OS_ERROR_NO_RESOURCES
+;
+
+75 
+öô_MUTEX
+((
+£m≠h‹e
+ *)*
+hMuãx
+);
+
+77  
+	gPAL_SOK
+;
+
+85 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMuãxDñëe
+(
+PAL_OsMuãxH™dÀ
+ 
+hMuãx
+)
+
+87 
+k‰ì
+(
+hMuãx
+);
+
+88  
+	gPAL_SOK
+;
+
+95 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMuãxLock
+(
+PAL_OsMuãxH™dÀ
+ 
+hMuãx
+, 
+I¡32
+ 
+mSecTimeout
+)
+
+97 if(
+	gmSecTimeout
+ !
+PAL_OSMUTEX_NO_TIMEOUT
+)
+
+98  
+PAL_OS_ERROR_NOT_SUPPORTED
+;
+
+100 
+down_öãºu±ibÀ
+((
+£m≠h‹e
+*)
+hMuãx
+);
+
+101  
+	gPAL_SOK
+;
+
+107 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMuãxU∆ock
+(
+PAL_OsMuãxH™dÀ
+ 
+hMuãx
+)
+
+109 
+up
+((
+£m≠h‹e
+*)
+hMuãx
+);
+
+110  
+	gPAL_SOK
+;
+
+117 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osMuãxRï‹t
+(
+PAL_OsMuãxH™dÀ
+ 
+hMuãx
+, 
+PAL_OsMuãxRï‹t
+ *
+ªp‹t
+, 
+Ch¨
+* 
+buf
+)
+
+119  
+	gPAL_OS_ERROR_NOT_SUPPORTED
+;
+
+	@pal_osProtect.h
+
+56 #i‚de‡
+__PAL_OSPROTECT_H__
+
+
+57 
+	#__PAL_OSPROTECT_H__
+
+
+	)
+
+59 
+	~"∑l_defs.h
+"
+
+60 
+	~"∑l_os.h
+"
+
+74 
+	#PAL_OSPROTECT_INTERRUPT
+ (-1)
+
+	)
+
+75 
+	#PAL_OSPROTECT_SCHEDULER
+ (-2)
+
+	)
+
+92 
+PAL_INLINE
+ 
+PAL_osPrŸe˘E¡ry
+(
+I¡
+ 
+Àvñ
+, 
+Uöt32
+* 
+cookõ
+);
+
+104 
+PAL_INLINE
+ 
+PAL_osPrŸe˘Exô
+(
+I¡
+ 
+Àvñ
+, 
+Uöt32
+ 
+cookõ
+);
+
+	@pal_osProtect_inline.h
+
+27 #i‚de‡
+__PAL_OSPROTECT_INLINE_H__
+
+
+28 
+	#__PAL_OSPROTECT_INLINE_H__
+
+
+	)
+
+30 
+	~"∑l_os.h
+"
+
+31 
+	~"∑l_defs.h
+"
+
+32 
+	~"∑l_osCfg.h
+"
+
+33 
+	~<löux/•ölock.h
+>
+
+34 
+	~<löux/¶ab.h
+>
+
+52 
+PAL_INLINE
+ 
+PAL_osPrŸe˘E¡ry
+(
+I¡
+ 
+Àvñ
+, 
+Uöt32
+* 
+cookõ
+)
+
+54 
+Uöt
+ 
+	gÊags
+;
+
+55 if(
+	gÀvñ
+ =
+PAL_OSPROTECT_INTERRUPT
+)
+
+57 
+loˇl_úq_ßve
+(
+Êags
+);
+
+58 *
+	gcookõ
+ = 
+Êags
+;
+
+64 
+PAL_INLINE
+ 
+PAL_osPrŸe˘Exô
+(
+I¡
+ 
+Àvñ
+, 
+Uöt32
+ 
+cookõ
+)
+
+66 if(
+	gÀvñ
+ =
+PAL_OSPROTECT_INTERRUPT
+)
+
+68 
+loˇl_úq_ª°‹e
+(
+cookõ
+);
+
+	@pal_osSem.h
+
+32 #i‚de‡
+__PAL_OSSEM_H__
+
+
+33 
+	#__PAL_OSSEM_H__
+
+
+	)
+
+35 
+	~"∑l_defs.h
+"
+
+36 
+	~"∑l_os.h
+"
+
+51 
+	#PAL_OSSEM_NO_TIMEOUT
+ (-1)
+
+	)
+
+66 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osSemInô
+(
+På
+ 
+∑øm
+);
+
+70 
+	gPAL_OSSEM_TYPE_FIFO
+ = 0,
+
+71 
+	gPAL_OSSEM_TYPE_PRIORITY
+ = 1
+
+72 } 
+	tPAL_OsSemTy≥
+;
+
+74 
+På
+ 
+	tPAL_OsSemH™dÀ
+;
+
+78 
+PAL_OsSemTy≥
+ 
+	gty≥
+;
+
+79 
+Uöt32
+ 
+	gmemSegId
+;
+
+80 } 
+	tPAL_OsSemAârs
+;
+
+94 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osSemCª©e
+(c⁄° * 
+«me
+,
+
+95 
+I¡32
+ 
+öôVÆ
+,
+
+96 
+PAL_OsSemAârs
+ *
+©ås
+,
+
+97 
+PAL_OsSemH™dÀ
+ *
+hSem
+);
+
+111 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osSemDñëe
+(
+PAL_OsSemH™dÀ
+ 
+hSem
+);
+
+124 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osSemTake
+(
+PAL_OsSemH™dÀ
+ 
+hSem
+, 
+I¡32
+ 
+mSecTimeout
+);
+
+134 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osSemGive
+(
+PAL_OsSemH™dÀ
+ 
+hSem
+);
+
+143 * 
+	g«me
+;
+
+144 
+I¡32
+ 
+	göôVÆ
+;
+
+145 
+I¡32
+ 
+	gcuºítVÆ
+;
+
+146 
+PAL_OsSemAârs
+ 
+	g©ås
+;
+
+147 } 
+	tPAL_OsSemRï‹t
+;
+
+161 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osSemRï‹t
+(
+PAL_OsSemH™dÀ
+ 
+hSem
+, 
+PAL_OsSemRï‹t
+ *
+ªp‹t
+, 
+Ch¨
+* 
+buf
+);
+
+	@pal_osSem_inline.h
+
+27 #i‚de‡
+__PAL_OSSEM_INLINE_H__
+
+
+28 
+	#__PAL_OSSEM_INLINE_H__
+
+
+	)
+
+30 
+	~"∑l_os.h
+"
+
+31 
+	~"∑l_defs.h
+"
+
+32 
+	~"∑l_osCfg.h
+"
+
+33 
+	~<asm/£m≠h‹e.h
+>
+
+34 
+	~<löux/¶ab.h
+>
+
+52 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osSemInô
+(
+På
+ 
+∑øm
+)
+
+54  
+	gPAL_SOK
+;
+
+60 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osSemCª©e
+(c⁄° * 
+«me
+,
+
+61 
+I¡32
+ 
+öôVÆ
+,
+
+62 
+PAL_OsSemAârs
+ *
+©ås
+,
+
+63 
+PAL_OsSemH™dÀ
+* 
+hSem
+)
+
+65 i‡((*
+	ghSem
+ = 
+kmÆloc
+((
+£m≠h‹e
+), 
+GFP_KERNEL
+)Ë=
+NULL
+)
+
+67  
+PAL_OS_ERROR_NO_RESOURCES
+;
+
+70 
+£ma_öô
+((
+£m≠h‹e
+*)*
+hSem
+, 
+öôVÆ
+);
+
+71  
+	gPAL_SOK
+;
+
+77 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osSemDñëe
+(
+PAL_OsSemH™dÀ
+ 
+hSem
+)
+
+79 
+k‰ì
+(
+hSem
+);
+
+80  
+	gPAL_SOK
+;
+
+87 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osSemTake
+(
+PAL_OsSemH™dÀ
+ 
+hSem
+, 
+I¡32
+ 
+mSecTimeout
+)
+
+89 i‡(
+	gmSecTimeout
+ !
+PAL_OSSEM_NO_TIMEOUT
+)
+
+90  
+PAL_OS_ERROR_NOT_SUPPORTED
+;
+
+92 
+down_öãºu±ibÀ
+((
+£m≠h‹e
+*)
+hSem
+);
+
+93  
+	gPAL_SOK
+;
+
+99 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osSemGive
+(
+PAL_OsSemH™dÀ
+ 
+hSem
+)
+
+101 
+up
+((
+£m≠h‹e
+*)
+hSem
+);
+
+102  
+	gPAL_SOK
+;
+
+108 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osSemRï‹t
+(
+PAL_OsSemH™dÀ
+ 
+hSem
+, 
+PAL_OsSemRï‹t
+ *
+ªp‹t
+, 
+Ch¨
+* 
+buf
+)
+
+110  
+	gPAL_OS_ERROR_NOT_SUPPORTED
+;
+
+	@pal_osWait.h
+
+29 #i‚de‡
+__PAL_OSWAIT_H__
+
+
+30 
+	#__PAL_OSWAIT_H__
+
+
+	)
+
+32 
+	~"∑l_defs.h
+"
+
+33 
+	~"∑l_os.h
+"
+
+64 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osWaôM£cs
+(
+Uöt32
+ 
+mSecs
+);
+
+80 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osWaôTicks
+(
+Uöt32
+ 
+ticks
+);
+
+	@pal_osWait_inline.h
+
+29 #i‚de‡
+__PAL_OSWAIT_INLINE_H__
+
+
+30 
+	#__PAL_OSWAIT_INLINE_H__
+
+
+	)
+
+32 
+	~"∑l_os.h
+"
+
+33 
+	~"∑l_defs.h
+"
+
+34 
+	~"∑l_osCfg.h
+"
+
+35 
+	~<löux/dñay.h
+>
+
+36 
+	~<löux/sched.h
+>
+
+53 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osWaôM£cs
+(
+Uöt32
+ 
+mSecs
+)
+
+55 
+Uöt32
+ 
+	gticks
+ = (
+HZ
+ * 
+mSecs
+)/1000;
+
+58 if(
+	gticks
+)
+
+60 
+£t_cuºít_°©e
+(
+TASK_INTERRUPTIBLE
+);
+
+61 
+scheduÀ_timeout
+(
+ticks
+);
+
+65 
+mdñay
+(
+mSecs
+);
+
+68  
+	gPAL_SOK
+;
+
+74 
+PAL_INLINE
+ 
+PAL_Resu…
+ 
+PAL_osWaôTicks
+(
+Uöt32
+ 
+ticks
+)
+
+76 
+£t_cuºít_°©e
+(
+TASK_INTERRUPTIBLE
+);
+
+77 
+scheduÀ_timeout
+(
+ticks
+);
+
+78  
+	gPAL_SOK
+;
+
+	@pal_sys.h
+
+30 #i‚de‡
+__PAL_SYS_H__
+
+
+31 
+	#__PAL_SYS_H__
+
+
+	)
+
+34 
+	#BOARD_TYPE_UNKNOWN
+ 0xFF
+
+	)
+
+39 
+	ePAL_SYS_RESET_CTRL_èg
+
+
+41 
+	mIN_RESET
+ = 0,
+
+42 
+	mOUT_OF_RESET
+
+
+43 } 
+	tPAL_SYS_RESET_CTRL_T
+;
+
+45 
+	ePAL_SYS_SYSTEM_RST_MODE_èg
+
+
+47 
+	mRESET_SOC_WITH_MEMCTRL
+ = 1,
+
+48 
+	mRESET_SOC_WITHOUT_MEMCTRL
+ = 2
+
+49 } 
+	tPAL_SYS_SYSTEM_RST_MODE_T
+;
+
+51 
+	ePAL_SYS_SYSTEM_RESET_STATUS_èg
+
+
+53 
+	mHARDWARE_RESET
+ = 0,
+
+54 
+	mSOFTWARE_RESET0
+,
+
+55 
+	mWATCHDOG_RESET
+,
+
+56 
+	mSOFTWARE_RESET1
+
+
+57 } 
+	tPAL_SYS_SYSTEM_RESET_STATUS_T
+;
+
+59 
+PAL_sysRe£tCål
+(
+ª£t_moduÀ
+,
+PAL_SYS_RESET_CTRL_T
+ 
+ª£t_˘æ
+);
+
+60 
+PAL_SYS_RESET_CTRL_T
+ 
+PAL_sysGëRe£tSètus
+(
+ª£t_moduÀ
+);
+
+61 
+PAL_sysSy°emRe£t
+(
+PAL_SYS_SYSTEM_RST_MODE_T
+ 
+mode
+);
+
+62 
+PAL_SYS_SYSTEM_RESET_STATUS_T
+ 
+PAL_sysGëSysLa°Re£tSètus
+();
+
+64 (*
+	tREMOTE_VLYNQ_DEV_RESET_CTRL_FN
+)(
+	tª£t_moduÀ
+,
+
+65 
+	tPAL_SYS_RESET_CTRL_T
+ 
+	tª£t_˘æ
+);
+
+71 
+	ePAL_SYS_POWER_CTRL_èg
+
+
+73 
+POWER_CTRL_POWER_UP
+ = 0,
+
+74 
+POWER_CTRL_POWER_DOWN
+
+
+75 } 
+	tPAL_SYS_POWER_CTRL_T
+;
+
+77 
+	ePAL_SYS_SYSTEM_POWER_MODE_èg
+
+
+79 
+GLOBAL_POWER_MODE_RUN
+ = 0,
+
+80 
+GLOBAL_POWER_MODE_IDLE
+,
+
+81 
+GLOBAL_POWER_MODE_STANDBY
+,
+
+82 
+GLOBAL_POWER_MODE_POWER_DOWN
+
+
+83 } 
+	tPAL_SYS_SYSTEM_POWER_MODE_T
+;
+
+85 
+	`PAL_sysPowîCål
+(
+powî_moduÀ
+, 
+PAL_SYS_POWER_CTRL_T
+ 
+powî_˘æ
+);
+
+86 
+PAL_SYS_POWER_CTRL_T
+ 
+	`PAL_sysGëPowîSètus
+(
+powî_moduÀ
+);
+
+87 
+	`PAL_sysSëGlobÆPowîMode
+(
+PAL_SYS_SYSTEM_POWER_MODE_T
+ 
+powî_mode
+);
+
+88 
+PAL_SYS_SYSTEM_POWER_MODE_T
+ 
+	`PAL_sysGëGlobÆPowîMode
+();
+
+94 
+	ePAL_SYS_WAKEUP_INTERRUPT_èg
+
+
+96 
+WAKEUP_INT0
+ = 1,
+
+97 
+WAKEUP_INT1
+ = 2,
+
+98 
+WAKEUP_INT2
+ = 4,
+
+99 
+WAKEUP_INT3
+ = 8
+
+100 } 
+	tPAL_SYS_WAKEUP_INTERRUPT_T
+;
+
+102 
+	ePAL_SYS_WAKEUP_CTRL_èg
+
+
+104 
+WAKEUP_DISABLED
+ = 0,
+
+105 
+WAKEUP_ENABLED
+
+
+106 } 
+	tPAL_SYS_WAKEUP_CTRL_T
+;
+
+108 
+	ePAL_SYS_WAKEUP_POLARITY_èg
+
+
+110 
+WAKEUP_ACTIVE_HIGH
+ = 0,
+
+111 
+WAKEUP_ACTIVE_LOW
+
+
+112 } 
+	tPAL_SYS_WAKEUP_POLARITY_T
+;
+
+114 
+	`PAL_sysWakeupCål
+(
+PAL_SYS_WAKEUP_INTERRUPT_T
+ 
+wakeup_öt
+,
+
+115 
+PAL_SYS_WAKEUP_CTRL_T
+ 
+wakeup_˘æ
+,
+
+116 
+PAL_SYS_WAKEUP_POLARITY_T
+ 
+wakeup_pﬁ¨ôy
+);
+
+122 
+	ePAL_SYS_GPIO_PIN_MODE_èg
+
+
+124 
+FUNCTIONAL_PIN
+ = 0,
+
+125 
+GPIO_PIN
+ = 1
+
+126 } 
+	tPAL_SYS_GPIO_PIN_MODE_T
+;
+
+128 
+	ePAL_SYS_GPIO_PIN_DIRECTION_èg
+
+
+130 
+GPIO_OUTPUT_PIN
+ = 0,
+
+131 
+GPIO_INPUT_PIN
+ = 1
+
+132 } 
+	tPAL_SYS_GPIO_PIN_DIRECTION_T
+;
+
+134 íum { 
+GPIO_FALSE
+, 
+GPIO_TRUE
+ } 
+	tPAL_SYS_GPIO_BOOL_T
+;
+
+136 
+	`PAL_sysGpioInô
+();
+
+137 
+	`PAL_sysGpioCål
+(
+gpio_pö
+,
+
+138 
+PAL_SYS_GPIO_PIN_MODE_T
+ 
+pö_mode
+,
+
+139 
+PAL_SYS_GPIO_PIN_DIRECTION_T
+ 
+pö_dúe˘i⁄
+);
+
+140 
+	`PAL_sysGpioOutBô
+(
+gpio_pö
+, 
+vÆue
+);
+
+141 
+	`PAL_sysGpioInBô
+(
+gpio_pö
+);
+
+142 
+	`PAL_sysGpioOutVÆue
+(
+out_vÆ
+, 
+£t_mask
+,
+
+143 
+ªg_ödex
+);
+
+144 
+	`PAL_sysGpioInVÆue
+(*
+ö_vÆ
+, 
+ªg_ödex
+);
+
+151 
+	`PAL_sysClkcInô
+(* 
+∑øm
+);
+
+152 
+	`PAL_sysClkcSëFªq
+(
+PAL_SYS_CLKC_ID_T
+ 
+˛k_id
+, 
+ouçut_‰eq
+);
+
+153 
+	`PAL_sysClkcGëFªq
+(
+PAL_SYS_CLKC_ID_T
+ 
+˛k_id
+);
+
+159 
+	`PAL_sysGëChùVîsi⁄Info
+();
+
+161 
+	smoduÀ_öfo
+ {
+
+162 
+Uöt32
+ 
+vîsi⁄
+;
+
+163 
+Uöt32
+ 
+ba£_addr
+;
+
+164 } 
+	tMOD_INFO_T
+;
+
+166 
+	sbﬂrd_öfo
+ {
+
+167 
+MOD_INFO_T
+ 
+moduÀs
+[
+MAX_MODULES
+];
+
+168 }
+	tBOARD_INFO_T
+;
+
+170 
+BOARD_INFO_T
+ 
+soc
+[];
+
+172 
+PAL_Resu…
+ 
+	`PAL_sysProbeAndPªp
+(
+Uöt32
+ 
+vîsi⁄
+, Uöt32 
+ba£_addr
+, *
+∑øm
+);
+
+173 
+PAL_Resu…
+ 
+	`avÆ™che_devi˚_¥ï¨e
+(
+Uöt32
+ 
+moduÀ_id
+, Uöt32 
+ba£_addr
+, 
+BOARD_ID
+ 
+bﬂrd_v¨ü¡
+, *
+∑øm
+);
+
+179 
+	`PAL_sysCacheInvÆid©e
+(
+PAL_OsMemAddrS∑˚
+ 
+addrS∑˚
+,
+
+180 *
+mem_°¨t_±r
+,
+
+181 
+num_byãs
+);
+
+183 
+	`PAL_sysCacheFlush
+(
+PAL_OsMemAddrS∑˚
+ 
+addrS∑˚
+,
+
+184 *
+mem_°¨t_±r
+,
+
+185 
+num_byãs
+);
+
+187 
+	`PAL_sysCacheFlushAndInvÆid©e
+(
+PAL_OsMemAddrS∑˚
+ 
+addrS∑˚
+,
+
+188 *
+mem_°¨t_±r
+,
+
+189 
+num_byãs
+);
+
+191 
+	~"∑l_sysWdtimî.h
+"
+
+192 
+	~"∑l_sysTimî16.h
+"
+
+	@pal_sysTimer16.h
+
+32 #i‚de‡
+__TIMER16_H__
+
+
+33 
+	#__TIMER16_H__
+
+
+	)
+
+42 
+	gPAL_SYS_TIMER16_STRUCT_èg
+
+
+44 
+UINT32
+ 
+	g˘æ_ªg
+;
+
+45 
+UINT32
+ 
+	glﬂd_ªg
+;
+
+46 
+UINT32
+ 
+	gcou¡_ªg
+;
+
+47 
+UINT32
+ 
+	göå_ªg
+;
+
+48 } 
+	tPAL_SYS_TIMER16_STRUCT_T
+;
+
+57 
+	gPAL_SYS_TIMER16_MODE_èg
+
+
+59 
+	gTIMER16_CNTRL_ONESHOT
+ = 0,
+
+60 
+	gTIMER16_CNTRL_AUTOLOAD
+ = 2
+
+61 } 
+	tPAL_SYS_TIMER16_MODE_T
+;
+
+71 
+	gPAL_SYS_TIMER16_CTRL_èg
+
+
+73 
+	gTIMER16_CTRL_STOP
+ = 0,
+
+74 
+	gTIMER16_CTRL_START
+
+
+75 } 
+	tPAL_SYS_TIMER16_CTRL_T
+ ;
+
+78 
+PAL_sysTimî16GëFªqR™ge
+(
+UINT32
+ 
+ªf˛k_‰eq
+,
+
+79 
+UINT32
+ *
+p_max_u£c
+,
+
+80 
+UINT32
+ *
+p_mö_u£c
+);
+
+82 
+INT32
+ 
+PAL_sysTimî16SëP¨ams
+(
+UINT32
+ 
+ba£_addªss
+,
+
+83 
+UINT32
+ 
+ªf˛k_‰eq
+,
+
+84 
+PAL_SYS_TIMER16_MODE_T
+ 
+mode
+,
+
+85 
+UINT32
+ 
+u£c
+);
+
+87 
+PAL_sysTimî16Cål
+(
+UINT32
+ 
+ba£_addªss
+, 
+PAL_SYS_TIMER16_CTRL_T
+ 
+°©us
+);
+
+	@pal_sysWdtimer.h
+
+34 #i‚de‡
+__WDTIMER_H__
+
+
+35 
+	#__WDTIMER_H__
+
+
+	)
+
+38 
+	#WDTIMER_RET_OK
+ 0
+
+	)
+
+39 
+	#WDTIMER_RET_ERR
+ -1
+
+	)
+
+40 
+	#WDTIMER_ERR_INVAL
+ -2
+
+	)
+
+48 
+	gPAL_SYS_WDTIMER_STRUCT_èg
+
+
+50 
+UINT32
+ 
+	gkick_lock
+;
+
+51 
+UINT32
+ 
+	gkick
+;
+
+52 
+UINT32
+ 
+	gch™ge_lock
+;
+
+53 
+UINT32
+ 
+	gch™ge
+ ;
+
+54 
+UINT32
+ 
+	gdißbÀ_lock
+;
+
+55 
+UINT32
+ 
+	gdißbÀ
+;
+
+56 
+UINT32
+ 
+	g¥esˇÀ_lock
+;
+
+57 
+UINT32
+ 
+	g¥esˇÀ
+;
+
+58 } 
+	tPAL_SYS_WDTIMER_STRUCT_T
+;
+
+67 
+	gPAL_SYS_WDTIMER_CTRL_èg
+
+
+69 
+	gWDTIMER_CTRL_DISABLE
+ = 0,
+
+70 
+	gWDTIMER_CTRL_ENABLE
+
+
+71 } 
+	tPAL_SYS_WDTIMER_CTRL_T
+ ;
+
+73 
+PAL_sysWdtimîInô
+(
+UINT32
+ 
+ba£_addr
+, UINT32 
+˛k_‰eq
+);
+
+74 
+INT32
+ 
+PAL_sysWdtimîSëPîiod
+–
+UINT32
+ 
+m£c
+ );
+
+75 
+INT32
+ 
+PAL_sysWdtimîCål
+(
+PAL_SYS_WDTIMER_CTRL_T
+ 
+wd_˘æ
+);
+
+76 
+INT32
+ 
+PAL_sysWdtimîKick
+();
+
+	@pal_vlynq.h
+
+28 #i‚de‡
+__PAL_VLYNQ_H__
+
+
+29 
+	#__PAL_VLYNQ_H__
+
+
+	)
+
+31 
+	~"∑l_vlynqOs.h
+"
+
+33 
+	#LATEST_VLYNQ_REV
+ 0x00010206
+
+	)
+
+35 #i‚de‡ 
+NULL
+
+
+36 
+	#NULL
+ 0
+
+	)
+
+40 
+	tPAL_VLYNQ_HND
+;
+
+52 #i‚de‡
+MAX_ROOT_VLYNQ
+
+
+56 #i‚de‡
+MAX_VLYNQ_COUNT
+
+
+60 
+	#MAX_VLYNQ_REGION
+ 4
+
+	)
+
+61 
+	#MAX_DEV_PER_VLYNQ
+ 
+MAX_VLYNQ_REGION
+
+
+	)
+
+62 
+	#MAX_DEV_COUNT
+ 12
+
+	)
+
+63 
+	#TYPICAL_NUM_ISR_PER_IRQ
+ 1
+
+	)
+
+64 
+	#MAX_IRQ_PER_CHAIN
+ 32
+
+	)
+
+65 
+	#MAX_IRQ_PER_VLYNQ
+ 8
+
+	)
+
+67 
+	~"∑l_vlynqDev.h
+"
+
+68 
+	~"∑l_vlynqIo˘l.h
+"
+
+70 
+	e∑l_vlynq_˛ock_dú_íum
+
+
+72 
+	m∑l_vlynq_˛k_ö
+ = 0,
+
+73 
+	m∑l_vlynq_˛k_out
+
+
+74 } 
+	tPAL_VLYNQ_CLOCK_DIR_ENUM_T
+;
+
+76 
+	e∑l_vlynq_ídün_íum
+
+
+78 
+	m∑l_vlynq_ign‹e_í
+ = 0,
+
+79 
+	m∑l_vlynq_lôée_í
+ = 0x2f2f2f2f,
+
+80 
+	m∑l_vlynq_big_í
+ = 0xf2f2f2f2
+
+82 } 
+	tPAL_VLYNQ_ENDIAN_ENUM_T
+;
+
+84 
+	e∑l_vlynq_πm_cfg_íum
+
+
+86 
+	mno_πm_cfg
+ = 0,
+
+87 
+	mπm_auto_£À˘_ßm∂e_vÆ
+,
+
+88 
+	mπm_f‹˚_ßm∂e_vÆ
+
+
+90 } 
+	tPAL_VLYNQ_RTM_CFG_ENUM_T
+;
+
+95 
+	m∑l_vlynq_öô_suc˚ss
+ = 0,
+
+96 
+	m∑l_vlynq_öô_no_lök_⁄_ª£t
+,
+
+97 
+	m∑l_vlynq_öô_no_mem
+,
+
+98 
+	m∑l_vlynq_öô_˛k_cfg
+,
+
+99 
+	m∑l_vlynq_öô_no_lök_⁄_˛k_cfg
+,
+
+100 
+	m∑l_vlynq_öô_öã∫Æ_¥obÀm
+,
+
+101 
+	m∑l_vlynq_öô_övÆid_∑øm
+,
+
+102 
+	m∑l_vlynq_öô_loˇl_high_ªv
+,
+
+103 
+	m∑l_vlynq_öô_≥î_high_ªv
+,
+
+104 
+	m∑l_vlynq_öô_πm_cfg
+,
+
+105 
+	m∑l_vlynq_öô_no_lök_⁄_πm_cfg
+
+
+107 } 
+	tPAL_VLYNQ_INIT_ERR_ENUM_T
+;
+
+112 
+Uöt8
+ 
+	m⁄_soc
+;
+
+113 
+PAL_VLYNQ_INIT_ERR_ENUM_T
+ 
+	mîr‹_°©us
+;
+
+114 
+	mîr‹_msg
+[50];
+
+117 
+Uöt32
+ 
+	mba£_addr
+;
+
+120 
+Uöt32
+ 
+	möô_timeout_ö_ms
+;
+
+123 
+Uöt8
+ 
+	mloˇl_˛ock_div
+;
+
+126 
+PAL_VLYNQ_CLOCK_DIR_ENUM_T
+ 
+	mloˇl_˛ock_dú
+;
+
+129 
+Uöt8
+ 
+	mloˇl_öå_loˇl
+;
+
+132 
+Uöt8
+ 
+	mloˇl_öå_ve˘‹
+;
+
+135 
+Uöt8
+ 
+	mloˇl_öå_íabÀ
+;
+
+140 
+Uöt8
+ 
+	mloˇl_öt2cfg
+;
+
+143 
+Uöt32
+ 
+	mloˇl_öå_poöãr
+;
+
+146 
+PAL_VLYNQ_ENDIAN_ENUM_T
+ 
+	mloˇl_ídü¬ess
+;
+
+149 
+Uöt32
+ 
+	mloˇl_tx_addr
+;
+
+152 
+PAL_VLYNQ_RTM_CFG_ENUM_T
+ 
+	mloˇl_πm_cfg_ty≥
+;
+
+155 
+Uöt8
+ 
+	mloˇl_πm_ßm∂e_vÆue
+;
+
+158 
+Boﬁ
+ 
+	mloˇl_tx_Á°_∑th
+;
+
+161 
+Uöt8
+ 
+	m≥î_˛ock_div
+;
+
+164 
+PAL_VLYNQ_CLOCK_DIR_ENUM_T
+ 
+	m≥î_˛ock_dú
+;
+
+167 
+Uöt8
+ 
+	m≥î_öå_loˇl
+;
+
+170 
+Uöt8
+ 
+	m≥î_öå_íabÀ
+;
+
+173 
+Uöt8
+ 
+	m≥î_öå_ve˘‹
+;
+
+178 
+Uöt8
+ 
+	m≥î_öt2cfg
+;
+
+181 
+Uöt32
+ 
+	m≥î_öå_poöãr
+;
+
+184 
+PAL_VLYNQ_ENDIAN_ENUM_T
+ 
+	m≥î_ídü¬ess
+;
+
+187 
+Uöt32
+ 
+	m≥î_tx_addr
+;
+
+190 
+PAL_VLYNQ_RTM_CFG_ENUM_T
+ 
+	m≥î_πm_cfg_ty≥
+;
+
+193 
+Uöt8
+ 
+	m≥î_πm_ßm∂e_vÆue
+;
+
+196 
+Boﬁ
+ 
+	m≥î_tx_Á°_∑th
+;
+
+199 
+Boﬁ
+ 
+	möô_sw≠_Êag
+;
+
+201 } 
+	tPAL_VLYNQ_CONFIG_T
+;
+
+205 
+	m∑l_vlynq_high_úq_pﬁ
+ = 0,
+
+206 
+	m∑l_vlynq_low_úq_pﬁ
+
+
+208 }
+	tPAL_VLYNQ_IRQ_POL_ENUM_T
+;
+
+212 
+	m∑l_vlynq_Àvñ_úq_ty≥
+ = 0,
+
+213 
+	m∑l_vlynq_edge_úq_ty≥
+
+
+215 }
+	tPAL_VLYNQ_IRQ_TYPE_ENUM_T
+;
+
+219 
+	#PAL_VLYNQ_OK
+ 0
+
+	)
+
+220 
+	#PAL_VLYNQ_INVALID_PARAM
+ -1
+
+	)
+
+221 
+	#PAL_VLYNQ_INTERNAL_ERROR
+ -2
+
+	)
+
+223 
+PAL_Resu…
+ 
+PAL_sysVlynqInô
+();
+
+224 
+PAL_Resu…
+ 
+PAL_sysVlynqDëe˘PìrP‹èl
+(
+Uöt32
+ 
+loˇl_vlynq_ba£
+,
+
+225 
+Uöt32
+ 
+loˇl_tx_phy_addr
+, Uöt32 
+loˇl_tx_vút_addr
+,
+
+226 
+Uöt32
+ 
+≥î_lvlynq_phy_addr
+, Uöt32 
+≥î_hvlynq_phy_addr
+,
+
+227 
+Boﬁ
+ 
+ídün_sw≠
+, 
+Uöt32
+ *
+gŸ_vlynq_addr
+);
+
+228 
+PAL_Resu…
+ 
+PAL_sysVlynqDëe˘Pìr
+(
+Uöt32
+ 
+vlynq_ba£_addr
+, 
+Boﬁ
+ 
+ídün_sw≠
+,
+
+229 
+Uöt32
+ *
+ªv_w‹d
+, Uöt32 *
+˙t_w‹d
+);
+
+231 
+PAL_Resu…
+ 
+PAL_vlynqAddDevi˚
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+,
+
+232 
+Boﬁ
+ 
+≥î
+);
+
+233 
+PAL_Resu…
+ 
+PAL_vlynqRemoveDevi˚
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+PAL_VLYNQ_DEV_HND
+ *
+vlynw_dev
+);
+
+235 
+PAL_Resu…
+ 
+PAL_vlynqM≠Regi⁄
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Boﬁ
+ 
+ªmŸe
+, 
+Uöt32
+ 
+ªgi⁄_id
+,
+
+236 
+Uöt32
+ 
+ªgi⁄_off£t
+, Uöt32 
+ªgi⁄_size
+,
+
+237 
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+);
+
+238 
+PAL_Resu…
+ 
+PAL_vlynqUnM≠Regi⁄
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Boﬁ
+ 
+ªmŸe
+, 
+Uöt32
+ 
+ªgi⁄_id
+,
+
+239 
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+);
+
+241 
+PAL_Resu…
+ 
+PAL_vlynqGëDevBa£
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+,
+
+242 
+Uöt32
+ 
+off£t
+,
+
+243 
+Uöt32
+ *
+ba£_addr
+,
+
+244 
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+);
+
+246 
+Boﬁ
+ 
+PAL_vlynqGëLökSètus
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+);
+
+248 
+I¡32
+ 
+PAL_vlynqGëNumRoŸ
+();
+
+250 
+PAL_VLYNQ_HND
+* 
+PAL_vlynqGëRoŸ
+(
+I¡32
+ 
+ödex
+);
+
+252 
+PAL_VLYNQ_HND
+* 
+PAL_vlynqGëNext
+(PAL_VLYNQ_HND *
+this
+);
+
+254 
+I¡32
+ 
+PAL_vlynqIsLa°
+(
+PAL_VLYNQ_HND
+ *
+this
+);
+
+256 
+I¡32
+ 
+PAL_vlynqGëChaöLígth
+(
+PAL_VLYNQ_HND
+ *
+this
+);
+
+258 
+PAL_Resu…
+ 
+PAL_vlynqGëBa£Addr
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ *
+ba£
+);
+
+260 
+PAL_VLYNQ_HND
+ *
+PAL_vlynqGëRoŸAtBa£
+(
+Uöt32
+ 
+ba£_addr
+);
+
+262 
+PAL_VLYNQ_HND
+ *
+PAL_vlynqGëRoŸVlynq
+(PAL_VLYNQ_HND *
+vlynq
+);
+
+264 
+PAL_Resu…
+ 
+PAL_vlynqChaöAµíd
+(
+PAL_VLYNQ_HND
+ *
+this
+, PAL_VLYNQ_HND *
+to
+);
+
+266 
+PAL_Resu…
+ 
+PAL_vlynqChaöUnAµíd
+(
+PAL_VLYNQ_HND
+ *
+this
+, PAL_VLYNQ_HND *
+‰om
+);
+
+268 
+PAL_Resu…
+ 
+PAL_vlynqM≠Irq
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ 
+hw_öå_löe
+,
+
+269 
+Uöt32
+ 
+úq
+, 
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+);
+
+271 
+PAL_Resu…
+ 
+PAL_vlynqUnM≠Irq
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ 
+úq
+,
+
+272 
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+);
+
+274 
+PAL_Resu…
+ 
+PAL_vlynqAddI§
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ 
+úq
+,
+
+275 
+PAL_VLYNQ_DEV_ISR_FN
+ 
+dev_i§
+,
+
+276 
+PAL_VLYNQ_DEV_ISR_PARAM_GRP_T
+* 
+i§_∑øm
+);
+
+278 
+PAL_Resu…
+ 
+PAL_vlynqRemoveI§
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ 
+úq
+,
+
+279 
+PAL_VLYNQ_DEV_ISR_PARAM_GRP_T
+ *
+i§_∑øm
+);
+
+281 
+PAL_Resu…
+ 
+PAL_vlynqRoŸI§
+(
+PAL_VLYNQ_HND
+ *
+p_vlynq
+);
+
+283 
+PAL_Resu…
+ 
+PAL_vlynqGëIrqCou¡
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ 
+úq
+, Uöt32 *
+cou¡
+);
+
+285 
+PAL_VLYNQ_HND
+* 
+PAL_vlynqGëF‹Irq
+(PAL_VLYNQ_HND *
+roŸ
+, 
+Uöt32
+ 
+úq
+);
+
+287 
+PAL_Resu…
+ 
+PAL_vlynqSëIrqPﬁ
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ 
+úq
+,
+
+288 
+PAL_VLYNQ_IRQ_POL_ENUM_T
+ 
+pﬁ
+);
+
+290 
+PAL_Resu…
+ 
+PAL_vlynqGëIrqPﬁ
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ 
+úq
+,
+
+291 
+PAL_VLYNQ_IRQ_POL_ENUM_T
+ *
+pﬁ
+);
+
+293 
+PAL_Resu…
+ 
+PAL_vlynqSëIrqTy≥
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ 
+úq
+,
+
+294 
+PAL_VLYNQ_IRQ_TYPE_ENUM_T
+ 
+ty≥
+);
+
+296 
+PAL_Resu…
+ 
+PAL_vlynqGëIrqTy≥
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ 
+úq
+,
+
+297 
+PAL_VLYNQ_IRQ_TYPE_ENUM_T
+ *
+ty≥
+);
+
+299 
+PAL_Resu…
+ 
+PAL_vlynqDißbÀIrq
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ 
+úq
+);
+
+301 
+PAL_Resu…
+ 
+PAL_vlynqE«bÀIrq
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ 
+úq
+);
+
+303 
+PAL_Resu…
+ 
+PAL_vlynqC⁄figClock
+(
+PAL_VLYNQ_HND
+ *
+p_vlynq
+,
+
+304 
+PAL_VLYNQ_CLOCK_DIR_ENUM_T
+ 
+loˇl_˛ock_dú
+,
+
+305 
+PAL_VLYNQ_CLOCK_DIR_ENUM_T
+ 
+≥î_˛ock_dú
+,
+
+306 
+Uöt8
+ 
+loˇl_˛ock_div
+,
+
+307 
+Uöt8
+ 
+≥î_˛ock_div
+);
+
+309 
+PAL_VLYNQ_HND
+ *
+PAL_vlynqInô
+(
+PAL_VLYNQ_CONFIG_T
+ *
+∑l_vlynq_c⁄fig
+);
+
+311 
+PAL_Resu…
+ 
+PAL_vlynqCÀ™Up
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+);
+
+313 
+I¡32
+ 
+PAL_vlynqDump
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, 
+Uöt32
+ 
+dump_ty≥
+, *
+buf
+, I¡32 
+limô
+, I¡32 *
+eof
+);
+
+315 
+PAL_Resu…
+ 
+PAL_vlynqIo˘l
+(
+PAL_VLYNQ_HND
+ *
+vlynq_hnd
+, 
+Uöt32
+ 
+cmd
+, Uöt32 
+cmd_vÆ
+);
+
+	@pal_vlynqDev.h
+
+28 #i‚de‡
+__PAL_VLYNQ_DEV_H__
+
+
+29 
+	#__PAL_VLYNQ_DEV_H__
+
+
+	)
+
+32 
+	tPAL_VLYNQ_DEV_HND
+;
+
+34 
+	~"∑l_vlynq.h
+"
+
+36 
+	#PAL_VLYNQ_EVENT_LOCAL_ERROR
+ 0
+
+	)
+
+37 
+	#PAL_VLYNQ_EVENT_PEER_ERROR
+ 1
+
+	)
+
+39 
+	#PAL_VLYNQ_DEV_ADD_IRQ
+ 0
+
+	)
+
+40 
+	#PAL_VLYNQ_DEV_REMOVE_IRQ
+ 1
+
+	)
+
+42 
+	$I¡32
+ (*
+	tPAL_VLYNQ_DEV_CB_FN
+)(*, 
+	tUöt32
+ 
+	tc⁄dôi⁄
+, Uöt32 
+	tvÆue
+);
+
+44 
+PAL_Resu…
+ 
+	`PAL_vlynqDevCbRegi°î
+(
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+,
+
+45 
+PAL_VLYNQ_DEV_CB_FN
+ 
+cb_‚
+,
+
+46 *
+this_drivî
+);
+
+48 
+PAL_Resu…
+ 
+	`PAL_vlynqDevCbUƒegi°î
+(
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+,
+
+49 *
+this_drivî
+);
+
+51 
+PAL_VLYNQ_DEV_HND
+ *
+	`PAL_vlynqDevFöd
+(*
+«me
+, 
+Uöt8
+ 
+ö°™˚
+);
+
+53 
+PAL_VLYNQ_HND
+ *
+	`PAL_vlynqDevGëVlynq
+(
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+);
+
+55 
+PAL_Resu…
+ 
+	`PAL_vlynqDevFödIrq
+(
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+, 
+Uöt8
+ *
+úq
+,
+
+56 
+Uöt32
+ 
+num_úq
+);
+
+58 
+PAL_Resu…
+ 
+	`PAL_vlynqDevGëRe£tBô
+(
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+,
+
+59 
+Uöt32
+ *
+ª£t_bô
+);
+
+61 
+PAL_VLYNQ_DEV_HND
+* 
+	`PAL_vlynqDevCª©e
+(
+PAL_VLYNQ_HND
+ *
+vlynq
+, *
+«me
+,
+
+62 
+Uöt32
+ 
+ö°™˚
+, 
+I¡32
+ 
+ª£t_bô
+,
+
+63 
+Boﬁ
+ 
+≥î
+);
+
+66 
+PAL_Resu…
+ 
+	`∑l_vlynq_dev_öô
+();
+
+68 
+PAL_Resu…
+ 
+	`∑l_vlynq_dev_h™dÀ_evít
+(
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+,
+
+69 
+Uöt32
+ 
+cmd
+, Uöt32 
+vÆ
+);
+
+71 
+PAL_Resu…
+ 
+	`∑l_vlynq_dev_io˘l
+(
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+, 
+Uöt32
+ 
+cmd
+,
+
+72 
+Uöt32
+ 
+cmd_vÆ
+);
+
+74 
+PAL_Resu…
+ 
+	`PAL_vlynqDevDe°roy
+(
+PAL_VLYNQ_DEV_HND
+ *
+vlynq_dev
+);
+
+	@pal_vlynqIoctl.h
+
+28 #i‚de‡
+__PAL_VLYNQ_IOCTL_H__
+
+
+29 
+	#__PAL_VLYNQ_IOCTL_H__
+
+
+	)
+
+59 
+	#PAL_VLYNQ_IOCTL_BIT_CMD
+ (1 << 31)
+
+	)
+
+60 
+	#PAL_VLYNQ_IOCTL_READ_CMD
+ (1 << 30)
+
+	)
+
+61 
+	#PAL_VLYNQ_IOCTL_REMOTE_CMD
+ (1 << 29)
+
+	)
+
+64 
+	#PAL_VLYNQ_IOCTL_MAJOR_VAL
+(
+vÆ
+Ë((vÆ & 0xffË<< 16)
+
+	)
+
+65 
+	#PAL_VLYNQ_IOCTL_MAJOR_DE_VAL
+(
+cmd
+Ë((cmd >> 16Ë& 0xff)
+
+	)
+
+67 
+	#PAL_VLYNQ_IOCTL_MINOR_VAL
+(
+vÆ
+Ë(vÆ & 0xff)
+
+	)
+
+68 
+	#PAL_VLYNQ_IOCTL_MINOR_DE_VAL
+(
+cmd
+Ë(cmd & 0xff)
+
+	)
+
+71 
+	#PAL_VLYNQ_IOCTL_REG_CMD
+ (0x00Ë
+
+	)
+
+72 
+	#PAL_VLYNQ_IOCTL_PREP_LINK_DOWN
+ (0x01Ë
+
+	)
+
+73 
+	#PAL_VLYNQ_IOCTL_PREP_LINK_UP
+ (0x02Ë
+
+	)
+
+74 
+	#PAL_VLYNQ_IOCTL_CLEAR_INTERN_ERR
+ (0x03Ë
+
+	)
+
+77 
+	#PAL_VLYNQ_IOCTL_CNT_RESET_CMD
+ (0x00)
+
+	)
+
+78 
+	#PAL_VLYNQ_IOCTL_CNT_ILOOP_CMD
+ (0x01)
+
+	)
+
+79 
+	#PAL_VLYNQ_IOCTL_CNT_AOPT_CMD
+ (0x02Ë
+
+	)
+
+80 
+	#PAL_VLYNQ_IOCTL_CNT_INT2CFG_CMD
+ (0x07)
+
+	)
+
+81 
+	#PAL_VLYNQ_IOCTL_CNT_INTVEC_CMD
+ (0x08)
+
+	)
+
+82 
+	#PAL_VLYNQ_IOCTL_CNT_INT_EN_CMD
+ (0x0d)
+
+	)
+
+83 
+	#PAL_VLYNQ_IOCTL_CNT_INT_LOC_CMD
+ (0x0e)
+
+	)
+
+84 
+	#PAL_VLYNQ_IOCTL_CNT_CLK_DIR_CMD
+ (0x0f)
+
+	)
+
+85 
+	#PAL_VLYNQ_IOCTL_CNT_CLK_DIV_CMD
+ (0x10Ë
+
+	)
+
+86 
+	#PAL_VLYNQ_IOCTL_CNT_CLK_MOD_CMD
+ (0x15)
+
+	)
+
+87 
+	#PAL_VLYNQ_IOCTL_CNT_TX_FAST_CMD
+ (0x15)
+
+	)
+
+88 
+	#PAL_VLYNQ_IOCTL_CNT_RTM_SELECT_CMD
+ (0x16)
+
+	)
+
+89 
+	#PAL_VLYNQ_IOCTL_CNT_RTM_SAMPLE_CMD
+ (0x17)
+
+	)
+
+90 
+	#PAL_VLYNQ_IOCTL_CNT_CLK_SLKPU_CMD
+ (0x1eË
+
+	)
+
+91 
+	#PAL_VLYNQ_IOCTL_CNT_PMEM_CMD
+ (0x1fË
+
+	)
+
+94 
+	#PAL_VLYNQ_IOCTL_STS_LINK
+ (0x00)
+
+	)
+
+95 
+	#PAL_VLYNQ_IOCTL_STS_MPEND
+ (0x01)
+
+	)
+
+96 
+	#PAL_VLYNQ_IOCTL_STS_SPEND
+ (0x02)
+
+	)
+
+97 
+	#PAL_VLYNQ_IOCTL_STS_NFEMP0
+ (0x03)
+
+	)
+
+98 
+	#PAL_VLYNQ_IOCTL_STS_NFEMP1
+ (0x04)
+
+	)
+
+99 
+	#PAL_VLYNQ_IOCTL_STS_NFEMP2
+ (0x05)
+
+	)
+
+100 
+	#PAL_VLYNQ_IOCTL_STS_NFEMP3
+ (0x06)
+
+	)
+
+101 
+	#PAL_VLYNQ_IOCTL_STS_LERR
+ (0x07)
+
+	)
+
+102 
+	#PAL_VLYNQ_IOCTL_STS_RERR
+ (0x08)
+
+	)
+
+103 
+	#PAL_VLYNQ_IOCTL_STS_OFLOW
+ (0x09)
+
+	)
+
+104 
+	#PAL_VLYNQ_IOCTL_STS_IFLOW
+ (0x0A)
+
+	)
+
+105 
+	#PAL_VLYNQ_IOCTL_STS_RTM
+ (0x0B)
+
+	)
+
+106 
+	#PAL_VLYNQ_IOCTL_STS_RTM_VAL
+ (0x0C)
+
+	)
+
+107 
+	#PAL_VLYNQ_IOCTL_STS_SWIDOUT
+ (0x14)
+
+	)
+
+108 
+	#PAL_VLYNQ_IOCTL_STS_MODESUP
+ (0x15)
+
+	)
+
+109 
+	#PAL_VLYNQ_IOCTL_STS_SWIDTH
+ (0x18)
+
+	)
+
+110 
+	#PAL_VLYNQ_IOCTL_STS_SWIDIN
+ (0x18)
+
+	)
+
+111 
+	#PAL_VLYNQ_IOCTL_STS_DEBUG
+ (0x1d)
+
+	)
+
+122 
+	#PAL_VLYNQ_IOCTL_REVSION_REG
+ (0x00)
+
+	)
+
+123 
+	#PAL_VLYNQ_IOCTL_CONTROL_REG
+ (0x04)
+
+	)
+
+124 
+	#PAL_VLYNQ_IOCTL_STATUS_REG
+ (0x08)
+
+	)
+
+125 
+	#PAL_VLYNQ_IOCTL_INT_PRIR_REG
+ (0x0c)
+
+	)
+
+126 
+	#PAL_VLYNQ_IOCTL_INT_STS_REG
+ (0x10)
+
+	)
+
+127 
+	#PAL_VLYNQ_IOCTL_INT_PEND_REG
+ (0x14)
+
+	)
+
+128 
+	#PAL_VLYNQ_IOCTL_INT_PTR_REG
+ (0x18)
+
+	)
+
+129 
+	#PAL_VLYNQ_IOCTL_TX_MAP_REG
+ (0x1c)
+
+	)
+
+130 
+	#PAL_VLYNQ_IOCTL_RX1_SZ_REG
+ (0x20)
+
+	)
+
+131 
+	#PAL_VLYNQ_IOCTL_RX1_OFF_REG
+ (0x24)
+
+	)
+
+132 
+	#PAL_VLYNQ_IOCTL_RX2_SZ_REG
+ (0x28)
+
+	)
+
+133 
+	#PAL_VLYNQ_IOCTL_RX2_OFF_REG
+ (0x3c)
+
+	)
+
+134 
+	#PAL_VLYNQ_IOCTL_RX3_SZ_REG
+ (0x30)
+
+	)
+
+135 
+	#PAL_VLYNQ_IOCTL_RX3_OFF_REG
+ (0x34)
+
+	)
+
+136 
+	#PAL_VLYNQ_IOCTL_RX4_SZ_REG
+ (0x38)
+
+	)
+
+137 
+	#PAL_VLYNQ_IOCTL_RX4_OFF_REG
+ (0x3c)
+
+	)
+
+138 
+	#PAL_VLYNQ_IOCTL_CVR_REG
+ (0x3c)
+
+	)
+
+139 
+	#PAL_VLYNQ_IOCTL_AUTO_NEG_REG
+ (0x40)
+
+	)
+
+140 
+	#PAL_VLYNQ_IOCTL_MAN_NEG_REG
+ (0x44)
+
+	)
+
+141 
+	#PAL_VLYNQ_IOCTL_NEG_STS_REG
+ (0x48)
+
+	)
+
+142 
+	#PAL_VLYNQ_IOCTL_ENDIAN_REG
+ (0x4c)
+
+	)
+
+143 
+	#PAL_VLYNQ_IOCTL_IVR30_REG
+ (0x5c)
+
+	)
+
+144 
+	#PAL_VLYNQ_IOCTL_IVR74_REG
+ (0x60)
+
+	)
+
+148 
+	#PAL_VLYNQ_DUMP_ALL_ROOT
+ (0x10000)
+
+	)
+
+149 
+	#PAL_VLYNQ_DUMP_RAW_DATA
+ (0x20000)
+
+	)
+
+150 
+	#PAL_VLYNQ_DUMP_ALL_REGS
+ (0x30000)
+
+	)
+
+151 
+	#PAL_VLYNQ_DUMP_STS_REG
+ (0x00008)
+
+	)
+
+152 
+	#PAL_VLYNQ_DUMP_CNTL_REG
+ (0x00004)
+
+	)
+
+	@pal_vlynqOs.h
+
+1 #i‚de‡
+__PAL_VLYNQ_OS_H__
+
+
+2 
+	#__PAL_VLYNQ_OS_H__
+
+
+	)
+
+4 
+	~<löux/kî√l.h
+>
+
+5 
+	~<löux/öãºu±.h
+>
+
+6 
+	~<asm/°rög.h
+>
+
+7 
+	~<asm/mach-avÆ™che/gíîic/∑l.h
+>
+
+12 
+	$úqªtu∫_t
+ (*
+	tPAL_VLYNQ_DEV_ISR_FN
+)(, *, 
+	t±_ªgs
+*);
+
+13 
+	s∑l_vlynq_dev_i§_∑øm_gΩ_t
+
+
+15 
+¨g1
+;
+
+16 *
+¨g2
+;
+
+17 *
+¨g3
+;
+
+19 } 
+	tPAL_VLYNQ_DEV_ISR_PARAM_GRP_T
+;
+
+21 
+	#PAL_VLYNQ_DEV_ISR_PARM_NUM
+ 3
+
+	)
+
+23 #ifde‡
+AVALANCHE_LOW_VLYNQ_CONTROL_BASE
+
+
+24 
+	#LOW_VLYNQ_COUNT
+ 1
+
+	)
+
+26 
+	#LOW_VLYNQ_COUNT
+ 0
+
+	)
+
+29 #ifde‡
+AVALANCHE_HIGH_VLYNQ_CONTROL_BASE
+
+
+30 
+	#HIGH_VLYNQ_COUNT
+ 1
+
+	)
+
+32 
+	#HIGH_VLYNQ_COUNT
+ 0
+
+	)
+
+35 
+	#MAX_ROOT_VLYNQ
+ (
+LOW_VLYNQ_COUNT
+ + 
+HIGH_VLYNQ_COUNT
+)
+
+	)
+
+38 
+	#MAX_VLYNQ_COUNT
+ 4
+
+	)
+
+	@pformCfg.h
+
+1 #i‚de‡
+__PFORM_CFG_H__
+
+
+2 
+	#__PFORM_CFG_H__
+
+
+	)
+
+4 
+	~<löux/c⁄fig.h
+>
+
+5 
+	~<löux/moduÀ.h
+>
+
+7 
+	~<asm/mach-avÆ™che/gíîic/soc.h
+>
+
+9 #i‡
+deföed
+(
+CONFIG_MIPS_SANGAM
+)
+
+10 
+	~<asm/mach-avÆ™che/ßngam/ßngam.h
+>
+
+11 
+	~<asm/mach-avÆ™che/ßngam/ßngam_˛k_˙é.h
+>
+
+12 
+	~<asm/mach-avÆ™che/ßngam/ßngam_bﬂrds.h
+>
+
+16 #i‡
+deföed
+(
+CONFIG_MIPS_APEX
+)
+
+17 
+	~<asm/mach-avÆ™che/≠ex/≠ex.h
+>
+
+18 
+	~<asm/mach-avÆ™che/≠ex/≠ex_˛k_˙é.h
+>
+
+19 
+	~<asm/mach-avÆ™che/≠ex/≠ex_bﬂrds.h
+>
+
+23 #i‡
+deföed
+(
+CONFIG_MIPS_TITAN
+)
+
+24 
+	~<asm/mach-avÆ™che/tô™/tô™.h
+>
+
+25 
+	~<asm/mach-avÆ™che/tô™/tô™_˛k_˙é.h
+>
+
+26 
+	~<asm/mach-avÆ™che/tô™/tô™_bﬂrds.h
+>
+
+29 #i‡
+deföed
+(
+CONFIG_MIPS_PUMAS
+)
+
+30 
+	~<asm/mach-avÆ™che/puma-s/puma-s.h
+>
+
+31 
+	~<asm/mach-avÆ™che/puma-s/puma-s_˛k_˙é.h
+>
+
+32 
+	~<asm/mach-avÆ™che/puma-s/puma-s_bﬂrds.h
+>
+
+35 #i‡
+deföed
+(
+CONFIG_MIPS_YAMUNA
+)
+
+36 
+	~<asm/mach-avÆ™che/yamu«/yamu«.h
+>
+
+37 
+	~<asm/mach-avÆ™che/yamu«/yamu«_˛k_˙é.h
+>
+
+38 
+	~<asm/mach-avÆ™che/yamu«/yamu«_bﬂrds.h
+>
+
+39 
+	~<asm/mach-avÆ™che/yamu«/yamu«_pci.h
+>
+
+40 
+	~<asm/mach-avÆ™che/yamu«/yamu«_•i.h
+>
+
+43 #i‡
+deföed
+(
+CONFIG_MIPS_AVALANCHE_INTC
+)
+
+44 
+	~<asm/mach-avÆ™che/gíîic/avÆ™che_ötc.h
+>
+
+47 #i‡
+deföed
+(
+CONFIG_MIPS_AVALANCHE_PCI
+)
+
+48 
+	~<asm/mach-avÆ™che/gíîic/avÆ™che_pci.h
+>
+
+51 #i‡
+deföed
+(
+CONFIG_MIPS_AVALANCHE_QUICK_IIC
+)
+
+52 
+	~<asm/mach-avÆ™che/gíîic/avÆ™che_i2c.h
+>
+
+55 
+	~<asm/mach-avÆ™che/gíîic/hÆty≥s.h
+>
+
+58 #unde‡
+CONFIG_MIPS_AVALANCHE_COLORED_LED
+
+
+60 #i‡
+deföed
+(
+CONFIG_MIPS_AVALANCHE_LED
+)
+
+65 
+	~<asm/mach-ur8/Àd_io˘l.h
+>
+
+66 
+	~<asm/mach-ur8/Àd_c⁄fig.h
+>
+
+67 
+	~<asm/mach-ur8/Àd_hÆ.h
+>
+
+70 #i‡
+deföed
+(
+CONFIG_MIPS_AVALANCHE_COLORED_LED
+)
+
+71 
+	~<asm/mach-avÆ™che/gíîic/Àd_hÆ.h
+>
+
+74 #i‡
+deföed
+(
+CONFIG_DMA_NONCOHERENT
+)
+
+75 #ifde‡
+CONFIG_K0_COHERENCY_ALGO_WT_WA
+
+
+76 
+	#MIPS_4KC
+
+
+	)
+
+78 
+	#MIPS_4KEC
+
+
+	)
+
+82 #i‡!
+deföed
+(
+CONFIG_CPU_LITTLE_ENDIAN
+)
+
+83 
+	#PAL_NATIVE_ENDIAN_BIG
+
+
+	)
+
+87 #i‡!
+deföed
+(
+CONFIG_DMA_NONCOHERENT
+Ë&& !deföed(
+CONFIG_MIPS_UNCACHED
+)
+
+	@release.h
+
+27 #i‚de‡
+_RELEASE_H_
+
+
+28 
+	#_RELEASE_H_
+
+
+	)
+
+30 
+	#PSP_RELEASE_TYPE
+ "Ba£PSP 8.4.0.9 Be°ánd FöÆ 2"
+
+	)
+
+32 
+	#PSP_VERSION_MAJOR
+ 8
+
+	)
+
+33 
+	#PSP_VERSION_MINOR
+ 4
+
+	)
+
+34 
+	#PSP_VERSION_PATCH
+ 0
+
+	)
+
+35 
+	#PSP_VERSION_BUILD
+ 9
+
+	)
+
+38 
+	#BOOT_VERSION_MAJOR
+ 1
+
+	)
+
+39 
+	#BOOT_VERSION_MINOR
+ 6
+
+	)
+
+40 
+	#BOOT_VERSION_PATCH
+ 0
+
+	)
+
+41 
+	#BOOT_VERSION_BUILD
+ 4
+
+	)
+
+44 
+	#PSPWIZ_VERSION_MAJOR
+ 0
+
+	)
+
+45 
+	#PSPWIZ_VERSION_MINOR
+ 5
+
+	)
+
+	@sead2.h
+
+9 #i‚de‡
+__TITAN_SEAD2_H__
+
+
+10 
+	#__TITAN_SEAD2_H__
+
+
+	)
+
+13 
+	#SEAD2_UARTA_BASE
+ 0x1C700000
+
+	)
+
+14 
+	#SEAD2_UARTB_BASE
+ 0x1C800000
+
+	)
+
+	@soc.h
+
+2 #i‚de‡
+__SOC_H__
+
+
+3 
+	#__SOC_H__
+
+
+	)
+
+9 
+	#KSEG_MASK
+ 0xE0000000
+
+	)
+
+11 #i‚de‡
+KSEG0_BASE
+
+
+12 
+	#KSEG0_BASE
+ 0x80000000
+
+	)
+
+15 #i‚de‡
+KSEG1_BASE
+
+
+16 
+	#KSEG1_BASE
+ 0xA0000000
+
+	)
+
+19 #i‚de‡
+KSEG0_ADDR
+
+
+20 
+	#KSEG0_ADDR
+(
+addr
+Ë(((
+UINT32
+)◊ddrË& ~
+KSEG_MASK
+Ë| 
+KSEG0_BASE
+)
+
+	)
+
+23 #i‚de‡
+KSEG1_ADDR
+
+
+24 
+	#KSEG1_ADDR
+(
+addr
+Ë(((
+UINT32
+)◊ddrË& ~
+KSEG_MASK
+Ë| 
+KSEG1_BASE
+)
+
+	)
+
+27 #i‚de‡
+KUSEG_ADDR
+
+
+28 
+	#KUSEG_ADDR
+(
+addr
+Ë((
+UINT32
+)◊ddrË& ~
+KSEG_MASK
+)
+
+	)
+
+31 #i‚de‡
+PHYS_ADDR
+
+
+32 
+	#PHYS_ADDR
+(
+addr
+Ë(◊ddrË& ~
+KSEG_MASK
+)
+
+	)
+
+35 #i‚de‡
+PHYS_TO_K0
+
+
+36 
+	#PHYS_TO_K0
+(
+addr
+Ë(
+	`PHYS_ADDR
+◊ddr)|
+KSEG0_BASE
+)
+
+	)
+
+39 #i‚de‡
+PHYS_TO_K1
+
+
+40 
+	#PHYS_TO_K1
+(
+addr
+Ë(
+	`PHYS_ADDR
+◊ddr)|
+KSEG1_BASE
+)
+
+	)
+
+44 
+	#REG8_ADDR
+(
+addr
+Ë(vﬁ©ûê
+UINT8
+ *)(
+	`PHYS_TO_K1
+◊ddr))
+
+	)
+
+45 
+	#REG8_DATA
+(
+addr
+Ë(*(vﬁ©ûê
+UINT8
+ *)(
+	`PHYS_TO_K1
+◊ddr)))
+
+	)
+
+46 
+	#REG8_WRITE
+(
+addr
+, 
+d©a
+Ë
+	`REG8_DATA
+◊ddrËd©a;
+
+	)
+
+47 
+	#REG8_READ
+(
+addr
+, 
+d©a
+Ëd©®(
+UINT8
+Ë
+	`REG8_DATA
+◊ddr);
+
+	)
+
+49 
+	#REG16_ADDR
+(
+addr
+Ë(vﬁ©ûê
+UINT16
+ *)(
+	`PHYS_TO_K1
+◊ddr))
+
+	)
+
+50 
+	#REG16_DATA
+(
+addr
+Ë(*(vﬁ©ûê
+UINT16
+ *)(
+	`PHYS_TO_K1
+◊ddr)))
+
+	)
+
+51 
+	#REG16_WRITE
+(
+addr
+, 
+d©a
+Ë
+	`REG16_DATA
+◊ddrËd©a;
+
+	)
+
+52 
+	#REG16_READ
+(
+addr
+, 
+d©a
+Ëd©®(
+UINT16
+Ë
+	`REG16_DATA
+◊ddr);
+
+	)
+
+54 
+	#REG32_ADDR
+(
+addr
+Ë(vﬁ©ûê
+UINT32
+ *)(
+	`PHYS_TO_K1
+◊ddr))
+
+	)
+
+55 
+	#REG32_DATA
+(
+addr
+Ë(*(vﬁ©ûê
+UINT32
+ *)(
+	`PHYS_TO_K1
+◊ddr)))
+
+	)
+
+56 
+	#REG32_WRITE
+(
+addr
+, 
+d©a
+Ë
+	`REG32_DATA
+◊ddrËd©a;
+
+	)
+
+57 
+	#REG32_READ
+(
+addr
+, 
+d©a
+Ëd©®(
+UINT32
+Ë
+	`REG32_DATA
+◊ddr);
+
+	)
+
+60 #ifde‡ 
+_LINK_KSEG0_
+
+
+61 
+	#VIRT_ADDR
+(
+addr
+Ë
+	`PHYS_TO_K0
+(
+	`PHYS_ADDR
+◊ddr))
+
+	)
+
+64 #ifde‡ 
+_LINK_KSEG1_
+
+
+65 
+	#VIRT_ADDR
+(
+addr
+Ë
+	`PHYS_TO_K1
+(
+	`PHYS_ADDR
+◊ddr))
+
+	)
+
+69 
+	#MFC0_SEL1_OPCODE
+(
+d°
+, 
+§c
+)\
+
+70 .
+	`w‹d
+ (0x40000000 | ((
+d°
+)<<16Ë| ((
+§c
+)<<11) | 1);\
+
+71 
+n›
+; \
+
+72 
+n›
+; \
+
+73 
+n›
+
+
+	)
+
+75 
+	#MTC0_SEL1_OPCODE
+(
+d°
+, 
+§c
+)\
+
+76 .
+	`w‹d
+ (0x40800000 | ((
+d°
+)<<16Ë| ((
+§c
+)<<11) | 1);\
+
+77 
+n›
+; \
+
+78 
+n›
+; \
+
+79 
+n›
+
+
+	)
+
+83 
+	#CFG0_4K_IL_MASK
+ 0x00380000
+
+	)
+
+84 
+	#CFG0_4K_IL_SHIFT
+ 19
+
+	)
+
+85 
+	#CFG0_4K_IA_MASK
+ 0x00070000
+
+	)
+
+86 
+	#CFG0_4K_IA_SHIFT
+ 16
+
+	)
+
+87 
+	#CFG0_4K_IS_MASK
+ 0x01c00000
+
+	)
+
+88 
+	#CFG0_4K_IS_SHIFT
+ 22
+
+	)
+
+90 
+	#CFG0_4K_DL_MASK
+ 0x00001c00
+
+	)
+
+91 
+	#CFG0_4K_DL_SHIFT
+ 10
+
+	)
+
+92 
+	#CFG0_4K_DA_MASK
+ 0x00000380
+
+	)
+
+93 
+	#CFG0_4K_DA_SHIFT
+ 7
+
+	)
+
+94 
+	#CFG0_4K_DS_MASK
+ 0x0000E000
+
+	)
+
+95 
+	#CFG0_4K_DS_SHIFT
+ 13
+
+	)
+
+97 
+	#FREQ_1MHZ
+ 1000000
+
+	)
+
+99 #i‡!
+deföed
+(
+_ASMLANGUAGE
+)
+
+101 
+	~"hÆty≥s.h
+"
+
+107 
+	eAVALANCHE_CPU_TYPE_èg
+
+
+109 
+	mCPU_AVALANCHE_I
+ = 0,
+
+110 
+	mCPU_AVALANCHE_D
+ = 2,
+
+111 
+	mCPU_PUMA
+ = 4,
+
+112 
+	mCPU_PUMAS
+ = 0x0104,
+
+113 
+	mCPU_SANGAM
+ = 0x5,
+
+114 
+	mCPU_TITAN
+ = 0x7,
+
+115 
+	mCPU_APEX
+ = 0xb,
+
+116 
+	mCPU_YAMUNA
+ = 0x2b,
+
+117 
+	mCPU_PUMA3
+ = 0x0204,
+
+118 
+	mCPU_UNIDENT
+ = 0xFF
+
+120 }
+	tAVALANCHE_CPU_TYPE_T
+;
+
+122 
+AVALANCHE_CPU_TYPE_T
+ 
+avÆ™che_gë_˝u_ty≥
+();
+
+123 c⁄° * 
+avÆ™che_gë_˝u_«me
+(
+AVALANCHE_CPU_TYPE_T
+ 
+˝u_ty≥
+);
+
+125 (*
+	tSET_MDIX_ON_CHIP_FN_T
+)(
+	tba£_addr
+, 
+	t›î©i⁄
+);
+
+126 
+	`avÆ™che_£t_mdix_⁄_chù
+(
+ba£_addr
+, 
+›î©i⁄
+);
+
+127 
+	`avÆ™che_is_mdix_⁄_chù
+();
+
+129 
+	`avÆ™che_gë_chù_vîsi⁄_öfo
+();
+
+131 
+	`avÆ™che_gë_vbus_‰eq
+();
+
+132 
+	`avÆ™che_£t_vbus_‰eq
+();
+
+136 
+eNO_O≥rSys_VDSP
+ = 0,
+
+137 
+eNO_O≥rSys_DSLDSP
+,
+
+138 
+eNO_O≥rSys_END
+
+
+139 } 
+	tAVALANCHE_NO_OPERSYS_MOD_T
+;
+
+141 
+	`avÆ™che_Æloc_no_O≥rSys_mem‹y
+(
+AVALANCHE_NO_OPERSYS_MOD_T
+ 
+mod
+,
+
+142 
+size
+, *
+phys_mem
+);
+
+144 
+avÆ™che_mùs_‰eq
+;
+
+145 
+avÆ™che_vbus_‰eq
+;
+
+147 
+	#AVALANCHE_MIPS_FREQ
+ (
+avÆ™che_mùs_‰eq
+)
+
+	)
+
+148 
+	#AVALANCHE_VBUS_FREQ
+ (
+avÆ™che_vbus_‰eq
+)
+
+	)
+
+150 #ifde‡
+SEAD2_EMLN
+
+
+151 
+	#AVALANCHE_UART_FREQ
+ 3686400
+
+	)
+
+153 
+	#AVALANCHE_UART_FREQ
+ 
+AVALANCHE_VBUS_FREQ
+
+
+	)
+
+	@ssp_config.h
+
+35 #i‚de‡
+__SSP_CONFIG_H__
+
+
+36 
+	#__SSP_CONFIG_H__
+
+
+	)
+
+38 
+	#SSP_I2C_OUTPUT_CLK_FREQ
+ 400000
+
+	)
+
+39 
+	#SSP_SPI_OUTPUT_CLK_FREQ
+ 2000000
+
+	)
+
+40 
+	#SSP_UW_OUTPUT_CLK_FREQ
+ 1000000
+
+	)
+
+41 
+	#SSP_LCDCTRL_OUTPUT_CLK_FREQ
+ 250000
+
+	)
+
+52 #i‡
+deföed
+–
+TNETV1050SDB
+ ) || deföed–
+CONFIG_MIPS_TITAN
+ )
+
+53 
+SSP_HAL_I2C_INFO_T
+ 
+	gs•_i2c_°©ic_c⁄fig
+ = {
+
+54 1, 0, 0x00, 
+SSP_I2C_OUTPUT_CLK_FREQ
+, 
+SSP_HAL_MODE_INTR
+
+
+57 
+SSP_HAL_LCD_CTRL_INFO_T
+ 
+	gs•_lcd_˘æ_°©ic_c⁄fig
+ = {
+
+58 0, 0, 0, 4, 
+SSP_LCDCTRL_OUTPUT_CLK_FREQ
+, 
+SSP_HAL_MODE_INTR
+
+
+64 
+SSP_HAL_SPI_INFO_T
+ 
+	gs•_•i_°©ic_c⁄fig
+ = {
+
+65 0, 0, 1, 2, 
+SSP_SPI_OUTPUT_CLK_FREQ
+, 
+SSP_HAL_MODE_INTR
+
+
+69 #ifde‡
+TNETV1050VDB
+
+
+70 
+SSP_HAL_I2C_INFO_T
+ 
+	gs•_i2c_°©ic_c⁄fig
+ = {
+
+71 0, 1, 0x00, 
+SSP_I2C_OUTPUT_CLK_FREQ
+, 
+SSP_HAL_MODE_INTR
+
+
+74 
+SSP_HAL_LCD_CTRL_INFO_T
+ 
+	gs•_lcd_˘æ_°©ic_c⁄fig
+ = {
+
+75 0, 0, 0, 4, 
+SSP_LCDCTRL_OUTPUT_CLK_FREQ
+, 
+SSP_HAL_MODE_INTR
+
+
+78 
+SSP_HAL_SPI_INFO_T
+ 
+	gs•_•i_°©ic_c⁄fig
+ = {
+
+79 0, 0, 1, 2, 
+SSP_SPI_OUTPUT_CLK_FREQ
+, 
+SSP_HAL_MODE_INTR
+
+
+	@ssp_drv.h
+
+34 #i‚de‡
+__SSP_DRV_H__
+
+
+35 
+	#__SSP_DRV_H__
+
+
+	)
+
+38 #i‚de‡
+INT32
+
+
+39 
+	#INT32
+ 
+
+	)
+
+42 #i‚de‡
+UINT8
+
+
+43 
+	#UINT8
+ 
+
+	)
+
+46 #i‚de‡
+UINT16
+
+
+47 
+	#UINT16
+ 
+
+	)
+
+50 #i‚de‡
+UINT32
+
+
+51 
+	#UINT32
+ 
+
+	)
+
+54 #i‚de‡
+BOOL
+
+
+55 
+	#BOOL
+ 
+UINT8
+
+
+	)
+
+59 
+	~"s•_hÆ.h
+"
+
+69 
+	#SSP_DRV_OK
+ 
+SSP_HAL_OK
+
+
+	)
+
+72 
+	#SSP_DRV_ERROR
+ 
+SSP_HAL_ERROR
+
+
+	)
+
+83 * 
+	tSSP_DRV_DESC_T
+;
+
+85 
+	#SSP_DRIVER_MAGIC
+ 0xD1
+
+	)
+
+88 
+	#I2C_MAX_BUF_SIZE
+ 100
+
+	)
+
+91 
+	#I2C_SET_ADDR
+ 
+	`_IOW
+–
+SSP_DRIVER_MAGIC
+, 1, 
+UINT8
+ )
+
+	)
+
+94 
+	#LCD_CTRL_CONTRAST_UP
+ 
+	`_IO
+–
+SSP_DRIVER_MAGIC
+, 2 )
+
+	)
+
+95 
+	#LCD_CTRL_CONTRAST_DOWN
+ 
+	`_IO
+–
+SSP_DRIVER_MAGIC
+, 3 )
+
+	)
+
+98 
+∂©f‹m_glcd_gë_c⁄åa°
+();
+
+99 
+∂©f‹m_glcd_£t_c⁄åa°
+(
+vÆ
+);
+
+101 
+SSP_HAL_I2C_INFO_T
+* 
+s•_i2c_›í
+( );
+
+102 
+s•_i2c_˛o£
+(
+SSP_HAL_I2C_INFO_T
+ * 
+id
+);
+
+103 
+s•_i2c_ªad
+–
+SSP_HAL_I2C_INFO_T
+ *
+öfo
+, 
+UINT8
+ *
+buf„r
+, 
+UINT32
+ 
+Àn
+);
+
+104 
+s•_i2c_wrôe
+–
+SSP_HAL_I2C_INFO_T
+ *
+öfo
+, 
+UINT8
+ *
+buf„r
+, 
+UINT32
+ 
+Àn
+);
+
+105 
+SSP_HAL_LCD_CTRL_INFO_T
+* 
+s•_lcd_˘æ_›í
+( );
+
+106 
+s•_lcd_˘æ_˛o£
+(
+SSP_HAL_LCD_CTRL_INFO_T
+ * 
+öfo
+);
+
+	@ssp_hal.h
+
+35 #i‚de‡
+__SSP_HAL__
+
+
+36 
+	#__SSP_HAL__
+
+
+	)
+
+55 
+	#SSP_HAL_OK
+ 0
+
+	)
+
+58 
+	#SSP_HAL_ERROR
+ -1
+
+	)
+
+70 
+	#SSP_HAL_MODE_POLL
+ 0
+
+	)
+
+73 
+	#SSP_HAL_MODE_INTR
+ 1
+
+	)
+
+85 
+	#SSP_HAL_INTR_ACK
+ 0
+
+	)
+
+88 
+	#SSP_HAL_INTR_DISABLE
+ 1
+
+	)
+
+91 
+	#SSP_HAL_INTR_ENABLE
+ 2
+
+	)
+
+105 
+	gSSP_HAL_I2C_INFO_èg
+
+
+107 
+UINT32
+ 
+	gd©a_pö
+;
+
+108 
+UINT32
+ 
+	g˛ock_pö
+;
+
+109 
+UINT8
+ 
+	gaddr
+;
+
+110 
+UINT32
+ 
+	gbus_•ìd
+;
+
+111 
+UINT32
+ 
+	gmode
+;
+
+113 }
+	tSSP_HAL_I2C_INFO_T
+;
+
+115 
+	gSSP_HAL_LCD_CTRL_INFO_èg
+
+
+117 
+UINT32
+ 
+	gd©a_ö_pö
+;
+
+118 
+UINT32
+ 
+	gd©a_out_pö
+;
+
+119 
+UINT32
+ 
+	g˛ock_pö
+;
+
+120 
+UINT32
+ 
+	gcs_pö
+;
+
+121 
+UINT32
+ 
+	g˛ock_•ìd
+;
+
+122 
+UINT32
+ 
+	gmode
+;
+
+124 }
+	tSSP_HAL_LCD_CTRL_INFO_T
+;
+
+136 
+	gSSP_HAL_SPI_INFO_èg
+
+
+138 
+UINT32
+ 
+	gd©a_ö_pö
+;
+
+139 
+UINT32
+ 
+	gd©a_out_pö
+;
+
+140 
+UINT32
+ 
+	g˛ock_pö
+;
+
+141 
+UINT32
+ 
+	gcs_pö
+;
+
+142 
+UINT32
+ 
+	g˛ock_•ìd
+;
+
+143 
+UINT32
+ 
+	gmode
+;
+
+145 }
+	tSSP_HAL_SPI_INFO_T
+;
+
+164 
+s•I§
+ ();
+
+177 
+INT32
+ 
+	gs•_hÆ_öô
+
+
+179 
+UINT32
+ 
+	gba£_addªss
+,
+
+180 
+UINT32
+ 
+	gmoduÀ_öput_‰eq
+
+
+192 
+SSP_HAL_I2C_INFO_T
+* 
+	gs•_hÆ_i2c_›í
+
+
+194 
+SSP_HAL_I2C_INFO_T
+ 
+	göfo
+
+
+207 
+INT32
+ 
+	gs•_hÆ_i2c_˛o£
+
+
+209 
+SSP_HAL_I2C_INFO_T
+* 
+	göfo
+
+
+226 
+INT32
+ 
+	gs•_hÆ_i2c_wrôe
+
+
+228 
+SSP_HAL_I2C_INFO_T
+ *
+	göfo
+,
+
+229 
+UINT8
+ *
+	gbuf„r
+,
+
+230 
+UINT32
+ 
+	gÀn
+
+
+248 
+INT32
+ 
+	gs•_hÆ_i2c_ªad
+
+
+250 
+SSP_HAL_I2C_INFO_T
+ *
+	göfo
+,
+
+251 
+UINT8
+ *
+	gbuf„r
+,
+
+252 
+UINT32
+ 
+	gÀn
+
+
+264 
+SSP_HAL_SPI_INFO_T
+* 
+	gs•_hÆ_•i_›í
+
+
+266 
+SSP_HAL_SPI_INFO_T
+ 
+	göfo
+
+
+279 
+INT32
+ 
+	gs•_hÆ_•i_˛o£
+
+
+281 
+SSP_HAL_SPI_INFO_T
+* 
+	göfo
+
+
+304 
+INT32
+ 
+	gs•_hÆ_•i_wrôe_ªad
+
+
+306 
+SSP_HAL_SPI_INFO_T
+ *
+	göfo
+,
+
+307 
+UINT8
+ *
+	gwrôe_buf
+,
+
+308 
+UINT32
+ 
+	gwrôe_Àn
+,
+
+309 
+UINT8
+ *
+	gªad_buf
+,
+
+310 
+UINT32
+ 
+	gªad_Àn
+
+
+324 
+INT32
+ 
+	gs•_hÆ_öå_˘æ
+
+
+326 
+UINT32
+ 
+	ga˘i⁄
+
+
+336 
+s•_drv_cbk_waô_f‹_x‰_d⁄e
+( );
+
+346 
+SSP_HAL_LCD_CTRL_INFO_T
+* 
+	gs•_hÆ_lcd_˘æ_›í
+
+
+348 
+SSP_HAL_LCD_CTRL_INFO_T
+ 
+	göfo
+
+
+359 
+INT32
+ 
+	gs•_hÆ_lcd_˘æ_£nd
+
+
+361 
+SSP_HAL_LCD_CTRL_INFO_T
+ *
+	göfo
+,
+
+362 
+BOOL
+ 
+	gup
+
+
+372 
+INT32
+ 
+	gs•_hÆ_lcd_˘æ_˛o£
+
+
+374 
+SSP_HAL_LCD_CTRL_INFO_T
+* 
+	göfo
+
+
+	@ti_gpl_wrapper.h
+
+1 #i‚de‡
+__TI_GPL_WRAPPER_H__
+
+
+2 
+	#__TI_GPL_WRAPPER_H__
+
+
+	)
+
+4 
+	~<löux/c⁄fig.h
+>
+
+5 
+	~<löux/moduÀ.h
+>
+
+7 
+	~<asm/mach-avÆ™che/gíîic/soc.h
+>
+
+9 
+Á°ˇŒ
+ 
+ti_queue_w‹k
+(
+w‹kqueue_°ru˘
+ *, 
+w‹k_°ru˘
+ *);
+
+10 
+ti_de°roy_w‹kqueue
+(
+w‹kqueue_°ru˘
+ *);
+
+11 
+w‹kqueue_°ru˘
+ *
+__ti_¸óã_w‹kqueue
+(const *, );
+
+	@ticfg.h
+
+1 #i‚de‡
+_INCLUDE_TICFG_H_
+
+
+2 
+	#_INCLUDE_TICFG_H_
+
+
+	)
+
+4 
+	~<löux/io˘l.h
+>
+
+6 
+	#TICFG_MTD_OFFSET
+ (0)
+
+	)
+
+8 #i‡
+deföed
+ 
+CONFIG_MIPS_TNETV1050SDB
+
+
+9 
+	#TICFG_MTD_SIZE
+ (128*1024)
+
+	)
+
+11 
+	#TICFG_MTD_SIZE
+ (64*1024)
+
+	)
+
+14 
+	#ENV_VAR_MTD
+ (3)
+
+	)
+
+15 
+	#ENV_VAR_MTD_OFFSET
+ (0)
+
+	)
+
+16 
+	#ENV_VAR_MTD_SIZE
+ (
+FLASH_ENV_ENTRY_SIZE
+ * 
+MAX_ENV_ENTRY
+)
+
+	)
+
+18 
+	#CFGMAN_MTD
+ (3)
+
+	)
+
+19 
+	#CFGMAN_MTD_OFFSET
+ (
+ENV_VAR_MTD_SIZE
+)
+
+	)
+
+20 
+	#CFGMAN_MTD_SIZE
+ (
+TICFG_MTD_SIZE
+ - 
+ENV_VAR_MTD_SIZE
+)
+
+	)
+
+22 
+	#TICFG_IOCTL_MAGIC
+ 0xde
+
+	)
+
+25 
+	#TICFG_IOCTL_ERASE
+ 
+	`_IO
+(
+TICFG_IOCTL_MAGIC
+, 0)
+
+	)
+
+26 
+	#TICFG_IOCTL_FLAG_READ_PRIMARY
+ 
+	`_IOWR
+(
+TICFG_IOCTL_MAGIC
+, 1, )
+
+	)
+
+27 
+	#TICFG_IOCTL_FLAG_SET_PRIMARY
+ 
+	`_IOWR
+(
+TICFG_IOCTL_MAGIC
+, 2, )
+
+	)
+
+28 
+	#TICFG_IOCTL_FLAG_READ_SECONDARY
+ 
+	`_IOWR
+(
+TICFG_IOCTL_MAGIC
+, 3, )
+
+	)
+
+29 
+	#TICFG_IOCTL_FLAG_SET_SECONDARY
+ 
+	`_IOWR
+(
+TICFG_IOCTL_MAGIC
+, 4, )
+
+	)
+
+31 
+	#MAX_ENV_DATA_LEN
+ (
+FLASH_ENV_ENTRY_SIZE
+)
+
+	)
+
+33 
+ticfg_îa£_cfgm™
+(
+mtd_öfo
+ *
+mtd
+);
+
+34 
+ticfg_îa£_ív_v¨s
+(
+mtd_öfo
+ *
+mtd
+);
+
+36 
+ticfg_lock_ªgi⁄
+();
+
+37 
+ticfg_u∆ock_ªgi⁄
+();
+
+	@vlynq_enum.h
+
+1 #i‚de‡
+_VLYNQ_ENUM_H_
+
+
+2 
+	#_VLYNQ_ENUM_H_
+
+
+	)
+
+4 
+	~"∑l.h
+"
+
+5 
+	~"∑l_vlynq.h
+"
+
+6 
+	~"∑l_vlynqIo˘l.h
+"
+
+8 
+vlynq_soc_t
+ 
+	tVLYNQ_SOC_T
+;
+
+9 
+vlynq_dev_t
+ 
+	tVLYNQ_DEV_T
+;
+
+11 
+	#VL_PORTAL_SIZE
+ 0x04000000
+
+	)
+
+15 
+Uöt32
+ 
+	moff£t
+;
+
+16 
+Uöt32
+ 
+	msize
+;
+
+17 
+VLYNQ_DEV_T
+ *
+	mdev
+;
+
+19 } 
+	tVLYNQ_REGION_CFG_T
+;
+
+23 
+I¡8
+ 
+	mhw_öå_löe
+;
+
+24 
+Uöt8
+ 
+	múq
+;
+
+25 
+VLYNQ_DEV_T
+ *
+	mdev
+;
+
+27 } 
+	tVLYNQ_IRQ_CFG_T
+;
+
+29 
+	svlynq_moduÀ_t
+
+
+31 
+Uöt32
+ 
+	mphy_addr
+;
+
+32 
+VLYNQ_REGION_CFG_T
+ *
+	mªgi⁄
+;
+
+33 
+VLYNQ_SOC_T
+ *
+	msoc
+;
+
+35 } 
+	tVLYNQ_MODULE_T
+;
+
+37 
+	svlynq_dev_t
+
+
+39 *
+	m«me
+;
+
+40 
+Boﬁ
+ 
+	mimp‹t
+;
+
+42 
+PAL_VLYNQ_DEV_HND
+ *
+	mvlynq_dev_hnd
+;
+
+46 
+	svlynq_soc_t
+
+
+48 *
+	m«me
+;
+
+49 *
+	m˛ass_«me
+;
+
+50 
+Uöt32
+ 
+	msoc_id
+;
+
+51 
+VLYNQ_MODULE_T
+ *
+	mlo_vlynq
+;
+
+52 
+VLYNQ_MODULE_T
+ *
+	mhi_vlynq
+;
+
+53 
+VLYNQ_DEV_T
+ *
+	mdev_li°
+;
+
+54 
+VLYNQ_REGION_CFG_T
+ *
+	mªgi⁄_li°
+;
+
+55 
+VLYNQ_IRQ_CFG_T
+ *
+	múq_li°
+;
+
+56 
+Uöt32
+ 
+	mídün_m≠
+;
+
+60 
+VLYNQ_SOC_T
+* 
+	tVLYNQ_SOC_LIST_T
+;
+
+62 
+	#imp‹t_åue
+ 
+True
+
+
+	)
+
+63 
+	#imp‹t_Ál£
+ 
+FÆ£
+
+
+	)
+
+65 
+	#LITTLE_EN
+ 0x1
+
+	)
+
+66 
+	#BIG_EN
+ 0x2
+
+	)
+
+69 
+	#WLAN_CLASS_NAME
+ "wœn"
+
+	)
+
+70 
+	#VDSP_CLASS_NAME
+ "vd•"
+
+	)
+
+71 
+	#HOST_CLASS_NAME
+ "ho°"
+
+	)
+
+76 
+	#VLYNQ_ACX111_MEM_OFFSET
+ 0xC0000000
+
+	)
+
+77 
+	#VLYNQ_ACX111_MEM_SIZE
+ 0x00040000
+
+	)
+
+78 
+	#VLYNQ_ACX111_REG_OFFSET
+ 0xF0000000
+
+	)
+
+79 
+	#VLYNQ_ACX111_REG_SIZE
+ 0x01000000
+
+	)
+
+83 
+VLYNQ_DEV_T
+
+
+84 
+	gwœn1130_dev
+ [] = {
+
+85 {
+WLAN_CLASS_NAME
+, 
+imp‹t_åue
+, 
+NULL
+},
+
+86 {"lo-1130vlynq", 
+imp‹t_åue
+, 
+NULL
+},
+
+87 {
+NULL
+, 
+imp‹t_Ál£
+, NULL}
+
+90 
+VLYNQ_REGION_CFG_T
+
+
+91 
+	gwœn1130_ªgi⁄
+[] = {
+
+92 { 
+VLYNQ_ACX111_MEM_OFFSET
+, 
+VLYNQ_ACX111_MEM_SIZE
+, &
+wœn1130_dev
+[0]},
+
+93 { 
+VLYNQ_ACX111_REG_OFFSET
+, 
+VLYNQ_ACX111_REG_SIZE
+, &
+wœn1130_dev
+[0]},
+
+94 { 0x00000000, 
+VL_PORTAL_SIZE
+, &
+wœn1130_dev
+[1]},
+
+95 { 0xFFFFFFFF, 0, 
+NULL
+ }
+
+98 
+VLYNQ_IRQ_CFG_T
+
+
+99 
+	gwœn1130_úq
+[] = {
+
+100 { 0, 0, &
+wœn1130_dev
+[0]},
+
+101 {-1, 0, 
+NULL
+}
+
+104 
+VLYNQ_MODULE_T
+
+
+105 
+	gwœn1130_vlynqs
+[] = {
+
+106 {0xFFF00A00, &
+wœn1130_ªgi⁄
+[2], 
+NULL
+}
+
+110 
+VLYNQ_SOC_T
+
+
+111 
+	gwœn1130_soc
+ [] = {"wœn1130", 
+WLAN_CLASS_NAME
+, 0x0009,
+
+112 &
+wœn1130_vlynqs
+[0], 
+NULL
+, &
+wœn1130_dev
+[0],
+
+113 &
+wœn1130_ªgi⁄
+[0], &
+wœn1130_úq
+[0], 
+LITTLE_EN
+ | 
+BIG_EN
+ };
+
+118 
+	#VLYNQ_1x50_MEM_OFFSET
+ 0x00000000
+
+	)
+
+119 
+	#VLYNQ_1x50_MEM_SIZE
+ 0x00080000
+
+	)
+
+120 
+	#VLYNQ_1x50_REG_OFFSET
+ 0x00300000
+
+	)
+
+121 
+	#VLYNQ_1x50_REG_SIZE
+ 0x00100000
+
+	)
+
+123 
+VLYNQ_DEV_T
+
+
+124 
+	gwœn1350_dev
+ [] = {
+
+125 {
+WLAN_CLASS_NAME
+, 
+imp‹t_åue
+, 
+NULL
+},
+
+126 {"lo-1350vlynq", 
+imp‹t_åue
+, 
+NULL
+},
+
+127 {"hi-1350vlynq", 
+imp‹t_åue
+, 
+NULL
+},
+
+128 {
+NULL
+, 
+imp‹t_Ál£
+, NULL}
+
+131 
+VLYNQ_REGION_CFG_T
+
+
+132 
+	gwœn1350_ªgi⁄
+ [] = {
+
+133 { 
+VLYNQ_1x50_MEM_OFFSET
+, 
+VLYNQ_1x50_MEM_SIZE
+, &
+wœn1350_dev
+[0] },
+
+134 { 
+VLYNQ_1x50_REG_OFFSET
+, 
+VLYNQ_1x50_REG_SIZE
+, &
+wœn1350_dev
+[0] },
+
+135 { 0x40000000, 
+VL_PORTAL_SIZE
+, &
+wœn1350_dev
+[2] },
+
+136 { 0x60000000, 
+VL_PORTAL_SIZE
+, &
+wœn1350_dev
+[1] },
+
+137 { 0xFFFFFFFF, 0, 
+NULL
+ }
+
+140 
+VLYNQ_IRQ_CFG_T
+
+
+141 
+	gwœn1350_úq
+ [] = {
+
+142 { 0, 0, &
+wœn1350_dev
+[0]},
+
+143 {-1, 0, 
+NULL
+}
+
+146 
+VLYNQ_MODULE_T
+
+
+147 
+	gwœn1350_vlynq
+ [] = {
+
+148 {0x00308000, &
+wœn1350_ªgi⁄
+[3], 
+NULL
+},
+
+149 {0x00308800, &
+wœn1350_ªgi⁄
+[2], 
+NULL
+}
+
+152 
+VLYNQ_SOC_T
+
+
+153 
+	gwœn1350_soc
+ = {"wœn1350", 
+WLAN_CLASS_NAME
+, 0x0029,
+
+154 &
+wœn1350_vlynq
+[0], &wœn1350_vlynq[1], &
+wœn1350_dev
+[0],
+
+155 &
+wœn1350_ªgi⁄
+[0], &
+wœn1350_úq
+[0], 
+LITTLE_EN
+};
+
+160 
+VLYNQ_DEV_T
+
+
+161 
+	gv921_dev
+ [] = {
+
+162 {"vd•", 
+imp‹t_åue
+, 
+NULL
+},
+
+163 {"lo-v921vlynq", 
+imp‹t_åue
+, 
+NULL
+},
+
+164 {"hi-v921vlynq", 
+imp‹t_åue
+, 
+NULL
+},
+
+165 {
+NULL
+, 
+imp‹t_Ál£
+, NULL}
+
+168 
+VLYNQ_REGION_CFG_T
+
+
+169 
+	gv921_ªgi⁄
+ [] = {
+
+170 { 0x00000000, 0x02081500, &
+v921_dev
+[0] },
+
+171 { 0x04000000, 
+VL_PORTAL_SIZE
+, &
+v921_dev
+[1] },
+
+172 { 0x08000000, 
+VL_PORTAL_SIZE
+, &
+v921_dev
+[2] },
+
+173 { 0xFFFFFFFF, 0, 
+NULL
+ }
+
+176 
+VLYNQ_IRQ_CFG_T
+
+
+177 
+	gv921_úq
+ [] = {
+
+179 {-1, 0, 
+NULL
+}
+
+182 
+VLYNQ_MODULE_T
+
+
+183 
+	gv921_vlynq
+ [] = {
+
+184 { 0x02081200, &
+v921_ªgi⁄
+[1], 
+NULL
+},
+
+185 { 0x02081300, &
+v921_ªgi⁄
+[2], 
+NULL
+}
+
+188 
+VLYNQ_SOC_T
+
+
+189 
+	gv921_soc
+ = {"vd•-921", 
+VDSP_CLASS_NAME
+, 0x0006,
+
+190 &
+v921_vlynq
+[0], &v921_vlynq[1], &
+v921_dev
+[0],
+
+191 &
+v921_ªgi⁄
+[0], &
+v921_úq
+[0], 
+LITTLE_EN
+ | 
+BIG_EN
+};
+
+196 
+VLYNQ_DEV_T
+
+
+197 
+	gohio_dev
+ [] = {
+
+198 {"ohio", 
+imp‹t_Ál£
+, 
+NULL
+},
+
+199 {"lo-7200vlynq", 
+imp‹t_åue
+, 
+NULL
+},
+
+200 {
+NULL
+, 
+imp‹t_Ál£
+, NULL}
+
+203 
+VLYNQ_REGION_CFG_T
+
+
+204 
+	gohio_ªgi⁄
+ [] = {
+
+205 { 
+AVALANCHE_SDRAM_BASE
+, 
+VL_PORTAL_SIZE
+, &
+ohio_dev
+[0]},
+
+206 { 0x04000000, 
+VL_PORTAL_SIZE
+, &
+ohio_dev
+[1]},
+
+207 { 0xFFFFFFFF, 0, 
+NULL
+ }
+
+210 
+VLYNQ_MODULE_T
+
+
+211 
+	gohio_vlynq
+ [] = {
+
+212 { 0x08611800, &
+ohio_ªgi⁄
+[1], 
+NULL
+},
+
+215 
+VLYNQ_SOC_T
+
+
+216 
+	gohio_soc
+ = {"ohio-7200", 
+HOST_CLASS_NAME
+, 0x0000002b,
+
+217 &
+ohio_vlynq
+[0], 
+NULL
+, &
+ohio_dev
+[0],
+
+218 &
+ohio_ªgi⁄
+[0], 
+NULL
+, 
+LITTLE_EN
+ | 
+BIG_EN
+};
+
+223 
+VLYNQ_DEV_T
+
+
+224 
+	gyamu«_dev
+ [] = {
+
+225 {"yamu«", 
+imp‹t_Ál£
+, 
+NULL
+},
+
+226 {"lo-8400vlynq", 
+imp‹t_åue
+, 
+NULL
+},
+
+227 {
+NULL
+, 
+imp‹t_Ál£
+, NULL}
+
+230 
+VLYNQ_REGION_CFG_T
+
+
+231 
+	gyamu«_ªgi⁄
+ [] = {
+
+232 { 
+AVALANCHE_SDRAM_BASE
+, 
+VL_PORTAL_SIZE
+, &
+yamu«_dev
+[0]},
+
+233 { 0x0C000000, 
+VL_PORTAL_SIZE
+, &
+yamu«_dev
+[1]},
+
+234 { 0xFFFFFFFF, 0, 
+NULL
+ }
+
+237 
+VLYNQ_MODULE_T
+
+
+238 
+	gyamu«_vlynq
+ [] = {
+
+239 { 0x08611800, &
+yamu«_ªgi⁄
+[1], 
+NULL
+},
+
+242 
+VLYNQ_SOC_T
+
+
+243 
+	gyamu«_soc
+ = {"yamu«-8400", 
+HOST_CLASS_NAME
+, 48,
+
+244 &
+yamu«_vlynq
+[0], 
+NULL
+, &
+yamu«_dev
+[0],
+
+245 &
+yamu«_ªgi⁄
+[0], 
+NULL
+, 
+LITTLE_EN
+ | 
+BIG_EN
+};
+
+250 
+VLYNQ_SOC_LIST_T
+
+
+251 
+	gsoc_li°
+ [ ] = {
+
+252 &
+ohio_soc
+,
+
+253 &
+v921_soc
+,
+
+254 &
+wœn1350_soc
+,
+
+255 &
+yamu«_soc
+,
+
+256 
+NULL
+
+
+	@
+1
+.
+0
+63
+861
+_tistdtypes.h
+adam2_env.h
+avalanche_dma.h
+avalanche_intc.h
+avalanche_pci.h
+avalanche_vlynq_config.h
+avalanche_vlynq_intc.h
+csl_defs.h
+cslr_cppi4.h
+env.h
+env_backcmpt.h
+haltypes.h
+if_port.h
+ioctl_api.h
+keypad.h
+lcd.h
+led_hal.h
+led_manager.h
+led_platform.h
+mcdma.h
+mibIoctl.h
+mib_ioctl.h
+nsp_single_image.h
+pal.h
+pal_cppi4.h
+pal_cppi4Cfg.h
+pal_cppi4Pvt.h
+pal_defs.h
+pal_os.h
+pal_osBuf.h
+pal_osBuf_inline.h
+pal_osCache.h
+pal_osCache_inline.h
+pal_osCfg.h
+pal_osList.h
+pal_osList_inline.h
+pal_osMem.h
+pal_osMem_inline.h
+pal_osMutex.h
+pal_osMutex_inline.h
+pal_osProtect.h
+pal_osProtect_inline.h
+pal_osSem.h
+pal_osSem_inline.h
+pal_osWait.h
+pal_osWait_inline.h
+pal_sys.h
+pal_sysTimer16.h
+pal_sysWdtimer.h
+pal_vlynq.h
+pal_vlynqDev.h
+pal_vlynqIoctl.h
+pal_vlynqOs.h
+pformCfg.h
+release.h
+sead2.h
+soc.h
+ssp_config.h
+ssp_drv.h
+ssp_hal.h
+ti_gpl_wrapper.h
+ticfg.h
+vlynq_enum.h
