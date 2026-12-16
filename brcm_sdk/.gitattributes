@@ -1,0 +1,20 @@
+*.o_save filter=gu-artifact binary
+#empty files from wifi, they don't seem to work with gu-artifact
+*-.o_save -filter -binary
+*.o_SMP_save filter=gu-artifact binary
+*.ko_saved* filter=gu-artifact binary
+*.o_saved* filter=gu-artifact binary
+hspotap filter=gu-artifact binary
+wlc_clm_data.c filter=gu-artifact binary
+wl filter=gu-artifact binary
+*.bin filter=gu-artifact binary
+AdslPhyBld filter=gu-artifact binary
+libwifihttp.so-* filter=gu-artifact binary
+*.so filter=gu-artifact binary
+*.exe filter=gu-artifact binary
+*.tar.* filter=gu-artifact binary
+Sim filter=gu-artifact binary
+Coverage filter=gu-artifact binary
+BinaryBuilder filter=gu-artifact binary
+RegsFinder filter=gu-artifact binary
+
