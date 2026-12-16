@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config MTD_NAND_CORE
+	tristate
+
+config MTD_NAND_MTK_BMT
+	tristate "mtk bmt support"
+	help
+	  Frame work for mtk bmt
+
+source "drivers/mtd/nand/onenand/Kconfig"
+source "drivers/mtd/nand/raw/Kconfig"
+source "drivers/mtd/nand/spi/Kconfig"

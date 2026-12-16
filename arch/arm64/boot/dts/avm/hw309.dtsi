@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#define BOOTARGS_RFB_CFG rfb_cfg=000,811,001,001,000,aaa,bbb
+#define BOOTARGS_ONU_TYPE onu_type=72
+#define BOOTARGS_QDMA_INIT qdma_init=802099
+
+#include "fb5630-common.dtsi"
+
+/ {
+	model = "FRITZ!Box 5630 XGS";
+};
+
+&mdio {
+	an8831: phy@1d {
+		compatible = "ethernet-phy-ieee802.3-c45";
+		reg = <0x1d>;
+
+		firmware-name = "aeonsemi/as21x1x_fw.bin";
+	};
+};
+
+&wan {
+	status = "okay";
+
+	phy-handle = <&an8831>;
+	phy-mode = "usxgmii";
+};
+
+&eth_usxgmii {
+	airoha,pnswap-tx;
+};

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+/ {
+
+	chosen {
+		HWRevision = "295";
+		annex = "Ohne";
+		bootloaderVersion = "2014.04-rc1";
+		firmware_info = "dummy";
+		firmware_version = "avm";
+		linux_fs_start = "1";
+		my_ipaddress = "192.168.178.1";
+		gpon_serial = "AVMGDEADBEEF";
+	};
+
+	dt-urlader-env {
+		compatible = "avm,dt-urlader-env";
+
+		avm,urlader-env-names = "HWRevision", "HWSubRevision", "annex",
+					"bootloaderVersion", "firmware_info",
+					"firmware_version", "linux_fs_start",
+					"my_ipaddress", "gpon_serial";
+	};
+};
