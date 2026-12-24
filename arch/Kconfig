@@ -471,6 +471,15 @@ config CC_STACKPROTECTOR_STRONG
 
 endchoice
 
+config CC_STACKPROTECTOR_BUG_ON_FAIL
+	bool "Detection of stack-corruption will trigger BUG()"
+	default n
+	depends on CC_STACKPROTECTOR
+	help
+	  Detection of stack-corruption will trigger BUG().
+	  Depending on the implementation of BUG(), further info
+	  (backtrace, registerdump, stacktrace) possible.
+
 config THIN_ARCHIVES
 	bool
 	help
@@ -771,5 +780,8 @@ config VMAP_STACK
 	  This is presently incompatible with KASAN because KASAN expects
 	  the stack to map directly to the KASAN shadow map using a formula
 	  that is incorrect if the stack is in vmalloc space.
+
+config AVM_TRACE_INIT_SIGNALS
+	def_bool n
 
 source "kernel/gcov/Kconfig"
