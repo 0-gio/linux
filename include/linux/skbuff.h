@@ -27,6 +27,7 @@
 #include <net/checksum.h>
 #include <linux/rcupdate.h>
 #include <linux/dmaengine.h>
+#include <linux/blog.h>
 #include <linux/hrtimer.h>
 
 /* Don't change this without changing skb_csum_unnecessary! */
@@ -43,6 +44,7 @@
 	SKB_WITH_OVERHEAD((PAGE_SIZE << (ORDER)) - (X))
 #define SKB_MAX_HEAD(X)		(SKB_MAX_ORDER((X), 0))
 #define SKB_MAX_ALLOC		(SKB_MAX_ORDER(0, 2))
+
 
 /* A. Checksumming of received packets by device.
  *
@@ -93,6 +95,178 @@
 struct net_device;
 struct scatterlist;
 struct pipe_inode_info;
+
+#if defined(CONFIG_MIPS_BRCM)
+
+struct blog_t;					/* defined(CONFIG_BLOG) */
+
+typedef void (*RecycleFuncP)(void * nbuff_p, unsigned context, unsigned flags);
+#define SKB_DATA_RECYCLE          (1<<0)
+#define SKB_RECYCLE               (1<<1)
+#define SKB_DATA_NO_RECYCLE       (~SKB_DATA_RECYCLE)        /* to mask out */
+#define SKB_NO_RECYCLE            (~SKB_RECYCLE)             /* to mask out */
+
+extern void skb_frag_xmit(struct sk_buff *origskb, struct net_device *txdev,
+                          uint32_t is_pppoe, uint32_t minMtu, void *ip_p);
+extern struct sk_buff * skb_xlate(struct fkbuff * fkb_p);
+extern struct sk_buff * skb_xlate_dp(struct fkbuff * fkb_p, uint8_t *dirty_p);
+extern unsigned int skb_avail_headroom(const struct sk_buff *skb);
+
+#if defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE)
+#define SKB_VLAN_MAX_TAGS   4
+#endif
+
+#define CONFIG_SKBSHINFO_HAS_DIRTYP  1
+#define SKBSHINFO_DIRTYP_ACK         0x20000000
+#define IS_SKBSHINFO_DIRTYP_ACK(d)  (0xa0000000 == (0xf0000000 & (uint32)(d)))
+#define SET_SKBSHINFO_DIRTYP_ACK(d) do { \
+              (d) = (uint8 *) (SKBSHINFO_DIRTYP_ACK | (uint32)(d));} while (0)
+#define CLR_SKBSHINFO_DIRTYP_ACK(d) do { \
+              (d) = (uint8 *) (~SKBSHINFO_DIRTYP_ACK & (uint32)(d));} while (0)
+
+/* PKTC: Use 8 bytes of skb tstamp field to store below info */
+struct chain_node {
+	struct sk_buff	*link;
+	unsigned int	flags:3, pkts:9, bytes:20;
+};
+
+#define CHAIN_NODE(skb)		((struct chain_node*)&(((struct sk_buff*)skb)->tstamp))
+
+#define	PKTCSETATTR(s, f, p, b)	({CHAIN_NODE(s)->flags = (f); CHAIN_NODE(s)->pkts = (p); \
+	                         CHAIN_NODE(s)->bytes = (b);})
+#define	PKTCCLRATTR(s)		({CHAIN_NODE(s)->flags = CHAIN_NODE(s)->pkts = \
+	                         CHAIN_NODE(s)->bytes = 0;})
+#define	PKTCGETATTR(s)		(CHAIN_NODE(s)->flags << 29 | CHAIN_NODE(s)->pkts << 20 | \
+	                         CHAIN_NODE(s)->bytes)
+#define	PKTCCNT(skb)		(CHAIN_NODE(skb)->pkts)
+#define	PKTCLEN(skb)		(CHAIN_NODE(skb)->bytes)
+#define	PKTCFLAGS(skb)		(CHAIN_NODE(skb)->flags)
+#define	PKTCSETCNT(skb, c)	(CHAIN_NODE(skb)->pkts = (c))
+#define	PKTCINCRCNT(skb)	(CHAIN_NODE(skb)->pkts++)
+#define	PKTCADDCNT(skb, c)	(CHAIN_NODE(skb)->pkts += (c))
+#define	PKTCSETLEN(skb, l)	(CHAIN_NODE(skb)->bytes = (l))
+#define	PKTCADDLEN(skb, l)	(CHAIN_NODE(skb)->bytes += (l))
+#define	PKTCSETFLAG(skb, fb)	(CHAIN_NODE(skb)->flags |= (fb))
+#define	PKTCCLRFLAG(skb, fb)	(CHAIN_NODE(skb)->flags &= ~(fb))
+
+#define WLF_PKTC 0x80000000 /* from wlc_pub.h */
+#define	CHAINED	(1 << 19)
+
+#define	PKTSETCHAINED(osh, skb)	(((struct sk_buff*)(skb))->mac_len |= CHAINED)
+#define	PKTCLRCHAINED(osh, skb)	(((struct sk_buff*)(skb))->mac_len &= (~CHAINED))
+
+#define	PKTCLINK(skb)		((*(uint32_t *)&((struct sk_buff*)skb)->cb[0] & WLF_PKTC) ? (CHAIN_NODE(skb)->link) : NULL)
+#define	PKTSETCLINK(skb, x)	({*(uint32_t *)&((struct sk_buff*)skb)->cb[0] |= WLF_PKTC; (CHAIN_NODE(skb)->link = (struct sk_buff*)(x));})
+#define	PKTISCHAINED(skb)	(PKTCLINK(skb) != NULL)
+#define FOREACH_CHAINED_PKT(skb, nskb) \
+	for (; (skb) != NULL; (skb) = (nskb)) \
+		if ((nskb) = (PKTISCHAINED(skb) ? PKTCLINK(skb) : NULL), \
+		    PKTSETCLINK((skb), NULL), 1)
+#define	PKTCFREE(osh, skb, send) \
+do { \
+	void *nskb; \
+	ASSERT((skb) != NULL); \
+	FOREACH_CHAINED_PKT((skb), nskb) { \
+		PKTCLRCHAINED((osh), (skb)); \
+		PKTCCLRATTR((skb)); \
+		PKTFREE((osh), (skb), (send)); \
+	} \
+} while (0)
+#define PKTCENQTAIL(h, t, p) \
+do { \
+	if ((t) == NULL) { \
+		(h) = (t) = (p); \
+	} else { \
+		PKTSETCLINK((t), (p)); \
+		(t) = (p); \
+	} \
+} while (0)
+
+#define PKTCENQCHAINTAIL(h, t, h1, t1) \
+do { \
+	if ((t) == NULL) { \
+		(h) = (h1); \
+		(t) = (t1); \
+	} else { \
+		PKTSETCLINK((t), (h1)); \
+		(t) = (t1); \
+	} \
+} while (0)
+
+struct _macaddr {
+       uint8_t octet[6];
+} __attribute__((packed));
+
+// PKT_PRIO_LVL_CNT should never exceed 16. 
+// If it does make sure the prio_bitmap in the ctf_brc_hot structure
+// and priority encoding logic between FAP and Ethernet driver for TX WLAN flows are modified 
+#define PKT_PRIO_LVL_CNT	16 	//PKT_PRIO_BASE_CNT * PKT_PRIO_LVL
+
+typedef struct {
+    struct sk_buff *chead;
+    struct sk_buff *ctail;
+} chain_pair_t;
+
+typedef struct ctf_brc_hot {
+    struct _macaddr     ea;     /* Dest mac addr */
+    uint16_t            hits;    /* hit count */
+    struct net_device   *tx_dev;    /* Dev to be sent */
+    chain_pair_t        chain[PKT_PRIO_LVL_CNT];
+    uint16_t            idx; /* table idx */
+    uint16_t            prio_bitmap;
+    uint32_t            wl_handle;
+	uint8_t             in_use; /* Is this entry in-use */
+} __attribute__((packed)) ctf_brc_hot_t;
+
+#define WLAN_DEVICE_MAX 2  // supported max wlan adapter number
+
+typedef struct pktc_devhandle {
+    uint32_t   handle;  /* wlan handle */ 
+    uint32_t   dev;     /* dev associated with the wlan handle */
+} pktc_devhandle_t;
+
+/* compare two ethernet addresses - assumes the pointers can be referenced as shorts */
+#define _eacmp(a, b)     ((((uint16_t *)(a))[0] ^ ((uint16_t *)(b))[0]) | \
+                         (((uint16_t *)(a))[1] ^ ((uint16_t *)(b))[1]) | \
+                         (((uint16_t *)(a))[2] ^ ((uint16_t *)(b))[2]))
+
+/* Copy an ethernet address in reverse order */
+#define ether_rcopy(s, d) \
+do { \
+        ((uint16_t *)(d))[2] = ((uint16_t *)(s))[2]; \
+        ((uint16_t *)(d))[1] = ((uint16_t *)(s))[1]; \
+        ((uint16_t *)(d))[0] = ((uint16_t *)(s))[0]; \
+} while (0)
+
+#define MAXBRCHOT	16
+#define MAXBRCHOTIF     2
+#define TOTAL_CHAIN_ENTRY_NUM   (MAXBRCHOT * MAXBRCHOTIF)
+
+#define DEV_IFIDX(dev)          (((struct net_device *)dev)->ifindex)
+/* Hash table is divided into two part to avoid collision - First half (Primary) and if collision then second half (Secondary).
+ * We can't afford to have a linear search during collision as this will affect performance. By dividing in two halfs, we reduce
+ * the chance by 50%. 
+ * Hash functions for Primary and Secondary are different - this helps in avoiding further hash collision in secondary hash */ 
+#define CTF_BRC_HOT_HASH(da)    ((((uint8_t *)da)[1] ^ ((uint8_t *)da)[3] ^ ((uint8_t *)da)[5]) % ((TOTAL_CHAIN_ENTRY_NUM)/2))
+#define CTF_BRC_HOT_HASH_2(da)  (((((uint8_t *)da)[0] ^ ((uint8_t *)da)[2] ^ ((uint8_t *)da)[4] ) % ((TOTAL_CHAIN_ENTRY_NUM)/2)) + ((TOTAL_CHAIN_ENTRY_NUM)/2))
+
+#define CTF_HOTBRC_CMP(brc, da) ctf_hotbrc_cmp_fn(brc, da)
+#define CTF_BRC_HOT_LOOKUP(brc, da)  ctf_brc_hot_lookup_fn(brc, da)
+#define CTF_BRC_HOT_UPDATE(brc, da, dev, handle) ctf_brc_hot_update_fn(brc, da, dev, handle)
+#define CTF_BRC_HOT_CLEAR(brc, da) ctf_brc_hot_clear_fn(brc, da)
+
+static inline int ctf_hotbrc_cmp_fn(ctf_brc_hot_t *brc, uint8_t *da)
+{
+	ctf_brc_hot_t *bh = brc + CTF_BRC_HOT_HASH(da); 
+	ctf_brc_hot_t *bh2 = brc + CTF_BRC_HOT_HASH_2(da); 
+    return (((_eacmp((bh)->ea.octet, (da)) == 0) && ((bh)->tx_dev)) || ((_eacmp((bh2)->ea.octet, (da)) == 0) && ((bh2)->tx_dev)));
+}
+void ctf_brc_hot_clear_fn(ctf_brc_hot_t *brc, uint8_t *da);
+uint32_t ctf_brc_hot_update_fn(ctf_brc_hot_t *brc, uint8_t *da, struct net_device *dev, uint32_t handle);
+uint32_t ctf_brc_hot_lookup_fn(ctf_brc_hot_t *brc, uint8_t *da);
+
+#endif	/* defined(CONFIG_MIPS_BRCM) */
+
 
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 struct nf_conntrack {
@@ -187,6 +361,11 @@ union skb_shared_tx {
  */
 struct skb_shared_info {
 	atomic_t	dataref;
+#ifdef CONFIG_MIPS_BRCM
+	/* to preserve compat with binary only modules, do not change the
+	 * position of this field relative to the start of the structure. */
+	__u8 *dirty_p;
+#endif
 	unsigned short	nr_frags;
 	unsigned short	gso_size;
 	/* Warning: this field is not always filled in (UFO)! */
@@ -314,10 +493,65 @@ struct sk_buff {
 	/* These two members must be first. */
 	struct sk_buff		*next;
 	struct sk_buff		*prev;
+	struct net_device	*dev;
+	void			(*destructor)(struct sk_buff *skb);
+
+#if defined(CONFIG_MIPS_BRCM) // BRCM change Begin
+
+	/*
+	 * Several skb fields have been regrouped together for better data locality
+	 * cache performance, 16byte cache line proximity.
+	 */
+
+/*--- members common to fkbuff: begin here ---*/
+	union {
+		void 			* fkbInSkb;		/* see fkb_in_skb_test() */
+		struct sk_buff_head *list;
+	};		/* ____cacheline_aligned */
+	struct blog_t		*blog_p;	/* defined(CONFIG_BLOG), use blog_ptr() */
+	unsigned char		*data;
+	unsigned int		len;
+
+	unsigned int		mark;
+	unsigned int		priority;
+	RecycleFuncP		recycle_hook;	/* Recycle preallocated skb or data */
+	union {
+		unsigned int	recycle_context;
+		struct sk_buff	*next_free;
+	};
+/*--- members common to fkbuff: end here ---*/
+
+
+	unsigned int		recycle_flags;	/* 3 bytes unused */
+	sk_buff_data_t		tail;
+	sk_buff_data_t		end;
+	unsigned char		*head;
+
+
+	atomic_t			users;
+	struct nf_conntrack	*nfct;			/* CONFIG_NETFILTER */
+	struct sk_buff		*nfct_reasm;	/* CONFIG_NF_CONNTRACK MODULE*/
+
+
+	unsigned short		queue_mapping;
+	unsigned short		vlan_tci;
+	union {
+		unsigned int	vtag_word;
+		struct 		{ unsigned short vtag, vtag_save; };
+	};
+	union {								/* CONFIG_NET_SCHED CONFIG_NET_CLS_ACT*/
+		unsigned int	tc_word;
+		struct		{ unsigned short tc_index, tc_verd; };
+	};
+
+	sk_buff_data_t		transport_header;
+	sk_buff_data_t		network_header;
+	sk_buff_data_t		mac_header;
+	int					iif;
+#endif // defined(CONFIG_MIPS_BRCM)BRCM change End
 
 	struct sock		*sk;
 	ktime_t			tstamp;
-	struct net_device	*dev;
 
 	union {
 		struct  dst_entry	*dst;
@@ -334,8 +568,7 @@ struct sk_buff {
 	 */
 	char			cb[48];
 
-	unsigned int		len,
-				data_len;
+	unsigned int		data_len;
 	__u16			mac_len,
 				hdr_len;
 	union {
@@ -345,7 +578,6 @@ struct sk_buff {
 			__u16	csum_offset;
 		};
 	};
-	__u32			priority;
 	__u8			local_df:1,
 				cloned:1,
 				ip_summed:2,
@@ -358,23 +590,10 @@ struct sk_buff {
 				nf_trace:1;
 	__be16			protocol;
 
-	void			(*destructor)(struct sk_buff *skb);
-#if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
-	struct nf_conntrack	*nfct;
-	struct sk_buff		*nfct_reasm;
-#endif
 #ifdef CONFIG_BRIDGE_NETFILTER
 	struct nf_bridge_info	*nf_bridge;
 #endif
 
-	int			iif;
-	__u16			queue_mapping;
-#ifdef CONFIG_NET_SCHED
-	__u16			tc_index;	/* traffic control index */
-#ifdef CONFIG_NET_CLS_ACT
-	__u16			tc_verd;	/* traffic control verdict */
-#endif
-#endif
 #ifdef CONFIG_IPV6_NDISC_NODETYPE
 	__u8			ndisc_nodetype:2;
 #endif
@@ -391,20 +610,20 @@ struct sk_buff {
 	__u32			secmark;
 #endif
 
-	__u32			mark;
+#if defined(CONFIG_MIPS_BRCM)
+#if defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE)
+        __u16 vlan_count;
+        __u16 vlan_tpid;
+        __u32 vlan_header[SKB_VLAN_MAX_TAGS];
+	     struct net_device	*rxdev;
+#endif
+#endif /* CONFIG_MIPS_BRCM */
 
-	__u16			vlan_tci;
+	/*---------- Add any custom fields below this line ----------*/
+	
+	/* truesize must be at the end, see alloc_skb() for details.  */
+	unsigned int    truesize;
 
-	sk_buff_data_t		transport_header;
-	sk_buff_data_t		network_header;
-	sk_buff_data_t		mac_header;
-	/* These elements must be at the end, see alloc_skb() for details.  */
-	sk_buff_data_t		tail;
-	sk_buff_data_t		end;
-	unsigned char		*head,
-				*data;
-	unsigned int		truesize;
-	atomic_t		users;
 };
 
 #ifdef __KERNEL__
@@ -521,6 +740,44 @@ static inline union skb_shared_tx *skb_tx(struct sk_buff *skb)
 {
 	return &skb_shinfo(skb)->tx_flags;
 }
+
+
+#if defined(CONFIG_MIPS_BRCM)
+/* Returns size of struct sk_buff */
+extern size_t skb_size(void);
+extern size_t skb_aligned_size(void);
+extern int skb_layout_test(int head_offset, int tail_offset, int end_offset);
+
+/**
+ *	skb_headerinit	-	initialize a socket buffer header
+ *	@headroom: reserved headroom size
+ *	@datalen: data buffer size, data buffer is allocated by caller
+ *	@skb: skb allocated by caller
+ *	@data: data buffer allocated by caller
+ *	@recycle_hook: callback function to free data buffer and skb
+ *	@recycle_context: context value passed to recycle_hook, param1
+ *  @blog_p: pass a blog to a skb for logging
+ *
+ *	Initializes the socket buffer and assigns the data buffer to it.
+ *	Both the sk_buff and the pointed data buffer are pre-allocated.
+ *
+ */
+void skb_headerinit(unsigned int headroom, unsigned int datalen,
+					struct sk_buff *skb, unsigned char *data,
+					RecycleFuncP recycle_hook, unsigned int recycle_context,
+					struct blog_t * blog_p);
+
+/* Wrapper function to skb_headerinit() with no Blog association */
+static inline void skb_hdrinit( unsigned int headroom, unsigned int datalen,
+								struct sk_buff *skb, unsigned char * data,
+								RecycleFuncP recycle_hook,
+								unsigned int recycle_context)
+{
+	skb_headerinit(headroom, datalen, skb, data, recycle_hook, recycle_context,
+					(struct blog_t *)NULL);	/* No associated Blog object */
+}
+
+#endif  /* defined(CONFIG_MIPS_BRCM) */
 
 /**
  *	skb_queue_empty - check if a queue is empty

@@ -80,6 +80,10 @@
 #include <linux/netlink.h>
 #include <linux/tcp.h>
 
+#if defined(CONFIG_MIPS_BRCM)
+#include <linux/blog.h>
+#endif
+
 int sysctl_ip_default_ttl __read_mostly = IPDEFTTL;
 
 /* Generate a checksum for an outgoing IP datagram. */
@@ -222,6 +226,13 @@ static inline int ip_skb_dst_mtu(struct sk_buff *skb)
 
 static int ip_finish_output(struct sk_buff *skb)
 {
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
+	uint32_t mtu = dst_mtu(skb->dst);
+	Blog_t * blog_p = blog_ptr(skb);
+	if (blog_p && blog_p->minMtu > mtu)
+		blog_p->minMtu = mtu;
+#endif
+
 #if defined(CONFIG_NETFILTER) && defined(CONFIG_XFRM)
 	/* Policy lookup after SNAT yielded a new policy */
 	if (skb->dst->xfrm != NULL) {
@@ -269,9 +280,14 @@ int ip_mc_output(struct sk_buff *skb)
 		) {
 			struct sk_buff *newskb = skb_clone(skb, GFP_ATOMIC);
 			if (newskb)
+                        {
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
+                                blog_clone(skb, blog_ptr(newskb));
+#endif
 				NF_HOOK(PF_INET, NF_INET_POST_ROUTING, newskb,
 					NULL, newskb->dev,
 					ip_dev_loopback_xmit);
+                        }
 		}
 
 		/* Multicasts with ttl 0 must not go beyond the host */
@@ -639,6 +655,9 @@ slow_path:
 			BUG();
 		left -= len;
 
+#if defined(CONFIG_MIPS_BRCM)
+		blog_xfer(skb2, skb);
+#endif
 		/*
 		 *	Fill in the new header fields.
 		 */
@@ -859,9 +878,16 @@ int ip_append_data(struct sock *sk,
 		csummode = CHECKSUM_PARTIAL;
 
 	inet->cork.length += length;
+#if defined(CONFIG_MIPS_BRCM)
+	if (((length>(mtu - fragheaderlen)) || !skb_queue_empty(&sk->sk_write_queue)) &&
+		(sk->sk_protocol == IPPROTO_UDP) &&
+		(rt->u.dst.dev->features & NETIF_F_UFO)) 
+#else
 	if (((length> mtu) || !skb_queue_empty(&sk->sk_write_queue)) &&
 	    (sk->sk_protocol == IPPROTO_UDP) &&
-	    (rt->u.dst.dev->features & NETIF_F_UFO)) {
+	    (rt->u.dst.dev->features & NETIF_F_UFO))
+#endif
+	{
 		err = ip_ufo_append_data(sk, getfrag, from, length, hh_len,
 					 fragheaderlen, transhdrlen, mtu,
 					 flags);

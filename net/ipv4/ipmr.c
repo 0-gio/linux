@@ -520,6 +520,36 @@ static int vif_add(struct net *net, struct vifctl *vifc, int mrtsock)
 	return 0;
 }
 
+#if defined(CONFIG_MIPS_BRCM)
+static struct mfc_cache *ipmr_cache_find(struct net *net,
+                                         __be32 origin, 
+                                         __be32 mcastgrp,
+                                         unsigned int ifindex)
+{
+	int line = MFC_HASH(mcastgrp, origin);
+	struct mfc_cache *c;
+
+	for (c = net->ipv4.mfc_cache_array[line]; c; c = c->next) {
+		if ((c->mfc_origin == origin) && 
+		    (c->mfc_mcastgrp == mcastgrp) &&
+		    (c->mfc_parent == ifindex))
+		break;
+	}
+
+	/* for ASM multicast source does not matter so need to check
+	   for an entry with NULL origin */
+	if(c == NULL) {
+		line = MFC_HASH(mcastgrp, 0x0);
+		for (c = net->ipv4.mfc_cache_array[line]; c; c = c->next) {
+			if ((c->mfc_origin == 0x0) && 
+			    (c->mfc_mcastgrp == mcastgrp) &&
+			    (c->mfc_parent == ifindex))
+			break;
+		}
+	}
+	return c;
+}
+#else
 static struct mfc_cache *ipmr_cache_find(struct net *net,
 					 __be32 origin,
 					 __be32 mcastgrp)
@@ -533,6 +563,7 @@ static struct mfc_cache *ipmr_cache_find(struct net *net,
 	}
 	return c;
 }
+#endif /* CONFIG_MIPS_BRCM */
 
 /*
  *	Allocate a multicast cache entry
@@ -772,8 +803,14 @@ static int ipmr_mfc_delete(struct net *net, struct mfcctl *mfc)
 
 	for (cp = &net->ipv4.mfc_cache_array[line];
 	     (c = *cp) != NULL; cp = &c->next) {
+#if defined(CONFIG_MIPS_BRCM)
+		if ((c->mfc_origin == mfc->mfcc_origin.s_addr) &&
+		    (c->mfc_mcastgrp == mfc->mfcc_mcastgrp.s_addr) &&
+		    (c->mfc_parent == mfc->mfcc_parent)) {
+#else
 		if (c->mfc_origin == mfc->mfcc_origin.s_addr &&
 		    c->mfc_mcastgrp == mfc->mfcc_mcastgrp.s_addr) {
+#endif
 			write_lock_bh(&mrt_lock);
 			*cp = c->next;
 			write_unlock_bh(&mrt_lock);
@@ -794,8 +831,14 @@ static int ipmr_mfc_add(struct net *net, struct mfcctl *mfc, int mrtsock)
 
 	for (cp = &net->ipv4.mfc_cache_array[line];
 	     (c = *cp) != NULL; cp = &c->next) {
+#if defined(CONFIG_MIPS_BRCM)
+		if ((c->mfc_origin == mfc->mfcc_origin.s_addr) &&
+		    (c->mfc_mcastgrp == mfc->mfcc_mcastgrp.s_addr) &&
+		    (c->mfc_parent == mfc->mfcc_parent))
+#else
 		if (c->mfc_origin == mfc->mfcc_origin.s_addr &&
 		    c->mfc_mcastgrp == mfc->mfcc_mcastgrp.s_addr)
+#endif
 			break;
 	}
 
@@ -1132,7 +1175,11 @@ int ipmr_ioctl(struct sock *sk, int cmd, void __user *arg)
 			return -EFAULT;
 
 		read_lock(&mrt_lock);
+#if defined(CONFIG_MIPS_BRCM)
+      c = NULL;
+#else
 		c = ipmr_cache_find(net, sr.src.s_addr, sr.grp.s_addr);
+#endif
 		if (c) {
 			sr.pktcnt = c->mfc_un.res.pkt;
 			sr.bytecnt = c->mfc_un.res.bytes;
@@ -1399,7 +1446,12 @@ static int ip_mr_forward(struct sk_buff *skb, struct mfc_cache *cache, int local
 			if (psend != -1) {
 				struct sk_buff *skb2 = skb_clone(skb, GFP_ATOMIC);
 				if (skb2)
+            {
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
+					blog_clone(skb, blog_ptr(skb2));
+#endif
 					ipmr_queue_xmit(skb2, cache, psend);
+            }
 			}
 			psend = ct;
 		}
@@ -1431,6 +1483,9 @@ int ip_mr_input(struct sk_buff *skb)
 	struct mfc_cache *cache;
 	struct net *net = dev_net(skb->dev);
 	int local = skb->rtable->rt_flags&RTCF_LOCAL;
+#if defined(CONFIG_MIPS_BRCM)	
+	struct net_device *dev = skb->dev;
+#endif	
 
 	/* Packet is looped back after forward, it should not be
 	   forwarded second time, but still can be delivered locally.
@@ -1461,7 +1516,21 @@ int ip_mr_input(struct sk_buff *skb)
 	}
 
 	read_lock(&mrt_lock);
+#if defined(CONFIG_MIPS_BRCM)
+	/* mroute should not apply to IGMP traffic
+	   in addition it does not make sense for TCP protocol to be used
+	   for multicast so just check for UDP */
+	if( ip_hdr(skb)->protocol == IPPROTO_UDP )
+	{
+		cache = ipmr_cache_find(net, ip_hdr(skb)->saddr, ip_hdr(skb)->daddr, dev->ifindex);
+	}
+	else
+	{
+		cache = NULL;
+	}
+#else	
 	cache = ipmr_cache_find(net, ip_hdr(skb)->saddr, ip_hdr(skb)->daddr);
+#endif	
 
 	/*
 	 *	No usable cache entry
@@ -1496,13 +1565,25 @@ int ip_mr_input(struct sk_buff *skb)
 	read_unlock(&mrt_lock);
 
 	if (local)
+	{
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
+		/* free blog if present */
+		blog_free(skb);
+#endif
 		return ip_local_deliver(skb);
+	}
 
 	return 0;
 
 dont_forward:
 	if (local)
+	{
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
+		/* free blog if present */
+		blog_free(skb);
+#endif
 		return ip_local_deliver(skb);
+	}
 	kfree_skb(skb);
 	return 0;
 }
@@ -1647,9 +1728,26 @@ int ipmr_get_route(struct net *net,
 	int err;
 	struct mfc_cache *cache;
 	struct rtable *rt = skb->rtable;
+#if defined(CONFIG_MIPS_BRCM)	
+	struct net_device *dev = skb->dev;
+#endif	
 
 	read_lock(&mrt_lock);
+#if defined(CONFIG_MIPS_BRCM)
+	/* mroute should not apply to IGMP traffic
+      in addition it does not make sense for TCP protocol to be used
+      for multicast so just check for UDP */
+	if( ip_hdr(skb)->protocol == IPPROTO_UDP )
+	{
+		cache = ipmr_cache_find(net, rt->rt_src, rt->rt_dst, dev->ifindex);
+	}
+	else
+	{
+		cache = NULL;
+	}
+#else	
 	cache = ipmr_cache_find(net, rt->rt_src, rt->rt_dst);
+#endif	
 
 	if (cache == NULL) {
 		struct sk_buff *skb2;

@@ -182,6 +182,7 @@ static ssize_t mtd_read(struct file *file, char __user *buf, size_t count,loff_t
 		case MTD_MODE_RAW:
 		{
 			struct mtd_oob_ops ops;
+            memset(&ops, 0x00, sizeof(ops));
 
 			ops.mode = MTD_OOB_RAW;
 			ops.datbuf = kbuf;
@@ -285,6 +286,7 @@ static ssize_t mtd_write(struct file *file, const char __user *buf, size_t count
 		case MTD_MODE_RAW:
 		{
 			struct mtd_oob_ops ops;
+            memset(&ops, 0x00, sizeof(ops));
 
 			ops.mode = MTD_OOB_RAW;
 			ops.datbuf = kbuf;
@@ -476,8 +478,11 @@ static int mtd_ioctl(struct inode *inode, struct file *file,
 		struct mtd_oob_buf buf;
 		struct mtd_oob_ops ops;
 		struct mtd_oob_buf __user *user_buf = argp;
-	        uint32_t retlen;
+	    uint32_t retlen;
 
+        memset(&ops, 0x00, sizeof(ops));
+        memset(&buf, 0x00, sizeof(buf));
+        
 		if(!(file->f_mode & FMODE_WRITE))
 			return -EPERM;
 
@@ -499,7 +504,11 @@ static int mtd_ioctl(struct inode *inode, struct file *file,
 		ops.ooblen = buf.length;
 		ops.ooboffs = buf.start & (mtd->oobsize - 1);
 		ops.datbuf = NULL;
+#if defined(CONFIG_MIPS_BRCM)
+		ops.mode = MTD_OOB_AUTO;
+#else
 		ops.mode = MTD_OOB_PLACE;
+#endif
 
 		if (ops.ooboffs && ops.ooblen > (mtd->oobsize - ops.ooboffs))
 			return -EINVAL;
@@ -531,6 +540,9 @@ static int mtd_ioctl(struct inode *inode, struct file *file,
 	{
 		struct mtd_oob_buf buf;
 		struct mtd_oob_ops ops;
+        
+        memset(&ops, 0x00, sizeof(ops));
+        memset(&buf, 0x00, sizeof(buf));
 
 		if (copy_from_user(&buf, argp, sizeof(struct mtd_oob_buf)))
 			return -EFAULT;
@@ -546,10 +558,18 @@ static int mtd_ioctl(struct inode *inode, struct file *file,
 		if (ret)
 			return ret;
 
-		ops.ooblen = buf.length;
+		ops.ooblen = buf.length;      
 		ops.ooboffs = buf.start & (mtd->oobsize - 1);
 		ops.datbuf = NULL;
+//#if defined(CONFIG_MIPS_BRCM)
+#if 0
+
+        ops.len = 0;
+		ops.mode = MTD_OOB_AUTO;
+#else
+
 		ops.mode = MTD_OOB_PLACE;
+#endif
 
 		if (ops.ooboffs && ops.ooblen > (mtd->oobsize - ops.ooboffs))
 			return -EINVAL;
@@ -561,7 +581,8 @@ static int mtd_ioctl(struct inode *inode, struct file *file,
 		buf.start &= ~(mtd->oobsize - 1);
 		ret = mtd->read_oob(mtd, buf.start, &ops);
 
-		if (put_user(ops.oobretlen, (uint32_t __user *)argp))
+		if (put_user(ops.oobretlen, (uint32_t __user *)(argp +
+            offsetof(struct mtd_oob_buf, length))))
 			ret = -EFAULT;
 		else if (ops.oobretlen && copy_to_user(buf.ptr, ops.oobbuf,
 						    ops.oobretlen))

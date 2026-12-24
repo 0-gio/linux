@@ -704,6 +704,39 @@ static int mif6_add(struct net *net, struct mif6ctl *vifc, int mrtsock)
 	return 0;
 }
 
+#if defined(CONFIG_MIPS_BRCM)
+static struct mfc6_cache *ip6mr_cache_find(struct net *net,
+					   struct in6_addr *origin,
+					   struct in6_addr *mcastgrp,
+					   unsigned int ifindex)
+{
+	int line = MFC6_HASH(mcastgrp, origin);
+	struct mfc6_cache *c;
+
+	for (c = net->ipv6.mfc6_cache_array[line]; c; c = c->next) {
+		if (ipv6_addr_equal(&c->mf6c_origin, origin) &&
+		    ipv6_addr_equal(&c->mf6c_mcastgrp, mcastgrp) &&
+		    (c->mf6c_parent == ifindex))
+		break;
+	}
+
+	/* for ASM multicast source does not matter so need to check
+	   for an entry with NULL origin as well */
+	if(c == NULL) {
+		struct in6_addr nullOrigin;
+      
+		memset(&nullOrigin, 0, sizeof(struct in6_addr));
+		line = MFC6_HASH(mcastgrp, nullOrigin);
+		for (c = net->ipv6.mfc6_cache_array[line]; c; c = c->next) {
+			if (ipv6_addr_equal(&c->mf6c_origin, &nullOrigin) &&
+			    ipv6_addr_equal(&c->mf6c_mcastgrp, mcastgrp) &&
+			    (c->mf6c_parent == ifindex))
+			break;
+		}
+	}
+	return c;
+}
+#else
 static struct mfc6_cache *ip6mr_cache_find(struct net *net,
 					   struct in6_addr *origin,
 					   struct in6_addr *mcastgrp)
@@ -716,8 +749,10 @@ static struct mfc6_cache *ip6mr_cache_find(struct net *net,
 		    ipv6_addr_equal(&c->mf6c_mcastgrp, mcastgrp))
 			break;
 	}
+
 	return c;
 }
+#endif
 
 /*
  *	Allocate a multicast cache entry
@@ -959,8 +994,14 @@ static int ip6mr_mfc_delete(struct net *net, struct mf6cctl *mfc)
 
 	for (cp = &net->ipv6.mfc6_cache_array[line];
 	     (c = *cp) != NULL; cp = &c->next) {
+#if defined(CONFIG_MIPS_BRCM)
+		if (ipv6_addr_equal(&c->mf6c_origin, &mfc->mf6cc_origin.sin6_addr) &&
+		    ipv6_addr_equal(&c->mf6c_mcastgrp, &mfc->mf6cc_mcastgrp.sin6_addr) &&
+		    (c->mf6c_parent == mfc->mf6cc_parent)) {
+#else
 		if (ipv6_addr_equal(&c->mf6c_origin, &mfc->mf6cc_origin.sin6_addr) &&
 		    ipv6_addr_equal(&c->mf6c_mcastgrp, &mfc->mf6cc_mcastgrp.sin6_addr)) {
+#endif
 			write_lock_bh(&mrt_lock);
 			*cp = c->next;
 			write_unlock_bh(&mrt_lock);
@@ -1110,11 +1151,16 @@ static int ip6mr_mfc_add(struct net *net, struct mf6cctl *mfc, int mrtsock)
 	}
 
 	line = MFC6_HASH(&mfc->mf6cc_mcastgrp.sin6_addr, &mfc->mf6cc_origin.sin6_addr);
-
 	for (cp = &net->ipv6.mfc6_cache_array[line];
 	     (c = *cp) != NULL; cp = &c->next) {
+#if defined(CONFIG_MIPS_BRCM)
+		if (ipv6_addr_equal(&c->mf6c_origin, &mfc->mf6cc_origin.sin6_addr) &&
+		    ipv6_addr_equal(&c->mf6c_mcastgrp, &mfc->mf6cc_mcastgrp.sin6_addr) &&
+		    (c->mf6c_parent == mfc->mf6cc_parent))
+#else
 		if (ipv6_addr_equal(&c->mf6c_origin, &mfc->mf6cc_origin.sin6_addr) &&
 		    ipv6_addr_equal(&c->mf6c_mcastgrp, &mfc->mf6cc_mcastgrp.sin6_addr))
+#endif
 			break;
 	}
 
@@ -1466,7 +1512,11 @@ int ip6mr_ioctl(struct sock *sk, int cmd, void __user *arg)
 			return -EFAULT;
 
 		read_lock(&mrt_lock);
+#if defined(CONFIG_MIPS_BRCM)
+		c = NULL;
+#else
 		c = ip6mr_cache_find(net, &sr.src.sin6_addr, &sr.grp.sin6_addr);
+#endif
 		if (c) {
 			sr.pktcnt = c->mfc_un.res.pkt;
 			sr.bytecnt = c->mfc_un.res.bytes;
@@ -1547,7 +1597,11 @@ static int ip6mr_forward2(struct sk_buff *skb, struct mfc6_cache *c, int vifi)
 	 * result in receiving multiple packets.
 	 */
 	dev = vif->dev;
+#if !defined(CONFIG_MIPS_BRCM)
+   /* skb->dev is the soruce device. It should not be 
+      set to the destination device */
 	skb->dev = dev;
+#endif
 	vif->pkt_out++;
 	vif->bytes_out += skb->len;
 
@@ -1626,7 +1680,12 @@ static int ip6_mr_forward(struct sk_buff *skb, struct mfc6_cache *cache)
 			if (psend != -1) {
 				struct sk_buff *skb2 = skb_clone(skb, GFP_ATOMIC);
 				if (skb2)
+				{
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
+					blog_clone(skb, blog_ptr(skb2));
+#endif
 					ip6mr_forward2(skb2, cache, psend);
+				}
 			}
 			psend = ct;
 		}
@@ -1650,11 +1709,29 @@ int ip6_mr_input(struct sk_buff *skb)
 {
 	struct mfc6_cache *cache;
 	struct net *net = dev_net(skb->dev);
+#if defined(CONFIG_MIPS_BRCM)	
+	struct net_device *dev = skb->dev;
+#endif	
 
 	read_lock(&mrt_lock);
+
+#if defined(CONFIG_MIPS_BRCM)
+	/* mroute6 should not apply to MLD traffic
+	   in addition it does not make sense for TCP protocol to be used
+	   for multicast so just check for UDP */
+	if( ipv6_hdr(skb)->nexthdr == IPPROTO_UDP )
+	{
+		cache = ip6mr_cache_find(net, &ipv6_hdr(skb)->saddr, 
+		                         &ipv6_hdr(skb)->daddr, dev->ifindex);
+	}
+	else
+	{
+		cache = NULL;
+	}
+#else
 	cache = ip6mr_cache_find(net,
 				 &ipv6_hdr(skb)->saddr, &ipv6_hdr(skb)->daddr);
-
+#endif
 	/*
 	 *	No usable cache entry
 	 */
@@ -1723,9 +1800,27 @@ int ip6mr_get_route(struct net *net,
 	int err;
 	struct mfc6_cache *cache;
 	struct rt6_info *rt = (struct rt6_info *)skb->dst;
+#if defined(CONFIG_MIPS_BRCM)	
+	struct net_device *dev = skb->dev;
+#endif	
 
 	read_lock(&mrt_lock);
+#if defined(CONFIG_MIPS_BRCM)
+	/* mroute6 should not apply to MLD traffic
+      in addition it does not make sense for TCP protocol to be used
+      for multicast so just check for UDP */
+	if( ipv6_hdr(skb)->nexthdr == IPPROTO_UDP )
+	{
+		cache = ip6mr_cache_find(net, &rt->rt6i_src.addr, 
+		                         &rt->rt6i_dst.addr, dev->ifindex);
+	}
+	else
+	{
+		cache = NULL;
+	}
+#else
 	cache = ip6mr_cache_find(net, &rt->rt6i_src.addr, &rt->rt6i_dst.addr);
+#endif
 
 	if (!cache) {
 		struct sk_buff *skb2;
