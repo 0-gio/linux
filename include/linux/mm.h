@@ -325,7 +325,7 @@ static inline int is_vmalloc_or_module_addr(const void *x)
 }
 #endif
 
-static inline void compound_lock(struct page *page)
+static inline void compound_lock(struct page *page __maybe_unused)
 {
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
 	VM_BUG_ON(PageSlab(page));
@@ -333,7 +333,7 @@ static inline void compound_lock(struct page *page)
 #endif
 }
 
-static inline void compound_unlock(struct page *page)
+static inline void compound_unlock(struct page *page __maybe_unused)
 {
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
 	VM_BUG_ON(PageSlab(page));
@@ -341,7 +341,8 @@ static inline void compound_unlock(struct page *page)
 #endif
 }
 
-static inline unsigned long compound_lock_irqsave(struct page *page)
+static inline unsigned long compound_lock_irqsave(
+					struct page *page __maybe_unused)
 {
 	unsigned long uninitialized_var(flags);
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
@@ -351,8 +352,9 @@ static inline unsigned long compound_lock_irqsave(struct page *page)
 	return flags;
 }
 
-static inline void compound_unlock_irqrestore(struct page *page,
-					      unsigned long flags)
+static inline void compound_unlock_irqrestore(struct page *page __maybe_unused,
+					      unsigned long flags
+					      __maybe_unused)
 {
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
 	compound_unlock(page);
@@ -657,7 +659,7 @@ static inline int page_zone_id(struct page *page)
 	return (page->flags >> ZONEID_PGSHIFT) & ZONEID_MASK;
 }
 
-static inline int zone_to_nid(struct zone *zone)
+static inline int zone_to_nid(struct zone *zone __maybe_unused)
 {
 #ifdef CONFIG_NUMA
 	return zone->node;
@@ -707,7 +709,7 @@ static inline void page_nid_reset_last(struct page *page)
 }
 #endif /* LAST_NID_NOT_IN_PAGE_FLAGS */
 #else
-static inline int page_nid_xchg_last(struct page *page, int nid)
+static inline int page_nid_xchg_last(struct page *page, int nid __maybe_unused)
 {
 	return page_to_nid(page);
 }
@@ -717,7 +719,7 @@ static inline int page_nid_last(struct page *page)
 	return page_to_nid(page);
 }
 
-static inline void page_nid_reset_last(struct page *page)
+static inline void page_nid_reset_last(struct page *page __maybe_unused)
 {
 }
 #endif
@@ -753,7 +755,7 @@ static inline void set_page_node(struct page *page, unsigned long node)
 }
 
 static inline void set_page_links(struct page *page, enum zone_type zone,
-	unsigned long node, unsigned long pfn)
+	unsigned long node, unsigned long pfn __maybe_unused)
 {
 	set_page_zone(page, zone);
 	set_page_node(page, node);
@@ -1190,7 +1192,7 @@ static inline void setmax_mm_hiwater_rss(unsigned long *maxrss,
 #if defined(SPLIT_RSS_COUNTING)
 void sync_mm_rss(struct mm_struct *mm);
 #else
-static inline void sync_mm_rss(struct mm_struct *mm)
+static inline void sync_mm_rss(struct mm_struct *mm __maybe_unused)
 {
 }
 #endif
@@ -1208,8 +1210,9 @@ static inline pte_t *get_locked_pte(struct mm_struct *mm, unsigned long addr,
 }
 
 #ifdef __PAGETABLE_PUD_FOLDED
-static inline int __pud_alloc(struct mm_struct *mm, pgd_t *pgd,
-						unsigned long address)
+static inline int __pud_alloc(struct mm_struct *mm __maybe_unused,
+			      pgd_t *pgd __maybe_unused,
+			      unsigned long address __maybe_unused)
 {
 	return 0;
 }
@@ -1218,8 +1221,9 @@ int __pud_alloc(struct mm_struct *mm, pgd_t *pgd, unsigned long address);
 #endif
 
 #ifdef __PAGETABLE_PMD_FOLDED
-static inline int __pmd_alloc(struct mm_struct *mm, pud_t *pud,
-						unsigned long address)
+static inline int __pmd_alloc(struct mm_struct *mm __maybe_unused,
+			      pud_t *pud __maybe_unused,
+			      unsigned long address __maybe_unused)
 {
 	return 0;
 }
@@ -1332,7 +1336,8 @@ extern unsigned long free_reserved_area(unsigned long start, unsigned long end,
 extern void free_highmem_page(struct page *page);
 #endif
 
-static inline void adjust_managed_page_count(struct page *page, long count)
+static inline void adjust_managed_page_count(struct page *page __maybe_unused,
+					     long count)
 {
 	totalram_pages += count;
 }
@@ -1415,7 +1420,7 @@ extern void sparse_memory_present_with_active_regions(int nid);
 
 #if !defined(CONFIG_HAVE_MEMBLOCK_NODE_MAP) && \
     !defined(CONFIG_HAVE_ARCH_EARLY_PFN_TO_NID)
-static inline int __early_pfn_to_nid(unsigned long pfn)
+static inline int __early_pfn_to_nid(unsigned long pfn __maybe_unused)
 {
 	return 0;
 }
@@ -1737,7 +1742,8 @@ extern bool kernel_page_present(struct page *page);
 #endif /* CONFIG_HIBERNATION */
 #else
 static inline void
-kernel_map_pages(struct page *page, int numpages, int enable) {}
+kernel_map_pages(struct page *page __maybe_unused, int numpages __maybe_unused,
+		 int enable __maybe_unused) {}
 #ifdef CONFIG_HIBERNATION
 static inline bool kernel_page_present(struct page *page) { return true; }
 #endif /* CONFIG_HIBERNATION */
@@ -1834,7 +1840,10 @@ static inline bool page_is_guard(struct page *page)
 }
 #else
 static inline unsigned int debug_guardpage_minorder(void) { return 0; }
-static inline bool page_is_guard(struct page *page) { return false; }
+static inline bool page_is_guard(struct page *page __maybe_unused)
+{
+	return false;
+}
 #endif /* CONFIG_DEBUG_PAGEALLOC */
 
 #if MAX_NUMNODES > 1

@@ -33,6 +33,12 @@
 
 #include "hub.h"
 
+#ifdef CONFIG_AVM_POWERMETER
+#include <linux/avm_power.h>
+#include <linux/avm_hw_config.h>
+#endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+
+
 /* if we are in debug mode, always announce new devices */
 #ifdef DEBUG
 #ifndef CONFIG_USB_ANNOUNCE_NEW_DEVICES
@@ -2080,6 +2086,50 @@ void usb_disconnect(struct usb_device **pdev)
 	usb_set_device_state(udev, USB_STATE_NOTATTACHED);
 	dev_info(&udev->dev, "USB disconnect, device number %d\n",
 			udev->devnum);
+			
+#if defined(CONFIG_AVM_POWERMETER)
+	{
+		unsigned nextmA = 0;
+		unsigned avm_powerdevice = 0;
+		int	hub_port;
+		enum _avm_hw_param param;
+
+#if defined (CONFIG_MACH_AR934x) || defined (CONFIG_MACH_QCA955x)
+		//check if internal hub is not present
+		if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_external_port1", &hub_port, &param) != 0) {
+#else
+		if (1) {
+#endif
+			if (udev->level == 1) {
+				if (udev->parent->maxchild > 1) {
+					avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
+					printk (KERN_INFO "Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+				} else {
+					avm_powerdevice = (udev->bus->busnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
+					printk (KERN_INFO "Bus#%u disconnect: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+				}
+				PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+			}
+		} else {
+			if (udev->level == 2) {
+				if (udev->portnum == hub_port) {
+					avm_powerdevice = powerdevice_usb_host;
+				} else {
+					if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_external_port2", &hub_port, &param) == 0) {
+						if (udev->portnum == hub_port) {
+							avm_powerdevice = powerdevice_usb_host2;
+						}
+					}
+				}
+				if (avm_powerdevice) {
+					printk (KERN_INFO "HubPort#%u disconnect: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+					PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+				}
+			}
+		}
+	}
+#endif // CONFIG_AVM_POWERMETER
+
 
 	usb_lock_device(udev);
 
@@ -2369,6 +2419,49 @@ int usb_new_device(struct usb_device *udev)
 
 	/* Tell the world! */
 	announce_device(udev);
+
+#if defined(CONFIG_AVM_POWERMETER)
+	{
+		unsigned nextmA = (udev->speed == USB_SPEED_SUPER)? 150: 100;
+		unsigned avm_powerdevice = 0;
+		int	hub_port;
+		enum _avm_hw_param param;
+
+#if defined (CONFIG_MACH_AR934x) || defined (CONFIG_MACH_QCA955x)
+		//check if internal hub is not present
+		if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_external_port1", &hub_port, &param) != 0) {
+#else
+		if (1) {
+#endif
+			if (udev->level == 1) {
+				if (udev->parent->maxchild > 1) {
+					avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
+					printk (KERN_INFO "Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+				} else {
+					avm_powerdevice = (udev->bus->busnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
+					printk (KERN_INFO "Bus#%u connect: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+				}
+				PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+			}
+		} else {
+			if (udev->level == 2) {
+				if (udev->portnum == hub_port) {
+					avm_powerdevice = powerdevice_usb_host;
+				} else {
+					if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_external_port2", &hub_port, &param) == 0) {
+						if (udev->portnum == hub_port) {
+							avm_powerdevice = powerdevice_usb_host2;
+						}
+					}
+				}
+				if (avm_powerdevice) {
+					printk (KERN_INFO "HubPort#%u connect: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+					PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+				}
+			}
+		}
+	}
+#endif // CONFIG_AVM_POWERMETER
 
 	if (udev->serial)
 		add_device_randomness(udev->serial, strlen(udev->serial));
@@ -4873,6 +4966,8 @@ static void hub_events(void)
 				} else {
 					usb_lock_device(udev);
 					status = usb_reset_device(udev);
+                    if (status)
+		                dev_err(&udev->dev, "Error reset usb_read_device\n");
 					usb_unlock_device(udev);
 					connect_change = 0;
 				}
