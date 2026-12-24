@@ -436,9 +436,9 @@ do {								\
 #endif /* CONFIG_LOCKDEP */
 
 #ifdef CONFIG_TRACE_IRQFLAGS
-extern void print_irqtrace_events(struct task_struct *curr);
+extern void print_irqtrace_events(struct task_struct *curr  __attribute__((unused)));
 #else
-static inline void print_irqtrace_events(struct task_struct *curr)
+static inline void print_irqtrace_events(struct task_struct *curr __attribute__((unused)))
 {
 }
 #endif

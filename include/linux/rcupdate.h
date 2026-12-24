@@ -159,11 +159,11 @@ static inline void rcu_exit_nohz(void)
 extern void init_rcu_head_on_stack(struct rcu_head *head);
 extern void destroy_rcu_head_on_stack(struct rcu_head *head);
 #else /* !CONFIG_DEBUG_OBJECTS_RCU_HEAD */
-static inline void init_rcu_head_on_stack(struct rcu_head *head)
+static inline void init_rcu_head_on_stack(struct rcu_head *head __attribute__((unused)))
 {
 }
 
-static inline void destroy_rcu_head_on_stack(struct rcu_head *head)
+static inline void destroy_rcu_head_on_stack(struct rcu_head *head __attribute__((unused)))
 {
 }
 #endif	/* #else !CONFIG_DEBUG_OBJECTS_RCU_HEAD */
@@ -788,11 +788,11 @@ static inline void debug_rcu_head_unqueue(struct rcu_head *head)
 	debug_object_deactivate(head, &rcuhead_debug_descr);
 }
 #else	/* !CONFIG_DEBUG_OBJECTS_RCU_HEAD */
-static inline void debug_rcu_head_queue(struct rcu_head *head)
+static inline void debug_rcu_head_queue(struct rcu_head *head __attribute__((unused)))
 {
 }
 
-static inline void debug_rcu_head_unqueue(struct rcu_head *head)
+static inline void debug_rcu_head_unqueue(struct rcu_head *head __attribute__((unused)))
 {
 }
 #endif	/* #else !CONFIG_DEBUG_OBJECTS_RCU_HEAD */

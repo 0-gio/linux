@@ -94,4 +94,11 @@ int mtd_add_partition(struct mtd_info *master, char *name,
 		      long long offset, long long length);
 int mtd_del_partition(struct mtd_info *master, int partno);
 
+// AVM/TKL: needed for setting up panic mode
+#ifdef CONFIG_MTD_PARTITIONS
+extern struct mtd_info *get_mtd_part_master(struct mtd_info *mtd);
+#else
+#define get_mtd_part_master(mtd) (NULL)
+#endif
+
 #endif

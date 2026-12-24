@@ -659,11 +659,13 @@ static void fib_magic(int cmd, int type, __be32 dst, int dst_len, struct in_ifad
 			.nl_net = net,
 		},
 	};
+	u32 n;
 
 	if (type == RTN_UNICAST)
-		tb = fib_new_table(net, RT_TABLE_MAIN);
+		n = IN_DEV_CONF_GET(ifa->ifa_dev, IFADDR_RTABLE);
 	else
-		tb = fib_new_table(net, RT_TABLE_LOCAL);
+		n = RT_TABLE_LOCAL;
+    tb = fib_new_table(net, n);
 
 	if (tb == NULL)
 		return;

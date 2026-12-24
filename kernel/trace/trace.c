@@ -433,6 +433,10 @@ static struct {
 } trace_clocks[] = {
 	{ trace_clock_local,	"local" },
 	{ trace_clock_global,	"global" },
+#ifndef CONFIG_HIGH_RES_TIMERS
+	{ trace_clock_p,		"precise" },
+	{ trace_clock_vp,		"very_precise" },
+#endif
 };
 
 int trace_clock_id;

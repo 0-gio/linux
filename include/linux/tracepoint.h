@@ -84,8 +84,8 @@ void tracepoint_update_probe_range(struct tracepoint * const *begin,
 	struct tracepoint * const *end);
 #else
 static inline
-void tracepoint_update_probe_range(struct tracepoint * const *begin,
-	struct tracepoint * const *end)
+void tracepoint_update_probe_range(struct tracepoint * const *begin __attribute__((unused)),
+	struct tracepoint * const *end __attribute__((unused)))
 { }
 #endif /* CONFIG_TRACEPOINTS */
 
@@ -167,7 +167,7 @@ do_trace:								\
 						   data);		\
 	}								\
 	static inline void						\
-	check_trace_callback_type_##name(void (*cb)(data_proto))	\
+	check_trace_callback_type_##name(void (*cb)(data_proto) __attribute__((unused)))	\
 	{								\
 	}
 
@@ -210,7 +210,7 @@ do_trace:								\
 	{								\
 		return -ENOSYS;						\
 	}								\
-	static inline void check_trace_callback_type_##name(void (*cb)(data_proto)) \
+	static inline void check_trace_callback_type_##name(void (*cb)(data_proto) __attribute__((unused))) \
 	{								\
 	}
 

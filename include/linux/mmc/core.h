@@ -161,6 +161,13 @@ extern unsigned int mmc_align_data_size(struct mmc_card *, unsigned int);
 extern int __mmc_claim_host(struct mmc_host *host, atomic_t *abort);
 extern void mmc_release_host(struct mmc_host *host);
 extern void mmc_do_release_host(struct mmc_host *host);
+
+#if defined(CONFIG_ARCH_GEN3)
+extern int __mmc_claim_host_no_hwmutex(struct mmc_host *host, atomic_t *abort);
+extern void mmc_release_host_no_hwmutex(struct mmc_host *host);
+extern void mmc_do_release_host_no_hwmutex(struct mmc_host *host);
+#endif
+
 extern int mmc_try_claim_host(struct mmc_host *host);
 
 /**
@@ -173,6 +180,19 @@ static inline void mmc_claim_host(struct mmc_host *host)
 {
 	__mmc_claim_host(host, NULL);
 }
+
+#if defined(CONFIG_ARCH_GEN3)
+/**
+ *	mmc_claim_host_no_hwmutex - exclusively claim a host without lock hw mutex
+ *	@host: mmc host to claim
+ *
+ *	Claim a host for a set of operations.
+ */
+static inline void mmc_claim_host_no_hwmutex(struct mmc_host *host)
+{
+	__mmc_claim_host_no_hwmutex(host, NULL);
+}
+#endif
 
 extern u32 mmc_vddrange_to_ocrmask(int vdd_min, int vdd_max);
 

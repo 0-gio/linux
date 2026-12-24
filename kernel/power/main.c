@@ -7,6 +7,12 @@
  * This file is released under the GPLv2
  *
  */
+/******************************************************************
+
+ Includes Intel Corporation's changes/modifications dated: 07/2011.
+ Changed/modified portions - Copyright(c) 2011, Intel Corporation.
+
+******************************************************************/
 
 #include <linux/kobject.h>
 #include <linux/string.h>
@@ -40,10 +46,16 @@ int pm_notifier_call_chain(unsigned long val)
 	return (blocking_notifier_call_chain(&pm_chain_head, val, NULL)
 			== NOTIFY_BAD) ? -EINVAL : 0;
 }
-
+#ifdef CONFIG_ARCH_GEN3
+/*
+ *	Devices are suspended and resumed synchronously in Intel Media SOCs 
+*/
+int pm_async_enabled = 0;
+#else
 /* If set, devices may be suspended and resumed asynchronously. */
 int pm_async_enabled = 1;
 
+#endif
 static ssize_t pm_async_show(struct kobject *kobj, struct kobj_attribute *attr,
 			     char *buf)
 {

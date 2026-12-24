@@ -6,12 +6,17 @@ obj-$(CONFIG_MII) += mii.o
 obj-$(CONFIG_MDIO) += mdio.o
 obj-$(CONFIG_PHYLIB) += phy/
 
+obj-$(CONFIG_B2B) += b2b.o
+
 obj-$(CONFIG_TI_DAVINCI_EMAC) += davinci_emac.o
 obj-$(CONFIG_TI_DAVINCI_MDIO) += davinci_mdio.o
 obj-$(CONFIG_TI_DAVINCI_CPDMA) += davinci_cpdma.o
-
+obj-$(CONFIG_CAT_L2SWITCH_NID) += cat_l2switch_netdev/
+obj-$(CONFIG_AVM_CPMAC) += avm_cpmac/
+obj-$(CONFIG_AVM_CPU_CONNECT) += avm_cpu_connect/
 obj-$(CONFIG_E1000) += e1000/
 obj-$(CONFIG_E1000E) += e1000e/
+obj-$(CONFIG_UDMA) += udma/
 obj-$(CONFIG_IBM_NEW_EMAC) += ibm_newemac/
 obj-$(CONFIG_IGB) += igb/
 obj-$(CONFIG_IGBVF) += igbvf/
@@ -292,6 +297,11 @@ obj-$(CONFIG_ENP2611_MSF_NET) += ixp2000/
 obj-$(CONFIG_NETCONSOLE) += netconsole.o
 
 obj-$(CONFIG_FS_ENET) += fs_enet/
+obj-$(CONFIG_AVM_NET_LINK_AUDIO) += nlaudio/
+obj-$(CONFIG_ARM_AVALANCHE_CPGMAC_F) += avalanche_cpgmac_f/
+obj-$(CONFIG_ARM_AVALANCHE_PPD) += avalanche_ppd/
+obj-$(CONFIG_ARM_AVALANCHE_PDSP)     += avalanche_pdsp/
+
 
 obj-$(CONFIG_NETXEN_NIC) += netxen/
 obj-$(CONFIG_NIU) += niu.o

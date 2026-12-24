@@ -428,10 +428,10 @@ enum {
 
 struct flowi;
 #ifndef CONFIG_XFRM
-static inline struct dst_entry *xfrm_lookup(struct net *net,
-					    struct dst_entry *dst_orig,
-					    const struct flowi *fl, struct sock *sk,
-					    int flags)
+static inline struct dst_entry *xfrm_lookup(struct net *net __attribute__((unused)),
+					    struct dst_entry *dst_orig __attribute__((unused)),
+					    const struct flowi *fl __attribute__((unused)), struct sock *sk __attribute__((unused)),
+					    int flags __attribute__((unused)))
 {
 	return dst_orig;
 } 

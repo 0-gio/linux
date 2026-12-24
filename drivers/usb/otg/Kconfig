@@ -79,7 +79,7 @@ config TWL6030_USB
 	  The definition of internal PHY APIs are in the mach-omap2 layer.
 
 config NOP_USB_XCEIV
-	tristate "NOP USB Transceiver Driver"
+	bool "NOP USB Transceiver Driver"
 	select USB_OTG_UTILS
 	help
 	 this driver is to be used by all the usb transceiver which are either

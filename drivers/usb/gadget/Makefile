@@ -34,7 +34,11 @@ obj-$(CONFIG_USB_FUSB300)	+= fusb300_udc.o
 #
 g_zero-y			:= zero.o
 g_audio-y			:= audio.o
-g_ether-y			:= ether.o
+g_ether-y			:= usbstring.o config.o epautoconf.o ether.o
+ifeq ($(CONFIG_USB_ETH_RNDIS),y)
+g_ether-y   += rndis.o
+endif
+
 g_serial-y			:= serial.o
 g_midi-y			:= gmidi.o
 gadgetfs-y			:= inode.o

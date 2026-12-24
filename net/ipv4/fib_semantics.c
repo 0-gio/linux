@@ -572,8 +572,11 @@ static int fib_check_nh(struct fib_config *cfg, struct fib_info *fi,
 				fl4.flowi4_scope = RT_SCOPE_LINK;
 			err = fib_lookup(net, &fl4, &res);
 			if (err) {
-				rcu_read_unlock();
-				return err;
+				struct fib_table *table = fib_get_table(net, cfg->fc_table);
+				if (fib_table_lookup(table, &fl4, &res, FIB_LOOKUP_NOREF)) {
+					rcu_read_unlock();
+					return -ENETUNREACH;
+				}
 			}
 		}
 		err = -EINVAL;

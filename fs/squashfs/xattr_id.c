@@ -44,7 +44,7 @@ int squashfs_xattr_lookup(struct super_block *sb, unsigned int index,
 	struct squashfs_sb_info *msblk = sb->s_fs_info;
 	int block = SQUASHFS_XATTR_BLOCK(index);
 	int offset = SQUASHFS_XATTR_BLOCK_OFFSET(index);
-	u64 start_block = le64_to_cpu(msblk->xattr_id_table[block]);
+	u64 start_block = sqsh64_to_cpu(msblk->xattr_id_table[block]);
 	struct squashfs_xattr_id id;
 	int err;
 
@@ -53,9 +53,9 @@ int squashfs_xattr_lookup(struct super_block *sb, unsigned int index,
 	if (err < 0)
 		return err;
 
-	*xattr = le64_to_cpu(id.xattr);
-	*size = le32_to_cpu(id.size);
-	*count = le32_to_cpu(id.count);
+	*xattr = sqsh64_to_cpu(id.xattr);
+	*size = sqsh32_to_cpu(id.size);
+	*count = sqsh32_to_cpu(id.count);
 	return 0;
 }
 
@@ -76,8 +76,8 @@ __le64 *squashfs_read_xattr_id_table(struct super_block *sb, u64 start,
 		ERROR("unable to read xattr id table\n");
 		return ERR_PTR(err);
 	}
-	*xattr_table_start = le64_to_cpu(id_table.xattr_table_start);
-	*xattr_ids = le32_to_cpu(id_table.xattr_ids);
+	*xattr_table_start = sqsh64_to_cpu(id_table.xattr_table_start);
+	*xattr_ids = sqsh32_to_cpu(id_table.xattr_ids);
 	len = SQUASHFS_XATTR_BLOCK_BYTES(*xattr_ids);
 
 	TRACE("In read_xattr_index_table, length %d\n", len);

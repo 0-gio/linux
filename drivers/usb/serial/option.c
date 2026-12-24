@@ -50,6 +50,22 @@ static int  option_probe(struct usb_serial *serial,
 static int option_send_setup(struct usb_serial_port *port);
 static void option_instat_callback(struct urb *urb);
 
+
+/*== AVM/WK 20140325 Patch from AVM Kernel 2.6.32 ==
+**== Use params instead of default tables ==*/
+#define OPTION_USE_ID_PARAMS
+#ifdef OPTION_USE_ID_PARAMS
+static __u16 vendor  = 0;
+static __u16 product = 0;
+
+module_param(vendor, ushort, 0);
+MODULE_PARM_DESC(vendor, "User specified USB idVendor");
+
+module_param(product, ushort, 0);
+MODULE_PARM_DESC(product, "User specified USB idProduct");
+
+#else
+
 /* Vendor and product IDs */
 #define OPTION_VENDOR_ID			0x0AF0
 #define OPTION_PRODUCT_COLT			0x5000
@@ -412,6 +428,9 @@ static void option_instat_callback(struct urb *urb);
 #define SAMSUNG_VENDOR_ID                       0x04e8
 #define SAMSUNG_PRODUCT_GT_B3730                0x6889
 
+#endif /*== OPTION_USE_ID_PARAMS ==*/
+
+
 /* some devices interfaces need special handling due to a number of reasons */
 enum option_blacklist_reason {
 		OPTION_BLACKLIST_NONE = 0,
@@ -446,6 +465,14 @@ static const struct option_blacklist_info zte_k3765_z_blacklist = {
 	.reason = OPTION_BLACKLIST_SENDSETUP
 };
 
+#ifdef OPTION_USE_ID_PARAMS
+/*== AVM/WK 20140325 Use params instead of default tables ==*/
+static struct usb_device_id option_ids[] = {
+	{ USB_DEVICE(0, 0) },
+	{ } /* Terminating entry */
+};
+
+#else
 static const struct usb_device_id option_ids[] = {
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_COLT) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_RICOLA) },
@@ -995,6 +1022,7 @@ static const struct usb_device_id option_ids[] = {
 	{ USB_DEVICE_AND_INTERFACE_INFO(SAMSUNG_VENDOR_ID, SAMSUNG_PRODUCT_GT_B3730, USB_CLASS_CDC_DATA, 0x00, 0x00) }, /* Samsung GT-B3730 LTE USB modem.*/
 	{ } /* Terminating entry */
 };
+#endif /* == OPTION_USE_ID_PARAMS ==*/
 MODULE_DEVICE_TABLE(usb, option_ids);
 
 static struct usb_driver option_driver = {
@@ -1079,6 +1107,19 @@ struct option_port_private {
 static int __init option_init(void)
 {
 	int retval;
+
+#ifdef OPTION_USE_ID_PARAMS
+	/*== AVM/WK 20140325 Use params instead of default tables ==*/
+	if (vendor == 0) {
+		printk (KERN_ERR "option: vendor and product params missing!\n");
+		return -ENODEV;
+	}
+	printk (KERN_INFO "option: use params vendor=%x product=%x\n", vendor, product);
+		
+	option_ids[0].idVendor = vendor;
+	option_ids[0].idProduct = product;
+#endif
+
 	retval = usb_serial_register(&option_1port_device);
 	if (retval)
 		goto failed_1port_device_register;
@@ -1110,6 +1151,40 @@ static int option_probe(struct usb_serial *serial,
 			const struct usb_device_id *id)
 {
 	struct usb_wwan_intf_private *data;
+
+#ifdef OPTION_USE_ID_PARAMS
+/* AVM/WK 20140325 Patch taken from AVM Kernel 2.6.32 */
+
+	struct usb_host_interface *iface_desc = serial->interface->cur_altsetting;
+	struct usb_endpoint_descriptor *endpoint;
+	int num_bulk_out=0;
+	int num_bulk_in=0;
+	int i;
+	
+	if (iface_desc->desc.bInterfaceClass == 8) {
+		return -ENODEV;
+	}
+
+	for (i = 0; i < iface_desc->desc.bNumEndpoints; i++) {
+		endpoint = &iface_desc->endpoint[i].desc;
+		if ((endpoint->bmAttributes & 0x03) == 0x02) {
+			if (endpoint->bEndpointAddress & 0x80) {
+				++num_bulk_in;
+			} else {
+				++num_bulk_out;
+			}
+		}
+	}
+	
+	/* we need both directions */
+	if (num_bulk_out == 0 || num_bulk_in == 0) {
+		dbg("Invalid interface, discarding");
+		return -ENODEV;
+	}
+
+#else
+
+
 	/* D-Link DWM 652 still exposes CD-Rom emulation interface in modem mode */
 	if (serial->dev->descriptor.idVendor == DLINK_VENDOR_ID &&
 		serial->dev->descriptor.idProduct == DLINK_PRODUCT_DWM_652 &&
@@ -1134,6 +1209,8 @@ static int option_probe(struct usb_serial *serial,
 		serial->dev->descriptor.idProduct == SAMSUNG_PRODUCT_GT_B3730 &&
 		serial->interface->cur_altsetting->desc.bInterfaceClass != USB_CLASS_CDC_DATA)
 		return -ENODEV;
+
+#endif
 
 	data = serial->private = kzalloc(sizeof(struct usb_wwan_intf_private), GFP_KERNEL);
 

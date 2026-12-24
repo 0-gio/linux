@@ -513,7 +513,7 @@ extern struct apic apic_noop;
 
 extern struct apic apic_default;
 
-static inline int noop_x86_32_early_logical_apicid(int cpu)
+static inline int noop_x86_32_early_logical_apicid(int cpu __attribute__((unused)))
 {
 	return BAD_APICID;
 }
