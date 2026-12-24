@@ -19,10 +19,14 @@
 #include <linux/u64_stats_sync.h>
 #include <net/route.h>
 
+#define BCMFASTPATH_HOST
+#define CONFIG_BCM_BYPASS_NETFILTER_DEV "br0"
 #define BR_HASH_BITS 8
 #define BR_HASH_SIZE (1 << BR_HASH_BITS)
 
 #define BR_HOLD_TIME (1*HZ)
+
+#define MAX_ALLOW_MAC  5
 
 #define BR_PORT_BITS	10
 #define BR_MAX_PORTS	(1<<BR_PORT_BITS)
@@ -105,6 +109,14 @@ struct net_bridge_mdb_htable
 	u32				ver;
 };
 
+// { Appended by L.Mizoguchi @ NTT-DATA-ITEC 2009/11/13
+struct MacList
+{
+	struct MacList * next;
+	unsigned char    MacAddr[ETH_ALEN];
+};
+// } Appended by L.Mizoguchi @ NTT-DATA-ITEC 2009/11/13
+
 struct net_bridge_port
 {
 	struct net_bridge		*br;
@@ -123,6 +135,16 @@ struct net_bridge_port
 	bridge_id			designated_bridge;
 	u32				path_cost;
 	u32				designated_cost;
+
+#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
+	int 			rule;
+	int 			separete;
+// { Appended by L.Mizoguchi @ NTT-DATA-ITEC 2009/11/13
+	struct MacList * allowMacList;
+	unsigned char           allowMac[MAX_ALLOW_MAC][ETH_ALEN];
+	unsigned long           chkExtend;
+// } Appended by L.Mizoguchi @ NTT-DATA-ITEC 2009/11/13
+#endif
 
 	struct timer_list		forward_delay_timer;
 	struct timer_list		hold_timer;
@@ -356,14 +378,22 @@ extern int br_forward_finish(struct sk_buff *skb);
 extern void br_flood_deliver(struct net_bridge *br, struct sk_buff *skb);
 extern void br_flood_forward(struct net_bridge *br, struct sk_buff *skb,
 			     struct sk_buff *skb2);
+#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
+extern int br_check_rule(const struct net_bridge_port *to, struct sk_buff *skb, int rule, int timing);
+#endif
+
 
 /* br_if.c */
 extern void br_port_carrier_check(struct net_bridge_port *p);
 extern int br_add_bridge(struct net *net, const char *name);
 extern int br_del_bridge(struct net *net, const char *name);
 extern void br_net_exit(struct net *net);
+#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
+extern int br_add_if(struct net_bridge *br, struct net_device *dev, int rule);
+#else
 extern int br_add_if(struct net_bridge *br,
 	      struct net_device *dev);
+#endif
 extern int br_del_if(struct net_bridge *br,
 	      struct net_device *dev);
 extern int br_min_mtu(const struct net_bridge *br);
@@ -488,6 +518,7 @@ extern void br_stp_enable_bridge(struct net_bridge *br);
 extern void br_stp_disable_bridge(struct net_bridge *br);
 extern void br_stp_set_enabled(struct net_bridge *br, unsigned long val);
 extern void br_stp_enable_port(struct net_bridge_port *p);
+void br_stp_flushMacList(struct net_bridge_port *p);
 extern void br_stp_disable_port(struct net_bridge_port *p);
 extern void br_stp_recalculate_bridge_id(struct net_bridge *br);
 extern void br_stp_change_bridge_id(struct net_bridge *br, const unsigned char *a);
@@ -536,5 +567,16 @@ extern void br_sysfs_delbr(struct net_device *dev);
 #define br_sysfs_addbr(dev)	(0)
 #define br_sysfs_delbr(dev)	do { } while(0)
 #endif /* CONFIG_SYSFS */
+
+// { Moved by shatakeyama @ NTT-DATA-SOLFIS (2012/09/04)
+// After [struct net_bridge_XXX] defined
+#ifdef CONFIG_BUFFALO /* for mcastsnoop */
+extern void (*br_flood_hook)(struct net_bridge *br, struct sk_buff *skb, int clone,
+						  void (*__packet_hook)(const struct net_bridge_port *p, struct sk_buff *skb));
+extern int (*br_ioctl_device_hook)(struct net_bridge *br, unsigned int cmd, 
+								   unsigned long arg0, unsigned long arg1, unsigned long arg2);
+extern int (*br_fdb_flush_hook)(struct net_bridge *br);
+#endif
+// } Moved by shatakeyama @ NTT-DATA-SOLFIS (2012/09/04)
 
 #endif

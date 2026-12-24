@@ -1,5 +1,5 @@
 /*
- * $Id: pmcc4_defs.h,v 1.0 2005/09/28 00:10:09 rickd PMCC4_3_1B $
+ * $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/staging/cxt1e1/pmcc4_defs.h#1 $
  */
 
 #ifndef _INC_PMCC4_DEFS_H_
@@ -26,9 +26,9 @@
  * SBE, Inc.  San Ramon, California  U.S.A.
  *-----------------------------------------------------------------------------
  * RCS info:
- * RCS revision: $Revision: 1.0 $
- * Last changed on $Date: 2005/09/28 00:10:09 $
- * Changed by $Author: rickd $
+ * RCS revision: $Revision: #1 $
+ * Last changed on $Date: 2013/09/10 $
+ * Changed by $Author: bruce.chang $
  *-----------------------------------------------------------------------------
  * $Log: pmcc4_defs.h,v $
  * Revision 1.0  2005/09/28 00:10:09  rickd

@@ -7,7 +7,25 @@ obj-$(CONFIG_USB_KAWETH)	+= kaweth.o
 obj-$(CONFIG_USB_PEGASUS)	+= pegasus.o
 obj-$(CONFIG_USB_RTL8150)	+= rtl8150.o
 obj-$(CONFIG_USB_HSO)		+= hso.o
+
+ifeq ($(CONFIG_USB_NET_AX8817X),y)
+ifeq ($(CONFIG_USB_NET_AX8817X_NEW),y)
+obj-$(CONFIG_USB_NET_AX8817X_NEW)	+= asix_new.o
+else
 obj-$(CONFIG_USB_NET_AX8817X)	+= asix.o
+endif
+endif
+
+ifeq ($(CONFIG_USB_NET_AX8817X),m)
+ifeq ($(CONFIG_USB_NET_AX8817X_NEW),y)
+obj-$(CONFIG_USB_NET_AX8817X_NEW)	+= asix_new.o
+else
+obj-$(CONFIG_USB_NET_AX8817X)	+= asix.o
+endif
+endif
+
+obj-$(CONFIG_USB_NET_AX88179)	+= ax88179_178a.o
+
 obj-$(CONFIG_USB_NET_CDCETHER)	+= cdc_ether.o
 obj-$(CONFIG_USB_NET_CDC_EEM)	+= cdc_eem.o
 obj-$(CONFIG_USB_NET_DM9601)	+= dm9601.o

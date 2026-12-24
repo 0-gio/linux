@@ -24,6 +24,40 @@
 
 int (*br_should_route_hook)(struct sk_buff *skb);
 
+#ifdef CONFIG_BUFFALO /* for mcastsnoop */
+void (*br_flood_hook)(struct net_bridge *br, struct sk_buff *skb, int clone,
+						  void (*__packet_hook)(const struct net_bridge_port *p, struct sk_buff *skb)) = NULL;
+int (*br_ioctl_device_hook)(struct net_bridge *br, unsigned int cmd, unsigned long arg0, unsigned long arg1, unsigned long arg2) = NULL;
+int (*br_fdb_flush_hook)(struct net_bridge *br) = NULL;
+EXPORT_SYMBOL(br_flood_hook);
+EXPORT_SYMBOL(br_ioctl_device_hook);
+EXPORT_SYMBOL(br_fdb_flush_hook);
+#endif
+
+#ifdef CONFIG_BUFFALO
+/*
+ * HNDCTF_PORTSEP:workaround for Port Separater on CTF
+ */
+#ifdef HNDCTF_PORTSEP
+
+int br_get_portsepinfo(struct net_device *dev, unsigned char *br_hw_addr, bool *separate)
+{
+//	struct net_bridge_port *p = dev->br_port;
+	struct net_bridge_port *p = br_port_get(dev);
+	if (!p || !(p->br))
+		return -EINVAL;
+
+	rcu_read_lock();
+	memcpy(br_hw_addr, p->br->dev->dev_addr, sizeof(p->br->dev->dev_addr));
+	*separate = p->separete;
+	rcu_read_unlock();
+	
+	return 0;
+}
+EXPORT_SYMBOL(br_get_portsepinfo);
+#endif/* HNDCTF_PORTSEP */
+#endif /* CONFIG_BUFFALO */
+
 static const struct stp_proto br_stp_proto = {
 	.rcv	= br_stp_rcv,
 };

@@ -88,6 +88,34 @@ struct nf_conn_help {
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
+#ifdef CONFIG_BUFFALO
+typedef unsigned long long uint64;
+
+#define BYTECOUNTER_MAX          (64)
+#define BYTECOUNTER_TYPE_MAX     (6)
+#define BYTECOUNTER_TYPE_UNKNOWN (5)
+#define GET_BYTECOUNTER_TYPE(a) ((a == 0 || a > BYTECOUNTER_TYPE_MAX) ? BYTECOUNTER_TYPE_UNKNOWN : (a - 1))
+
+struct bytecnt_info 
+{
+	unsigned char hwaddr[ETH_ALEN];
+	unsigned long expired;
+	uint64   txcnt[BYTECOUNTER_TYPE_MAX];
+	uint64   rxcnt[BYTECOUNTER_TYPE_MAX];
+	uint64   txbak[BYTECOUNTER_TYPE_MAX];
+	uint64   rxbak[BYTECOUNTER_TYPE_MAX];
+	unsigned long latest;
+};
+
+struct bytecnt_resp
+{
+	unsigned char hwaddr[ETH_ALEN];
+	uint64   txcnt[BYTECOUNTER_TYPE_MAX];
+	uint64   rxcnt[BYTECOUNTER_TYPE_MAX];
+	unsigned long time;  // msec
+};
+#endif // CONFIG_BUFFALO
+
 struct nf_conn {
 	/* Usage count in here is 1 for hash table/destruct timer, 1 per skb,
            plus 1 for any connection(s) we are `master' for */
@@ -116,6 +144,22 @@ struct nf_conn {
 	u_int32_t secmark;
 #endif
 
+#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || \
+    defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
+	struct {
+		/*
+		 * e.g. "http". NULL before decision. "unknown" after decision
+		 * if no match.
+		 */
+		char *app_proto;
+		/*
+		 * application layer data so far. NULL after match decision.
+		 */
+		char *app_data;
+		unsigned int app_data_len;
+	} layer7;
+#endif
+
 	/* Storage reserved for other modules: */
 	union nf_conntrack_proto proto;
 
@@ -123,6 +167,10 @@ struct nf_conn {
 	struct nf_ct_ext *ext;
 #ifdef CONFIG_NET_NS
 	struct net *ct_net;
+#endif
+#ifdef CONFIG_BUFFALO
+	unsigned long packet_count[2]; // 0 = original / 1 = reply
+	struct bytecnt_info *bytecount;
 #endif
 };
 

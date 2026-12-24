@@ -23,6 +23,9 @@
 
 #include "do_mounts.h"
 
+#if defined (CONFIG_RT2880_ROOTFS_IN_FLASH) && defined (CONFIG_DUAL_IMAGE)
+extern char const *nvram_get(int index, char *name);
+#endif
 int __initdata rd_doload;	/* 1 = load RAM disk, 0 = don't load */
 
 int root_mountflags = MS_RDONLY | MS_SILENT;
@@ -367,6 +370,10 @@ void __init prepare_namespace(void)
 {
 	int is_floppy;
 
+#if defined (CONFIG_RT2880_ROOTFS_IN_FLASH) && defined (CONFIG_DUAL_IMAGE)
+	const char *boot_part;
+	boot_part = nvram_get(0, "bootpartition");
+#endif
 	if (root_delay) {
 		printk(KERN_INFO "Waiting %dsec before mounting root device...\n",
 		       root_delay);
@@ -385,6 +392,12 @@ void __init prepare_namespace(void)
 	md_run_setup();
 
 	if (saved_root_name[0]) {
+#if defined (CONFIG_RT2880_ROOTFS_IN_FLASH) && defined (CONFIG_DUAL_IMAGE)
+		if (boot_part && (strcmp(boot_part, "1") == 0) && strstr(saved_root_name, "mtdblock5")) {
+			saved_root_name[strlen(saved_root_name) - 1] = '7';
+		}
+		printk("Boot from %s\n", saved_root_name);
+#endif
 		root_device_name = saved_root_name;
 		if (!strncmp(root_device_name, "mtd", 3) ||
 		    !strncmp(root_device_name, "ubi", 3)) {

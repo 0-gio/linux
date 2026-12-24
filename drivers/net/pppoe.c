@@ -413,6 +413,45 @@ abort_kfree:
 	return NET_RX_DROP;
 }
 
+#ifdef CONFIG_BUFFALO
+/************************************************************************
+ *  *
+ *  * Replay PADT Packet for unknown PADS packet
+ *  *
+ ************************************************************************/
+static int pppoe_replay_padt(struct net_device *dev,
+		unsigned char *dest_hw,
+		unsigned long sid)
+{
+	struct sk_buff   *skb;
+	struct pppoe_hdr *ph;
+
+	skb = alloc_skb(sizeof(struct pppoe_hdr) + 2*(dev->addr_len+4)
+			+ dev->hard_header_len + 15, GFP_ATOMIC);
+	if (skb == NULL)
+		return -1;
+	skb_reserve(skb, (dev->hard_header_len+15)&~15);
+	ph          = (struct pppoe_hdr *) skb_put(skb, sizeof(struct pppoe_hdr) + 2*(dev->addr_len+4));
+	skb->dev    = dev;
+	skb->protocol = __constant_htons(ETH_P_PPP_DISC);
+
+	if (dev_hard_header(skb, dev, ETH_P_PPP_DISC, dest_hw, NULL, skb->len) < 0)
+		goto fail;
+
+	ph->ver    = 1;
+	ph->type   = 1;
+	ph->code   = PADT_CODE;
+	ph->sid    = (__u16)sid;
+	ph->length = 0;
+	//printk("Send PADT to Unknown session\n");
+	dev_queue_xmit(skb);
+	return 0;
+fail:
+	kfree_skb(skb);
+	return -1;
+}
+#endif
+
 /************************************************************************
  *
  * Receive wrapper called in BH context.
@@ -449,6 +488,49 @@ static int pppoe_rcv(struct sk_buff *skb, struct net_device *dev,
 	 * is known to be safe.
 	 */
 	po = get_item(pn, ph->sid, eth_hdr(skb)->h_source, dev->ifindex);
+#ifdef CONFIG_BUFFALO
+	{
+		/*
+		 ** LCP-specific packet types.
+		 **/
+#       define PROTREJ      0x08    // Protocol Reject */
+#       define ECHOREQ      0x09    // Echo Request */
+#       define ECHOREP      0x0a    // Echo Reply */
+#       define DISCREQ      0x0b    // Discard Request */
+#       define CBCP_OPT 0x06    // Use callback control protocol
+		struct pppoe_lcp_tag {
+			__u16 tag_type;
+			unsigned char lcp_code;
+			unsigned char lcp_ident;
+			__u16 tag_len;
+			char tag_data[0];
+		} __attribute ((packed));
+
+		struct ethhdr *p_ethernet = eth_hdr(skb);
+		//printk("pppoe_rcv %02X%02X%02X%02X%02X%02X->%02X%02X%02X%02X%02X%02X (sid:%02X)\n",
+		//p_ethernet->h_source[0],p_ethernet->h_source[1],p_ethernet->h_source[2],
+		//p_ethernet->h_source[3],p_ethernet->h_source[4],p_ethernet->h_source[5],
+		//p_ethernet->h_dest[0],  p_ethernet->h_dest[1],  p_ethernet->h_dest[2],
+		//p_ethernet->h_dest[3],  p_ethernet->h_dest[4],  p_ethernet->h_dest[5],
+		//ph->sid
+		//);
+		if (!po) {
+			//printk("can't find get_item(sid:%02X)\n",ph->sid);
+			if (memcmp(skb->dev->dev_addr,p_ethernet->h_dest,6)==0) {
+				struct pppoe_lcp_tag *tag = (struct pppoe_lcp_tag *)ph->tag;
+
+				if (tag->tag_type == htons(PPP_LCP)) {
+					if (tag->lcp_code == ECHOREQ){
+						//printk("Recv LCP Request : Unkown Session ID = %02X\n",ph->sid);
+						pppoe_replay_padt(skb->dev, p_ethernet->h_source, (unsigned long) ph->sid);
+					}
+					//else {printk("Recv NO-LCP Request : Unkown Session ID = %02X\n",ph->sid);}
+				}
+			}
+		}
+	}
+#endif
+
 	if (!po)
 		goto drop;
 
@@ -948,7 +1030,7 @@ static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb)
 
 abort:
 	kfree_skb(skb);
-	return 0;
+	return 1;
 }
 
 /************************************************************************

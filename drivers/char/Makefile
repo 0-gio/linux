@@ -112,8 +112,23 @@ obj-$(CONFIG_TCG_TPM)		+= tpm/
 obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
 obj-$(CONFIG_RAMOOPS)		+= ramoops.o
 
+obj-$(CONFIG_RALINK_GPIO)	+= ralink_gpio.o
+obj-$(CONFIG_RALINK_HSDMA)	+= hs_dma.o
+#obj-$(CONFIG_RALINK_HSDMA)	+= hs_dma_test.o
+#obj-$(CONFIG_RALINK_HSDMA)	+= mem_test.o
+obj-$(CONFIG_RALINK_GDMA)	+= ralink_gdma.o 
+#obj-$(CONFIG_RALINK_GDMA)	+= gdma_test.o
+obj-$(CONFIG_RALINK_SPI) 	+= spi_drv.o 
+obj-$(CONFIG_RALINK_I2C) 	+= i2c_drv.o
+obj-$(CONFIG_RALINK_PCM)	+= pcm/
+obj-$(CONFIG_RALINK_I2S)	+= i2s/
+obj-$(CONFIG_RALINK_SPDIF)      += spdif/
+
 obj-$(CONFIG_JS_RTC)		+= js-rtc.o
 js-rtc-y = rtc.o
+
+# BUFFALO LED driver
+obj-$(CONFIG_MELINITSW)         += mel_initsw.o
 
 # Files generated that shall be removed upon make clean
 clean-files := consolemap_deftbl.c defkeymap.c

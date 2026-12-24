@@ -30,6 +30,10 @@
 #include <net/netfilter/nf_log.h>
 #include "../../netfilter/xt_repldata.h"
 
+#if defined(CONFIG_BUFFALO) && defined(CONFIG_NF_CONNTRACK)
+#include <net/netfilter/nf_conntrack.h>
+#endif
+
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Netfilter Core Team <coreteam@netfilter.org>");
 MODULE_DESCRIPTION("IPv4 packet filter");
@@ -37,6 +41,10 @@ MODULE_DESCRIPTION("IPv4 packet filter");
 /*#define DEBUG_IP_FIREWALL*/
 /*#define DEBUG_ALLOW_ALL*/ /* Useful for remote debugging */
 /*#define DEBUG_IP_FIREWALL_USER*/
+
+#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
+unsigned char wan_name[IFNAMSIZ];
+#endif
 
 #ifdef DEBUG_IP_FIREWALL
 #define dprintf(format, args...) pr_info(format , ## args)
@@ -105,7 +113,17 @@ ip_packet_match(const struct iphdr *ip,
 		return false;
 	}
 
+#ifdef CONFIG_BUFFALO
+	ret = 1;
+	if( strlen(indev) == strlen(ipinfo->iniface) 
+	    || strlen(ipinfo->iniface) == 0
+	)
+	{
+#endif //CONFIG_BUFFALO
 	ret = ifname_compare_aligned(indev, ipinfo->iniface, ipinfo->iniface_mask);
+#ifdef CONFIG_BUFFALO
+	}
+#endif // CONFIG_BUFFALO
 
 	if (FWINV(ret != 0, IPT_INV_VIA_IN)) {
 		dprintf("VIA in mismatch (%s vs %s).%s\n",
@@ -113,14 +131,34 @@ ip_packet_match(const struct iphdr *ip,
 			ipinfo->invflags&IPT_INV_VIA_IN ?" (INV)":"");
 		return false;
 	}
+	else {
+		dprintf("VIA in match (%s vs %s).%s\n",
+			indev, ipinfo->iniface,
+			ipinfo->invflags&IPT_INV_VIA_IN ?" (INV)":"");
+	}
 
+#ifdef CONFIG_BUFFALO
+	ret = 1;
+	if( strlen(outdev) == strlen(ipinfo->outiface) 
+	    || strlen(ipinfo->outiface) == 0
+	)
+	{
+#endif //CONFIG_BUFFALO
 	ret = ifname_compare_aligned(outdev, ipinfo->outiface, ipinfo->outiface_mask);
+#ifdef CONFIG_BUFFALO
+	}
+#endif // CONFIG_BUFFALO
 
 	if (FWINV(ret != 0, IPT_INV_VIA_OUT)) {
 		dprintf("VIA out mismatch (%s vs %s).%s\n",
 			outdev, ipinfo->outiface,
 			ipinfo->invflags&IPT_INV_VIA_OUT ?" (INV)":"");
 		return false;
+	}
+	else {
+		dprintf("VIA out match (%s vs %s).%s\n",
+			outdev, ipinfo->outiface,
+			ipinfo->invflags&IPT_INV_VIA_OUT ?" (INV)":"");
 	}
 
 	/* Check specific protocol */
@@ -1227,6 +1265,49 @@ __do_replace(struct net *net, const char *name, unsigned int valid_hooks,
 	if (!oldinfo)
 		goto put_module;
 
+#if defined(CONFIG_BUFFALO) && defined(CONFIG_NF_CONNTRACK)
+	/*** only [nat table replace] ***/
+	if (name && (0 == memcmp(name, "nat", 3/* nat */))) {
+		unsigned int iSizeCnt=0;
+		int iOldInfoFind = 0, iNewInfoFind = 0;
+		void	*get_loc_cpu_old_entry, *get_loc_cpu_new_entry;
+		struct	ipt_entry		*get_old_entry,  *get_new_entry;
+		struct	ipt_entry_target	*get_old_target, *get_new_target;
+
+		get_loc_cpu_old_entry = oldinfo->entries[raw_smp_processor_id()];
+		if (get_loc_cpu_old_entry) {
+			for (iSizeCnt = 0; iSizeCnt < oldinfo->size; iSizeCnt +=get_old_entry->next_offset) {
+				get_old_entry = (struct ipt_entry *)(get_loc_cpu_old_entry + iSizeCnt);
+				get_old_target = ipt_get_target(get_old_entry);
+				if (get_old_target && get_old_target->u.kernel.target->name) {
+					if (0 == strncmp("MASQUERADE", get_old_target->u.kernel.target->name, 10)) {
+						iOldInfoFind = 1;
+					}
+				}
+			}
+		}
+
+		get_loc_cpu_new_entry = newinfo->entries[raw_smp_processor_id()];
+		if (get_loc_cpu_new_entry) {
+			for (iSizeCnt = 0; iSizeCnt < newinfo->size; iSizeCnt +=get_new_entry->next_offset) {
+				get_new_entry = (struct ipt_entry *)(get_loc_cpu_new_entry + iSizeCnt);
+				get_new_target = ipt_get_target(get_new_entry);
+				if (get_new_target && get_new_target->u.kernel.target->name) {
+					if (0 == strncmp("MASQUERADE", get_new_target->u.kernel.target->name, 10)) {
+						iNewInfoFind = 1;
+					}
+				}
+			}
+		}
+
+		// When MASQUERADE rule is none to adding
+		if (iOldInfoFind == 0 && iNewInfoFind == 1) {
+			printk(KERN_INFO"cleanup /proc/net/nf_conntrack \n");
+			nf_conntrack_flush_report(net, 0, 0);
+		}
+	}
+#endif /* defined(CONFIG_BUFFALO) && defined(CONFIG_NF_CONNTRACK) */
+
 	/* Update module usage count based on number of rules */
 	duprintf("do_replace: oldnum=%u, initnum=%u, newnum=%u\n",
 		oldinfo->number, oldinfo->initial_entries, newinfo->number);
@@ -1326,6 +1407,10 @@ do_add_counters(struct net *net, const void __user *user,
 	int ret = 0;
 	void *loc_cpu_entry;
 	struct ipt_entry *iter;
+#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
+	struct ipt_entry_target *f;
+#endif
+
 #ifdef CONFIG_COMPAT
 	struct compat_xt_counters_info compat_tmp;
 
@@ -1384,8 +1469,15 @@ do_add_counters(struct net *net, const void __user *user,
 	loc_cpu_entry = private->entries[curcpu];
 	xt_info_wrlock(curcpu);
 	xt_entry_foreach(iter, loc_cpu_entry, private->size) {
-		ADD_COUNTER(iter->counters, paddc[i].bcnt, paddc[i].pcnt);
-		++i;
+#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
+	    f=ipt_get_target(iter);
+	    if(strcmp(f->u.kernel.target->name,"MASQUERADE")==0 && strlen(iter->ip.outiface)!=0) {
+		memset(wan_name,0,sizeof(wan_name));
+		memcpy(wan_name,iter->ip.outiface, strlen(iter->ip.outiface));
+	    }
+#endif
+	    ADD_COUNTER(iter->counters, paddc[i].bcnt, paddc[i].pcnt);
+	    ++i;
 	}
 	xt_info_wrunlock(curcpu);
  unlock_up_free:
@@ -2257,7 +2349,15 @@ static int __init ip_tables_init(void)
 	if (ret < 0)
 		goto err5;
 
-	pr_info("(C) 2000-2006 Netfilter Core Team\n");
+	pr_info("(C) 2000-2006 Netfilter Core Team, ");
+#if defined (CONFIG_NAT_FCONE)
+	printk("Type=Fully Cone\n");
+#elif defined (CONFIG_NAT_RCONE)
+	printk("Type=Restricted Cone\n");
+#else
+	printk("Type=Linux\n");
+#endif
+
 	return 0;
 
 err5:

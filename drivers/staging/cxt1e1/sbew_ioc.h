@@ -1,5 +1,5 @@
 /*
- * $Id: sbew_ioc.h,v 1.0 2005/09/28 00:10:10 rickd PMCC4_3_1B $
+ * $Id: //WIFI_SOC/MP/SDK_4_2_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/staging/cxt1e1/sbew_ioc.h#1 $
  */
 
 #ifndef _INC_SBEWIOC_H_
@@ -25,9 +25,9 @@
  *
  *-----------------------------------------------------------------------------
  * RCS info:
- * RCS revision: $Revision: 1.0 $
- * Last changed on $Date: 2005/09/28 00:10:10 $
- * Changed by $Author: rickd $
+ * RCS revision: $Revision: #1 $
+ * Last changed on $Date: 2013/09/10 $
+ * Changed by $Author: bruce.chang $
  *-----------------------------------------------------------------------------
  * $Log: sbew_ioc.h,v $
  * Revision 1.0  2005/09/28 00:10:10  rickd

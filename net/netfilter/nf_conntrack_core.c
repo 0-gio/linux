@@ -46,7 +46,15 @@
 #include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_nat_core.h>
 
+#if  defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
+#include "../nat/hw_nat/ra_nat.h"
+#endif
+
 #define NF_CONNTRACK_VERSION	"0.5.0"
+
+#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
+extern char wan_name[IFNAMSIZ];
+#endif
 
 int (*nfnetlink_parse_nat_setup_hook)(struct nf_conn *ct,
 				      enum nf_nat_manip_type manip,
@@ -65,6 +73,14 @@ EXPORT_SYMBOL_GPL(nf_conntrack_max);
 DEFINE_PER_CPU(struct nf_conn, nf_conntrack_untracked);
 EXPORT_PER_CPU_SYMBOL(nf_conntrack_untracked);
 
+#ifdef CONFIG_BUFFALO
+#include <linux/if_arp.h>
+static void nf_init_bytecounter(void);
+static struct bytecnt_info* nf_find_bytecounter(unsigned char* hwaddr);
+extern uint64* nf_get_bytecount(struct nf_conn* ct, int recv);
+static void nf_dbgprint_bytecount(void);
+struct bytecnt_info* bclist;
+#endif
 static int nf_conntrack_hash_rnd_initted;
 static unsigned int nf_conntrack_hash_rnd;
 
@@ -74,6 +90,15 @@ static u_int32_t __hash_conntrack(const struct nf_conntrack_tuple *tuple,
 	unsigned int n;
 	u_int32_t h;
 
+#if defined (CONFIG_NAT_FCONE) /* Full Cone */
+        h = jhash((void *)tuple->dst.u3.all, sizeof(tuple->dst.u3.all),
+                    (tuple->dst.u.all << 16) | tuple->dst.protonum); //dst ip & port & protocol
+#elif defined (CONFIG_NAT_RCONE) /* Restricted Cone */
+        n = jhash((void *)tuple->src.u3.all, sizeof(tuple->src.u3.all), //src ip
+                   (tuple->src.l3num << 16));
+        h = jhash((void *)tuple->dst.u3.all, sizeof(tuple->dst.u3.all), //dst ip & dst port
+                  (tuple->dst.u.all << 16) | tuple->dst.protonum | n);
+#else
 	/* The direction must be ignored, so we hash everything up to the
 	 * destination ports (which is a multiple of 4) and treat the last
 	 * three bytes manually.
@@ -82,6 +107,7 @@ static u_int32_t __hash_conntrack(const struct nf_conntrack_tuple *tuple,
 	h = jhash2((u32 *)tuple, n,
 		   zone ^ rnd ^ (((__force __u16)tuple->dst.u.all << 16) |
 				 tuple->dst.protonum));
+#endif
 
 	return ((u64)h * size) >> 32;
 }
@@ -201,6 +227,13 @@ destroy_conntrack(struct nf_conntrack *nfct)
 	 * before connection is in the list, so we need to clean here,
 	 * too. */
 	nf_ct_remove_expectations(ct);
+
+#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
+	if(ct->layer7.app_proto)
+		kfree(ct->layer7.app_proto);
+	if(ct->layer7.app_data)
+	kfree(ct->layer7.app_data);
+#endif
 
 	/* We overload first tuple to link into unconfirmed list. */
 	if (!nf_ct_is_confirmed(ct)) {
@@ -328,6 +361,78 @@ begin:
 	return NULL;
 }
 EXPORT_SYMBOL_GPL(__nf_conntrack_find);
+
+/* Added by Steven Liu */
+#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
+
+struct nf_conntrack_tuple_hash *
+	__nf_cone_conntrack_find(struct net *net, u16 zone,
+		    const struct nf_conntrack_tuple *tuple)
+{
+    struct nf_conntrack_tuple_hash *h;
+    struct hlist_nulls_node *n;
+    unsigned int hash = hash_conntrack(net, zone, tuple);
+
+    /* Disable BHs the entire time since we normally need to disable them
+     * at least once for the stats anyway.
+     */
+    local_bh_disable();
+begin:
+    hlist_nulls_for_each_entry_rcu(h, n, &net->ct.hash[hash], hnnode) {
+	if (nf_ct_cone_tuple_equal(tuple, &h->tuple) &&
+		nf_ct_zone(nf_ct_tuplehash_to_ctrack(h)) == zone) {
+	    NF_CT_STAT_INC(net, found);
+	    local_bh_enable();
+	    return h;
+	}
+	NF_CT_STAT_INC(net, searched);
+    }
+    /*
+     * if the nulls value we got at the end of this lookup is
+     * not the expected one, we must restart lookup.
+     * We probably met an item that was moved to another chain.
+     */
+    if (get_nulls_value(n) != hash) {
+	NF_CT_STAT_INC(net, search_restart);
+	goto begin;
+    }
+    local_bh_enable();
+
+    return NULL;
+
+}
+
+/* Find a connection corresponding to a tuple. */
+struct nf_conntrack_tuple_hash *
+nf_cone_conntrack_find_get(struct net *net, u16 zone,
+		      const struct nf_conntrack_tuple *tuple)
+{
+    struct nf_conntrack_tuple_hash *h;
+    struct nf_conn *ct;
+
+    rcu_read_lock();
+begin:
+    h = __nf_cone_conntrack_find(net, zone, tuple);
+    if (h) {
+	ct = nf_ct_tuplehash_to_ctrack(h);
+	if (unlikely(nf_ct_is_dying(ct) ||
+		    !atomic_inc_not_zero(&ct->ct_general.use)))
+	    h = NULL;
+	else {
+	    if (unlikely(!nf_ct_cone_tuple_equal(tuple, &h->tuple) ||
+			nf_ct_zone(ct) != zone)) {
+		nf_ct_put(ct);
+		goto begin;
+	    }
+	}
+    }
+    rcu_read_unlock();
+
+    return h;
+}
+EXPORT_SYMBOL_GPL(nf_cone_conntrack_find_get);
+
+#endif
 
 /* Find a connection corresponding to a tuple. */
 struct nf_conntrack_tuple_hash *
@@ -683,7 +788,19 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 		pr_debug("Can't allocate conntrack.\n");
 		return (struct nf_conntrack_tuple_hash *)ct;
 	}
-
+#ifdef CONFIG_BUFFALO
+	{
+		struct ethhdr*          eth = NULL;
+		if (skb != NULL && skb->dev != NULL && skb->dev->type == ARPHRD_ETHER) {
+			if (skb_mac_header(skb) >= skb->head) {
+				if (skb_mac_header(skb) + ETH_HLEN <= skb->data) {
+					eth = eth_hdr(skb);
+					ct->bytecount = nf_find_bytecounter(eth->h_source);
+				}
+			}
+		}
+	}
+#endif
 	if (!l4proto->new(ct, skb, dataoff)) {
 		nf_conntrack_free(ct);
 		pr_debug("init conntrack: can't track with proto module\n");
@@ -764,7 +881,67 @@ resolve_normal_ct(struct net *net, struct nf_conn *tmpl,
 	}
 
 	/* look for tuple match */
+#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
+        /*
+         * Based on NAT treatments of UDP in RFC3489:
+         *
+         * 1)Full Cone: A full cone NAT is one where all requests from the
+         * same internal IP address and port are mapped to the same external
+         * IP address and port.  Furthermore, any external host can send a
+         * packet to the internal host, by sending a packet to the mapped
+         * external address.
+         *
+         * 2)Restricted Cone: A restricted cone NAT is one where all requests
+         * from the same internal IP address and port are mapped to the same
+         * external IP address and port.  Unlike a full cone NAT, an external
+         * host (with IP address X) can send a packet to the internal host
+         * only if the internal host had previously sent a packet to IP
+         * address X.
+         *
+         * 3)Port Restricted Cone: A port restricted cone NAT is like a
+         * restricted cone NAT, but the restriction includes port numbers.
+         * Specifically, an external host can send a packet, with source IP
+         * address X and source port P, to the internal host only if the
+         * internal host had previously sent a packet to IP address X and
+         * port P.
+         *
+         * 4)Symmetric: A symmetric NAT is one where all requests from the
+         * same internal IP address and port, to a specific destination IP
+         * address and port, are mapped to the same external IP address and
+         * port.  If the same host sends a packet with the same source
+         * address and port, but to a different destination, a different
+         * mapping is used.  Furthermore, only the external host that
+         * receives a packet can send a UDP packet back to the internal host.
+         *
+         *
+         *
+         *
+         * Original Linux NAT type is hybrid 'port restricted cone' and
+         * 'symmetric'. XBOX certificate recommands NAT type is 'fully cone'
+         * or 'restricted cone', so i patch the linux kernel to support
+         * this feature
+         * Tradition scenario from LAN->WAN:
+         *
+         *        (LAN)     (WAN)
+         * Client------>AP---------> Server
+         * -------------> (I)
+         *              -------------->(II)
+         *              <--------------(III)
+         * <------------- (IV)
+         *
+         */
+	/* CASE III */
+
+	if( (skb->dev!=NULL) && (strcmp(skb->dev->name, wan_name)==0) && 
+	    (l4proto->l4proto == IPPROTO_UDP) ) {
+	    h = nf_cone_conntrack_find_get(net, zone, &tuple);
+        }else{ /* CASE I.II.IV */
+	    h = nf_conntrack_find_get(net, zone, &tuple);
+        }
+#else //CONFIG_NAT_LINUX
 	h = nf_conntrack_find_get(net, zone, &tuple);
+#endif
+
 	if (!h) {
 		h = init_conntrack(net, tmpl, &tuple, l3proto, l4proto,
 				   skb, dataoff);
@@ -805,6 +982,9 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 		struct sk_buff *skb)
 {
 	struct nf_conn *ct, *tmpl = NULL;
+#if defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
+	struct nf_conn_help *help;
+#endif
 	enum ip_conntrack_info ctinfo;
 	struct nf_conntrack_l3proto *l3proto;
 	struct nf_conntrack_l4proto *l4proto;
@@ -883,6 +1063,25 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 		goto out;
 	}
 
+#if  defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
+	help = nfct_help(ct);
+	if (help && help->helper) {
+            if( IS_SPACE_AVAILABLED(skb) &&
+                    ((FOE_MAGIC_TAG(skb) == FOE_MAGIC_PCI) ||
+                     (FOE_MAGIC_TAG(skb) == FOE_MAGIC_WLAN) ||
+                     (FOE_MAGIC_TAG(skb) == FOE_MAGIC_GE))){
+                    FOE_ALG(skb)=1;
+            }
+        }
+#endif
+#ifdef CONFIG_BUFFALO
+	{
+		uint64* counter;
+		if((counter = nf_get_bytecount(ct, set_reply)) != NULL) {
+			*counter += (uint64)skb->len;
+		}
+	}
+#endif
 	if (set_reply && !test_and_set_bit(IPS_SEEN_REPLY_BIT, &ct->status))
 		nf_conntrack_event_cache(IPCT_REPLY, ct);
 out:
@@ -1451,6 +1650,9 @@ static int nf_conntrack_init_net(struct net *net)
 	if (ret < 0)
 		goto err_ecache;
 
+#ifdef CONFIG_BUFFALO
+	nf_init_bytecounter();
+#endif
 	return 0;
 
 err_ecache:
@@ -1504,3 +1706,186 @@ out_net:
 out_init_net:
 	return ret;
 }
+#ifdef CONFIG_BUFFALO
+// ------------------------------------------------------------------------------
+// Byte counter for Device control
+// ------------------------------------------------------------------------------
+#define BYTECOUNTER_AGING_TIME   (10 * 60 * HZ)
+// ------------------------------------------------------------------------------
+static void *nf_bytecount_seq_start(struct seq_file *seq, loff_t *pos)
+{
+//	struct bytecnt_info* t;
+	return (void*)((*pos < BYTECOUNTER_MAX) ? &(bclist[*pos]) : NULL);
+}
+// ------------------------------------------------------------------------------
+static void *nf_bytecount_seq_next(struct seq_file *s, void *v, loff_t *pos)
+{
+//	struct bytecnt_info* t;
+	(*pos)++;
+	return (void*)((*pos < BYTECOUNTER_MAX) ? &(bclist[*pos]) : NULL);
+}
+// ------------------------------------------------------------------------------
+static int nf_bytecount_seq_show(struct seq_file *s, void *v)
+{
+	int i;
+	int ret=0;
+	struct bytecnt_info* t = (struct bytecnt_info*)v;
+	struct bytecnt_resp  r;
+	unsigned long now;
+	uint64   txcnt[BYTECOUNTER_TYPE_MAX];
+	uint64   rxcnt[BYTECOUNTER_TYPE_MAX];
+
+	if(t->expired != 0) {
+		/*
+		if(seq_printf(s, "%02X:%02X:%02X:%02X:%02X:%02X rx %lld kbytes / tx %lld kbytes\n",
+			t->hwaddr[0], t->hwaddr[1], t->hwaddr[2], 
+			t->hwaddr[3], t->hwaddr[4], t->hwaddr[5], 
+			(t->rxcnt[0]+t->rxcnt[1]+t->rxcnt[2]+t->rxcnt[3]+t->rxcnt[4]+t->rxcnt[5])/1024,
+			(t->txcnt[0]+t->txcnt[1]+t->txcnt[2]+t->txcnt[3]+t->txcnt[4]+t->rxcnt[5])/1024) == 0) 
+			ret = 0;
+		*/
+		memcpy(txcnt, t->txcnt, sizeof(txcnt));
+		memcpy(rxcnt, t->rxcnt, sizeof(rxcnt));
+		now = jiffies;
+		if(now > t->latest && (now - t->latest) < (3 * 60 * HZ)) {
+			memcpy(r.hwaddr, t->hwaddr, ETH_ALEN);
+			for(i=0;i<BYTECOUNTER_TYPE_MAX;++i) {
+				r.txcnt[i] = txcnt[i] - t->txbak[i];
+				r.rxcnt[i] = rxcnt[i] - t->rxbak[i];
+			}
+			r.time = jiffies_to_msecs(now - t->latest);
+			ret = seq_write(s, &r, sizeof(r));
+		}
+		memcpy(t->txbak, txcnt, sizeof(txcnt));
+		memcpy(t->rxbak, rxcnt, sizeof(rxcnt));
+		t->latest = now;
+	}
+	return ret;
+}
+// ------------------------------------------------------------------------------
+static void nf_bytecount_seq_stop(struct seq_file *s, void *v)
+{
+	// nothing to do.
+	return;
+}
+// ------------------------------------------------------------------------------
+// ------------------------------------------------------------------------------
+static const struct seq_operations nf_bytecount_seq_ops = {
+	.start	= nf_bytecount_seq_start,
+	.next	= nf_bytecount_seq_next,
+	.stop	= nf_bytecount_seq_stop,
+	.show	= nf_bytecount_seq_show,
+};
+// ------------------------------------------------------------------------------
+static int nf_bytecount_open(struct inode *inode, struct file *file)
+{
+	int ret;
+	
+	ret = seq_open(file, &nf_bytecount_seq_ops);
+	if(ret < 0) {
+		printk("nf_bytecount open fail");
+	}
+	return ret;
+//	return single_open(file, nf_bytecount_show, NULL);
+}
+// ------------------------------------------------------------------------------
+static const struct file_operations nf_bytecount_file_ops = {
+	.owner	 = THIS_MODULE,
+	.open	 = nf_bytecount_open,
+	.read	 = seq_read,
+//	.write	 = nfinimark_write,
+	.llseek	 = seq_lseek,
+	.release = seq_release,
+};
+// ------------------------------------------------------------------------------
+static void nf_init_bytecounter(void)
+{
+	// struct bytecnt_info* bclist;
+	if((bclist = (struct bytecnt_info*) kmalloc( sizeof(struct bytecnt_info) * BYTECOUNTER_MAX, GFP_KERNEL)) != NULL) {
+		memset(bclist, 0, sizeof(struct bytecnt_info) * BYTECOUNTER_MAX);
+		printk("Bytecounter: allocated %u tables\n", BYTECOUNTER_MAX);
+	} else {
+		printk("Bytecounter: FATAL: can't allocated %u tables\n", BYTECOUNTER_MAX);
+	}
+#ifdef CONFIG_PROC_FS
+	if (!proc_create_data("nf_bytecount", 0444, proc_net_netfilter, &nf_bytecount_file_ops, NULL)) {
+		printk("OOPS! Can't Create ProcFS for nf_inimark\n");
+		return;
+	}
+#endif
+	return;
+}
+// ------------------------------------------------------------------------------
+static struct bytecnt_info* nf_find_bytecounter(unsigned char* hwaddr)
+{
+	struct bytecnt_info* expired = NULL;
+	struct bytecnt_info* oldest  = NULL;
+	struct bytecnt_info* target  = NULL;
+	unsigned char machead;
+	int i;
+	
+	if(hwaddr[0] & 0x01) return (NULL); // multicast packet is throw
+	machead = (hwaddr[0] & 0x02) ? (hwaddr[0] & 0xFD) : (hwaddr[0]); // erase virtual bit
+	
+	for(i=0; i<BYTECOUNTER_MAX; ++i) {
+		if(bclist[i].expired == 0) {
+			if(expired == NULL) expired = &bclist[i];
+		} else {
+			unsigned char* c = bclist[i].hwaddr;
+			if((c[0] & 0xFD) == machead
+			&& c[1] == hwaddr[1]
+			&& c[2] == hwaddr[2]
+			&& c[3] == hwaddr[3]
+			&& c[4] == hwaddr[4]
+			&& c[5] == hwaddr[5]) {
+				target = &bclist[i];
+				break;
+			}
+			if(time_after(jiffies, bclist[i].expired + BYTECOUNTER_AGING_TIME)) {
+				if(oldest == NULL
+				|| time_after(oldest->expired, bclist[i].expired) > 0)
+					oldest = &bclist[i];
+			}
+		}
+	}
+	if(!target) {
+		target = (expired != NULL) ? expired : ((oldest != NULL) ? oldest : NULL);
+		if(target) {
+			memcpy(target->hwaddr, hwaddr, ETH_ALEN);
+			target->latest = jiffies;
+		}
+	}
+	if(target) target->expired = jiffies;
+	return (target);
+}
+// ------------------------------------------------------------------------------
+extern uint64* nf_get_bytecount(struct nf_conn* ct, int recv)
+{
+	if(ct->bytecount) {
+		int type = GET_BYTECOUNTER_TYPE(ct->mark);
+//		printk("[%u/%u]", type, ct->mark);
+		return (recv) ? &(ct->bytecount->rxcnt[GET_BYTECOUNTER_TYPE(ct->mark)]) : &(ct->bytecount->txcnt[GET_BYTECOUNTER_TYPE(ct->mark)]);
+	}
+	return (NULL);
+}
+// ------------------------------------------------------------------------------
+static void nf_dbgprint_bytecount(void)
+{
+	struct bytecnt_info* t;
+	int                  i;
+	
+	for(i=0; i<BYTECOUNTER_MAX; ++i) {
+		if(bclist[i].expired) {
+			t = &(bclist[i]);
+			printk("%02X:%02X:%02X:%02X:%02X:%02X rx %lld kbytes / tx %lld kytes\n",
+				t->hwaddr[0], t->hwaddr[1], t->hwaddr[2], 
+				t->hwaddr[3], t->hwaddr[4], t->hwaddr[5], 
+				(t->rxcnt[0]+t->rxcnt[1]+t->rxcnt[2]+t->rxcnt[3]+t->rxcnt[4]+t->rxcnt[5])/1024,
+				(t->txcnt[0]+t->txcnt[1]+t->txcnt[2]+t->txcnt[3]+t->txcnt[4]+t->rxcnt[5])/1024
+			);
+		}
+	}
+}
+// ------------------------------------------------------------------------------
+// ------------------------------------------------------------------------------
+#endif // CONFIG_BUFFALO

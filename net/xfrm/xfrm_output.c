@@ -18,6 +18,9 @@
 #include <linux/spinlock.h>
 #include <net/dst.h>
 #include <net/xfrm.h>
+#if  defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
+#include "../nat/hw_nat/ra_nat.h"
+#endif
 
 static int xfrm_output2(struct sk_buff *skb);
 
@@ -84,17 +87,37 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 		x->curlft.packets++;
 
 		spin_unlock_bh(&x->lock);
+#if  defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
+		if( IS_SPACE_AVAILABLED(skb)  &&
+			((FOE_MAGIC_TAG(skb) == FOE_MAGIC_PCI) ||
+			(FOE_MAGIC_TAG(skb) == FOE_MAGIC_WLAN) ||
+			(FOE_MAGIC_TAG(skb) == FOE_MAGIC_GE))){
+			FOE_ALG(skb)=1;
+		}
+#endif
 
 		err = x->type->output(x, skb);
+#if defined (CONFIG_RALINK_HWCRYPTO) || defined (CONFIG_RALINK_HWCRYPTO_MODULE)
+		if (skb->protocol == htons(ETH_P_IP))
+		{	
+			if (err == 1)
+				return err;
+		}		
+#endif	
 		if (err == -EINPROGRESS)
 			goto out_exit;
 
 resume:
-		if (err) {
-			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTSTATEPROTOERROR);
-			goto error_nolock;
+#if defined (CONFIG_RALINK_HWCRYPTO) || defined (CONFIG_RALINK_HWCRYPTO_MODULE)
+		if (skb->protocol == htons(ETH_P_IPV6))
+#else	
+		{	
+			if (err) {
+				XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTSTATEPROTOERROR);
+				goto error_nolock;
+			}
 		}
-
+#endif
 		dst = skb_dst_pop(skb);
 		if (!dst) {
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTERROR);
@@ -137,7 +160,10 @@ int xfrm_output_resume(struct sk_buff *skb, int err)
 
 	if (err == -EINPROGRESS)
 		err = 0;
-
+#if defined (CONFIG_RALINK_HWCRYPTO) || defined (CONFIG_RALINK_HWCRYPTO_MODULE)
+	if (skb->protocol = htons(ETH_P_IP))
+		return 0;
+#endif	
 out:
 	return err;
 }

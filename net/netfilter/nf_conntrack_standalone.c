@@ -178,6 +178,18 @@ static int ct_seq_show(struct seq_file *s, void *v)
 		goto release;
 #endif
 
+#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
+	if(ct->layer7.app_proto &&
+           seq_printf(s, "l7proto=%s ", ct->layer7.app_proto))
+		return -ENOSPC;
+#endif
+
+#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
+	if(ct->layer7.app_proto &&
+           seq_printf(s, "l7proto=%s ", ct->layer7.app_proto))
+		return -ENOSPC;
+#endif
+
 	if (seq_printf(s, "use=%u\n", atomic_read(&ct->ct_general.use)))
 		goto release;
 
@@ -301,6 +313,15 @@ static const struct file_operations ct_cpu_seq_fops = {
 	.release = seq_release_net,
 };
 
+#ifdef CONFIG_BUFFALO
+int proc_nf_conntrack_flush(char *page, char **start, off_t off, int count, int *eof, void *data)
+{
+	printk(KERN_INFO"cleanup /proc/net/nf_conntrack \n");
+	nf_conntrack_flush_report(&init_net, 0, 0);
+	return 0;
+}
+#endif
+
 static int nf_conntrack_standalone_init_proc(struct net *net)
 {
 	struct proc_dir_entry *pde;
@@ -313,11 +334,24 @@ static int nf_conntrack_standalone_init_proc(struct net *net)
 			  &ct_cpu_seq_fops);
 	if (!pde)
 		goto out_stat_nf_conntrack;
+#ifdef CONFIG_BUFFALO
+	struct proc_dir_entry *res = create_proc_entry("nf_conntrack_flush", 0440, proc_net_netfilter); // read-only
+	if (!res)
+		goto out_nf_conntrack;
+	else {
+		res->read_proc  = proc_nf_conntrack_flush;
+		res->write_proc = NULL;
+	}
+#endif
+
 	return 0;
 
 out_stat_nf_conntrack:
 	proc_net_remove(net, "nf_conntrack");
 out_nf_conntrack:
+#ifdef CONFIG_BUFFALO
+	proc_net_remove(net, "nf_conntrack_flush");
+#endif
 	return -ENOMEM;
 }
 
@@ -325,6 +359,9 @@ static void nf_conntrack_standalone_fini_proc(struct net *net)
 {
 	remove_proc_entry("nf_conntrack", net->proc_net_stat);
 	proc_net_remove(net, "nf_conntrack");
+#ifdef CONFIG_BUFFALO
+	proc_net_remove(net, "nf_conntrack_flush");
+#endif
 }
 #else
 static int nf_conntrack_standalone_init_proc(struct net *net)

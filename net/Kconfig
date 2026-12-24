@@ -50,6 +50,12 @@ source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
 source "net/iucv/Kconfig"
 
+config BUFFALO
+	bool "Buffalo specail features"
+	default y
+	help
+	  Buffalo specail features support.
+
 config INET
 	bool "TCP/IP networking"
 	---help---

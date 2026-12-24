@@ -140,6 +140,9 @@ struct sk_buff *br_handle_frame(struct sk_buff *skb)
 	struct net_bridge_port *p;
 	const unsigned char *dest = eth_hdr(skb)->h_dest;
 	int (*rhook)(struct sk_buff *skb);
+#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
+	struct sk_buff *skb2 = NULL;
+#endif
 
 	if (skb->pkt_type == PACKET_LOOPBACK)
 		return skb;
@@ -172,6 +175,20 @@ struct sk_buff *br_handle_frame(struct sk_buff *skb)
 forward:
 	switch (p->state) {
 	case BR_STATE_FORWARDING:
+#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
+		if ((p->rule & BRCTL_RULE_FORWARD_MASK) != BRCTL_RULE_FORWARD_ALL) {
+			int need_clone = PATH_THROW_FORWARD;
+			if ((need_clone = br_check_rule(p, skb, p->rule, BR_PATH_THROW_TIMING_RX)) == PATH_THROW_DONT_FORWARD) {
+				return skb;
+			}
+			if (need_clone == PATH_THROW_NEED_CLONE) {
+				if ((skb2 = skb_clone(skb, GFP_ATOMIC)) == NULL) {
+					printk("don't make skb clone!!!\n");
+					return skb;
+				}
+			}
+		}
+#endif
 		rhook = rcu_dereference(br_should_route_hook);
 		if (rhook != NULL) {
 			if (rhook(skb))
@@ -190,5 +207,9 @@ forward:
 drop:
 		kfree_skb(skb);
 	}
+#ifdef CONFIG_BUFFALO /* for IPv6/PPPoE Path throw */
+	return skb2 ? skb2 : NULL;
+#else
 	return NULL;
+#endif
 }

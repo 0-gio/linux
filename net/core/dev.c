@@ -98,6 +98,9 @@
 #include <net/net_namespace.h>
 #include <net/sock.h>
 #include <linux/rtnetlink.h>
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+#include <linux/imq.h>
+#endif
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/stat.h>
@@ -131,6 +134,11 @@
 #include <linux/pci.h>
 
 #include "net-sysfs.h"
+#if 1 //def CONFIG_NET_PPPOE_IPV6_PTHROUGH
+ extern int private_pthrough(struct sk_buff *skb);
+ extern int pthrough_create_proc_entry(void);
+ extern void pthrough_remove_proc_entry(void);
+#endif
 
 /* Instead of increasing this, you should create a hash table. */
 #define MAX_GRO_SKBS 8
@@ -1942,7 +1950,11 @@ int dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 	int rc = NETDEV_TX_OK;
 
 	if (likely(!skb->next)) {
-		if (!list_empty(&ptype_all))
+		if (!list_empty(&ptype_all)
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+			&& !(skb->imq_flags & IMQ_F_ENQUEUE)
+#endif
+		   )	
 			dev_queue_xmit_nit(skb, dev);
 
 		/*
@@ -2054,8 +2066,7 @@ static inline u16 dev_cap_txqueue(struct net_device *dev, u16 queue_index)
 	return queue_index;
 }
 
-static struct netdev_queue *dev_pick_tx(struct net_device *dev,
-					struct sk_buff *skb)
+struct netdev_queue *dev_pick_tx(struct net_device *dev, struct sk_buff *skb)
 {
 	int queue_index;
 	const struct net_device_ops *ops = dev->netdev_ops;
@@ -2084,7 +2095,7 @@ static struct netdev_queue *dev_pick_tx(struct net_device *dev,
 	skb_set_queue_mapping(skb, queue_index);
 	return netdev_get_tx_queue(dev, queue_index);
 }
-
+EXPORT_SYMBOL(dev_pick_tx);
 static inline int __dev_xmit_skb(struct sk_buff *skb, struct Qdisc *q,
 				 struct net_device *dev,
 				 struct netdev_queue *txq)
@@ -2867,6 +2878,13 @@ static int __netif_receive_skb(struct sk_buff *skb)
 	pt_prev = NULL;
 
 	rcu_read_lock();
+
+#if 1 //def CONFIG_NET_PPPOE_IPV6_PTHROUGH
+    if (private_pthrough(skb)) {
+        ret = NET_RX_SUCCESS;
+        goto out;
+    }
+#endif
 
 #ifdef CONFIG_NET_CLS_ACT
 	if (skb->tc_verd & TC_NCLS) {
@@ -3963,9 +3981,17 @@ static int __net_init dev_proc_net_init(struct net *net)
 
 	if (wext_proc_init(net))
 		goto out_ptype;
+#if 1 //def CONFIG_NET_PPPOE_IPV6_PTHROUGH
+    if (pthrough_create_proc_entry())
+		goto out_pthrough;
+#endif /* CONFIG_NET_PPPOE_IPV6_PTHROUGH */
 	rc = 0;
 out:
 	return rc;
+#if 1 //def CONFIG_NET_PPPOE_IPV6_PTHROUGH
+out_pthrough:
+        pthrough_remove_proc_entry();
+#endif /* CONFIG_NET_PPPOE_IPV6_PTHROUGH */
 out_ptype:
 	proc_net_remove(net, "ptype");
 out_softnet:
@@ -4645,6 +4671,7 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 		return ret;
 
 	case SIOCETHTOOL:
+#ifdef CONFIG_ETHTOOL
 		dev_load(net, ifr.ifr_name);
 		rtnl_lock();
 		ret = dev_ethtool(net, &ifr);
@@ -4657,7 +4684,9 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 				ret = -EFAULT;
 		}
 		return ret;
-
+#else
+			return -EINVAL;
+#endif
 	/*
 	 *	These ioctl calls:
 	 *	- require superuser power.

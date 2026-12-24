@@ -1530,6 +1530,11 @@ static int __init nf_conntrack_sip_init(void)
 
 		for (j = 0; j < ARRAY_SIZE(sip[i]); j++) {
 			sip[i][j].tuple.src.u.udp.port = htons(ports[i]);
+
+			sip[i][j].tuple.src.l3num = 0xFFFF;
+			sip[i][j].tuple.src.u.udp.port = htons(0xFFFF);
+			sip[i][j].tuple.dst.protonum = 0xFF;
+			
 			sip[i][j].expect_policy = sip_exp_policy;
 			sip[i][j].expect_class_max = SIP_EXPECT_MAX;
 			sip[i][j].me = THIS_MODULE;
