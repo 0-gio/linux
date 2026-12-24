@@ -346,7 +346,7 @@ struct fault_env {
 /*
  * These are the virtual MM functions - opening of an area, closing and
  * unmapping it (needed to keep files on disk up-to-date etc), pointer
- * to the functions called when a no-page or a wp-page exception occurs. 
+ * to the functions called when a no-page or a wp-page exception occurs.
  */
 struct vm_operations_struct {
 	void (*open)(struct vm_area_struct * area);
@@ -572,7 +572,10 @@ void __put_page(struct page *page);
 
 void put_pages_list(struct list_head *pages);
 
-void split_page(struct page *page, unsigned int order);
+
+void __split_page(struct page *page, unsigned int order, unsigned long pc);
+
+#define split_page(page, order)	__split_page(page, order, _RET_IP_)
 
 /*
  * Compound pages have a destructor function.  Provide a
@@ -2141,7 +2144,12 @@ int write_one_page(struct page *page, int wait);
 void task_dirty_inc(struct task_struct *tsk);
 
 /* readahead.c */
-#define VM_MAX_READAHEAD	128	/* kbytes */
+#if defined (CONFIG_AVM_KERNEL)
+	/* 20160420 AVM/WK larger USB storage transfers for more speed */
+	#define VM_MAX_READAHEAD	512	/* kbytes */
+#else
+	#define VM_MAX_READAHEAD	128	/* kbytes */
+#endif
 #define VM_MIN_READAHEAD	16	/* kbytes (includes current page) */
 
 int force_page_cache_readahead(struct address_space *mapping, struct file *filp,
@@ -2513,6 +2521,12 @@ static inline bool page_is_guard(struct page *page) { return false; }
 void __init setup_nr_node_ids(void);
 #else
 static inline void setup_nr_node_ids(void) {}
+#endif
+
+#ifdef CONFIG_MTD_AVM_MTDRAM
+int __init avm_mtdram_mem_reserve(void);
+#else
+static inline int avm_mtdram_mem_reserve(void) { return 0; }
 #endif
 
 #endif /* __KERNEL__ */
