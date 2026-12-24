@@ -89,3 +89,8 @@ config USB_OTG_BLACKLIST_HUB
 	  and software costs by not supporting external hubs.  So
 	  are "Embedded Hosts" that don't offer OTG support.
 
+config USB_BUS_STATS
+       bool "Account USB BUS traffic"
+       depends on USB
+       default n
+

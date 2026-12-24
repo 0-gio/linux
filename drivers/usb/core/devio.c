@@ -648,6 +648,8 @@ static int claimintf(struct dev_state *ps, unsigned int ifnum)
 		err = usb_driver_claim_interface(&usbfs_driver, intf, ps);
 	if (err == 0)
 		set_bit(ifnum, &ps->ifclaimed);
+	else if (!strcmp(intf->dev.driver->name, "usblp"))	// patch for U2EC
+		err = 0;					// patch for U2EC
 	return err;
 }
 
@@ -2064,10 +2066,12 @@ static long usbdev_do_ioctl(struct file *file, unsigned int cmd,
 		break;
 
 	case USBDEVFS_CLEAR_HALT:
+#if 0
 		snoop(&dev->dev, "%s: CLEAR_HALT\n", __func__);
 		ret = proc_clearhalt(ps, p);
 		if (ret >= 0)
 			inode->i_mtime = CURRENT_TIME;
+#endif
 		break;
 
 	case USBDEVFS_GETDRIVER:

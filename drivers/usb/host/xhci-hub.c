@@ -958,7 +958,8 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			spin_lock_irqsave(&xhci->lock, flags);
 			break;
 		case USB_PORT_FEAT_RESET:
-			temp = (temp | PORT_RESET);
+			xhci_dbg(xhci, "Patch - Add clear PLC\n");
+                        temp = (temp | PORT_RESET | 0x400000);
 			writel(temp, port_array[wIndex]);
 
 			temp = readl(port_array[wIndex]);

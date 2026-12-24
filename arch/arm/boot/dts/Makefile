@@ -119,9 +119,6 @@ dtb-$(CONFIG_ARCH_KIRKWOOD) += kirkwood-cloudbox.dtb \
 	kirkwood-ts219-6282.dtb
 dtb-$(CONFIG_ARCH_MARCO) += marco-evb.dtb
 dtb-$(CONFIG_ARCH_MOXART) += moxart-uc7112lx.dtb
-dtb-$(CONFIG_ARCH_MSM) += qcom-msm8660-surf.dtb \
-	qcom-msm8960-cdp.dtb \
-	qcom-apq8074-dragonboard.dtb
 dtb-$(CONFIG_ARCH_MVEBU) += armada-370-db.dtb \
 	armada-370-mirabox.dtb \
 	armada-370-netgear-rn102.dtb \
@@ -234,6 +231,63 @@ dtb-$(CONFIG_ARCH_OMAP2PLUS) += omap2420-h4.dtb \
 	dra7-evm.dtb
 dtb-$(CONFIG_ARCH_ORION5X) += orion5x-lacie-ethernet-disk-mini-v2.dtb
 dtb-$(CONFIG_ARCH_PRIMA2) += prima2-evb.dtb
+dtb-$(CONFIG_ARCH_QCOM) += \
+	qcom-apq8064-ifc6410.dtb \
+	qcom-apq8074-dragonboard.dtb \
+	qcom-apq8084-mtp.dtb \
+	qcom-ipq8064-ap148.dtb \
+	qcom-ipq8064-ap148_1xx.dtb \
+	qcom-ipq8064-db149.dtb \
+	qcom-ipq8064-v2.0-db149.dtb \
+	qcom-ipq8064-v3.0-db149.dtb \
+	qcom-ipq8064-v2.0-ap148.dtb \
+	qcom-ipq8064-v3.0-ap148.dtb \
+	qcom-ipq8064-v2.0-ap148_1xx.dtb \
+	qcom-ipq8064-v3.0-ap148_1xx.dtb \
+	qcom-ipq8064-storm.dtb \
+	qcom-ipq8064-whirlwind.dtb \
+	qcom-msm8660-surf.dtb \
+	qcom-msm8960-cdp.dtb \
+	qcom-ipq40xx-r3pc.dtb \
+	qcom-ipq40xx-r3pc-wifi.dtb \
+	qcom-ipq40xx-ap.dk01.1-c1.dtb \
+	qcom-ipq40xx-ap.dk01.1-c2.dtb \
+	qcom-ipq40xx-ap.dk01.1-c3.dtb \
+	qcom-ipq40xx-ap.dk04.1-c1.dtb \
+	qcom-ipq40xx-ap.dk06.1-c1.dtb \
+	qcom-ipq40xx-ap.dk07.1-c1.dtb \
+	qcom-ipq40xx-ap.dk07.1-c2.dtb \
+	qcom-ipq40xx-ap.dk07.1-c3.dtb \
+	qcom-ipq40xx-ap.dk04.1-c2.dtb \
+	qcom-ipq40xx-ap.dk04.1-c3.dtb \
+	qcom-ipq40xx-ap.dk04.1-c4.dtb \
+	qcom-ipq40xx-ap.dk04.1-c5.dtb \
+	qcom-ipq40xx-ap.dk05.1-c1.dtb \
+	qcom-ipq40xx-db.dk01.1-c1.dtb \
+	qcom-ipq40xx-db.dk02.1-c1.dtb \
+	qcom-ipq8064-ap145.dtb \
+	qcom-ipq8064-ap145_1xx.dtb \
+	qcom-ipq8064-v2.0-ap145_1xx.dtb \
+	qcom-ipq8064-v2.0-ap145.dtb \
+	qcom-ipq8064-ap161.dtb \
+	qcom-ipq8064-v2.0-ap161.dtb \
+	qcom-ipq8064-v3.0-ap161.dtb \
+	qcom-ipq8064-ap160.dtb \
+	qcom-ipq8064-v2.0-ap160.dtb \
+	qcom-ipq8064-v3.0-ap160.dtb \
+	qcom-ipq8064-ap160_2xx.dtb \
+	qcom-ipq8064-v2.0-ap160_2xx.dtb \
+	qcom-ipq8064-v3.0-ap160_2xx.dtb \
+	qcom-ipq8064-ak01.dtb \
+	qcom-ipq8064-v2.0-ak01.dtb \
+	qcom-ipq8064-v3.0-ak01.dtb \
+	qcom-ipq40xx-rt-ac58u.dtb \
+	qcom-ipq40xx-4g-ac53u.dtb \
+	qcom-ipq40xx-rt-ac82u.dtb \
+	qcom-ipq40xx-map-ac1300.dtb \
+	qcom-ipq40xx-vzw-ac1300.dtb \
+	qcom-ipq40xx-map-ac2200.dtb \
+	qcom-ipq40xx-map-ac3000.dtb
 dtb-$(CONFIG_ARCH_U8500) += ste-snowball.dtb \
 	ste-hrefprev60-stuib.dtb \
 	ste-hrefprev60-tvk.dtb \
