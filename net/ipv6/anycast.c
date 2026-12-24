@@ -72,7 +72,7 @@ int ipv6_sock_ac_join(struct sock *sk, int ifindex, struct in6_addr *addr)
 		return -EINVAL;
 
 	pac = sock_kmalloc(sk, sizeof(struct ipv6_ac_socklist), GFP_KERNEL);
-	if (pac == NULL)
+	if (!pac)
 		return -ENOMEM;
 	pac->acl_next = NULL;
 	ipv6_addr_copy(&pac->acl_addr, addr);
@@ -96,7 +96,7 @@ int ipv6_sock_ac_join(struct sock *sk, int ifindex, struct in6_addr *addr)
 	} else
 		dev = dev_get_by_index_rcu(net, ifindex);
 
-	if (dev == NULL) {
+	if (!dev) {
 		err = -ENODEV;
 		goto error;
 	}
@@ -261,7 +261,7 @@ int ipv6_dev_ac_inc(struct net_device *dev, struct in6_addr *addr)
 
 	idev = in6_dev_get(dev);
 
-	if (idev == NULL)
+	if (!idev)
 		return -EINVAL;
 
 	write_lock_bh(&idev->lock);
@@ -284,7 +284,7 @@ int ipv6_dev_ac_inc(struct net_device *dev, struct in6_addr *addr)
 
 	aca = kzalloc(sizeof(struct ifacaddr6), GFP_ATOMIC);
 
-	if (aca == NULL) {
+	if (!aca) {
 		err = -ENOMEM;
 		goto out;
 	}
@@ -362,7 +362,7 @@ static int ipv6_dev_ac_dec(struct net_device *dev, struct in6_addr *addr)
 {
 	struct inet6_dev *idev = __in6_dev_get(dev);
 
-	if (idev == NULL)
+	if (!idev)
 		return -ENODEV;
 	return __ipv6_dev_ac_dec(idev, addr);
 }
