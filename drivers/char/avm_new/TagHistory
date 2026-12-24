@@ -1,0 +1,112 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.40-r368-trunk-MEMUSAGE_IN_EVENT_CPU_IDLE
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+Ohio: um MemUsage in event_cpu_idle erweitert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.39-r365-trunk-REVERT__LED_Events_in_Archiv
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Letzten TAG rückgängig gemacht:
+Das Kopieren der avm_led_event.h ins Kernel-Archiv wird direkt in die Kernel-Sourcen eingebaut.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.38-r361-trunk-LED_Events_in_Archiv
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+avm_led_event.h wird jetzt nach archiv/tmp-0-release_kernel kopiert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.37-r295-trunk-EVENT_CPU_IDLE
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+GU_all:     Ohio: Event CPU-Idle
+
+            Notwendig fuer Tag gleichen Namens des avm_power-Treibers
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.36-r290-trunk-Sieben_Ports_im_Event
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+Andere Switches unterstuetzen bis zu sieben Ports.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.35-r264-trunk-MEMORY_ACCESS_FIX_OHIO_AR7
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: alle OHIO/AR7: Memory-Access-Fix
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.34-r251-trunk-ButtonConfig
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+    Pushbutton per Kernel Config
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.33-r229-trunk-SCHNITTSTELLEN_ABGLEICH_MIT_AVMPOWER
+| Erzeugt mit SVN-Tagger Version 3.26.
++----------------------------------------------------------------------+
+GU_RELEASE: Ohio(+Sangam)-Anlagen: nur mit diesem Tag ist der avm_power-Treiber ab Tag
+            svn://EmbeddedVM/home/SVN/drivers/power/tags/1.46-r145-trunk-TEMPERATURE_FOR_CTRLMGR 
+            uebersetzbar.
+            Fuer UR8 bereits alles ok, da dort avm_new auf eigenen Branch!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.32-r209-trunk-TEMPERATURE_EVENT_OHIO
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: Temperatur-Event auch fuer OHIO-Plattform (trunk!) - somit kann avm-power-Treiber ab Tag TEMPERATURE_EVENT_QS1
+            auch fuer Ohio-Plattform verwendet werden.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.31-r200-trunk-SIMPLE_PROFILING_FOR_OHIO
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: OHIO: - Simple-Profiling analog UR8 (Simple-Profile ist im Releasefall immer aus!)
+                  - Kernel ohne CONFIG_PROC_FS �bersetzbar
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.30-r180-trunk-TelefonProfile-Event
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_RELEASE: TelefonProfile als Event
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.29-r169-trunk-instr_pointer_finden
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+Erweiterung um Ausgabe des Userspace Instruction Pointer (ggf. Enlosschleife finden)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.28-r164-trunk-scheduler_debugs
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+Bei Reboot Ausgabe von ein wenig Scheduler Statistik
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/led/tags/1.27-r155-trunk-no_eth_details_event
+| Erzeugt mit SVN-Tagger Version 2.42.
++----------------------------------------------------------------------+
+Alle GUs: Passend zum CPMAC Ethernet-Event-Details entfernt
