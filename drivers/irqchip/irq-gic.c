@@ -47,6 +47,8 @@
 
 #include "irq-gic-common.h"
 
+#include <avm/profile/profile.h>
+
 #ifdef CONFIG_ARM64
 #include <asm/cpufeature.h>
 
@@ -90,7 +92,8 @@ struct gic_chip_data {
 
 #ifdef CONFIG_BL_SWITCHER
 
-static DEFINE_RAW_SPINLOCK(cpu_map_lock);
+DEFINE_RAW_SPINLOCK(cpu_map_lock);
+EXPORT_SYMBOL(cpu_map_lock);
 
 #define gic_lock_irqsave(f)		\
 	raw_spin_lock_irqsave(&cpu_map_lock, (f))
@@ -353,6 +356,8 @@ static void __exception_irq_entry gic_handle_irq(struct pt_regs *regs)
 	struct gic_chip_data *gic = &gic_data[0];
 	void __iomem *cpu_base = gic_data_cpu_base(gic);
 
+	avm_simple_profiling_enter_irq_context(regs->ARM_pc, regs->ARM_lr);
+
 	do {
 		irqstat = readl_relaxed(cpu_base + GIC_CPU_INTACK);
 		irqnr = irqstat & GICC_IAR_INT_ID_MASK;
@@ -377,7 +382,9 @@ static void __exception_irq_entry gic_handle_irq(struct pt_regs *regs)
 			 * Pairs with the write barrier in gic_raise_softirq
 			 */
 			smp_rmb();
+			avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, 0, irqnr);
 			handle_IPI(irqnr, regs);
+			avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, 0, irqnr);
 #endif
 			continue;
 		}
@@ -394,7 +401,9 @@ static void gic_handle_cascade_irq(struct irq_desc *desc)
 
 	chained_irq_enter(chip, desc);
 
+	_raw_spin_lock(&irq_controller_lock);
 	status = readl_relaxed(gic_data_cpu_base(chip_data) + GIC_CPU_INTACK);
+	_raw_spin_unlock(&irq_controller_lock);
 
 	gic_irq = (status & GICC_IAR_INT_ID_MASK);
 	if (gic_irq == GICC_INT_SPURIOUS)
@@ -820,7 +829,7 @@ static void gic_raise_softirq(const struct cpumask *mask, unsigned int irq)
 	dmb(ishst);
 
 	/* this always happens on GIC0 */
-	writel_relaxed(map << 16 | irq, gic_data_dist_base(&gic_data[0]) + GIC_DIST_SOFTINT);
+        writel_relaxed(map << 16 | (1 << 15) | irq, gic_data_dist_base(&gic_data[0]) + GIC_DIST_SOFTINT);
 
 	gic_unlock_irqrestore(flags);
 }
@@ -1027,6 +1036,24 @@ static int gic_irq_domain_translate(struct irq_domain *d,
 
 	return -EINVAL;
 }
+
+void gic_trigger_irq(unsigned int intr, unsigned int set)
+{
+	struct irq_desc *desc = irq_to_desc(intr);
+	struct irq_data *d = 0;
+	u32 mask = 0;
+
+	if (desc == NULL) return;
+	d = &desc->irq_data;
+	mask = 1 << (d->hwirq % 32);
+
+	if (set) {
+		writel_relaxed(mask, gic_dist_base(d) + GIC_DIST_PENDING_SET + (d->hwirq/ 32) * 4);
+	} else {
+		writel_relaxed(mask, gic_dist_base(d) + GIC_DIST_PENDING_CLEAR + (d->hwirq / 32) * 4);
+	}
+}
+EXPORT_SYMBOL(gic_trigger_irq);
 
 static int gic_starting_cpu(unsigned int cpu)
 {

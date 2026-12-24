@@ -59,9 +59,17 @@
 #include <asm/unwind.h>
 #include <asm/memblock.h>
 #include <asm/virt.h>
+#include <asm/kasan.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/mach_avm.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include "atags.h"
 
+#if defined(CONFIG_AVM_ENHANCED)
+#include <avm/enh/fw_info.h>
+#include <avm/enh/module_mem.h>
+#endif
 
 #if defined(CONFIG_FPE_NWFPE) || defined(CONFIG_FPE_FASTFPE)
 char fpe_type[8];
@@ -1141,12 +1149,18 @@ void __init setup_arch(char **cmdline_p)
 	early_ioremap_reset();
 
 	paging_init(mdesc);
+	kasan_init();
 	request_standard_resources(mdesc);
 
 	if (mdesc->restart)
 		arm_pm_restart = mdesc->restart;
 
-	unflatten_device_tree();
+	unflatten_and_copy_device_tree();
+
+#if defined(CONFIG_AVM_ENHANCED)
+	avm_fw_info_init();
+	avm_module_mem_init();
+#endif
 
 	arm_dt_init_cpu_maps();
 	psci_dt_init();

@@ -5,6 +5,12 @@
 
 menu "Character devices"
 
+# AVM(begin)
+source "drivers/char/avm_new/Kconfig"
+source "drivers/char/avm_net_trace/Kconfig"
+source "drivers/char/tffs/Kconfig"
+# AVM(end)
+
 source "drivers/tty/Kconfig"
 
 config DEVMEM
@@ -497,6 +503,7 @@ config UV_MMTIMER
 	  UV system timer.
 
 source "drivers/char/tpm/Kconfig"
+source "drivers/char/diag/Kconfig"
 
 config TELCLOCK
 	tristate "Telecom clock driver for ATCA SBC"

@@ -359,9 +359,11 @@ static int add_changeset_property(struct overlay_changeset *ovcs,
 						   new_prop);
 	}
 
+#ifndef CONFIG_AVM_OF_OVERLAY_CMDLINE
 	if (!of_node_check_flag(target->np, OF_OVERLAY))
 		pr_err("WARNING: memory leak will occur if overlay removed, property: %pOF/%s\n",
 		       target->np, new_prop->name);
+#endif
 
 	if (ret) {
 		kfree(new_prop->name);

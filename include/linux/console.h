@@ -157,6 +157,7 @@ struct console {
 	uint	ospeed;
 	void	*data;
 	struct	 console *next;
+	bool    pstore_console;
 };
 
 /*

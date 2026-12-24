@@ -401,4 +401,16 @@ config MTD_PISMO
 
 	  When built as a module, it will be called pismo.ko
 
+config MTD_AVM_MTDRAM
+	bool "AVM mtdram driver"
+	select MTD_RAM
+	help
+	  This enables the AVM mtdram driver.
+
+	  This understands the commandline parameters mtdram1=<start>,<end> and
+	  mtdram=<name>,<start>,<end>. The former will provide an mtd device
+	  "update-image.0" which is backed by the phsyical mem area
+	  <start>-<end>. the latter will do the same but will use <name> as
+	  name.
+
 endmenu

@@ -52,3 +52,10 @@ js-rtc-y = rtc.o
 obj-$(CONFIG_XILLYBUS)		+= xillybus/
 obj-$(CONFIG_POWERNV_OP_PANEL)	+= powernv-op-panel.o
 obj-$(CONFIG_ADI)		+= adi.o
+obj-$(CONFIG_DIAG_CHAR)         += diag/
+
+# AVM(begin)
+obj-$(CONFIG_AVM_SAMMEL)        += avm_new/
+obj-$(CONFIG_TFFS)              += tffs/
+obj-$(CONFIG_AVM_NET_TRACE)     += avm_net_trace/
+# AVM(end)
