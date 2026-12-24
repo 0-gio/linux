@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include <arm64/qcom/Fritz_Box_HW315.dts>
+
+/ {
+	model = "FRITZ!Repeater 6700 Pro";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "315";
+		subrevision = "1";
+	};
+};
+
+&avm_wkk_extra_resets{
+	gpios = <&tlmm 22 GPIO_ACTIVE_LOW>, <&tlmm 20 GPIO_ACTIVE_LOW>;
+};
+
+&avm_wkk_extra_reset_pins{
+	wkk_5g_lo_pin {
+		pins = "gpio20";
+	};
+
+	wkk_5g_hi_pin {
+		pins = "gpio22";
+	};
+};
+
+&wifi1 {
+    board_id = <0x0011>;
+};
+
+&wifi2 {
+    board_id = <0x0012>;
+};
