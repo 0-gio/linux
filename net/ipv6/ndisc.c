@@ -594,6 +594,7 @@ void ndisc_send_ns(struct net_device *dev, const struct in6_addr *solicit,
 
 	ndisc_send_skb(skb, daddr, saddr);
 }
+EXPORT_SYMBOL(ndisc_send_ns);
 
 void ndisc_send_rs(struct net_device *dev, const struct in6_addr *saddr,
 		   const struct in6_addr *daddr)
@@ -1171,6 +1172,13 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 	if (old_if_flags != in6_dev->if_flags)
 		send_ifinfo_notify = true;
 
+#ifdef CONFIG_TP_IMAGE	  
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+	in6_dev->cnf.ndisc_mbit = ra_msg->icmph.icmp6_addrconf_managed ? 1 : 0;
+	in6_dev->cnf.ndisc_obit = ra_msg->icmph.icmp6_addrconf_other ? 1 : 0;
+#endif
+#endif /* CONFIG_TP_IMAGE */
+
 	if (!in6_dev->cnf.accept_ra_defrtr) {
 		ND_PRINTK(2, info,
 			  "RA: %s, defrtr is false for dev: %s\n",
@@ -1229,6 +1237,14 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 				  __func__);
 			return;
 		}
+#ifdef CONFIG_TP_IMAGE
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+		else{
+				printk("%s get default gateway\n",skb->dev->name);
+				sprintf(in6_dev->cnf.default_gateway, "%pI6", &rt->rt6i_gateway);
+		}
+#endif
+#endif /* CONFIG_TP_IMAGE*/
 
 		neigh = dst_neigh_lookup(&rt->dst, &ipv6_hdr(skb)->saddr);
 		if (!neigh) {
