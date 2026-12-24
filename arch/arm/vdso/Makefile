@@ -1,3 +1,5 @@
+
+KASAN_SANITIZE := n
 hostprogs-y := vdsomunge
 
 obj-vdso := vgettimeofday.o datapage.o
@@ -28,6 +30,8 @@ CFLAGS_vgettimeofday.o = -O2
 
 # Disable gcov profiling for VDSO code
 GCOV_PROFILE := n
+
+KASAN_SANITIZE := n
 
 # Force dependency
 $(obj)/vdso.o : $(obj)/vdso.so
