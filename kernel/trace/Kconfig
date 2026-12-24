@@ -1,4 +1,9 @@
 #
+# Includes Intel Corporation's changes/modifications dated: 2017.
+# Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+#
+
+#
 # Architectures that offer an FUNCTION_TRACER implementation should
 #  select HAVE_FUNCTION_TRACER:
 #
@@ -698,6 +703,14 @@ config TRACING_EVENTS_GPIO
 	default y
 	help
 	  Enable tracing events for gpio subsystem
+
+config TRACE_FSNOTIFY_EVENTS
+	bool "Trace fsnotify events"
+	depends on FSNOTIFY
+	select GENERIC_TRACER
+	default n
+	help
+	  Enable tracing fsnotify events
 
 endif # FTRACE
 

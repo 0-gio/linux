@@ -736,6 +736,8 @@ struct boot_params *make_boot_params(struct efi_config *c)
 	int i;
 	unsigned long ramdisk_addr;
 	unsigned long ramdisk_size;
+	struct setup_data *fdt_data;
+	unsigned long fdt_data_size;
 
 	efi_early = c;
 	sys_table = (efi_system_table_t *)(unsigned long)efi_early->table;
@@ -821,6 +823,17 @@ struct boot_params *make_boot_params(struct efi_config *c)
 	boot_params->ext_ramdisk_image = (u64)ramdisk_addr >> 32;
 	boot_params->ext_ramdisk_size  = (u64)ramdisk_size >> 32;
 
+	status = avm_get_dtb_setup_data(sys_table, image, &fdt_data);
+	if (status != EFI_SUCCESS) {
+		pr_efi_err(sys_table, "Failed to load DTB!\n");
+		goto out;
+	}
+
+	pr_efi(sys_table, "DTB successfully loaded\n");
+
+	fdt_data->next = hdr->setup_data;
+	hdr->setup_data = (unsigned long)fdt_data;
+out:
 	return boot_params;
 fail2:
 	efi_free(sys_table, options_size, hdr->cmd_line_ptr);

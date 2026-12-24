@@ -258,7 +258,6 @@ config PAGE_OWNER
 
 config DEBUG_FS
 	bool "Debug Filesystem"
-	select SRCU
 	help
 	  debugfs is a virtual file system that kernel developers use to put
 	  debugging files into.  Enable this option to be able to read and
@@ -474,6 +473,23 @@ config DEBUG_SLAB
 	  Say Y here to have the kernel do limited verification on memory
 	  allocation as well as poisoning memory on free to catch use of freed
 	  memory. This can make kmalloc/kfree-intensive workloads much slower.
+
+config DEBUG_SLAB_DOUBLE_FREE
+	bool "SLAB double free check enabled"
+	depends on DEBUG_KERNEL && SLAB && !DEBUG_SLAB
+	default y
+	help
+	  Say Y here if you hit BUG or BUG_ON in slab.c, to find the problem.
+	  This makes kmalloc/kfree-intensive workloads only a little bit slower.
+
+config DEBUG_SLAB_AVM_LITE
+
+	bool "SLAB store caller and time for memoryleak-analyzing on oom"
+	depends on DEBUG_KERNEL && SLAB &&  DEBUG_SLAB_DOUBLE_FREE && AVM_KERNEL
+	default y
+	help
+	  Say Y if you want per-caller-and-time-history for kmallocs
+	  the overhead (cpu-run/memory) is VERY small
 
 config DEBUG_SLAB_LEAK
 	bool "Memory leak debugging"

@@ -23,6 +23,8 @@ enum {
 	PORT_CE4100,
 	PORT_LPT0,
 	PORT_LPT1,
+	PORT_PUMA7_0,
+	PORT_PUMA7_1,
 };
 
 struct pxa_spi_info {
@@ -53,6 +55,11 @@ static struct dw_dma_slave lpt1_tx_param = { .dst_id = 0 };
 static struct dw_dma_slave lpt1_rx_param = { .src_id = 1 };
 static struct dw_dma_slave lpt0_tx_param = { .dst_id = 2 };
 static struct dw_dma_slave lpt0_rx_param = { .src_id = 3 };
+
+static struct dw_dma_slave puma7_0_tx_param = { .dst_id = 0 };
+static struct dw_dma_slave puma7_0_rx_param = { .src_id = 1 };
+static struct dw_dma_slave puma7_1_tx_param = { .dst_id = 6 };
+static struct dw_dma_slave puma7_1_rx_param = { .src_id = 7 };
 
 static bool lpss_dma_filter(struct dma_chan *chan, void *param)
 {
@@ -149,6 +156,22 @@ static struct pxa_spi_info spi_info_configs[] = {
 		.setup = lpss_spi_setup,
 		.tx_param = &bsw2_tx_param,
 		.rx_param = &bsw2_rx_param,
+	},
+	[PORT_PUMA7_0] = {
+		.type = LPSS_PUMA7_SSP,
+		.port_id = 0,
+		.setup = lpss_spi_setup,
+		.tx_param = &puma7_0_tx_param,
+		.rx_param = &puma7_0_rx_param,
+		.num_chipselect = 2,
+	},
+	[PORT_PUMA7_1] = {
+		.type = LPSS_PUMA7_SSP,
+		.port_id = 1,
+		.setup = lpss_spi_setup,
+		.tx_param = &puma7_1_tx_param,
+		.rx_param = &puma7_1_rx_param,
+		.num_chipselect = 2,
 	},
 	[PORT_MRFLD] = {
 		.type = PXA27x_SSP,
@@ -263,7 +286,9 @@ static const struct pci_device_id pxa2xx_spi_pci_devices[] = {
 	{ PCI_VDEVICE(INTEL, 0x2e6a), PORT_CE4100 },
 	{ PCI_VDEVICE(INTEL, 0x9ce5), PORT_LPT0 },
 	{ PCI_VDEVICE(INTEL, 0x9ce6), PORT_LPT1 },
-	{ }
+	{ PCI_VDEVICE(INTEL, 0x2b8e), PORT_PUMA7_0 },
+	{ PCI_VDEVICE(INTEL, 0x2b90), PORT_PUMA7_1 },
+	{ },
 };
 MODULE_DEVICE_TABLE(pci, pxa2xx_spi_pci_devices);
 

@@ -32,6 +32,11 @@ struct user_struct;
 struct writeback_control;
 struct bdi_writeback;
 
+#if defined(CONFIG_AVM_PAGE_TRACE) 
+unsigned long avm_get_page_current_pc(struct page *page);
+void avm_set_page_current_pc(struct page *page, unsigned long pc);
+#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE)  ---*/
+
 #ifndef CONFIG_NEED_MULTIPLE_NODES	/* Don't use mapnrs, do it properly */
 extern unsigned long max_mapnr;
 
@@ -1416,6 +1421,7 @@ void cancel_dirty_page(struct page *page);
 int clear_page_dirty_for_io(struct page *page);
 
 int get_cmdline(struct task_struct *task, char *buffer, int buflen);
+void show_parent_tasks_cmdlines(struct task_struct *task);
 
 static inline bool vma_is_anonymous(struct vm_area_struct *vma)
 {
@@ -1571,8 +1577,9 @@ int __pud_alloc(struct mm_struct *mm, pgd_t *pgd, unsigned long address);
 #endif
 
 #if defined(__PAGETABLE_PMD_FOLDED) || !defined(CONFIG_MMU)
-static inline int __pmd_alloc(struct mm_struct *mm, pud_t *pud,
-						unsigned long address)
+static inline int __pmd_alloc(struct mm_struct __always_unused *mm,
+						pud_t __always_unused *pud,
+						unsigned long __always_unused address)
 {
 	return 0;
 }
@@ -2338,7 +2345,10 @@ extern bool kernel_page_present(struct page *page);
 static inline void
 kernel_map_pages(struct page *page, int numpages, int enable) {}
 #ifdef CONFIG_HIBERNATION
-static inline bool kernel_page_present(struct page *page) { return true; }
+static inline bool kernel_page_present(struct page __always_unused *page)
+{
+	return true;
+}
 #endif	/* CONFIG_HIBERNATION */
 static inline bool debug_pagealloc_enabled(void)
 {

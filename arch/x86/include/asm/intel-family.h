@@ -56,6 +56,7 @@
 #define INTEL_FAM6_ATOM_SALTWELL	0x36 /* Cedarview */
 #define INTEL_FAM6_ATOM_SALTWELL_MID	0x27 /* Penwell */
 #define INTEL_FAM6_ATOM_SALTWELL_TABLET	0x35 /* Cloverview */
+#define INTEL_FAM6_ATOM_SALTWELL_PUMA6  INTEL_FAM6_ATOM_SALTWELL_TABLET /* Puma 6 Cable Gateway */
 
 #define INTEL_FAM6_ATOM_SILVERMONT	0x37 /* Bay Trail, Valleyview */
 #define INTEL_FAM6_ATOM_SILVERMONT_X	0x4D /* Avaton, Rangely */
@@ -63,9 +64,11 @@
 
 #define INTEL_FAM6_ATOM_AIRMONT		0x4C /* Cherry Trail, Braswell */
 #define INTEL_FAM6_ATOM_AIRMONT_MID	0x5A /* Moorefield */
+#define INTEL_FAM6_ATOM_AIRMONT_PUMA7	0x6E /* Puma 7 Cable Gateway */
 
 #define INTEL_FAM6_ATOM_GOLDMONT	0x5C /* Apollo Lake */
 #define INTEL_FAM6_ATOM_GOLDMONT_X	0x5F /* Denverton */
+#define INTEL_FAM6_ATOM_CHERRYTRAIL     INTEL_FAM6_ATOM_AIRMONT_PUMA7 /* Intel alias w/o micro architecture */
 #define INTEL_FAM6_ATOM_GOLDMONT_PLUS	0x7A /* Gemini Lake */
 #define INTEL_FAM6_ATOM_TREMONT_X	0x86 /* Jacobsville */
 
