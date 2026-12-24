@@ -26,6 +26,8 @@ struct phy_device *of_phy_attach(struct net_device *dev,
 				 phy_interface_t iface);
 
 extern struct mii_bus *of_mdio_find_bus(struct device_node *mdio_np);
+extern int of_mdiobus_register_phy(struct mii_bus *mdio,
+		struct device_node *child, u32 addr);
 extern int of_phy_register_fixed_link(struct device_node *np);
 extern void of_phy_deregister_fixed_link(struct device_node *np);
 extern bool of_phy_is_fixed_link(struct device_node *np);
@@ -101,6 +103,13 @@ static inline int of_mdio_parse_addr(struct device *dev,
 {
 	return -ENOSYS;
 }
+
+static int of_mdiobus_register_phy(struct mii_bus *mdio,
+		struct device_node *child, u32 addr)
+{
+	return -ENOSYS;
+}
+
 static inline int of_phy_register_fixed_link(struct device_node *np)
 {
 	return -ENOSYS;
