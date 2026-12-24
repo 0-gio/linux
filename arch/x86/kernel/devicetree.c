@@ -272,6 +272,7 @@ static void __init dtb_apic_setup(void)
 #ifdef CONFIG_OF_FLATTREE
 static void __init x86_flattree_get_config(void)
 {
+#if 0
 	u32 size, map_len;
 	void *dt;
 
@@ -291,6 +292,13 @@ static void __init x86_flattree_get_config(void)
 	early_init_dt_verify(dt);
 	unflatten_and_copy_device_tree();
 	early_memunmap(dt, map_len);
+#else
+	extern unsigned char hk_pine_dtb[];
+
+	early_init_dt_verify(hk_pine_dtb);
+	unflatten_and_copy_device_tree();
+
+#endif
 }
 #else
 static inline void x86_flattree_get_config(void) { }
@@ -305,4 +313,5 @@ void __init x86_dtb_init(void)
 
 	dtb_setup_hpet();
 	dtb_apic_setup();
+	early_init_dt_scan(of_root);
 }

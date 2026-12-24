@@ -60,3 +60,13 @@ js-rtc-y = rtc.o
 obj-$(CONFIG_TILE_SROM)		+= tile-srom.o
 obj-$(CONFIG_XILLYBUS)		+= xillybus/
 obj-$(CONFIG_POWERNV_OP_PANEL)	+= powernv-op-panel.o
+
+obj-$(CONFIG_DIAG_CHAR)		+= diag/
+
+obj-$(CONFIG_TFFS)		+= tffs/
+obj-$(CONFIG_AVM_PIGLET_NOEMIF)	+= Piglet_noemif/
+obj-$(CONFIG_AVM_SAMMEL)        += avm_new/
+obj-$(CONFIG_AVM_POWER)         += avm_power/
+obj-$(CONFIG_AVM_NET_TRACE)	+= avm_net_trace/
+obj-$(CONFIG_UBIK2)		+= ubik2/
+obj-$(CONFIG_AVM_DECT_IO)	+= dect_io/
