@@ -38,12 +38,13 @@ struct sysv_sem {
 	/* empty */
 };
 
-static inline int copy_semundo(unsigned long clone_flags, struct task_struct *tsk)
+static inline int copy_semundo(unsigned long clone_flags __maybe_unused,
+			       struct task_struct *tsk __maybe_unused)
 {
 	return 0;
 }
 
-static inline void exit_sem(struct task_struct *tsk)
+static inline void exit_sem(struct task_struct *tsk __maybe_unused)
 {
 	return;
 }

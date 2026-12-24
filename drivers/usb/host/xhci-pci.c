@@ -223,6 +223,10 @@ static void xhci_pci_remove(struct pci_dev *dev)
 {
 	struct xhci_hcd *xhci;
 
+#ifdef XHCI_FWDOWNLOAD_72020x
+	XHCI_FWUNLOAD(pci_get_drvdata(dev));
+#endif
+
 	xhci = hcd_to_xhci(pci_get_drvdata(dev));
 	if (xhci->shared_hcd) {
 		usb_remove_hcd(xhci->shared_hcd);
@@ -253,6 +257,10 @@ static int xhci_pci_resume(struct usb_hcd *hcd, bool hibernated)
 	struct xhci_hcd		*xhci = hcd_to_xhci(hcd);
 	struct pci_dev		*pdev = to_pci_dev(hcd->self.controller);
 	int			retval = 0;
+
+#ifdef XHCI_FWDOWNLOAD_72020x
+	XHCI_FWRELOAD(hcd);
+#endif
 
 	/* The BIOS on systems with the Intel Panther Point chipset may or may
 	 * not support xHCI natively.  That means that during system resume, it

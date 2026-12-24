@@ -114,6 +114,10 @@ static int ip_forward_finish(struct sk_buff *skb)
 	if (unlikely(opt->optlen))
 		ip_forward_options(skb);
 
+#ifdef CONFIG_AVM_PA
+	avm_pa_mark_routed(skb);
+#endif
+
 	if (ip_gso_exceeds_dst_mtu(skb))
 		return ip_forward_finish_gso(skb);
 
