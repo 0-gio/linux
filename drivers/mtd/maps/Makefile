@@ -43,3 +43,6 @@ obj-$(CONFIG_MTD_VMU)		+= vmu-flash.o
 obj-$(CONFIG_MTD_GPIO_ADDR)	+= gpio-addr-flash.o
 obj-$(CONFIG_MTD_LATCH_ADDR)	+= latch-addr-flash.o
 obj-$(CONFIG_MTD_LANTIQ)	+= lantiq-flash.o
+obj-$(CONFIG_MTD_RTL8686)       += rtl8686_flash.o
+obj-$(CONFIG_MTD_LUNA_NOR_SPI)	+= luna_nor_spi_flash.o
+obj-$(CONFIG_MTD_NOR_SPIF_G3)	+= luna_snof_map.o

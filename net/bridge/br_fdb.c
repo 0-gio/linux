@@ -26,6 +26,16 @@
 #include <linux/if_vlan.h>
 #include "br_private.h"
 
+#if defined (CONFIG_E8B) || defined(CONFIG_EPON_FEATURE)
+extern int loopdetect_start;
+extern int loop_intf;
+#ifdef CONFIG_E8B
+void loopdetect_disable_intf(int intf);
+#endif
+#ifdef CONFIG_EPON_FEATURE
+void rtk_loopback_disable_intf(int intf);
+#endif
+#endif
 static struct kmem_cache *br_fdb_cache __read_mostly;
 static struct net_bridge_fdb_entry *fdb_find(struct hlist_head *head,
 					     const unsigned char *addr,
@@ -132,6 +142,9 @@ static void fdb_del_hw(struct net_bridge *br, const unsigned char *addr)
 
 static void fdb_delete(struct net_bridge *br, struct net_bridge_fdb_entry *f)
 {
+#ifdef CONFIG_RTK_FASTBRIDGE
+	brgScDelete(f->addr.addr);
+#endif
 	if (f->is_static)
 		fdb_del_hw(br, f->addr.addr);
 
@@ -283,8 +296,18 @@ void br_fdb_cleanup(unsigned long _data)
 			if (f->is_static)
 				continue;
 			this_timer = f->updated + delay;
-			if (time_before_eq(this_timer, jiffies))
+			if (time_before_eq(this_timer, jiffies)) {
+                                #ifdef CONFIG_RTK_FASTBRIDGE
+                                unsigned long tick;
+
+                                if (brgScFind(f->dst->dev, f->addr.addr, &tick))
+                                {
+                                        f->updated = tick;
+                                        continue;
+                                }
+                                #endif
 				fdb_delete(br, f);
+			}
 			else if (time_before(this_timer, next_timer))
 				next_timer = this_timer;
 		}
@@ -438,6 +461,21 @@ int br_fdb_fillbuf(struct net_bridge *br, void *buf,
 	return num;
 }
 
+#ifdef CONFIG_RTL_A4_STA_SUPPORT
+struct net_bridge_fdb_entry *fdb_find_for_driver(struct net_bridge *br, const unsigned char *addr)
+{    
+	struct net_bridge_fdb_entry *fdb;
+	struct hlist_head *head = &br->hash[br_mac_hash(addr,0)];
+
+	hlist_for_each_entry_rcu(fdb, head, hlist) {
+		if (ether_addr_equal(fdb->addr.addr, addr)) {
+			return fdb;
+        }
+	}
+	return NULL;
+}
+#endif
+
 static struct net_bridge_fdb_entry *fdb_find(struct hlist_head *head,
 					     const unsigned char *addr,
 					     __u16 vid)
@@ -551,6 +589,37 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 	if (likely(fdb)) {
 		/* attempt to update an entry for a local interface */
 		if (unlikely(fdb->is_local)) {
+            #if defined(CONFIG_E8B)
+            if(loopdetect_start == 1 && loop_intf == 0xff)
+            {
+                    if(memcmp(source->dev->name , "eth0.", 5) == 0 && strlen(source->dev->name) == 6)
+                    {
+                            loop_intf = source->dev->name[5] - '0' - 2;
+                            loopdetect_disable_intf(loop_intf);
+                    }
+                    //printk("disable intf %d \n" , loopback_intf);
+            }
+			#endif
+            #if defined(CONFIG_EPON_FEATURE)
+			//cxy 2016-1-14: for oam loopdetect
+			if(loopdetect_start == 2 && loop_intf == 0x0)
+			{
+				 #ifdef CONFIG_RTL_MULTI_LAN_DEV
+				 if(memcmp(source->dev->name, "eth0.", 5) == 0 && strlen(source->dev->name) == 6)
+                 {
+                     loop_intf |= 1<<(source->dev->name[5] - '0' - 2);
+					 /* siyuan 2106-08-04: eponoamd may have no chance to disable interface when cpu is busy,
+						so disable interface in kernel */
+					 rtk_loopback_disable_intf((source->dev->name[5] - '0' - 2));
+                 }
+				 #else
+				 if(strcmp(source->dev->name, "eth0") == 0)
+                 {
+                     loop_intf |= 1;
+                 }
+				 #endif
+			}
+			#endif
 			if (net_ratelimit())
 				br_warn(br, "received packet on %s with "
 					"own address as source address\n",

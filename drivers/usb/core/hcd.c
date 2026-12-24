@@ -1670,7 +1670,17 @@ static void __usb_hcd_giveback_urb(struct urb *urb)
 
 	/* pass ownership to the completion handler */
 	urb->status = status;
-
+	#ifdef CONFIG_RTL8672_SW_USB_LED
+	switch (usb_get_root_hub_port(urb->dev,0)) {
+	#ifdef CONFIG_SW_USB_LED0 
+	case 0: usb_act_func(LED_USB_0, USB_LED_INPROG_BLINK); break;
+	#endif
+	#ifdef CONFIG_SW_USB_LED1
+	case 1: usb_act_func(LED_USB_1, USB_LED_INPROG_BLINK); break;
+	#endif
+	default: ;
+	}	
+	#endif //CONFIG_RTL8672_SW_USB_LED
 	/*
 	 * We disable local IRQs here avoid possible deadlock because
 	 * drivers may call spin_lock() to hold lock which might be

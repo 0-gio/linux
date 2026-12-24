@@ -53,6 +53,10 @@
 #include <net/netfilter/nf_nat_core.h>
 #include <net/netfilter/nf_nat_helper.h>
 
+#ifdef CONFIG_RTL867X_IPTABLES_FAST_PATH
+#include "../ipv4/fastpath/fastpath_core.h"
+#endif
+
 #define NF_CONNTRACK_VERSION	"0.5.0"
 
 int (*nfnetlink_parse_nat_setup_hook)(struct nf_conn *ct,
@@ -304,6 +308,20 @@ destroy_conntrack(struct nf_conntrack *nfct)
 		l4proto->destroy(ct);
 
 	rcu_read_unlock();
+
+#ifdef	CONFIG_RTL867X_IPTABLES_FAST_PATH
+  if(nf_ct_l3num(ct)==PF_INET)
+  {
+	if (FastPath_Enabled()) {
+		//if (test_bit(IPS_SEEN_REPLY_BIT, &ct->status)) {
+			if ( ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum != IPPROTO_ICMP ) {
+				rtl867x_delNaptConnection(ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
+					ct->tuplehash[IP_CT_DIR_REPLY].tuple);
+			}
+		//}	
+	}
+  }
+#endif
 
 	local_bh_disable();
 	/* Expectations will have been removed in clean_from_lists,

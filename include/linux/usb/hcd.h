@@ -23,7 +23,10 @@
 
 #include <linux/rwsem.h>
 #include <linux/interrupt.h>
-
+#ifdef CONFIG_RTL8672_SW_USB_LED
+#include <led-usb.h>
+extern unsigned char usb_get_root_hub_port(struct usb_device *udev, unsigned char disconn);
+#endif
 #define MAX_TOPO_LEVEL		6
 
 /* This file contains declarations of usbcore internals that are mostly

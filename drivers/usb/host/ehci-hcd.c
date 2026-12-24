@@ -439,8 +439,10 @@ static void ehci_stop (struct usb_hcd *hcd)
 	spin_unlock_irq (&ehci->lock);
 	ehci_mem_cleanup (ehci);
 
+#ifdef CONFIG_USB_EHCI_PCI
 	if (ehci->amd_pll_fix == 1)
 		usb_amd_dev_put();
+#endif
 
 	dbg_status (ehci, "ehci_stop completed",
 		    ehci_readl(ehci, &ehci->regs->status));
@@ -1298,6 +1300,12 @@ MODULE_LICENSE ("GPL");
 #define	PLATFORM_DRIVER		ehci_hcd_sead3_driver
 #endif
 
+
+#ifdef CONFIG_RTL8672
+#include "ehci-rtl86xx.c"
+#define PLATFORM_DRIVER     ehci_rtl86xx_driver
+#endif
+
 static int __init ehci_hcd_init(void)
 {
 	int retval = 0;
@@ -1326,7 +1334,9 @@ static int __init ehci_hcd_init(void)
 #endif
 
 #ifdef PLATFORM_DRIVER
-	retval = platform_driver_register(&PLATFORM_DRIVER);
+	printk("reigster rtl86xx");
+	retval = platform_driver_register(&PLATFORM_DRIVER);	
+	printk("register rtl86xx (%d) \n" , retval);
 	if (retval < 0)
 		goto clean0;
 #endif

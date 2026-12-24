@@ -19,3 +19,6 @@ obj-$(CONFIG_SCHED_AUTOGROUP) += auto_group.o
 obj-$(CONFIG_SCHEDSTATS) += stats.o
 obj-$(CONFIG_SCHED_DEBUG) += debug.o
 obj-$(CONFIG_CGROUP_CPUACCT) += cpuacct.o
+obj-$(CONFIG_YUEME_APP_FORK_LIMIT_FEATURE) += rtk_yueme_app.o
+obj-$(CONFIG_YUEME_TMPFS_FEATURE) += rtk_yueme_app.o
+obj-$(CONFIG_CMCC_JAVA_THREAD_CPU_LIMIT) += rtk_cmcc_cpu_mem.o

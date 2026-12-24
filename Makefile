@@ -214,6 +214,19 @@ VPATH		:= $(srctree)$(if $(KBUILD_EXTMOD),:$(KBUILD_EXTMOD))
 
 export srctree objtree VPATH
 
+# Unconditionally include Realtek's SDK configuration file
+include $(srctree)/.config_rtk
+
+# Define some (multiple redundant) path variables for Realtek SDK compliance
+export DIR_LINUX  := $(srctree)
+export KERNEL_DIR := $(srctree)
+export KDIR       := $(srctree)
+ifeq ($(ROOTDIR),)
+export ROOTDIR    := $(srctree)/rtk_sdk
+export NETDIR     := $(srctree)/drivers/net/ethernet/realtek
+export APOLLODIR  := $(NETDIR)/rtl86900
+export SDKDIR     := $(APOLLODIR)/sdk
+endif
 
 # SUBARCH tells the usermode build what the underlying arch is.  That is set
 # first, and if a usermode build is happening, the "ARCH=um" on the command
@@ -248,13 +261,15 @@ SUBARCH := $(shell uname -m | sed -e s/i.86/x86/ -e s/x86_64/x86/ \
 # "make" in the configured kernel build directory always uses that.
 # Default value for CROSS_COMPILE is not to prefix executables
 # Note: Some architectures assign CROSS_COMPILE in their arch/*/Makefile
-ARCH		?= $(SUBARCH)
+VAR_ARCH	?= mips
+ARCH		?= $(VAR_ARCH)
 CROSS_COMPILE	?= $(CONFIG_CROSS_COMPILE:"%"=%)
 
 # Architecture as present in compile.h
-UTS_MACHINE 	:= $(ARCH)
-SRCARCH 	:= $(ARCH)
+UTS_MACHINE	:= $(ARCH)
+SRCARCH		:= $(ARCH)
 
+export KBUILD_BUILDHOST := $(SUBARCH)
 # Additional ARCH settings for x86
 ifeq ($(ARCH),i386)
         SRCARCH := x86
@@ -385,6 +400,7 @@ USERINCLUDE    := \
 		-Iarch/$(hdr-arch)/include/generated/uapi \
 		-I$(srctree)/include/uapi \
 		-Iinclude/generated/uapi \
+		$(USERINCLUDE_AVM_SUBPROJECTS) \
                 -include $(srctree)/include/linux/kconfig.h
 
 # Use LINUXINCLUDE when you must reference the include/ directory.
@@ -394,7 +410,14 @@ LINUXINCLUDE    := \
 		-Iarch/$(hdr-arch)/include/generated \
 		$(if $(KBUILD_SRC), -I$(srctree)/include) \
 		-Iinclude \
+		$(LINUXINCLUDE_AVM_SUBPROJECTS) \
 		$(USERINCLUDE)
+
+LINUXINCLUDE += -I$(srctree)/include/soc
+LINUXINCLUDE += -include $(ROOTDIR)/autoconf.h
+ifeq ($(CONFIG_PRODUCT),luna)
+LINUXINCLUDE += -include $(srctree)/include/soc/luna_cfg.h
+endif
 
 KBUILD_CPPFLAGS := -D__KERNEL__
 
@@ -410,6 +433,9 @@ KBUILD_AFLAGS   := -D__ASSEMBLY__
 KBUILD_AFLAGS_MODULE  := -DMODULE
 KBUILD_CFLAGS_MODULE  := -DMODULE
 KBUILD_LDFLAGS_MODULE := -T $(srctree)/scripts/module-common.lds
+
+# bohungwu, 20130104, when reusing preloader code, we give the following defition so the code is built accrodingly
+KBUILD_CFLAGS   += -D__LUNA_KERNEL__
 
 # Read KERNELRELEASE from include/config/kernel.release (if it exists)
 KERNELRELEASE = $(shell cat include/config/kernel.release 2> /dev/null)
@@ -556,10 +582,15 @@ scripts: scripts_basic include/config/auto.conf include/config/tristate.conf \
 
 # Objects we will link into vmlinux / subdirs we need to visit
 init-y		:= init/
-drivers-y	:= drivers/ sound/ firmware/
+drivers-y	:= drivers/ sound/ firmware/ realtek/
 net-y		:= net/
 libs-y		:= lib/
 core-y		:= usr/
+
+ifeq ($(CONFIG_RTK_VOIP),y)
+drivers-$(CONFIG_RTK_VOIP)      += rtk_voip/
+endif
+
 endif # KBUILD_EXTMOD
 
 ifeq ($(dot-config),1)
@@ -1149,12 +1180,6 @@ else # CONFIG_MODULES
 # ---------------------------------------------------------------------------
 
 modules modules_install: FORCE
-	@echo >&2
-	@echo >&2 "The present kernel configuration has modules disabled."
-	@echo >&2 "Type 'make config' and enable loadable module support."
-	@echo >&2 "Then build a kernel with module support enabled."
-	@echo >&2
-	@exit 1
 
 endif # CONFIG_MODULES
 
@@ -1501,6 +1526,25 @@ tools/%: FORCE
 	$(Q)mkdir -p $(objtree)/tools
 	$(Q)$(MAKE) LDFLAGS= MAKEFLAGS="$(filter --j% -j,$(MAKEFLAGS))" O=$(objtree) subdir=tools -C $(src)/tools/ $*
 
+vmimg:
+ifdef CONFIG_MTD_RTL8686
+	cp mkrom_8686.sh mkrom.sh
+endif
+	./mkrom_lzma.sh
+ifdef CONFIG_LUNA_FIRMWARE_UPGRADE_SUPPORT
+	./gen_fwu_img.sh
+endif
+
+vmimg_kernel:
+ifdef CONFIG_MTD
+	./mkrom_lzma.sh
+else
+	./mkrom_kernel.sh
+endif
+
+vmimg_e8b:
+	./mkrom_16MB.sh
+
 # Single targets
 # ---------------------------------------------------------------------------
 # Single targets are compatible with:
@@ -1585,6 +1629,8 @@ endif
 # Usage:
 # $(Q)$(MAKE) $(clean)=dir
 clean := -f $(srctree)/scripts/Makefile.clean obj
+
+-include $(srctree)/avm/make/generated/linux.make
 
 endif	# skip-makefile
 

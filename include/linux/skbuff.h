@@ -34,6 +34,10 @@
 #include <linux/sched.h>
 #include <net/flow_keys.h>
 
+#if defined(CONFIG_RTL_NEW_FLOW_BASE_HWNAT_DRIVER) || defined(CONFIG_RTK_L34_FLEETCONNTRACK_ENABLE)
+#include "../../drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/rtk_fc_skb.h"
+#endif
+
 /* A. Checksumming of received packets by device.
  *
  * CHECKSUM_NONE:
@@ -123,6 +127,8 @@
  * Any questions? No questions, good.		--ANK
  */
 
+//#define SKB_DOUBLE_FREE_DBG		1
+
 /* Don't change this without changing skb_csum_unnecessary! */
 #define CHECKSUM_NONE		0
 #define CHECKSUM_UNNECESSARY	1
@@ -131,6 +137,20 @@
 
 /* Maximum value in skb->csum_level */
 #define SKB_MAX_CSUM_LEVEL	3
+
+#if defined(CONFIG_GPON_FEATURE) && (defined(CONFIG_FON_GRE) || defined(CONFIG_XFRM))
+#define QOS_SWQID_OFFSET 	3
+#define QOS_SWQID_MASK		(0x7<<QOS_SWQID_OFFSET)
+
+/* FIXME: reuse bits of QOS_SWQID_MASK */
+#define FLOWID_MARK_OFFSET  4
+#define FLOWID_MARK_MASK	(0x7<<FLOWID_MARK_OFFSET)
+
+/* FIXME: reuse bits of QOS_SWQID_MASK */
+/* FON GRE should bypass fwdEngine, so I add a new macro */
+#define BYPASS_FWDENGINE_MARK_OFFSET	3
+#define BYPASS_FWDENGINE_MARK_MASK		(0x1<<BYPASS_FWDENGINE_MARK_OFFSET)
+#endif
 
 #define SKB_DATA_ALIGN(X)	ALIGN(X, SMP_CACHE_BYTES)
 #define SKB_WITH_OVERHEAD(X)	\
@@ -223,6 +243,20 @@ static inline void skb_frag_size_sub(skb_frag_t *frag, int delta)
 {
 	frag->size -= delta;
 }
+
+
+/* ===Realtek private data start ===*/
+enum src_port_t {
+  IF_DEFAULT  = 0,
+  IF_ETH      = 0x1001,
+  IF_ATM      = 0x1002,
+  IF_WLAN     = 0x1003,
+  IF_SWITCH     = 0x1004
+};
+#if defined(CONFIG_RTL865X_ETH_PRIV_SKB) || defined(CONFIG_WIRELESS)
+void copy_skb_header(struct sk_buff *new, const struct sk_buff *old);
+#endif
+/* ===Realtek private data end ===*/
 
 #define HAVE_HW_TIME_STAMP
 
@@ -524,6 +558,7 @@ struct sk_buff {
 	 */
 	char			cb[48] __aligned(8);
 
+
 	unsigned long		_skb_refdst;
 	void			(*destructor)(struct sk_buff *skb);
 #ifdef CONFIG_XFRM
@@ -644,9 +679,24 @@ struct sk_buff {
 	__u16			network_header;
 	__u16			mac_header;
 
+	/* ===Realtek private fields start===*/
+	/* note that if you add new field, please add clone same member variable at skbuff.c (__copy_skb_header)*/
+	enum src_port_t         src_port;               /* for dev alloc skb number control */
+	struct net_device       *from_dev;              /* Device we arrived on */
+	char                    *switch_port;           /* Switch Port Name for QOS */
+#if defined(CONFIG_RTK_L34_ENABLE)	
+	__u8					fwd_drop;				/* 1: dropped by fwdEngine, 0:normal case */
+#endif
+	__u32                   vlan_member;            /* port-based vlan membership for this packet */
+	
+#if defined(CONFIG_RTL_NEW_FLOW_BASE_HWNAT_DRIVER) || defined(CONFIG_RTK_L34_FLEETCONNTRACK_ENABLE)
+        rtk_fc_ingress_data_t fcIngressData;
+#endif
+	/* ===Realtek private fields end===*/
+	
 	/* private: */
 	__u32			headers_end[0];
-	/* public: */
+	/* public: */	
 
 	/* These elements must be at the end, see alloc_skb() for details.  */
 	sk_buff_data_t		tail;
@@ -655,7 +705,28 @@ struct sk_buff {
 				*data;
 	unsigned int		truesize;
 	atomic_t		users;
+#ifdef SKB_DOUBLE_FREE_DBG
+#define FOOTPRINT_DEPTH		100
+	int footdeepth;
+	int footprint[FOOTPRINT_DEPTH];
+#endif
 };
+
+#ifdef SKB_DOUBLE_FREE_DBG
+extern void add_skb_trace_log(struct sk_buff *skb, void *addr, void *addr2, int line);
+void dump_skb_trace_log(struct sk_buff *skb);
+#endif
+#if defined(CONFIG_CTC_AWIFI_KERNEL_JITUAN)
+static inline void skb_awifi_set(struct sk_buff *skb, unsigned char flag)
+{
+	skb->cb[44] = flag;
+}
+
+static inline bool skb_is_awifi(const struct sk_buff *skb)
+{
+	return ((unsigned char)(skb->cb[44]));
+}
+#endif
 
 #ifdef __KERNEL__
 /*
@@ -2023,7 +2094,9 @@ static inline int pskb_network_may_pull(struct sk_buff *skb, unsigned int len)
  * NET_IP_ALIGN(2) + ethernet_header(14) + IP_header(20/40) + ports(8)
  */
 #ifndef NET_SKB_PAD
-#define NET_SKB_PAD	max(32, L1_CACHE_BYTES)
+/* Change this value to 128 */
+/* #define NET_SKB_PAD	max(32, L1_CACHE_BYTES) */
+#define NET_SKB_PAD 128 
 #endif
 
 int ___pskb_trim(struct sk_buff *skb, unsigned int len);
@@ -2144,7 +2217,13 @@ struct sk_buff *__netdev_alloc_skb(struct net_device *dev, unsigned int length,
 static inline struct sk_buff *netdev_alloc_skb(struct net_device *dev,
 					       unsigned int length)
 {
-	return __netdev_alloc_skb(dev, length, GFP_ATOMIC);
+	struct sk_buff *skb;
+	
+	skb = __netdev_alloc_skb(dev, length, GFP_ATOMIC);
+#ifdef SKB_DOUBLE_FREE_DBG
+	add_skb_trace_log(skb, __builtin_return_address(0), (void *)netdev_alloc_skb, 0);
+#endif
+	return (skb);
 }
 
 /* legacy helper around __netdev_alloc_skb() */
@@ -2157,7 +2236,14 @@ static inline struct sk_buff *__dev_alloc_skb(unsigned int length,
 /* legacy helper around netdev_alloc_skb() */
 static inline struct sk_buff *dev_alloc_skb(unsigned int length)
 {
-	return netdev_alloc_skb(NULL, length);
+	struct sk_buff *skb;
+
+	skb = netdev_alloc_skb(NULL, length);
+#ifdef SKB_DOUBLE_FREE_DBG
+	add_skb_trace_log(skb, __builtin_return_address(0), (void *)netdev_alloc_skb, 0);
+#endif
+
+	return (skb);
 }
 
 

@@ -75,8 +75,94 @@
 #include <trace/events/skb.h>
 #include <linux/highmem.h>
 
+#ifdef CONFIG_RTL8190_PRIV_SKB
+extern int is_rtl8190_priv_buf(unsigned char *head);
+extern void free_rtl8190_priv_buf(unsigned char *head);
+#endif
+
+#ifdef CONFIG_RTL865X_ETH_PRIV_SKB
+extern int is_rtl865x_eth_priv_buf(unsigned char *head);
+extern void free_rtl865x_eth_priv_buf(unsigned char *head);
+extern int is_rtl865x_eth_priv_buf_rg(unsigned char *head);
+extern void free_rtl865x_eth_priv_buf_rg(unsigned char *head);
+extern int is_rtl865x_critical_eth_priv_buf(unsigned char *head);
+extern void free_rtl865x_critical_eth_priv_buf(unsigned char *head);
+#endif
+
+#if defined( CONFIG_RTL8686NIC) || defined( CONFIG_RTL8686NIC_MODULE)
+atomic_t re8670_rxskb_num = ATOMIC_INIT(0);
+EXPORT_SYMBOL(re8670_rxskb_num);
+#endif
+
+
 struct kmem_cache *skbuff_head_cache __read_mostly;
 static struct kmem_cache *skbuff_fclone_cache __read_mostly;
+
+#ifdef SKB_DOUBLE_FREE_DBG
+/* addr: __builtin_return_address(0) of caller
+ * addr: address of caller
+ */
+void add_skb_trace_log(struct sk_buff *skb, void *addr, void *addr2, int line)
+{
+	if (NULL == skb)
+		return;
+	
+	if ((skb->footdeepth<0) || (skb->footdeepth>=FOOTPRINT_DEPTH))
+	{
+		skb->footdeepth = 0;
+		memset(skb->footprint, 0, sizeof(skb->footprint));
+	}
+
+	if (addr != NULL)
+	{
+		skb->footprint[skb->footdeepth++] = (unsigned int)addr;
+		if (skb->footdeepth >= FOOTPRINT_DEPTH)
+			skb->footdeepth = 0;
+	}
+	if (addr2 != NULL)
+	{
+		skb->footprint[skb->footdeepth++] = (unsigned int)addr2;
+		if (skb->footdeepth >= FOOTPRINT_DEPTH)
+			skb->footdeepth = 0;
+
+		if (line != 0)
+			skb->footprint[skb->footdeepth++] = line;
+		if (skb->footdeepth >= FOOTPRINT_DEPTH)
+			skb->footdeepth = 0;
+	}
+}
+
+void dump_skb_trace_log(struct sk_buff *skb)
+{
+	int idx;
+	int i = 0;
+
+	printk("%s...\n", __func__);
+	idx = skb->footdeepth+1;
+	if (idx >= FOOTPRINT_DEPTH)
+		idx = 0;
+	
+	while (idx!=skb->footdeepth)
+	{
+		if (0 == skb->footprint[idx])
+		{
+		}
+		else if (skb->footprint[idx] & 0x80000000)
+		{
+			printk("[%04d] func=%08x\n", i, skb->footprint[idx]);
+		}
+		else
+		{
+			printk("[%04d] line=%d\n", i, skb->footprint[idx]);
+		}
+		i++;
+		
+		idx++;
+		if (idx >= FOOTPRINT_DEPTH)
+			idx = 0;
+	}
+}
+#endif
 
 /**
  *	skb_panic - private function for out-of-line support
@@ -97,6 +183,11 @@ static void skb_panic(struct sk_buff *skb, unsigned int sz, void *addr,
 		 msg, addr, skb->len, sz, skb->head, skb->data,
 		 (unsigned long)skb->tail, (unsigned long)skb->end,
 		 skb->dev ? skb->dev->name : "<NULL>");
+	
+#ifdef SKB_DOUBLE_FREE_DBG
+	dump_skb_trace_log(skb);
+#endif
+	
 	BUG();
 }
 
@@ -146,6 +237,51 @@ out:
 
 	return obj;
 }
+
+#if defined(CONFIG_RTL8190_PRIV_SKB) || defined(CONFIG_RTL_ETH_PRIV_SKB) || defined(CONFIG_RTL865X_ETH_PRIV_SKB)
+#define RTL_PRIV_DATA_SIZE	128
+struct sk_buff *dev_alloc_8190_skb(unsigned char *data, int size)
+{
+        struct sk_buff *skb;
+	struct skb_shared_info *shinfo;
+	unsigned int shared_info_padding = 0;
+
+ 	struct kmem_cache *cache;
+ 	cache = skbuff_head_cache;
+	/* Get the HEAD */
+        skb = kmem_cache_alloc(cache, GFP_ATOMIC & ~__GFP_DMA);
+        if (!skb)
+                goto out;
+
+        memset(skb, 0, offsetof(struct sk_buff, truesize));
+        atomic_set(&skb->users, 1);
+        skb->head = data;
+        skb->data = data;
+        skb->tail = data;
+
+	size = (size+128+NET_SKB_PAD);
+
+        skb->end  = data + size;
+	skb->end = ((unsigned long)skb->end + SMP_CACHE_BYTES - 1) & ~(SMP_CACHE_BYTES - 1);
+        shared_info_padding = (unsigned long)(skb->end - data) - size;
+	size += shared_info_padding;
+        skb->truesize = size + sizeof(struct sk_buff);
+
+        /* make sure we initialize shinfo sequentially */
+        shinfo = skb_shinfo(skb);
+		memset(shinfo, 0, offsetof(struct skb_shared_info, dataref));
+        atomic_set(&shinfo->dataref, 1);
+ 
+	skb_reserve(skb, RTL_PRIV_DATA_SIZE);
+#ifdef SKB_DOUBLE_FREE_DBG
+	add_skb_trace_log(skb, __builtin_return_address(0), (void *)dev_alloc_8190_skb, 0);
+#endif
+        return skb;
+ 
+out:
+        return NULL;
+}
+#endif // CONFIG_RTL8190_PRIV_SKB
 
 /* 	Allocate a new skbuff. We do this ourselves so we can fill in a few
  *	'private' fields and also do memory statistics to find all the
@@ -269,6 +405,9 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 		fclones->skb2.pfmemalloc = pfmemalloc;
 	}
 out:
+#ifdef SKB_DOUBLE_FREE_DBG
+	add_skb_trace_log(skb, __builtin_return_address(0), (void *)__alloc_skb, 0);
+#endif
 	return skb;
 nodata:
 	kmem_cache_free(cache, skb);
@@ -276,6 +415,7 @@ nodata:
 	goto out;
 }
 EXPORT_SYMBOL(__alloc_skb);
+
 
 /**
  * __build_skb - build a network buffer
@@ -323,6 +463,9 @@ struct sk_buff *__build_skb(void *data, unsigned int frag_size)
 	memset(shinfo, 0, offsetof(struct skb_shared_info, dataref));
 	atomic_set(&shinfo->dataref, 1);
 	kmemcheck_annotate_variable(shinfo->destructor_arg);
+#ifdef SKB_DOUBLE_FREE_DBG
+	add_skb_trace_log(skb, __builtin_return_address(0), (void *)__build_skb, 0);
+#endif
 
 	return skb;
 }
@@ -441,6 +584,7 @@ struct sk_buff *__netdev_alloc_skb(struct net_device *dev,
 				   unsigned int length, gfp_t gfp_mask)
 {
 	struct sk_buff *skb = NULL;
+#ifndef CONFIG_SKB_FRAG_DISABLED
 	unsigned int fragsz = SKB_DATA_ALIGN(length + NET_SKB_PAD) +
 			      SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
 
@@ -457,7 +601,9 @@ struct sk_buff *__netdev_alloc_skb(struct net_device *dev,
 			if (unlikely(!skb))
 				put_page(virt_to_head_page(data));
 		}
-	} else {
+	} else
+#endif	 
+	{
 		skb = __alloc_skb(length + NET_SKB_PAD, gfp_mask,
 				  SKB_ALLOC_RX, NUMA_NO_NODE);
 	}
@@ -512,6 +658,26 @@ static void skb_clone_fraglist(struct sk_buff *skb)
 
 static void skb_free_head(struct sk_buff *skb)
 {
+#if defined(CONFIG_RTL_ETH_PRIV_SKB) || defined(CONFIG_RTL865X_ETH_PRIV_SKB)
+        if (is_rtl865x_eth_priv_buf(skb->head)) {
+                free_rtl865x_eth_priv_buf(skb->head);
+        }
+		else if(is_rtl865x_eth_priv_buf_rg(skb->head)) {
+                free_rtl865x_eth_priv_buf_rg(skb->head);
+        } 
+		else if(is_rtl865x_critical_eth_priv_buf(skb->head)) {
+                free_rtl865x_critical_eth_priv_buf(skb->head);
+        }
+		else
+#endif
+#ifdef CONFIG_RTL8190_PRIV_SKB
+        if (is_rtl8190_priv_buf(skb->head))
+        {
+                free_rtl8190_priv_buf(skb->head);
+        }
+        else
+#endif
+
 	if (skb->head_frag)
 		put_page(virt_to_head_page(skb->head));
 	else
@@ -555,6 +721,13 @@ static void skb_release_data(struct sk_buff *skb)
 static void kfree_skbmem(struct sk_buff *skb)
 {
 	struct sk_buff_fclones *fclones;
+
+#if defined( CONFIG_RTL8686NIC) || defined( CONFIG_RTL8686NIC_MODULE)
+	if(skb->src_port == IF_ETH) {
+		skb->src_port = 0;
+		atomic_dec(&re8670_rxskb_num);
+	}
+#endif
 
 	switch (skb->fclone) {
 	case SKB_FCLONE_UNAVAILABLE:
@@ -625,6 +798,9 @@ static void skb_release_all(struct sk_buff *skb)
 
 void __kfree_skb(struct sk_buff *skb)
 {
+#ifdef SKB_DOUBLE_FREE_DBG
+	add_skb_trace_log(skb, __builtin_return_address(0), (void *)__kfree_skb, 0);
+#endif
 	skb_release_all(skb);
 	kfree_skbmem(skb);
 }
@@ -646,6 +822,9 @@ void kfree_skb(struct sk_buff *skb)
 	else if (likely(!atomic_dec_and_test(&skb->users)))
 		return;
 	trace_kfree_skb(skb, __builtin_return_address(0));
+#ifdef SKB_DOUBLE_FREE_DBG
+	add_skb_trace_log(skb, __builtin_return_address(0), (void *)kfree_skb, 0);
+#endif
 	__kfree_skb(skb);
 }
 EXPORT_SYMBOL(kfree_skb);
@@ -698,6 +877,9 @@ void consume_skb(struct sk_buff *skb)
 	else if (likely(!atomic_dec_and_test(&skb->users)))
 		return;
 	trace_consume_skb(skb);
+#ifdef SKB_DOUBLE_FREE_DBG
+	add_skb_trace_log(skb, __builtin_return_address(0), (void *)consume_skb, 0);
+#endif
 	__kfree_skb(skb);
 }
 EXPORT_SYMBOL(consume_skb);
@@ -711,6 +893,7 @@ EXPORT_SYMBOL(consume_skb);
 
 static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 {
+	int NeedCleanSrcPort = 1;
 	new->tstamp		= old->tstamp;
 	/* We do not copy old->sk */
 	new->dev		= old->dev;
@@ -725,6 +908,10 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	 * It is not yet because we do not want to have a 16 bit hole
 	 */
 	new->queue_mapping = old->queue_mapping;
+
+	if(new->src_port == IF_ETH) {
+		NeedCleanSrcPort = 0;
+	}
 
 	memcpy(&new->headers_start, &old->headers_start,
 	       offsetof(struct sk_buff, headers_end) -
@@ -756,6 +943,19 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	CHECK_SKB_FIELD(tc_verd);
 #endif
 #endif
+	/*===Realtek private data start===*/
+	CHECK_SKB_FIELD(from_dev);
+	CHECK_SKB_FIELD(src_port);
+	CHECK_SKB_FIELD(switch_port);
+#if defined(CONFIG_RTK_L34_ENABLE)	
+	CHECK_SKB_FIELD(fwd_drop);
+#endif
+	CHECK_SKB_FIELD(vlan_member);
+	if(NeedCleanSrcPort && new->src_port == IF_ETH) {
+		new->src_port = 0;
+	}
+	/*===Realtek private data end===*/
+
 
 }
 
@@ -930,7 +1130,11 @@ static void skb_headers_offset_update(struct sk_buff *skb, int off)
 	skb->inner_mac_header += off;
 }
 
+#if defined(CONFIG_RTL865X_ETH_PRIV_SKB) || defined(CONFIG_WIRELESS)
+void copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
+#else
 static void copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
+#endif
 {
 	__copy_skb_header(new, old);
 
@@ -3949,6 +4153,12 @@ EXPORT_SYMBOL(__skb_warn_lro_forwarding);
 void kfree_skb_partial(struct sk_buff *skb, bool head_stolen)
 {
 	if (head_stolen) {
+#if defined( CONFIG_RTL8686NIC) || defined( CONFIG_RTL8686NIC_MODULE)
+		if(skb->src_port == IF_ETH) {
+			skb->src_port = 0;
+			atomic_dec(&re8670_rxskb_num);
+		}
+#endif
 		skb_release_head_state(skb);
 		kmem_cache_free(skbuff_head_cache, skb);
 	} else {

@@ -377,6 +377,26 @@ static int get_hub_descriptor(struct usb_device *hdev, void *data)
 	return -EINVAL;
 }
 
+
+int get_hub_descriptor_port(struct usb_device *hdev, void *data, int size, int port1)
+{
+	struct usb_hub *hub = usb_hub_to_struct_hub(hdev);
+	struct usb_device *dev = hub->ports[port1 - 1]->child;
+	//struct usb_device *dev = hdev->children[port1 - 1];
+	//printk("%s(%d): %p %d %p %d\n",__func__,__LINE__,dev, port1, data, size);
+	if (dev) {
+		memset(data, 0, size);
+
+		return usb_control_msg(dev, usb_rcvctrlpipe(dev, 0),
+				USB_REQ_GET_DESCRIPTOR, USB_DIR_IN,
+				(USB_DT_DEVICE << 8), 0, data, size,
+				USB_CTRL_GET_TIMEOUT);
+
+	} else
+		return 0;
+}
+EXPORT_SYMBOL_GPL(get_hub_descriptor_port);
+
 /*
  * USB 2.0 spec Section 11.24.2.1
  */
@@ -2102,7 +2122,47 @@ static void hub_disconnect_children(struct usb_device *udev)
 			usb_disconnect(&hub->ports[i]->child);
 	}
 }
+#ifdef CONFIG_RTL8672_SW_USB_LED
+extern void usb_reset_digital_phy(unsigned char phy_port);
 
+/* callback func for device plugin/or all dev unplugged */
+int (*usb_event_callback)(int, void *);
+
+unsigned char usb_get_root_hub_port(struct usb_device *udev, unsigned char disconn)
+{
+	unsigned char phy_port;
+	struct usb_hcd *hcd = bus_to_hcd(udev->bus);
+
+	if (!hcd) {
+		printk("%s: get hcd failed!\n", __func__);
+		return -1;
+	}
+
+	if (udev->parent) {		
+		phy_port = udev->portnum - 1;
+	} else {
+		phy_port = (unsigned char)(-1);		
+	}
+	
+	//phy_port = usb_get_phy_port(hcd->driver->description, (dev_name(&udev->dev))[2] - '1');	
+	if (udev->parent && !udev->parent->parent && disconn) {	//udev's parent is root hub
+		if (usb_event_callback)
+			usb_event_callback(1, NULL);
+		usb_reset_digital_phy(phy_port);
+		switch (phy_port) {
+		#ifdef CONFIG_SW_USB_LED0
+		case 0: usb_act_func(LED_USB_0, USB_LED_STOP_BLINK); break;
+		#endif
+		#ifdef CONFIG_SW_USB_LED1
+		case 1: usb_act_func(LED_USB_1, USB_LED_STOP_BLINK); break;
+		#endif
+		default: ;
+		}
+	}
+
+	return phy_port;
+}
+#endif // CONFIG_RTL8672_SW_USB_LED
 /**
  * usb_disconnect - disconnect a device (usbcore-internal)
  * @pdev: pointer to device being disconnected
@@ -2163,6 +2223,9 @@ void usb_disconnect(struct usb_device **pdev)
 	}
 
 	usb_remove_ep_devs(&udev->ep0);
+	#ifdef CONFIG_RTL8672_SW_USB_LED
+	usb_get_root_hub_port(udev, 1); //Add by Realtek
+	#endif
 	usb_unlock_device(udev);
 
 	/* Unregister the device.  The device driver is responsible

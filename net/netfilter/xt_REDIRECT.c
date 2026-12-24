@@ -117,12 +117,30 @@ redirect_tg4(struct sk_buff *skb, const struct xt_action_param *par)
 		struct in_device *indev;
 		struct in_ifaddr *ifa;
 
+#ifdef CONFIG_CTC_AWIFI_KERNEL_JITUAN
+		struct iphdr *iph;  
+		iph = ip_hdr(skb);
+#endif
 		newdst = 0;
 
 		rcu_read_lock();
 		indev = __in_dev_get_rcu(skb->dev);
+/*star:20170301 add to get the right local address, such as secondary ip on br0*/
+#ifdef CONFIG_CTC_AWIFI_KERNEL_JITUAN	
+		for (ifa=indev->ifa_list; ifa != NULL; ifa=ifa->ifa_next) {
+			if((ifa->ifa_local&ifa->ifa_mask) == (iph->saddr&ifa->ifa_mask)){
+				newdst = ifa->ifa_local;
+				//printk("find right local address %x\n",newdst);
+				break;
+			}
+				
+		}
+		if(!newdst)
+#endif
+        {
 		if (indev && (ifa = indev->ifa_list))
 			newdst = ifa->ifa_local;
+        }
 		rcu_read_unlock();
 
 		if (!newdst)

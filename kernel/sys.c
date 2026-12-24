@@ -864,11 +864,12 @@ SYSCALL_DEFINE0(getegid)
 	/* Only we change this so SMP safe */
 	return from_kgid_munged(current_user_ns(), current_egid());
 }
-
+#ifdef  CONFIG_CMCC_DMIPS
+extern void cmcc_dmip_process2(struct tms *tms);
+#endif
 void do_sys_times(struct tms *tms)
 {
 	cputime_t tgutime, tgstime, cutime, cstime;
-
 	thread_group_cputime_adjusted(current, &tgutime, &tgstime);
 	cutime = current->signal->cutime;
 	cstime = current->signal->cstime;
@@ -876,6 +877,9 @@ void do_sys_times(struct tms *tms)
 	tms->tms_stime = cputime_to_clock_t(tgstime);
 	tms->tms_cutime = cputime_to_clock_t(cutime);
 	tms->tms_cstime = cputime_to_clock_t(cstime);
+#ifdef  CONFIG_CMCC_DMIPS
+	cmcc_dmip_process2(tms);
+#endif
 }
 
 SYSCALL_DEFINE1(times, struct tms __user *, tbuf)

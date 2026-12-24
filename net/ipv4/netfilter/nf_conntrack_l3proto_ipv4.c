@@ -31,6 +31,10 @@
 #include <net/netfilter/ipv4/nf_defrag_ipv4.h>
 #include <net/netfilter/nf_log.h>
 
+#ifdef CONFIG_RTL867X_IPTABLES_FAST_PATH
+#include "../../ipv4/fastpath/fastpath_core.h"
+#endif
+
 static bool ipv4_pkt_to_tuple(const struct sk_buff *skb, unsigned int nhoff,
 			      struct nf_conntrack_tuple *tuple)
 {
@@ -129,6 +133,9 @@ static unsigned int ipv4_confirm(const struct nf_hook_ops *ops,
 {
 	struct nf_conn *ct;
 	enum ip_conntrack_info ctinfo;
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+	const struct nf_conn_help *help;
+#endif
 
 	ct = nf_ct_get(skb, &ctinfo);
 	if (!ct || ctinfo == IP_CT_RELATED_REPLY)
@@ -143,6 +150,93 @@ static unsigned int ipv4_confirm(const struct nf_hook_ops *ops,
 		}
 	}
 out:
+	#if (defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL8676_Dynamic_ACL)) || defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+	if(ct && nf_ct_l3num(ct)==PF_INET)
+	{		
+		enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
+		help = nfct_help(ct);		
+		
+		/*	test_bit(IPS_SEEN_REPLY_BIT, &ct->status)	: this nf_conntrack has to be replied before (IPS_SEEN_REPLY_BIT is set at nf_conntrack_in() @ IP_PREROUTING)
+			dir == IP_CT_DIR_REPLY					 : because the reply packet reaches ipv4_confirm() @ IP_POSTROUTING
+												   , it means that the reply packet pass ipfilter/macfilter check @ IP_FORWARD	*/
+		if(test_bit(IPS_SEEN_REPLY_BIT, &ct->status) && dir == IP_CT_DIR_REPLY && !test_bit(IPS_8676_PASS_FIREWALL_BIT, &ct->status))		
+			set_bit(IPS_8676_PASS_FIREWALL_BIT, &ct->status);
+		
+//		ct->m_1p=skb->mark;		
+		/*  when enable dynamic acl, we handle ip_conntrack only when the current skb is upstream (to retrieve skb->dst for policy route) */
+		if (!(help && help->helper) && test_bit(IPS_8676_PASS_FIREWALL_BIT, &ct->status)		
+			&&	( ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum != IPPROTO_ICMP )
+			#if defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL8676_Dynamic_ACL)
+			&& ( (skb->from_dev && (skb->from_dev->priv_flags&(IFF_DOMAIN_ELAN|IFF_DOMAIN_WLAN))) ||
+				(skb->dev && (skb->dev->priv_flags&IFF_DOMAIN_WAN)))
+			#endif
+			)
+		{	
+			#ifdef CONFIG_RTL867X_IPTABLES_FAST_PATH	
+			if(!test_bit(IPS_8676_IPFastPath_DONE_BIT, &ct->status) && FastPath_Enabled())
+			{				
+				int ret;			 
+				ret = rtl867x_addNaptConnection(ct,ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
+					ct->tuplehash[IP_CT_DIR_REPLY].tuple, NP_NONE,1);
+				if(ret==LR_SUCCESS)
+				{
+					set_bit(IPS_8676_IPFastPath_BIT, &ct->status);
+					set_bit(IPS_8676_IPFastPath_DONE_BIT, &ct->status);
+				}
+			}
+			#endif	
+
+			#if !defined(TRAFFIC_MONITOR)
+			#if defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL8676_Dynamic_ACL)
+			#if defined(CONFIG_RTL_LAYERED_DRIVER) && defined(CONFIG_RTL_LAYERED_DRIVER_L2)			
+			if(!test_bit(IPS_8676HW_NAPT_DONE_BIT, &ct->status) && skb_dst(skb) && skb_dst(skb)->neighbour)
+			{	
+				/*QL 20111223 : L2 header will be determinated in ip_finish_ouput, here it is uncertain, so we should check if l2 header is retrievable here?*/
+				//if (SUCCESS == rtl865x_Lookup_L2_by_MAC(eth_hdr(skb)->h_source)) {
+				if (skb_mac_header_was_set(skb) && (SUCCESS == rtl865x_Lookup_L2_by_MAC(eth_hdr(skb)->h_source))) 
+				{
+					int ret;
+					u32 upstream_nexthop_ip;
+					read_lock_bh(&skb_dst(skb)->neighbour->lock);			
+					upstream_nexthop_ip = *(u32*)skb_dst(skb)->neighbour->primary_key;
+					read_unlock_bh(&skb_dst(skb)->neighbour->lock);					
+					#ifdef CONFIG_RTL_HW_QOS_SUPPORT
+					{
+							struct smux_dev_info *dev_info;
+							dev_info = SMUX_DEV_INFO(skb_dst(skb)->dev);		
+							if(dev_info->m_1p!=0)
+							{
+								if((ct->m_1p&0xffff)>>8>=1)
+								{
+								ret = rtl8676_add_L34Unicast_hwacc_ct(ct,upstream_nexthop_ip,skb_dst(skb)->dev->name,1,
+									0,ct->m_1p&0x7,0);								
+								}	
+								else
+								{	
+								ret = rtl8676_add_L34Unicast_hwacc_ct(ct,upstream_nexthop_ip,skb_dst(skb)->dev->name,1,
+									0,dev_info->m_1p-1,0);
+								}
+							}		
+							else									
+							ret = rtl8676_add_L34Unicast_hwacc_ct(ct,upstream_nexthop_ip,skb_dst(skb)->dev->name,0,
+									0,0,0);
+					}
+					#else
+					ret = rtl8676_add_L34Unicast_hwacc_ct(ct,upstream_nexthop_ip,skb_dst(skb)->dev->name);
+					#endif
+					if(ret==SUCCESS)
+						set_bit(IPS_8676HW_NAPT_BIT, &ct->status);					
+				}
+				
+				set_bit(IPS_8676HW_NAPT_DONE_BIT, &ct->status);	
+			}
+			#endif
+			#endif
+			#endif
+		}
+	}	
+	#endif
+	
 	/* We've seen it coming out the other side: confirm it */
 	return nf_conntrack_confirm(skb);
 }

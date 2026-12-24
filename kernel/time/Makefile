@@ -14,6 +14,8 @@ obj-$(CONFIG_TICK_ONESHOT)			+= tick-sched.o
 obj-$(CONFIG_TIMER_STATS)			+= timer_stats.o
 obj-$(CONFIG_DEBUG_FS)				+= timekeeping_debug.o
 obj-$(CONFIG_TEST_UDELAY)			+= udelay_test.o
+obj-$(CONFIG_CMCC_GBM)				+= rtk_cmcc_jem.o
+obj-$(CONFIG_CMCC_DMIPS)			+= rtk_cmcc_dmips.o
 
 $(obj)/time.o: $(obj)/timeconst.h
 

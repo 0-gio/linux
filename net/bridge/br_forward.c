@@ -44,6 +44,12 @@ int br_dev_queue_push_xmit(struct sk_buff *skb)
 	} else {
 		skb_push(skb, ETH_HLEN);
 		br_drop_fake_rtable(skb);
+#ifdef CONFIG_RTK_FASTBRIDGE
+		//Kevin, there exists unicast arp request , it should not add into bridge shortcut
+                //ref: http://serverfault.com/questions/81651/strange-why-does-linux-respond-to-ping-with-arp-request-after-last-ping-reply
+		if(skb->protocol != ETH_P_ARP)
+			brgScLearnDestItf(skb, skb->dev);
+#endif
 		dev_queue_xmit(skb);
 	}
 
@@ -178,6 +184,16 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 	struct net_bridge_port *p;
 	struct net_bridge_port *prev;
 
+#ifdef CONFIG_RTK_FASTBRIDGE     
+    	int dir = DIR_LAN;
+        if (skb->dev) {
+		//WAN
+		if (skb->dev->priv_flags & IFF_DOMAIN_WAN)
+			dir = DIR_WAN;
+                
+		brgScEntryDelete(eth_hdr(skb)->h_source,eth_hdr(skb)->h_dest,dir);
+        }
+#endif	
 	prev = NULL;
 
 	list_for_each_entry_rcu(p, &br->port_list, list) {

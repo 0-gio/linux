@@ -33,6 +33,12 @@
  * and the problem, and then passes it off to one of the appropriate
  * routines.
  */
+#ifdef CONFIG_RTK_KERNEL_OMD
+extern int panic_log_on;
+extern int panic_lock;
+extern int panic_write(void);
+int fault_panic_write_file = 0;
+#endif
 static void __kprobes __do_page_fault(struct pt_regs *regs, unsigned long write,
 	unsigned long address)
 {
@@ -233,6 +239,13 @@ no_context:
 	 */
 	bust_spinlocks(1);
 
+#ifdef CONFIG_RTK_KERNEL_OMD
+	if(panic_lock == 0){
+		panic_lock = 1;
+		panic_log_on = 1;
+		fault_panic_write_file = 1;
+	}
+#endif
 	printk(KERN_ALERT "CPU %d Unable to handle kernel paging request at "
 	       "virtual address %0*lx, epc == %0*lx, ra == %0*lx\n",
 	       raw_smp_processor_id(), field, address, field, regs->cp0_epc,

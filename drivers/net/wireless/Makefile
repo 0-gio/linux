@@ -60,3 +60,7 @@ obj-$(CONFIG_BRCMSMAC)	+= brcm80211/
 
 obj-$(CONFIG_CW1200)	+= cw1200/
 obj-$(CONFIG_RSI_91X)	+= rsi/
+obj-$(CONFIG_RTL8192CD)	+= rtl8192cd/
+obj-$(CONFIG_VIRTUAL_WLAN_DRIVER)        += vwlan.o
+obj-y        += netlink.o
+obj-$(CONFIG_WLAN_IPC) += wlan_ipc/

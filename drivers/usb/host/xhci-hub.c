@@ -818,7 +818,7 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			}
 			/* In spec software should not attempt to suspend
 			 * a port unless the port reports that it is in the
-			 * enabled (PED = ‘1’,PLS < ‘3’) state.
+			 * enabled (PED = ????PLS < ???? state.
 			 */
 			temp = readl(port_array[wIndex]);
 			if ((temp & PORT_PE) == 0 || (temp & PORT_RESET)
@@ -920,6 +920,22 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			writel(temp | PORT_POWER, port_array[wIndex]);
 
 			temp = readl(port_array[wIndex]);
+                        unsigned short t = (temp >> 10) & 0xf;
+                        if ( t != 0)
+                        {
+                               printk("USB Resume PortSt(PortSpeed):%u , PortIndex = %d \n", t, wIndex);
+                               switch (wIndex)
+                               {
+                               		#ifdef CONFIG_SW_USB_LED0 //2010-11-19 paula
+                               		case 0: usb_act_func(LED_USB_0, USB_LED_ALWAYS_ON); break;
+                               		#endif
+                               		#ifdef CONFIG_SW_USB_LED1 //2010-11-19 paula
+                                       	case 1: usb_act_func(LED_USB_1, USB_LED_ALWAYS_ON); break;
+                              	 	#endif
+                               		default: ;
+				}
+                       }
+
 			xhci_dbg(xhci, "set port power, actual port %d status  = 0x%x\n", wIndex, temp);
 
 			spin_unlock_irqrestore(&xhci->lock, flags);

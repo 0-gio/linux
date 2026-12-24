@@ -41,9 +41,13 @@ static inline int handle_perf_irq(int r2)
 	 * and we can't reliably determine if a counter interrupt has also
 	 * happened (!r2) then don't check for a timer interrupt.
 	 */
+#ifndef CONFIG_CPU_RLX
 	return (cp0_perfcount_irq < 0) &&
 		perf_irq() == IRQ_HANDLED &&
 		!r2;
+#else
+	return 0;
+#endif
 }
 
 #endif /* __ASM_CEVT_R4K_H */

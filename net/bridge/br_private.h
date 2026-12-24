@@ -397,6 +397,9 @@ struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 int br_fdb_test_addr(struct net_device *dev, unsigned char *addr);
 int br_fdb_fillbuf(struct net_bridge *br, void *buf, unsigned long count,
 		   unsigned long off);
+#ifdef CONFIG_RTL_A4_STA_SUPPORT
+extern struct net_bridge_fdb_entry *fdb_find_for_driver(struct net_bridge *br, const unsigned char *addr);
+#endif
 int br_fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 		  const unsigned char *addr, u16 vid);
 void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
@@ -845,5 +848,14 @@ static inline int br_sysfs_renameif(struct net_bridge_port *p) { return 0; }
 static inline int br_sysfs_addbr(struct net_device *dev) { return 0; }
 static inline void br_sysfs_delbr(struct net_device *dev) { return; }
 #endif /* CONFIG_SYSFS */
+
+#ifdef CONFIG_RTK_FASTBRIDGE
+enum fastbridge_dir {DIR_LAN, DIR_WAN};
+extern void brgScLearnDestItf(struct sk_buff *skb, struct net_device *dstDev);
+extern void brgScEntryDelete(unsigned short *s_mac,unsigned short *d_mac,int dir);
+extern int brgScFind(struct net_device *dst, unsigned char *mac, unsigned long *tick);
+extern int brgScDelete(unsigned char *mac);
+extern int brgScProcess(struct sk_buff *skb, struct net_device *srcDev, int dir);
+#endif
 
 #endif

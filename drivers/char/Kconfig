@@ -602,5 +602,9 @@ config TILE_SROM
 
 source "drivers/char/xillybus/Kconfig"
 
+# source "drivers/char/aipc/Kconfig"
+
+source "drivers/char/avm_new/Kconfig"
+
 endmenu
 

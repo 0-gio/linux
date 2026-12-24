@@ -132,7 +132,7 @@ struct pppol2tp_session {
 
 static int pppol2tp_xmit(struct ppp_channel *chan, struct sk_buff *skb);
 
-static const struct ppp_channel_ops pppol2tp_chan_ops = {
+/*static*/ const struct ppp_channel_ops pppol2tp_chan_ops = {
 	.start_xmit =  pppol2tp_xmit,
 };
 
@@ -252,6 +252,14 @@ static void pppol2tp_recv(struct l2tp_session *session, struct sk_buff *skb, int
 		nf_reset(skb);
 
 		po = pppox_sk(sk);
+
+#if 0//defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+		extern int vpn_ppp_down_fastpath(struct ppp_channel *chan, struct sk_buff **skb, unsigned int headroom);
+		extern int fp_on;
+		if (fp_on && (1 == vpn_ppp_down_fastpath(&po->chan, &skb, 0)))
+			goto exit;
+#endif
+
 		ppp_input(&po->chan, skb);
 	} else {
 		l2tp_dbg(session, PPPOL2TP_MSG_DATA,
@@ -264,6 +272,9 @@ static void pppol2tp_recv(struct l2tp_session *session, struct sk_buff *skb, int
 		}
 	}
 
+#if 0//defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+exit:
+#endif
 	return;
 
 no_sock:
@@ -369,6 +380,374 @@ error_put_sess:
 error:
 	return error;
 }
+
+#if 0//defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+extern int FastPath_Enter(struct sk_buff *skb);
+
+int isL2tpPacket(struct sk_buff *skb)
+{
+	struct iphdr *iph = (struct iphdr *)skb->data;
+	struct udphdr *uh = (struct udphdr *)((__u32 *)iph + iph->ihl);
+	
+	if ((IPPROTO_UDP == iph->protocol) && (iph->ihl == 5) && (uh->source == 1701))
+		return 1;
+
+	return 0;
+}
+
+int l2tp_up_fastpath(struct ppp_channel *chan, struct sk_buff *skb)
+{
+	struct sock *sk = (struct sock *) chan->private;
+	struct sock *sk_tun;
+	struct pppol2tp_session *session;
+	struct pppol2tp_tunnel *tunnel;
+	int data_len = skb->len;
+	int hdr_len, udp_len, headroom;
+	struct inet_sock *inet;
+	__wsum csum;
+	struct udphdr *uh;
+	struct iphdr *iph;
+
+	/* Get session and tunnel contexts from the socket */
+	session = (struct pppol2tp_session *)(sk->sk_user_data);
+	if (session == NULL) {
+		printk("%s session is NULL.\n", __func__);
+		goto abort;
+	}
+	
+	sk_tun = session->tunnel_sock;
+	if (sk_tun == NULL) {
+		printk("%s tunnel sock is NULL.\n", __func__);
+		goto abort;
+	}
+	tunnel = (struct pppol2tp_tunnel *)(sk_tun->sk_user_data);
+	if (tunnel == NULL) {
+		printk("%s tunnel is NULL.\n", __func__);
+		goto abort;
+	}
+
+	hdr_len = pppol2tp_l2tp_header_len(session);
+	headroom = sizeof(struct iphdr) + sizeof(struct udphdr) + hdr_len;
+
+	if (skb_headroom(skb) < headroom) {
+		struct sk_buff *tmpskb;
+		
+		tmpskb = skb_realloc_headroom(skb, headroom);
+		dev_kfree_skb_any(skb);
+		if (tmpskb == NULL)
+			return 1;
+		skb = tmpskb;
+	}
+
+	pppol2tp_build_l2tp_header(session, __skb_push(skb, hdr_len), skb->len);
+
+	udp_len = sizeof(struct udphdr) + hdr_len + data_len;
+
+	/* Setup UDP header */
+	inet = inet_sk(sk_tun);
+	uh = (struct udphdr *)__skb_push(skb, sizeof(*uh));
+	skb_reset_transport_header(skb);
+	uh->source = inet->sport;
+	uh->dest = inet->dport;
+	uh->len = htons(udp_len);
+	uh->check = 0;
+	
+	/* Get routing info from the tunnel socket */
+	dst_release(skb_dst(skb));
+	skb_dst_set(skb,dst_clone(__sk_dst_get(sk_tun)));
+	if (NULL == skb_dst(skb)) {
+		printk("%s fatal error, dst_entry is NULL.\n", __func__);
+		//ip_queue_xmit(skb, 1);
+		kfree_skb(skb);
+		return 1;
+	}
+
+	/* Calculate UDP checksum if configured to do so */
+	if (sk_tun->sk_no_check == UDP_CSUM_NOXMIT)
+		skb->ip_summed = CHECKSUM_NONE;
+	else if (!(skb_dst(skb)->dev->features & NETIF_F_V4_CSUM)) {
+		skb->ip_summed = CHECKSUM_COMPLETE;
+		csum = skb_checksum(skb, 0, udp_len, 0);
+		uh->check = csum_tcpudp_magic(inet->saddr, inet->daddr,
+					      udp_len, IPPROTO_UDP, csum);
+		if (uh->check == 0)
+			uh->check = CSUM_MANGLED_0;
+	} else {
+		skb->ip_summed = CHECKSUM_PARTIAL;
+		skb->csum_start = skb_transport_header(skb) - skb->head;
+		skb->csum_offset = offsetof(struct udphdr, check);
+		uh->check = ~csum_tcpudp_magic(inet->saddr, inet->daddr,
+					       udp_len, IPPROTO_UDP, 0);
+	}
+
+	/* Queue the packet to IP for output */
+	//rc = ip_queue_xmit(skb, 1);
+	iph = (struct iphdr *)__skb_push(skb, sizeof(*iph));
+	skb_reset_network_header(skb);
+	iph->version =	4;
+	iph->ihl =	sizeof(struct iphdr) >> 2;
+	iph->frag_off = 0x4000;
+	iph->protocol = IPPROTO_UDP;
+	iph->tos	  = 0;
+	iph->daddr	  = inet->daddr;
+	iph->saddr	  = inet->saddr;
+	iph->ttl	  = 1;
+	iph->tot_len  = htons(skb->len);
+	iph->id       = htons(inet_sk(sk_tun)->id);
+	inet_sk(sk_tun)->id += 1;
+	
+	ip_send_check(iph);
+
+	/* debug */
+#if 0
+	{
+		int i;
+		printk("%s (%d):", __func__, skb->len);
+		for (i=0; i<skb->len; i++) {
+			if (i%16 == 0)
+				printk("\n");
+			printk("%02x ", skb->data[i]);
+		}
+		printk("\n");
+	}
+#endif
+	if (FastPath_Enter(skb) != 1) {
+		printk("%s %d go normal path.\n", __func__, __LINE__);
+		ip_local_out(skb);
+	}
+	
+#if 0
+	/* Update stats */
+	if (rc >= 0) {
+		tunnel->stats.tx_packets++;
+		tunnel->stats.tx_bytes += len;
+		session->stats.tx_packets++;
+		session->stats.tx_bytes += len;
+	} else {
+		tunnel->stats.tx_errors++;
+		session->stats.tx_errors++;
+	}
+#endif
+
+	return 1;
+
+abort:
+	printk("%s drop pkt.\n", __func__);
+	/* Free the original skb */
+	kfree_skb(skb);
+	return 1;
+}
+
+int l2tp_down_fastpath(struct sk_buff **skb)
+{
+	struct iphdr *iph;
+	struct udphdr *uh;
+	unsigned char *ptr, *optr;
+	struct pppol2tp_session *session = NULL;
+	struct pppol2tp_tunnel *tunnel;
+	u16 tunnel_id, session_id;
+	u16 hdrflags;
+	int length, offset;
+
+	optr = (*skb)->data;
+	
+	iph = ip_hdr(*skb);
+	if(iph->frag_off & htons(0x3fff))
+		return -1;
+	uh = (struct udphdr *)((__u32 *)iph + iph->ihl);
+	
+	ptr = (unsigned char *)((__u8 *)uh + 8);
+
+	/* Get length of L2TP packet */
+	length = (*skb)->len - (ptr - optr);
+
+	/* Get L2TP header flags */
+	hdrflags = ntohs(*(__be16*)ptr);
+
+	/* If type is control packet, it is handled by userspace. */
+	if (hdrflags & L2TP_HDRFLAG_T) {
+		return -1;
+	}
+
+	/* Skip flags */
+	ptr += 2;
+
+	/* If length is present, skip it */
+	if (hdrflags & L2TP_HDRFLAG_L)
+		ptr += 2;
+
+	/* Extract tunnel and session ID */
+	tunnel_id = ntohs(*(__be16 *) ptr);
+	ptr += 2;
+	session_id = ntohs(*(__be16 *) ptr);
+	ptr += 2;
+
+	tunnel = pppol2tp_tunnel_find(&init_net, tunnel_id);
+	if (NULL == tunnel) {
+		return -1;
+	}
+
+	/* Find the session context */
+	session = pppol2tp_session_find(tunnel, session_id);
+	if (!session) {
+		/* Not found? Pass to userspace to deal with */
+		PRINTK(tunnel->debug, PPPOL2TP_MSG_DATA, KERN_INFO,
+		       "%s: no socket found (%hu/%hu). Passing up.\n",
+		       tunnel->name, tunnel_id, session_id);
+		return -1;
+	}
+
+	sock_hold(session->sock);
+
+	/* Handle the optional sequence numbers.  If we are the LAC,
+	 * enable/disable sequence numbers under the control of the LNS.  If
+	 * no sequence numbers present but we were expecting them, discard
+	 * frame.
+	 */
+	if (hdrflags & L2TP_HDRFLAG_S) {
+		u16 ns, nr;
+		ns = ntohs(*(__be16 *) ptr);
+		ptr += 2;
+		nr = ntohs(*(__be16 *) ptr);
+		ptr += 2;
+
+		/* Received a packet with sequence numbers. If we're the LNS,
+		 * check if we sre sending sequence numbers and if not,
+		 * configure it so.
+		 */
+		if ((!session->lns_mode) && (!session->send_seq)) {
+			PRINTK(session->debug, PPPOL2TP_MSG_SEQ, KERN_INFO,
+			       "%s: requested to enable seq numbers by LNS\n",
+			       session->name);
+			session->send_seq = -1;
+		}
+
+		/* Store L2TP info in the skb */
+		PPPOL2TP_SKB_CB((*skb))->ns = ns;
+		PPPOL2TP_SKB_CB((*skb))->nr = nr;
+		PPPOL2TP_SKB_CB((*skb))->has_seq = 1;
+
+		PRINTK(session->debug, PPPOL2TP_MSG_SEQ, KERN_DEBUG,
+		       "%s: recv data ns=%hu, nr=%hu, session nr=%hu\n",
+		       session->name, ns, nr, session->nr);
+	} else {
+		/* No sequence numbers.
+		 * If user has configured mandatory sequence numbers, discard.
+		 */
+		if (session->recv_seq) {
+			PRINTK(session->debug, PPPOL2TP_MSG_SEQ, KERN_WARNING,
+			       "%s: recv data has no seq numbers when required. "
+			       "Discarding\n", session->name);
+			session->stats.rx_seq_discards++;
+			goto discard;
+		}
+
+		/* If we're the LAC and we're sending sequence numbers, the
+		 * LNS has requested that we no longer send sequence numbers.
+		 * If we're the LNS and we're sending sequence numbers, the
+		 * LAC is broken. Discard the frame.
+		 */
+		if ((!session->lns_mode) && (session->send_seq)) {
+			PRINTK(session->debug, PPPOL2TP_MSG_SEQ, KERN_INFO,
+			       "%s: requested to disable seq numbers by LNS\n",
+			       session->name);
+			session->send_seq = 0;
+		} else if (session->send_seq) {
+			PRINTK(session->debug, PPPOL2TP_MSG_SEQ, KERN_WARNING,
+			       "%s: recv data has no seq numbers when required. "
+			       "Discarding\n", session->name);
+			session->stats.rx_seq_discards++;
+			goto discard;
+		}
+
+		/* Store L2TP info in the skb */
+		PPPOL2TP_SKB_CB((*skb))->has_seq = 0;
+	}
+
+	/* If offset bit set, skip it. */
+	if (hdrflags & L2TP_HDRFLAG_O) {
+		offset = ntohs(*(__be16 *)ptr);
+		ptr += 2 + offset;
+	}
+
+	offset = ptr - optr;
+	if (!pskb_may_pull(*skb, offset))
+		goto discard;
+
+	__skb_pull(*skb, offset);
+
+	/* Skip PPP header, if present.	 In testing, Microsoft L2TP clients
+	 * don't send the PPP header (PPP header compression enabled), but
+	 * other clients can include the header. So we cope with both cases
+	 * here. The PPP header is always FF03 when using L2TP.
+	 *
+	 * Note that skb->data[] isn't dereferenced from a u16 ptr here since
+	 * the field may be unaligned.
+	 */
+	if (!pskb_may_pull(*skb, 2))
+		goto discard;
+
+	if (((*skb)->data[0] == 0xff) && ((*skb)->data[1] == 0x03)) {
+		skb_pull(*skb, 2);
+	}
+
+	/* Prepare skb for adding to the session's reorder_q.  Hold
+	 * packets for max reorder_timeout or 1 second if not
+	 * reordering.
+	 */
+	PPPOL2TP_SKB_CB((*skb))->length = length;
+	PPPOL2TP_SKB_CB((*skb))->expires = jiffies +
+		(session->reorder_timeout ? session->reorder_timeout : HZ);
+
+	/* Add packet to the session's receive queue. Reordering is done here, if
+	 * enabled. Saved L2TP protocol info is stored in skb->sb[].
+	 */
+	if (PPPOL2TP_SKB_CB((*skb))->has_seq) {
+		if (session->reorder_timeout != 0) {
+			/* Packet reordering enabled. Add skb to session's
+			 * reorder queue, in order of ns.
+			 */
+			pppol2tp_recv_queue_skb(session, *skb);
+		} else {
+			/* Packet reordering disabled. Discard out-of-sequence
+			 * packets
+			 */
+			if (PPPOL2TP_SKB_CB((*skb))->ns != session->nr) {
+				session->stats.rx_seq_discards++;
+				PRINTK(session->debug, PPPOL2TP_MSG_SEQ, KERN_DEBUG,
+				       "%s: oos pkt %hu len %d discarded, "
+				       "waiting for %hu, reorder_q_len=%d\n",
+				       session->name, PPPOL2TP_SKB_CB((*skb))->ns,
+				       PPPOL2TP_SKB_CB((*skb))->length, session->nr,
+				       skb_queue_len(&session->reorder_q));
+				goto discard;
+			}
+			skb_queue_tail(&session->reorder_q, *skb);
+		}
+	} else {
+		/* No sequence numbers. Add the skb to the tail of the
+		 * reorder queue. This ensures that it will be
+		 * delivered after all previous sequenced skbs.
+		 */
+		skb_queue_tail(&session->reorder_q, *skb);
+	}
+
+	/* Try to dequeue as many skbs from reorder_q as we can. */
+	pppol2tp_recv_dequeue(session);
+
+	return 1;
+
+discard:
+	session->stats.rx_errors++;
+	sock_put(session->sock);
+	kfree_skb(*skb);
+
+	return 1;
+}
+
+
+#endif //endof CONFIG_RTL867X_IPTABLES_FAST_PATH
+
 
 /* Transmit function called by generic PPP driver.  Sends PPP frame
  * over PPPoL2TP socket.

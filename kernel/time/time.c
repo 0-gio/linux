@@ -99,12 +99,27 @@ SYSCALL_DEFINE1(stime, time_t __user *, tptr)
 
 #endif /* __ARCH_WANT_SYS_TIME */
 
+#ifdef CONFIG_CMCC_DMIPS
+extern void cmcc_dmip_process(struct timeval *t);
+#endif
+#ifdef  CONFIG_CMCC_GBM
+void (*cmcc_internal_function)(struct timeval *tv, struct timeval *ktv);
+EXPORT_SYMBOL(cmcc_internal_function);
+#endif
 SYSCALL_DEFINE2(gettimeofday, struct timeval __user *, tv,
 		struct timezone __user *, tz)
 {
 	if (likely(tv != NULL)) {
 		struct timeval ktv;
 		do_gettimeofday(&ktv);
+#ifdef CONFIG_CMCC_DMIPS
+		cmcc_dmip_process(&ktv);
+#endif
+#ifdef CONFIG_CMCC_GBM
+        if(cmcc_internal_function){
+            cmcc_internal_function(tv, &ktv);
+        }
+#endif
 		if (copy_to_user(tv, &ktv, sizeof(ktv)))
 			return -EFAULT;
 	}

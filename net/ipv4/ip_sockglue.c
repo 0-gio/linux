@@ -1378,8 +1378,10 @@ int ip_getsockopt(struct sock *sk, int level,
 		err = nf_getsockopt(sk, PF_INET, optname, optval,
 				&len);
 		release_sock(sk);
+		#if 0 /*patch for return Apollo sdk return value*/	
 		if (err >= 0)
 			err = put_user(len, optlen);
+		#endif
 		return err;
 	}
 #endif

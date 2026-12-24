@@ -23,6 +23,8 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/kmem.h>
 
+#include <avm/enh/semi_seq.h>
+
 #include "slab.h"
 
 enum slab_state slab_state;
@@ -1052,3 +1054,78 @@ EXPORT_TRACEPOINT_SYMBOL(kmalloc_node);
 EXPORT_TRACEPOINT_SYMBOL(kmem_cache_alloc_node);
 EXPORT_TRACEPOINT_SYMBOL(kfree);
 EXPORT_TRACEPOINT_SYMBOL(kmem_cache_free);
+
+unsigned int slab_track_time;
+
+#ifdef CONFIG_SLABINFO
+
+#define SKIP_SPACES(p)	  { while ((*p == ' ') || (*p == '\t')) p++; }
+#define SKIP_NONSPACES(p) { while (*p && (*p != ' ') && (*p != '\t')) p++; }
+
+/**
+ * print out /proc/slabinfo per printk
+ */
+static void __show_slab(void)
+{
+	unsigned int active_objs;
+	char *ptxt;
+	void *p;
+	loff_t pos;
+	char buf[512 + 1];
+	struct seq_file seq;
+
+	memset(&seq, 0, sizeof(seq));
+	seq.size = sizeof(buf) - 1;
+	seq.buf  = buf;
+	pos = 0;
+
+	print_slabinfo_header(&seq);
+	p = seq_list_start(&slab_caches, pos);
+
+	seq.buf[seq.count] = 0;
+	pr_err("%s", seq.buf), seq.count = 0;
+	for (;;) {
+		struct kmem_cache *s;
+
+		if (!p || IS_ERR(p)) {
+			break;
+		}
+		s = list_entry(p, struct kmem_cache, list);
+		if (is_root_cache(s)) {
+			cache_show(s, &seq);
+			seq.buf[seq.count] = 0;
+			/*--- only if active_objs exist: ---*/
+			ptxt = seq.buf;
+			SKIP_NONSPACES(ptxt);
+			SKIP_SPACES(ptxt);
+			sscanf(ptxt, "%u", &active_objs);
+			if (active_objs) {
+				pr_err("%s", seq.buf);
+			}
+		}
+		seq.count = 0;
+		p = seq_list_next(p, &slab_caches, &pos);
+	}
+}
+#endif /* CONFIG_SLABINFO */
+
+/**
+ * @brief show slabinfo and all heavy memory-usage-caller
+ * use kernel-printk
+ * used in oom-notifier
+ */
+void show_slab(void)
+{
+	char buf[256];
+	struct semi_seq sseq;
+	struct seq_file *seq;
+
+	if (!mutex_trylock(&slab_mutex)) {
+		return;
+	}
+	seq = sseq_create(&sseq, KERN_ERR, buf, sizeof(buf));
+#ifdef CONFIG_SLABINFO
+	__show_slab();
+#endif /* CONFIG_SLABINFO */
+	mutex_unlock(&slab_mutex);
+}

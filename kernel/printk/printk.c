@@ -54,16 +54,35 @@
 
 #include "console_cmdline.h"
 #include "braille.h"
-
+#ifdef CONFIG_RTK_STARTUP_WAN_SPEEDUP_FEATURE
+int console_printk[4] = {
+	CONSOLE_LOGLEVEL_SILENT,	/* console_loglevel */
+	MESSAGE_LOGLEVEL_DEFAULT,	/* default_message_loglevel */
+	CONSOLE_LOGLEVEL_SILENT,	/* minimum_console_loglevel */
+	CONSOLE_LOGLEVEL_DEFAULT,	/* default_console_loglevel */
+};
+#else
 int console_printk[4] = {
 	CONSOLE_LOGLEVEL_DEFAULT,	/* console_loglevel */
 	MESSAGE_LOGLEVEL_DEFAULT,	/* default_message_loglevel */
 	CONSOLE_LOGLEVEL_MIN,		/* minimum_console_loglevel */
 	CONSOLE_LOGLEVEL_DEFAULT,	/* default_console_loglevel */
 };
-
+#endif
 /* Deferred messaged from sched code are marked by this special level */
 #define SCHED_MESSAGE_LOGLEVEL -2
+
+/*  begin */
+#ifdef CONFIG_RTK_KERNEL_OMD
+#define PANIC_BUF_LEN	(12*1024)
+int panic_log_on = 0;
+int panic_lock = 0;
+int panic_len = 0;
+char panic_buf[PANIC_BUF_LEN]={0};
+static DEFINE_SPINLOCK(panic_spin_lock);
+#endif
+/*  end */
+
 
 /*
  * Low level drivers may need that to know if they can schedule in
@@ -1838,6 +1857,16 @@ asmlinkage __visible int printk(const char *fmt, ...)
 		return r;
 	}
 #endif
+	/*  begin */
+#ifdef CONFIG_RTK_KERNEL_OMD
+	if (panic_log_on && panic_len < PANIC_BUF_LEN) {
+		va_start(args, fmt);
+		panic_len += vsnprintf(&panic_buf[panic_len], PANIC_BUF_LEN - panic_len, fmt, args);
+		va_end(args);
+	}
+#endif
+	/*  end */
+
 	va_start(args, fmt);
 	r = vprintk_emit(0, -1, NULL, 0, fmt, args);
 	va_end(args);
@@ -1845,6 +1874,60 @@ asmlinkage __visible int printk(const char *fmt, ...)
 	return r;
 }
 EXPORT_SYMBOL(printk);
+
+#ifdef CONFIG_RTK_KERNEL_OMD
+int panic_write(void)
+{
+	struct file *fp = NULL;
+	int ret = -1;
+	unsigned long flags;
+	mm_segment_t fs;
+
+	panic_log_on = 0;
+	spin_lock_irqsave(&panic_spin_lock, flags);
+	
+	fp = filp_open("/opt/upt/apps/oops", O_CREAT | O_WRONLY, 0666);
+	if (IS_ERR(fp)) {
+		printk("failed open file\n");
+		spin_unlock_irqrestore(&panic_spin_lock, flags);
+		return ret;
+	}
+	if (!fp->f_op || !fp->f_op->write) {
+		printk("cann't write\n");
+		goto out;
+	}
+
+	fs = get_fs();
+	set_fs(KERNEL_DS);
+	ret = fp->f_op->write(fp, panic_buf, panic_len, &fp->f_pos);
+	set_fs(fs);
+out:
+	filp_close(fp, NULL);
+	spin_unlock_irqrestore(&panic_spin_lock, flags);
+	printk("===========> [%s]: write %d\n", __FUNCTION__, panic_len);
+	return ret;
+}
+
+int panic_write2(const char *buf)
+{
+	struct pt_regs *regs;
+	int ret = 0;
+
+	if (panic_lock) 
+		return 0;
+
+	panic_lock = 1;
+	panic_log_on = 1;
+	printk("%s\n", buf);
+ 	regs = get_irq_regs();
+	if (regs) 
+		show_regs(regs);
+	dump_stack();
+	ret = panic_write();
+		
+	return ret;
+}
+#endif
 
 #else /* CONFIG_PRINTK */
 

@@ -54,7 +54,20 @@
 #include <net/net_namespace.h>
 #include <net/netns/generic.h>
 
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+//#include <net/rtl/rtl_types.h>
+
+#include <linux/if_pppox.h>
+#include <linux/ppp_channel.h>
+#include <../../net/bridge/br_private.h>
+
+#include <net/rtl/rtl_alias.h>
+#endif
+
 #define PPP_VERSION	"2.4.2"
+
+/* For dial on demand */
+int ppp_dial_pid = 0;
 
 /*
  * Network protocols we support.
@@ -119,6 +132,7 @@ struct ppp {
 	spinlock_t	rlock;		/* lock for receive side 58 */
 	spinlock_t	wlock;		/* lock for transmit side 5c */
 	int		mru;		/* max receive unit 60 */
+	int		mru_alloc;	/* MAX(1500,MRU) for dev_alloc_skb() */
 	unsigned int	flags;		/* control bits 64 */
 	unsigned int	xstate;		/* transmit state bits 68 */
 	unsigned int	rstate;		/* receive state bits 6c */
@@ -147,20 +161,73 @@ struct ppp {
 	struct bpf_prog *active_filter; /* filter for pkts to reset idle */
 #endif /* CONFIG_PPP_FILTER */
 	struct net	*ppp_net;	/* the net we belong to */
+	struct pppol2tp_ioc_stats	stats;
 	struct ppp_link_stats stats64;	/* 64 bit network stats */
 };
 
 /*
  * Bits in flags: SC_NO_TCP_CCID, SC_CCP_OPEN, SC_CCP_UP, SC_LOOP_TRAFFIC,
  * SC_MULTILINK, SC_MP_SHORTSEQ, SC_MP_XSHORTSEQ, SC_COMP_TCP, SC_REJ_COMP_TCP,
- * SC_MUST_COMP
  * Bits in rstate: SC_DECOMP_RUN, SC_DC_ERROR, SC_DC_FERROR.
  * Bits in xstate: SC_COMP_RUN
  */
 #define SC_FLAG_BITS	(SC_NO_TCP_CCID|SC_CCP_OPEN|SC_CCP_UP|SC_LOOP_TRAFFIC \
 			 |SC_MULTILINK|SC_MP_SHORTSEQ|SC_MP_XSHORTSEQ \
-			 |SC_COMP_TCP|SC_REJ_COMP_TCP|SC_MUST_COMP)
+			 |SC_COMP_TCP|SC_REJ_COMP_TCP)
 
+/*
+ * [v2,1/1] ppp: Fix one deadlock issue of PPP when send frame
+ *
+ * PPP channel holds one spinlock before send frame. But the skb may
+ * select the same PPP channel with wrong route policy. As a result,
+ * the skb reaches the same channel path. It tries to get the same
+ * spinlock which is held before. Bang, the deadlock comes out.
+ *
+ * Now add one lock owner to avoid it like xmit_lock_owner of
+ * netdev_queue. Check the lock owner before try to get the spinlock.
+ * If the current cpu is already the owner, needn't lock again. When
+ * PPP channel holds the spinlock at the first time, it sets owner
+ * with current CPU ID.
+ *
+ * The call flow is like this.
+ * ppp_write->ppp_channel_push->start_xmit->select inappropriate route
+ * .... -> dev_hard_start_xmit->ppp_start_xmit->ppp_xmit_process->
+ * ppp_push. Now ppp_push tries to get the same spinlock which is held
+ * in ppp_channel_push.
+ *
+ * ref. https://patchwork.ozlabs.org/patch/659678/
+ *
+ */
+struct channel_lock {
+	spinlock_t lock;
+	int owner;
+	u32 lock_cnt;
+};
+
+#define PPP_CHANNEL_LOCK_INIT(cl) \
+	cl.owner = -1; \
+cl.lock_cnt = 0; \
+spin_lock_init(&cl.lock)
+
+#define PPP_CHANNEL_LOCK_BH(cl) \
+	do { \
+		local_bh_disable(); \
+		if (cl.owner != smp_processor_id()) { \
+			spin_lock(&cl.lock); \
+			cl.owner = smp_processor_id(); \
+		} \
+		cl.lock_cnt++; \
+	} while (0)
+
+#define PPP_CHANNEL_UNLOCK_BH(cl) \
+	do { \
+		cl.lock_cnt--; \
+		if (cl.lock_cnt == 0) { \
+			cl.owner = -1; \
+			spin_unlock(&cl.lock); \
+		} \
+		local_bh_enable(); \
+	} while (0)
 /*
  * Private data structure for each channel.
  * This includes the data structure used for multilink.
@@ -170,7 +237,8 @@ struct channel {
 	struct list_head list;		/* link in all/new_channels list */
 	struct ppp_channel *chan;	/* public channel data structure */
 	struct rw_semaphore chan_sem;	/* protects `chan' during chan ioctl */
-	spinlock_t	downl;		/* protects `chan', file.xq dequeue */
+	//spinlock_t	downl;		/* protects `chan', file.xq dequeue */
+	struct channel_lock	downl;	/* protects `chan', file.xq dequeue */
 	struct ppp	*ppp;		/* ppp unit we're connected to */
 	struct net	*chan_net;	/* the net channel belongs to */
 	struct list_head clist;		/* link in list of channels per unit */
@@ -646,7 +714,10 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	case PPPIOCSMRU:
 		if (get_user(val, p))
 			break;
-		ppp->mru = val;
+		ppp->mru_alloc = ppp->mru = val;
+		if (ppp->mru_alloc < PPP_MRU)
+			ppp->mru_alloc = PPP_MRU;   /* increase for broken peers */
+		
 		err = 0;
 		break;
 
@@ -813,6 +884,24 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		err = 0;
 		break;
 #endif /* CONFIG_PPP_MULTILINK */
+
+	/* For dial on demand */
+	case PPPIOCGTIMEOUT:
+		//printk( "ppp_ioctl(): case PPPIOCGTIMEOUT(ppp_dial_pid=%d)\n", ppp_dial_pid );
+		err = 0;
+		put_user( ppp_dial_pid, p);
+		break;
+
+	case PPPIOCSTIMEOUT:
+	{
+		//int val;
+		if (get_user(val,p))
+			break;
+		//printk( "ppp_ioctl(): case PPPIOCSTIMEOUT(ppp_dial_pid=%d,val=%d)\n",ppp_dial_pid, val );
+		if(val >= 0)
+			ppp_dial_pid = val;
+		break;
+	}
 
 	default:
 		err = -ENOTTY;
@@ -1141,9 +1230,23 @@ pad_compress_skb(struct ppp *ppp, struct sk_buff *skb)
 	struct sk_buff *new_skb;
 	int len;
 	int new_skb_size = ppp->dev->mtu +
-		ppp->xcomp->comp_extra + ppp->dev->hard_header_len;
+		ppp->dev->hard_header_len;
 	int compressor_skb_size = ppp->dev->mtu +
-		ppp->xcomp->comp_extra + PPP_HDRLEN;
+		PPP_HDRLEN;
+
+	int comp_ovhd = 0;
+
+	/*
+	 * because of possible data expansion when MPPC or LZS
+	 * is used, allocate compressor's buffer 12.5% bigger
+	 * than MTU+	 
+	 */
+	if (ppp->xcomp->compress_proto == CI_MPPE)
+	 	comp_ovhd = ((ppp->dev->mtu * 9) / 8) + 1 + MPPE_OVHD;
+	else if (ppp->xcomp->compress_proto == CI_LZS)
+		comp_ovhd = ((ppp->dev->mtu * 9) / 8) + 1 + LZS_OVHD;
+	new_skb_size += comp_ovhd;
+	
 	new_skb = alloc_skb(new_skb_size, GFP_ATOMIC);
 	if (!new_skb) {
 		if (net_ratelimit())
@@ -1265,6 +1368,20 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
 	case PPP_CCP:
 		/* peek at outbound CCP frames */
 		ppp_ccp_peek(ppp, skb, 0);
+		/*
+		* When LZS or MPPE/MPPC has been negotiated we don't send
+		* CCP_RESETACK after receiving CCP_RESETREQ; in fact pppd
+		* sends such a packet but we silently discard it here
+		*/
+		if (CCP_CODE(skb->data+2) == CCP_RESETACK
+			&& (ppp->xcomp->compress_proto == CI_MPPE
+				|| ppp->xcomp->compress_proto == CI_LZS)) {
+				--ppp->stats.tx_packets;
+				ppp->stats.tx_bytes -= skb->len - 2;
+				kfree_skb(skb);
+				return;
+		}
+
 		break;
 	}
 
@@ -1288,8 +1405,29 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
 	 * queue it up for pppd to receive.
 	 */
 	if (ppp->flags & SC_LOOP_TRAFFIC) {
+		/* For dial on demand */
+		extern int ppp_dial_pid;
+		extern long sys_kill(int pid, int sig);
+
 		if (ppp->file.rq.qlen > PPP_MAX_RQLEN)
 			goto drop;
+
+		/* For dial on demand */
+		if (ppp_dial_pid > 0) {
+			if (skb->sk) {	// drop local out packets
+				 /* iulian , enable the local out for dnsmasq, otherwise the dnsmasq will not trigger pppoe  */
+				if ( (((u8*)skb->data)[0]==0x00 && ((u8*)skb->data)[1] == 0x21)  	/* IPV4 */
+					&& (((u8*)skb->data)[11]==0x11) 				/* UDP */
+					&& (((u8*)skb->data)[24]==0x00 && ((u8*)skb->data)[25] == 0x35) /* DNS query*/
+					)
+					printk("PPPoE dial on demand recieved DNS query!\n");
+				else
+					goto drop;
+			}
+			sys_kill(ppp_dial_pid, SIGUSR1); /* Raise SIGUSR1 in current process */
+			ppp_dial_pid = 0;
+			printk("sys kill dial for dial-on-demand trigger packet\n");
+		}
 		skb_queue_tail(&ppp->file.rq, skb);
 		wake_up_interruptible(&ppp->file.rwait);
 		return;
@@ -1300,7 +1438,8 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
 	return;
 
  drop:
-	kfree_skb(skb);
+ 	if (skb)
+		kfree_skb(skb);
 	++ppp->dev->stats.tx_errors;
 }
 
@@ -1331,7 +1470,8 @@ ppp_push(struct ppp *ppp)
 		list = list->next;
 		pch = list_entry(list, struct channel, clist);
 
-		spin_lock_bh(&pch->downl);
+		//spin_lock_bh(&pch->downl);
+		PPP_CHANNEL_LOCK_BH(pch->downl);
 		if (pch->chan) {
 			if (pch->chan->ops->start_xmit(pch->chan, skb))
 				ppp->xmit_pending = NULL;
@@ -1340,7 +1480,8 @@ ppp_push(struct ppp *ppp)
 			kfree_skb(skb);
 			ppp->xmit_pending = NULL;
 		}
-		spin_unlock_bh(&pch->downl);
+		//spin_unlock_bh(&pch->downl);
+		PPP_CHANNEL_UNLOCK_BH(pch->downl);
 		return;
 	}
 
@@ -1470,7 +1611,8 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 		}
 
 		/* check the channel's mtu and whether it is still attached. */
-		spin_lock_bh(&pch->downl);
+		//spin_lock_bh(&pch->downl);
+		PPP_CHANNEL_LOCK_BH(pch->downl);
 		if (pch->chan == NULL) {
 			/* can't use this channel, it's being deregistered */
 			if (pch->speed == 0)
@@ -1478,7 +1620,8 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 			else
 				totspeed -= pch->speed;
 
-			spin_unlock_bh(&pch->downl);
+			//spin_unlock_bh(&pch->downl);
+			PPP_CHANNEL_UNLOCK_BH(pch->downl);
 			pch->avail = 0;
 			totlen = len;
 			totfree--;
@@ -1529,7 +1672,8 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 		 */
 		if (flen <= 0) {
 			pch->avail = 2;
-			spin_unlock_bh(&pch->downl);
+			//spin_unlock_bh(&pch->downl);
+			PPP_CHANNEL_UNLOCK_BH(pch->downl);
 			continue;
 		}
 
@@ -1574,14 +1718,16 @@ static int ppp_mp_explode(struct ppp *ppp, struct sk_buff *skb)
 		len -= flen;
 		++ppp->nxseq;
 		bits = 0;
-		spin_unlock_bh(&pch->downl);
+		//spin_unlock_bh(&pch->downl);
+		PPP_CHANNEL_UNLOCK_BH(pch->downl);
 	}
 	ppp->nxchan = i;
 
 	return 1;
 
  noskb:
-	spin_unlock_bh(&pch->downl);
+	//spin_unlock_bh(&pch->downl);
+	PPP_CHANNEL_UNLOCK_BH(pch->downl);
 	if (ppp->debug & 1)
 		netdev_err(ppp->dev, "PPP: no memory (fragment)\n");
 	++ppp->dev->stats.tx_errors;
@@ -1598,11 +1744,20 @@ ppp_channel_push(struct channel *pch)
 {
 	struct sk_buff *skb;
 	struct ppp *ppp;
+	int proto;
+	
 
-	spin_lock_bh(&pch->downl);
+	//spin_lock_bh(&pch->downl);
+	PPP_CHANNEL_LOCK_BH(pch->downl);
 	if (pch->chan) {
 		while (!skb_queue_empty(&pch->file.xq)) {
 			skb = skb_dequeue(&pch->file.xq);
+			proto = PPP_PROTO(skb);
+			if(PPP_CCP==proto)
+			{
+				ppp = pch->ppp;
+				ppp_ccp_peek(ppp, skb, 0);
+			}
 			if (!pch->chan->ops->start_xmit(pch->chan, skb)) {
 				/* put the packet back and try again later */
 				skb_queue_head(&pch->file.xq, skb);
@@ -1613,7 +1768,8 @@ ppp_channel_push(struct channel *pch)
 		/* channel got deregistered */
 		skb_queue_purge(&pch->file.xq);
 	}
-	spin_unlock_bh(&pch->downl);
+	//spin_unlock_bh(&pch->downl);
+	PPP_CHANNEL_UNLOCK_BH(pch->downl);
 	/* see if there is anything from the attached unit to be sent */
 	if (skb_queue_empty(&pch->file.xq)) {
 		read_lock_bh(&pch->upl);
@@ -1644,6 +1800,615 @@ ppp_do_recv(struct ppp *ppp, struct sk_buff *skb, struct channel *pch)
 		kfree_skb(skb);
 	ppp_recv_unlock(ppp);
 }
+
+
+//cathy, remove pppoe and ppp header, update skb->dev for fastpath
+#ifdef CONFIG_RTL867X_IPTABLES_FAST_PATH
+extern int FastPath_Enter(struct sk_buff *skb);
+
+#if 0 //#if defined(CONFIG_PPTP) || defined(CONFIG_PPPOL2TP)
+/*__IRAM*/ int vpn_ppp_down_fastpath(struct ppp_channel *chan, struct sk_buff **skb, unsigned int headroom)
+{
+	struct channel *pch = chan->ppp;
+	struct ppp *ppp;
+	struct net_device *orig_dev = (*skb)->dev;
+	struct sk_buff *decomp_skb = *skb;
+	struct sk_buff *tmpskb;
+	int ret = -1;
+
+	read_lock_bh(&pch->upl);
+
+	if (NULL == pch->ppp) {
+		printk("%s %d ppp is NULL.\n", __func__, __LINE__);
+		goto outPPP1;
+	}
+
+	ppp = pch->ppp;
+	ppp_recv_lock(ppp);
+	if (ppp->dev == 0 || (ppp->dev->flags & IFF_UP) == 0 ) {
+		printk("%s %d ppp dev is down.\n", __func__, __LINE__);
+		goto outPPP2;
+	}
+	
+	if (ppp->rc_state && (ppp->rstate & SC_DECOMP_RUN)
+		&& (ppp->rstate & (SC_DC_FERROR | SC_DC_ERROR)) == 0) {
+		//*skb = ppp_decompress_frame(ppp, *skb);
+		decomp_skb = ppp_decompress_frame(ppp, *skb);
+	}
+	
+	skb_pull(decomp_skb, 2);
+	decomp_skb->dev = ppp->dev;
+	skb_reset_network_header(decomp_skb);
+	skb_set_mac_header(decomp_skb, -ETH_HLEN);
+	
+	if (FastPath_Enter(decomp_skb)==1) {
+		ret = 1;
+	}
+	if (1 == ret) {
+		if (decomp_skb != *skb)
+			kfree_skb(*skb);
+		ppp->last_recv = jiffies;
+		++ppp->dev->stats.rx_packets;
+		ppp->dev->stats.rx_bytes += decomp_skb->len;
+	}
+	else {
+		skb_push(decomp_skb, 2);
+		decomp_skb->dev = orig_dev;
+		
+		if (decomp_skb != *skb) {
+			//copy iphdr/grehdr to decomp_skb.
+			if (headroom) {
+				if (skb_headroom(decomp_skb) < headroom) {
+					tmpskb = skb_realloc_headroom(decomp_skb, headroom);
+					dev_kfree_skb_any(decomp_skb);
+					if (tmpskb == NULL) {
+						dev_kfree_skb_any(*skb);
+						return 1;
+					}
+					decomp_skb = tmpskb;
+				}
+				memcpy(decomp_skb->data-headroom, (*skb)->data-headroom, headroom);
+			}
+			
+			decomp_skb->protocol = (*skb)->protocol;
+			decomp_skb->pkt_type = (*skb)->pkt_type;
+			decomp_skb->ip_summed = CHECKSUM_NONE;
+			
+			kfree_skb(*skb);
+			*skb = decomp_skb;
+		}
+	}
+outPPP2:
+	ppp_recv_unlock(pch->ppp);
+outPPP1:	
+	read_unlock_bh(&pch->upl);
+	return ret;
+}
+#endif
+
+int ppp_fastpath(struct ppp_channel *chan, struct sk_buff *skb)
+{
+	struct channel *pch = chan->ppp;
+	struct net_device *orig_dev = skb->dev;
+	struct ppp *ppp;
+	int ret = 0;
+	int proto;
+
+	if( pch == 0 || skb->len < 8 ) 	return -4;
+	proto = (((skb)->data[6] << 8) + (skb)->data[7]);
+
+	read_lock_bh(&pch->upl);
+	if (pch->ppp == 0 || proto !=PPP_IP) {
+		ret = -5;
+		goto outPPP1;
+	}
+	ppp = pch->ppp;
+	ppp_recv_lock(ppp);
+	if (ppp->dev == 0 || (ppp->dev->flags & IFF_UP) == 0 ) {
+		ret = -6;
+		goto outPPP2;
+	}
+	skb_pull(skb, 8);
+	skb->dev = ppp->dev;
+	skb->protocol = 0x0800;
+	/*linux-2.6.19*/
+	//skb->nh.iph=(void *)skb->data;
+	skb_reset_network_header(skb);
+	/*linux-2.6.19*/ 
+	//skb->mac.raw += 8;
+#if 0
+	skb_set_mac_header(skb, -ETH_HLEN);
+#endif
+	if (FastPath_Enter(skb)==1) {
+		ret = 1;
+	}
+
+	if (1 == ret) {
+		ppp->last_recv = jiffies;
+		++ppp->dev->stats.rx_packets;
+		ppp->dev->stats.rx_bytes += skb->len;
+	}
+	else {
+		skb->protocol = ETH_P_PPP_SES;
+		skb_push(skb, 8);
+		/*linux-2.6.19*/
+		//skb->mac.raw -= 8;
+#if 0		
+		skb_set_mac_header(skb, -ETH_HLEN);
+#endif
+		skb->dev = orig_dev;
+	}
+outPPP2:
+	ppp_recv_unlock(pch->ppp);
+outPPP1:	
+	read_unlock_bh(&pch->upl);
+	return ret;
+}
+
+#if 0//#ifdef CONFIG_PPTP
+extern int pptp_up_fastpath(struct ppp_channel *chan, struct sk_buff *skb);
+
+#define PPTP_OVERHEAD	(2/*PPP header*/ \
+						 + 16/*GRE header*/ \
+						 + 20/*IP header*/ \
+						 + 8/*PPPoE header*/ \
+						 )
+#define PPTP_MTU		(1500-PPTP_OVERHEAD)
+/*__IRAM*/ int pptp_ppp_up_fastpath(struct ppp *ppp, struct ppp_channel *chan, struct sk_buff *skb)
+{
+	struct sk_buff *new_skb;
+	unsigned char *pp;
+	int len;
+	
+	if (skb->len > PPTP_MTU)//huge packet, go normal path
+		skb->dev->netdev_ops->ndo_start_xmit(skb,skb->dev);
+	else {
+		#if 0
+		pp = skb_push(skb, 2);
+		pp[0] = 0x00;
+		pp[1] = 0x21;
+		#else
+		skb->data -= 4;
+		skb->len += 4;
+		*(unsigned int *)skb->data = 0xff030021;
+		#endif
+
+		/* try to do packet compression */
+		if ((ppp->xstate & SC_COMP_RUN) && ppp->xc_state) {
+			skb_pull(skb, 2);
+			
+#if defined(CONFIG_PPP_MPPE_MPPC)
+			int comp_ovhd = 0;
+			/* 
+			 * because of possible data expansion when MPPC or LZS
+			 * is used, allocate compressor's buffer 12.5% bigger
+			 * than MTU
+			*/
+			if (ppp->xcomp->compress_proto == CI_MPPE)
+				comp_ovhd = ((ppp->dev->mtu * 9) / 8) + 1 + MPPE_OVHD;
+			else if (ppp->xcomp->compress_proto == CI_LZS)
+				comp_ovhd = ((ppp->dev->mtu * 9) / 8) + 1 + LZS_OVHD;
+			//new_skb = alloc_skb(ppp->dev->mtu + ppp->dev->hard_header_len + comp_ovhd, GFP_ATOMIC);
+			new_skb = dev_alloc_skb(ppp->dev->mtu + ppp->dev->hard_header_len + comp_ovhd);
+			if (new_skb == 0) {
+				printk(KERN_ERR "PPP: no memory (comp pkt)\n");
+				goto drop;
+			}
+			new_skb->dev = skb->dev;
+			
+			if (ppp->dev->hard_header_len > PPP_HDRLEN)
+				skb_reserve(new_skb, ppp->dev->hard_header_len - PPP_HDRLEN);
+
+			/* compressor still expects A/C bytes in hdr */
+			len = ppp->xcomp->compress(ppp->xc_state, skb->data - 2, new_skb->data, skb->len + 2,
+				ppp->dev->mtu + PPP_HDRLEN);
+			if (len > 0 && (ppp->flags & SC_CCP_UP)) {
+				kfree_skb(skb);
+				skb = new_skb;
+				skb_put(skb, len);
+				skb_pull(skb, 2);	   /* pull off A/C bytes */
+			} else if (len == 0) {
+				/* didn't compress, or CCP not up yet */
+				kfree_skb(new_skb);
+			} else {
+				/*
+				 * (len < 0)
+				 * MPPE requires that we do not send unencrypted
+				 * frames.  The compressor will return -1 if we
+				 * should drop the frame.  We cannot simply test
+				 * the compress_proto because MPPE and MPPC share
+				 * the same number.
+				 */
+				printk(KERN_ERR "ppp: compressor dropped pkt\n");
+				kfree_skb(new_skb);
+				goto drop;
+			}
+#else
+			if (!(ppp->flags & SC_CCP_UP) && (ppp->flags & SC_MUST_COMP)) {
+				if (net_ratelimit())
+					printk(KERN_ERR "ppp: compression required but down - pkt dropped.\n");
+				goto drop;
+			}
+			skb = pad_compress_skb(ppp, skb);
+			if (!skb)
+				goto drop;
+#endif
+			pp = skb_push(skb, 2);
+			pp[0] = PPP_ALLSTATIONS;
+			pp[1] = PPP_UI;
+		}
+
+		pptp_up_fastpath(chan, skb);
+	}
+	
+	return 1;
+drop:
+	printk("%s %d drop skb.\n", __func__, __LINE__);
+	kfree_skb(skb);
+	return 0;
+}
+#endif
+
+#if 0//#ifdef CONFIG_PPPOL2TP
+#define L2TP_OVERHEAD	(4/*PPP header*/ \
+						 + 12/*L2TP header*/ \
+						 + 8/*UDP header*/ \
+						 + 20/*IP header*/ \
+						 + 8/*PPPoE header*/ \
+						 )
+#define L2TP_MTU		(1500-L2TP_OVERHEAD)
+
+extern int l2tp_up_fastpath(struct ppp_channel *chan, struct sk_buff *skb);
+
+/*__IRAM*/ int l2tp_ppp_up_fastpath(struct ppp *ppp, struct ppp_channel *chan, struct sk_buff *skb)
+{
+	struct sk_buff *new_skb;
+	unsigned char *pp;
+	int len;
+	
+	if (skb->len > L2TP_MTU)//huge packet, go normal path
+		skb->dev->netdev_ops->ndo_start_xmit(skb,skb->dev);
+	else {
+		/*trim padding byte for IP packet. */
+		skb->len = ((struct iphdr *)skb->data)->tot_len;
+		
+		/* append ppp header */
+		skb->data -= 4;
+		skb->len += 4;
+		*(unsigned int *)skb->data = 0xff030021;
+
+		/* try to do packet compression */
+		if ((ppp->xstate & SC_COMP_RUN) && ppp->xc_state) {
+			skb_pull(skb, 2);
+			
+#if defined(CONFIG_PPP_MPPE_MPPC)
+			int comp_ovhd = 0;
+			/* 
+			 * because of possible data expansion when MPPC or LZS
+			 * is used, allocate compressor's buffer 12.5% bigger
+			 * than MTU
+			*/
+			if (ppp->xcomp->compress_proto == CI_MPPE)
+				comp_ovhd = ((ppp->dev->mtu * 9) / 8) + 1 + MPPE_OVHD;
+			else if (ppp->xcomp->compress_proto == CI_LZS)
+				comp_ovhd = ((ppp->dev->mtu * 9) / 8) + 1 + LZS_OVHD;
+			//new_skb = alloc_skb(ppp->dev->mtu + ppp->dev->hard_header_len + comp_ovhd, GFP_ATOMIC);
+			new_skb = dev_alloc_skb(ppp->dev->mtu + ppp->dev->hard_header_len + comp_ovhd);
+			if (new_skb == 0) {
+				printk(KERN_ERR "PPP: no memory (comp pkt)\n");
+				goto drop;
+			}
+			new_skb->dev = skb->dev;
+			
+			if (ppp->dev->hard_header_len > PPP_HDRLEN)
+				skb_reserve(new_skb, ppp->dev->hard_header_len - PPP_HDRLEN);
+
+			/* compressor still expects A/C bytes in hdr */
+			len = ppp->xcomp->compress(ppp->xc_state, skb->data - 2, new_skb->data, skb->len + 2,
+				ppp->dev->mtu + PPP_HDRLEN);
+			if (len > 0 && (ppp->flags & SC_CCP_UP)) {
+				kfree_skb(skb);
+				skb = new_skb;
+				skb_put(skb, len);
+				skb_pull(skb, 2);	   /* pull off A/C bytes */
+			} else if (len == 0) {
+				/* didn't compress, or CCP not up yet */
+				kfree_skb(new_skb);
+			} else {
+				/*
+				 * (len < 0)
+				 * MPPE requires that we do not send unencrypted
+				 * frames.	The compressor will return -1 if we
+				 * should drop the frame.  We cannot simply test
+				 * the compress_proto because MPPE and MPPC share
+				 * the same number.
+				 */
+				printk(KERN_ERR "ppp: compressor dropped pkt\n");
+				kfree_skb(new_skb);
+				goto drop;
+			}
+#else
+			if (!(ppp->flags & SC_CCP_UP) && (ppp->flags & SC_MUST_COMP)) {
+				if (net_ratelimit())
+					printk(KERN_ERR "ppp: compression required but down - pkt dropped.\n");
+				goto drop;
+			}
+			skb = pad_compress_skb(ppp, skb);
+			if (!skb)
+				goto drop;
+#endif
+			pp = skb_push(skb, 2);
+			pp[0] = PPP_ALLSTATIONS;
+			pp[1] = PPP_UI;
+		}
+
+		l2tp_up_fastpath(chan, skb);
+	}
+	
+	return 1;
+drop:
+	printk("%s %d drop skb.\n", __func__, __LINE__);
+	kfree_skb(skb);
+	return 0;
+}
+
+#endif //endof CONFIG_PPPOL2TP
+
+/*
+ * RETURN: 0 not pppoe dev  1 is pppoe dev
+ */
+int isPPPoEDev(const char *ifname)
+{
+	struct net_device *dev;
+	struct ppp *ppp;
+	struct channel *pch;
+	struct list_head *list;
+	int ret=0;
+
+	dev = dev_get_by_name(&init_net, ifname);
+	if (!dev)
+		return 0;
+
+	ppp = dev->priv;
+	list = &ppp->channels;
+	if (list_empty(list)) {
+		goto DONE;
+	}
+
+	list = list->next;
+	pch = list_entry(list, struct channel, clist);
+
+	spin_lock_bh(&pch->downl);
+	if (pch->chan) {
+		if(pch->chan->ops == &pppoe_chan_ops)
+		{
+			ret = 1;
+		}
+	}
+	spin_unlock_bh(&pch->downl);
+
+DONE:
+	dev_put(dev);
+	return ret;
+}
+
+//__attribute__((always_inline))
+/*__inline*//*__IRAM*/ int pppoe_proxy_output(struct sk_buff *skb, struct net_device *pdev, unsigned int course)
+{
+
+	struct sk_buff *skb2;
+	struct net_device *ndev;
+	struct ppp *ppp;
+	struct pppox_sock *po;
+	struct channel *pch;
+	struct list_head *list;
+	struct sock *sk;
+	struct pppoe_hdr hdr;
+	struct pppoe_hdr *ph;
+	unsigned char *proto;
+	unsigned int headroom;
+	unsigned int isPPPoA=0, is3g=0;
+#ifdef CONFIG_PPTP
+	unsigned int isPPtP=0;
+#endif //endof CONFIG_PPTP
+#ifdef CONFIG_PPPOL2TP
+	unsigned int isL2TP=0;
+#endif //endof CONFIG_PPPOL2TP
+	int data_len=skb->len;
+
+	//printk("%s %d dev:%s\n", __func__, __LINE__, pdev->name);
+	ppp = pdev->priv;
+	list = &ppp->channels;
+	if (list_empty(list)) {
+		/* nowhere to send the packet, just drop it */
+		ppp->xmit_pending = NULL;
+		//printk("%s %d\n", __func__, __LINE__);
+		goto DROP_PKT;
+	}
+
+	list = list->next;
+	pch = list_entry(list, struct channel, clist);
+
+	spin_lock_bh(&pch->downl);
+	if (pch->chan) {
+		if ((sk = (struct sock *)pch->chan->private) == NULL) {
+			//printk("%s %d sk is NULL\n", __func__, __LINE__);
+			spin_unlock_bh(&pch->downl);
+			goto DROP_PKT;
+		}
+		if ((po = pppox_sk(sk)) == NULL) {
+			//printk("%s %d po is NULL\n", __func__, __LINE__);
+			spin_unlock_bh(&pch->downl);
+			goto DROP_PKT;
+		}
+
+#ifdef CONFIG_PPPOATM
+		if((course==1) && (pch->chan->ops == &pppoatm_ops))
+#else
+		if (0)
+#endif
+		{
+			isPPPoA = 1;
+		}
+#ifdef CONFIG_PPP_ASYNC
+		else if( pch->chan->ops == &async_ops )
+			is3g = 1;
+#endif //CONFIG_PPP_ASYNC
+#ifdef CONFIG_PPTP
+		else if ((1==course)/*only care upstream*/ && (pch->chan->ops == &pptp_chan_ops))
+			isPPtP = 1;
+#endif //endof CONFIG_PPTP
+#ifdef CONFIG_PPPOL2TP
+		else if ((1==course)/*only care upstream*/ && (pch->chan->ops == &pppol2tp_chan_ops))
+			isL2TP = 1;
+#endif //endof CONFIG_PPPOL2TP
+		if (!isPPPoA && !is3g
+#ifdef CONFIG_PPTP
+			&& !isPPtP
+#endif //endof CONFIG_PPTP
+#ifdef CONFIG_PPPOL2TP
+			&& !isL2TP
+#endif //endof CONFIG_PPPOL2TP
+			) {
+			ndev = po->pppoe_dev;
+			if (!ndev) {
+				//printk("%s %d ndev is NULL\n", __func__, __LINE__);
+				spin_unlock_bh(&pch->downl);
+				goto DROP_PKT;
+			}
+			
+			hdr.ver	= 1;
+			hdr.type = 1;
+			hdr.code = 0;
+			hdr.sid	= po->num;
+			hdr.length = htons(skb->len+2);
+			
+			headroom = (sizeof(struct pppoe_hdr) + ndev->hard_header_len) + 2;
+			if (skb_headroom(skb) < headroom) {
+				skb2 = dev_alloc_skb(32+skb->len + headroom);
+				
+				if (skb2 == NULL) {
+					spin_unlock_bh(&pch->downl);
+					goto DROP_PKT;
+				}
+				
+				skb_reserve(skb2, headroom);
+				memcpy(skb_put(skb2, skb->len), skb->data, skb->len);
+				kfree_skb(skb);
+				skb = skb2;
+			}
+		
+			ph = (struct pppoe_hdr *) skb_push(skb, sizeof(struct pppoe_hdr)+2);
+			proto = (unsigned char *)&ph[1];
+			memcpy(ph, &hdr, sizeof(struct pppoe_hdr));
+			proto[0] = 0x00;
+			proto[1] = 0x21;
+			skb->protocol = __constant_htons(ETH_P_PPP_SES);
+			//skb->nh.raw = skb->data; //linux 2.6.19
+			skb_reset_network_header(skb);
+			skb->dev = ndev;
+			//printk("dst mac:%02x:%02x:%02x:%02x:%02x:%02x\n", 
+			//	po->pppoe_pa.remote[0], po->pppoe_pa.remote[1], po->pppoe_pa.remote[2], 
+			//	po->pppoe_pa.remote[3], po->pppoe_pa.remote[4], po->pppoe_pa.remote[5]);
+
+			dev_hard_header(skb, ndev, ETH_P_PPP_SES,
+						 po->pppoe_pa.remote, NULL, data_len);
+		}
+		else {
+			//printk("set protocol to %x\n", __constant_htons(ETH_P_IP));
+			skb->protocol = __constant_htons(ETH_P_IP);
+			//skb->nh.raw = skb->data; //linux 2.6.19
+			skb_reset_network_header(skb);
+			skb->dev = pdev;
+		}
+#if 1
+		if (course == 2) {//downstream
+			struct net_bridge_fdb_entry *fpdst;
+			struct net_bridge *br = netdev_priv(ndev);
+			const unsigned char *dest = skb->data;
+			if ((fpdst = __br_fdb_get(br, dest, 0)) != NULL)
+			{
+				skb->dev = fpdst->dst->dev;
+				skb->ip_summed = 0x0;
+
+				if (netif_running(fpdst->dst->dev)){
+					// debug 
+					if (unlikely(
+					//fpdst->dst->dev->name[0] != 'e'
+					!alias_name_are_eq(fpdst->dst->dev->name,ALIASNAME_ETH,ALIASNAME_ELAN_PREFIX)
+					)) {
+						printk("%s(%d): %s\n", __FUNCTION__,__LINE__,fpdst->dst->dev->name);
+					}
+					fpdst->dst->dev->netdev_ops->ndo_start_xmit(skb,fpdst->dst->dev);
+//					br_fdb_put(fpdst);
+				} else {
+					spin_unlock_bh(&pch->downl);
+					goto DROP_PKT;
+				}
+
+				#if 0
+				if(!strncmp(ethdev_name, fpdst->dst->dev->name, ethdev_name_pattern)){
+					if(netif_running(fpdst->dst->dev)){
+						nic_tx2(skb,fpdst->dst->dev);
+					}
+				}				
+				else{
+					//printk("not eth0:%x %x %x %x %x %x\n",dest[0],dest[1],dest[2],dest[3],dest[4],dest[5]);
+					spin_unlock_bh(&pch->downl);
+					goto DROP_PKT;
+				}
+				#endif 
+			}
+			else {
+				printk("can not found in fdb:%x %x %x %x %x %x\n",dest[0],dest[1],dest[2],dest[3],dest[4],dest[5]);
+				//extern void nic_tx2(struct sk_buff* skb,struct net_device *tdev);
+				//nic_tx2(skb,NULL);
+				spin_unlock_bh(&pch->downl);
+				goto DROP_PKT;
+			}
+		}
+		else {//upstream
+			//printk("%s %d xmit(%x).\n", __func__, __LINE__, skb->dev->hard_start_xmit);
+#if 0
+			#ifdef CONFIG_PPTP
+			if (isPPtP) {
+				pptp_ppp_up_fastpath(ppp, pch->chan, skb);
+			}
+			else
+			#endif //endof CONFIG_PPTP
+			#ifdef CONFIG_PPPOL2TP
+			if (isL2TP) {
+				l2tp_ppp_up_fastpath(ppp, pch->chan, skb);
+			}
+			else
+			#endif //endof CONFIG_PPPOL2TP
+#endif			
+				skb->dev->netdev_ops->ndo_start_xmit(skb, skb->dev);
+		}
+#else
+		if (dev_queue_xmit(skb) < 0) {
+			//printk("%s %d drop packet.\n", __func__, __LINE__);
+			spin_unlock_bh(&pch->downl);
+			goto DROP_PKT;
+		}
+#endif
+	} else {
+		//printk("%s %d ppp_chan is NULL\n", __func__, __LINE__);
+		spin_unlock_bh(&pch->downl);
+		goto DROP_PKT;
+	}
+	spin_unlock_bh(&pch->downl);
+
+	return 1;
+	
+ DROP_PKT:
+ 	kfree_skb(skb);
+	return 1;
+
+}
+
+#endif
+
 
 void
 ppp_input(struct ppp_channel *chan, struct sk_buff *skb)
@@ -1891,14 +2656,21 @@ ppp_decompress_frame(struct ppp *ppp, struct sk_buff *skb)
 	if (proto == PPP_COMP) {
 		int obuff_size;
 
+		/*
+		* TODO
+		*
+		* why does this add one???? for MPPE
 		switch(ppp->rcomp->compress_proto) {
 		case CI_MPPE:
-			obuff_size = ppp->mru + PPP_HDRLEN + 1;
+			obuff_size = ppp->mru_alloc + PPP_HDRLEN + 1;
 			break;
 		default:
-			obuff_size = ppp->mru + PPP_HDRLEN;
+			obuff_size = ppp->mru_alloc + PPP_HDRLEN;
 			break;
 		}
+		*/
+
+		obuff_size = ppp->mru_alloc + PPP_HDRLEN;
 
 		ns = dev_alloc_skb(obuff_size);
 		if (!ns) {
@@ -1934,7 +2706,14 @@ ppp_decompress_frame(struct ppp *ppp, struct sk_buff *skb)
 	return skb;
 
  err:
-	ppp->rstate |= SC_DC_ERROR;
+ 	if (ppp->rcomp->compress_proto != CI_MPPE
+		&& ppp->rcomp->compress_proto != CI_LZS) {
+		/*
+		 * If decompression protocol isn't MPPE/MPPC or LZS, we set
+		 * SC_DC_ERROR flag and wait for CCP_RESETACK
+		 */
+		ppp->rstate |= SC_DC_ERROR;
+ 	}
 	ppp_receive_error(ppp);
 	return skb;
 }
@@ -2244,7 +3023,7 @@ int ppp_register_net_channel(struct net *net, struct ppp_channel *chan)
 
 	pch->ppp = NULL;
 	pch->chan = chan;
-	pch->chan_net = net;
+	pch->chan_net = get_net(net);
 	chan->ppp = pch;
 	init_ppp_file(&pch->file, CHANNEL);
 	pch->file.hdrlen = chan->hdrlen;
@@ -2252,7 +3031,8 @@ int ppp_register_net_channel(struct net *net, struct ppp_channel *chan)
 	pch->lastseq = -1;
 #endif /* CONFIG_PPP_MULTILINK */
 	init_rwsem(&pch->chan_sem);
-	spin_lock_init(&pch->downl);
+	//spin_lock_init(&pch->downl);
+	PPP_CHANNEL_LOCK_INIT(pch->downl);
 	rwlock_init(&pch->upl);
 
 	spin_lock_bh(&pn->all_channels_lock);
@@ -2331,9 +3111,11 @@ ppp_unregister_channel(struct ppp_channel *chan)
 	 * the channel's start_xmit or ioctl routine before we proceed.
 	 */
 	down_write(&pch->chan_sem);
-	spin_lock_bh(&pch->downl);
+	//spin_lock_bh(&pch->downl);
+	PPP_CHANNEL_LOCK_BH(pch->downl);
 	pch->chan = NULL;
-	spin_unlock_bh(&pch->downl);
+	//spin_unlock_bh(&pch->downl);
+	PPP_CHANNEL_UNLOCK_BH(pch->downl);
 	up_write(&pch->chan_sem);
 	ppp_disconnect_channel(pch);
 
@@ -2341,6 +3123,8 @@ ppp_unregister_channel(struct ppp_channel *chan)
 	spin_lock_bh(&pn->all_channels_lock);
 	list_del(&pch->list);
 	spin_unlock_bh(&pn->all_channels_lock);
+	put_net(pch->chan_net);
+	pch->chan_net = NULL;
 
 	pch->file.dead = 1;
 	wake_up_interruptible(&pch->file.rwait);
@@ -2684,6 +3468,7 @@ ppp_create_interface(struct net *net, int unit, int *retp)
 	ppp = netdev_priv(dev);
 	ppp->dev = dev;
 	ppp->mru = PPP_MRU;
+	ppp->mru_alloc = PPP_MRU;
 	init_ppp_file(&ppp->file, INTERFACE);
 	ppp->file.hdrlen = PPP_HDRLEN - 2;	/* don't count proto bytes */
 	for (i = 0; i < NUM_NP; ++i)
@@ -2978,6 +3763,13 @@ static void __exit ppp_cleanup(void)
 	device_destroy(ppp_class, MKDEV(PPP_MAJOR, 0));
 	class_destroy(ppp_class);
 	unregister_pernet_device(&ppp_net_ops);
+}
+
+void clear_ppp_stats(struct net_device *dev)
+{
+	struct ppp *ppp = netdev_priv(dev);
+
+	memset(&ppp->stats64, 0, sizeof(struct ppp_link_stats));
 }
 
 /*

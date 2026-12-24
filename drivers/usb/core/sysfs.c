@@ -14,6 +14,7 @@
 #include <linux/string.h>
 #include <linux/usb.h>
 #include <linux/usb/quirks.h>
+#include <linux/usb/hcd.h>
 #include "usb.h"
 
 /* Active configuration fields */
@@ -681,6 +682,438 @@ static ssize_t remove_store(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_IGNORE_LOCKDEP(remove, S_IWUSR, NULL, remove_store);
 
+#ifdef CONFIG_RTK_USB_TEST
+#include <linux/usb/hcd.h>
+#include <bspchip.h>
+
+
+#define UsbSuspendResume 1
+#define UsbGetDescriptor 3
+
+static inline int is_root_hub(struct usb_device *udev)
+{
+	return (udev->parent == NULL);
+}
+
+static int usb_test_mode_suspend_flag = 0;
+static int gUsbHubSuspendResume[4] = {-1, -1, -1, -1}; /*  0:Resume, 1:Suspend */
+static int gUsbHubPortSuspendResume = 0; /*  0:Resume, 1:Suspend */
+static int gUsbHubPort = 1; /* default = 1 */
+
+static int gUsbGetDescriptor = 0;
+/*  gUsbGetDescriptor = 1 for the command phase */
+/*  gUsbGetDescriptor = 2 for the data phase */
+/*  gUsbGetDescriptor = 3 for the status phase */
+
+/*  copy from hub.c and rename */
+/*
+ * USB 2.0 spec Section 11.24.2.2
+ */
+static int hub_clear_port_feature(struct usb_device *hdev, int port1, int feature)
+{
+	return usb_control_msg(hdev, usb_sndctrlpipe(hdev, 0),
+			ClearPortFeature, USB_RT_PORT, feature, port1,
+			NULL, 0, 1000);
+}
+
+/*
+ * USB 2.0 spec Section 11.24.2.13
+ */
+static int hub_set_port_feature(struct usb_device *hdev, int port1, int feature)
+{
+	return usb_control_msg(hdev, usb_sndctrlpipe(hdev, 0),
+			SetPortFeature, USB_RT_PORT, feature, port1,
+			NULL, 0, 1000);
+}
+
+static ssize_t  show_bPortNumber (struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct usb_device *udev;
+	struct usb_host_config *actconfig;
+
+	udev = to_usb_device (dev);
+	actconfig = udev->actconfig;
+
+	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
+		return sprintf (buf, "%d\n", -1);
+
+	return sprintf (buf, "%d\n", gUsbHubPort);
+
+	return 0;
+	}
+
+static ssize_t
+set_bPortNumber (struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+	{		
+	struct usb_device	*udev = udev = to_usb_device (dev);
+	int			config, value;
+
+	if ((value = sscanf (buf, "%u", &config)) != 1 || config > udev->maxchild)
+		return -EINVAL;
+
+	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
+		return value;
+
+	if(gUsbHubPort != config)
+	{
+		gUsbHubPort = config;
+	}
+
+	return (value < 0) ? value : count;
+	}
+
+static DEVICE_ATTR(bPortNumber, S_IRUGO | S_IWUSR, show_bPortNumber, set_bPortNumber);
+
+static ssize_t  show_bPortDescriptor (struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct usb_device *udev;
+	struct usb_host_config *actconfig;
+
+	udev = to_usb_device (dev);
+	actconfig = udev->actconfig;
+
+	return sprintf (buf, "%d\n", gUsbGetDescriptor);
+
+	return 0;
+}
+
+extern int get_hub_descriptor_port(struct usb_device *hdev, void *data, int size, int port1);
+
+static ssize_t
+set_bPortDescriptor (struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct usb_device	*udev = udev = to_usb_device (dev);
+	int			config, value;
+	//unsigned char		*data;
+	int			size, i, port;
+	int					  ret;
+		
+	if ((value = sscanf (buf, "%u", &config)) != 1 || config > UsbGetDescriptor)
+		return -EINVAL;
+	
+	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
+		return sprintf ((char *)buf, "%d\n", -1);
+
+	if((config == 0) /*|| (gUsbGetDescriptor != config)*/)
+	{
+		unsigned char data[0x12];
+		gUsbGetDescriptor = config;
+		port = gUsbHubPort - 1;
+		size=0x12;
+
+		memset (data, 0, size);
+		ret = get_hub_descriptor_port(udev, data, size, gUsbHubPort);
+
+		if(gUsbGetDescriptor == 0)
+		{
+			pr_debug(" get device descriptor\n");
+			for( i = 0; i < size; i++)
+			{
+				pr_debug(" %.2x", data[i]);
+				if((i % 15) == 0 && (i != 0))
+					pr_debug("\n<1>");
+			}
+			pr_debug("\n");
+	}
+	
+		if(gUsbGetDescriptor == 3)
+			gUsbGetDescriptor = 0;
+	}
+
+	return (value < 0) ? value : count;
+}
+
+static DEVICE_ATTR(bPortDescriptor, S_IRUGO | S_IWUSR,
+		show_bPortDescriptor, set_bPortDescriptor);
+
+/*
+ * USB 2.0 spec Section 11.24.2.7
+ */
+static int hub_get_port_status(struct usb_device *hdev, int port1, unsigned char *buf, int length)
+{
+	return usb_control_msg(hdev, usb_rcvctrlpipe(hdev, 0),
+			GetPortStatus, USB_RT_PORT | USB_DIR_IN, 0, port1,
+			buf, length, 1000);
+}
+	
+static int hub_check_port_suspend_resume(struct usb_device *hdev, int port1)
+{
+	unsigned char *data;
+	int length = 4;
+	int ret = -1;
+	
+	data = kmalloc(length, GFP_KERNEL);
+	if(data == NULL)
+		return ret;
+	memset(data, 0, length);
+	hub_get_port_status(hdev, port1, data, length);
+	ret = (data[0] >> 2) & 0x1; /* bit 2 */
+	kfree(data);
+
+	return ret;
+	}
+	
+
+static ssize_t  show_bPortSuspendResume (struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct usb_device *udev;
+	struct usb_host_config *actconfig;
+
+	udev = to_usb_device (dev);
+	actconfig = udev->actconfig;
+
+	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
+		return sprintf (buf, "%d\n", -1);
+
+	if(udev->parent == NULL) /*  root hub */
+	{
+		return sprintf (buf, "%d %d %d %d\n", gUsbHubSuspendResume[0], \
+				gUsbHubSuspendResume[1], gUsbHubSuspendResume[2], gUsbHubSuspendResume[3]);
+	}
+	else /*  not root hub */
+	{
+		gUsbHubPortSuspendResume = hub_check_port_suspend_resume(udev, gUsbHubPort);
+		return sprintf (buf, "%d\n", gUsbHubPortSuspendResume);
+}
+
+	return 0;
+}
+
+
+static ssize_t
+set_bPortSuspendResume (struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct usb_device	*udev = to_usb_device (dev);
+	struct usb_hcd		*hcd = container_of(udev->bus, struct usb_hcd, self);
+	int			config, value;
+	unsigned int		port1;
+
+	if ((value = sscanf (buf, "%u", &config)) != 1 || config > UsbSuspendResume)
+		return -EINVAL;
+
+	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
+		return value;
+
+	if(udev->parent == NULL) /*  root hub */
+	{
+		port1 = (unsigned int) gUsbHubPort;
+		if(gUsbHubSuspendResume[port1 - 1] != config)
+		{
+			gUsbHubSuspendResume[port1 - 1] = config;
+			pr_debug("Root Hub port %d - %s\n", port1, (gUsbHubSuspendResume[port1 - 1] == 1) ? "Suspend" : "Resume");
+			if(gUsbHubSuspendResume[port1 - 1] == 1) /* Suspend */
+			{
+				usb_test_mode_suspend_flag = 1;
+
+				pr_debug("call bus_suspend() to the root hub port %d...\n", gUsbHubPort);
+				usb_lock_device (hcd->self.root_hub);
+
+				if (hcd->driver->bus_suspend) {
+					hcd->driver->bus_suspend(hcd);
+				} else {
+					pr_err("#@# %s(%d) hcd->driver->bus_suspend(hcd) is NULL!!! Need CONFIG_PM=y\n", __func__, __LINE__);
+				}
+				
+				usb_unlock_device (hcd->self.root_hub);
+				pr_debug("call bus_suspend() OK !!!\n");
+
+			}
+			else /* Resume */
+			{
+				usb_test_mode_suspend_flag = 0;
+
+				pr_debug("call bus_resume() to the root hub port %d...\n", gUsbHubPort);
+				usb_lock_device (hcd->self.root_hub);
+
+				if (hcd->driver->bus_resume) {
+					hcd->driver->bus_resume(hcd);
+				} else {
+					pr_debug("#@# %s(%d) hcd->driver->bus_resume(hcd) is NULL!!! Need CONFIG_PM=y\n", __func__, __LINE__);
+				}
+				
+				usb_unlock_device (hcd->self.root_hub);
+				pr_debug("call bus_resume() OK !!!\n");
+
+			}
+			msleep(1000);
+		}
+	}
+	else /*  the hub which is not root hub */
+	{
+		gUsbHubPortSuspendResume = hub_check_port_suspend_resume(udev, gUsbHubPort);
+
+		if(gUsbHubPortSuspendResume != config)
+		{
+			gUsbHubPortSuspendResume = config;
+			if(gUsbHubPortSuspendResume == 1) /* Suspend */
+			{
+				pr_debug("set USB_PORT_FEAT_SUSPEND to the port %d of the hub ...\n", gUsbHubPort);
+				hub_set_port_feature(udev, gUsbHubPort, USB_PORT_FEAT_SUSPEND);
+				pr_debug("set OK !!!\n");
+			}
+			else /* Resume */
+			{
+				pr_debug("clear USB_PORT_FEAT_SUSPEND to the port %d of the hub ...\n", gUsbHubPort);
+				hub_clear_port_feature(udev, gUsbHubPort, USB_PORT_FEAT_SUSPEND);
+				pr_debug("clear OK !!!\n");
+			}
+			msleep(1000);
+		}
+	}
+
+	return (value < 0) ? value : count;
+}
+
+static DEVICE_ATTR(bPortSuspendResume, S_IRUGO | S_IWUSR,
+		show_bPortSuspendResume, set_bPortSuspendResume);
+
+#if 0 
+static ssize_t  show_bPortSuspendResume_ctrl (struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct usb_device *udev;
+	struct usb_host_config *actconfig;
+
+	udev = to_usb_device (dev);
+	actconfig = udev->actconfig;
+
+	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
+		return sprintf (buf, "%d\n", -1);
+
+	if(udev->parent == NULL) /*  root hub */
+	{
+		return sprintf (buf, "%d %d %d %d\n", gUsbHubSuspendResume[0], \
+				gUsbHubSuspendResume[1], gUsbHubSuspendResume[2], gUsbHubSuspendResume[3]);
+	}
+	else /*  not root hub */
+	{
+		gUsbHubPortSuspendResume = hub_check_port_suspend_resume(udev, gUsbHubPort);
+		return sprintf (buf, "%d\n", gUsbHubPortSuspendResume);
+	}
+
+	return 0;
+}
+
+static ssize_t
+set_bPortSuspendResume_ctrl (struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct usb_device	*udev = to_usb_device (dev);
+	struct usb_hcd		*hcd = container_of(udev->bus, struct usb_hcd, self);
+	int			config, value;
+	unsigned int		port1;
+
+	if ((value = sscanf (buf, "%u", &config)) != 1 || config > UsbSuspendResume)
+		return -EINVAL;
+
+	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
+		return value;
+
+	if(udev->parent == NULL) /*  root hub */
+	{
+		port1 = (unsigned int) gUsbHubPort;
+		/* if(gUsbHubSuspendResume[port1 - 1] != config) */
+		{
+			gUsbHubSuspendResume[port1 - 1] = config;
+			pr_debug("Root Hub port %d - %s\n", port1, (gUsbHubSuspendResume[port1 - 1] == 1) ? "Suspend" : "Resume");
+			if(gUsbHubSuspendResume[port1 - 1] == 1) /* Suspend */
+			{
+				usb_test_mode_suspend_flag = 1;
+
+				pr_debug("call bus_suspend() to the root hub port %d...\n", gUsbHubPort);
+				hub_set_port_feature(udev, gUsbHubPort, USB_PORT_FEAT_SUSPEND);
+				pr_debug("call bus_suspend() OK !!!\n");
+
+			}
+			else /* Resume */
+			{
+				usb_test_mode_suspend_flag = 0;
+
+				pr_debug("call bus_resume() to the root hub port %d...\n", gUsbHubPort);
+				hub_clear_port_feature(udev, gUsbHubPort, USB_PORT_FEAT_SUSPEND);
+				pr_debug("call bus_resume() OK !!!\n");
+
+			}
+			msleep(1000);
+		}
+	}
+	else /*  the hub which is not root hub */
+	{
+		gUsbHubPortSuspendResume = hub_check_port_suspend_resume(udev, gUsbHubPort);
+
+		/* if(gUsbHubPortSuspendResume != config) */
+		{
+			gUsbHubPortSuspendResume = config;
+			if(gUsbHubPortSuspendResume == 1) /* Suspend */
+			{
+				pr_debug("set USB_PORT_FEAT_SUSPEND to the port %d of the hub ...\n", gUsbHubPort);
+				hub_set_port_feature(udev, gUsbHubPort, USB_PORT_FEAT_SUSPEND);
+				pr_debug("set OK !!!\n");
+			}
+			else /* Resume */
+			{
+				pr_debug("clear USB_PORT_FEAT_SUSPEND to the port %d of the hub ...\n", gUsbHubPort);
+				hub_clear_port_feature(udev, gUsbHubPort, USB_PORT_FEAT_SUSPEND);
+				pr_debug("clear OK !!!\n");
+			}
+			msleep(1000);
+		}
+	}
+
+	return (value < 0) ? value : count;
+}
+
+static DEVICE_ATTR(bPortSuspendResume_ctrl, S_IRUGO | S_IWUSR,
+		show_bPortSuspendResume_ctrl, set_bPortSuspendResume_ctrl);
+#endif 
+extern int rtk_usb_test_mode_set(struct usb_hcd *hcd, u8 mode);
+extern int rtk_usb_test_mode_get(struct usb_hcd *hcd, u8 *mode);
+		
+static ssize_t  show_bPortTestMode (struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct usb_device	*udev = to_usb_device (dev);
+	struct usb_hcd	*hcd = container_of(udev->bus, struct usb_hcd, self);
+	int ret;
+	u8 mode;
+	
+	if (!is_root_hub(udev)) {
+		printk("Must be root-hub\n");
+		return -EINVAL;
+	}
+
+	ret = rtk_usb_test_mode_get(hcd, &mode);
+	
+	if (!ret)	
+		return sprintf (buf, "%d\n", mode);
+
+	return ret;
+}
+
+static ssize_t
+set_bPortTestMode (struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct usb_device	*udev = to_usb_device (dev);
+	struct usb_hcd	*hcd = container_of(udev->bus, struct usb_hcd, self);
+	int			config;
+	unsigned int ret;
+
+	if (sscanf (buf, "%u", &config) != 1)
+		return -EINVAL;
+
+	if (!is_root_hub(udev)) {
+		printk("Must be root-hub\n");
+		return -EINVAL;
+	}
+	
+	ret = rtk_usb_test_mode_set(hcd, config);
+	
+	return (ret<0) ? ret : count;
+}
+
+
+static DEVICE_ATTR(bPortTestMode, S_IRUGO | S_IWUSR,
+		show_bPortTestMode, set_bPortTestMode);
+
+
+#endif /* CONFIG_RTK_USB_TEST */
 
 static struct attribute *dev_attrs[] = {
 	/* current configuration's attributes */
@@ -711,6 +1144,13 @@ static struct attribute *dev_attrs[] = {
 	&dev_attr_remove.attr,
 	&dev_attr_removable.attr,
 	&dev_attr_ltm_capable.attr,
+#ifdef CONFIG_RTK_USB_TEST	
+	&dev_attr_bPortNumber.attr,
+	&dev_attr_bPortDescriptor.attr,
+	&dev_attr_bPortSuspendResume.attr,
+	//&dev_attr_bPortSuspendResume_ctrl.attr,
+	&dev_attr_bPortTestMode.attr,
+#endif /* CONFIG_RTK_USB_TEST */	
 	NULL,
 };
 static struct attribute_group dev_attr_grp = {

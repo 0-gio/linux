@@ -50,5 +50,16 @@ obj-$(CONFIG_MTD_NAND_JZ4740)		+= jz4740_nand.o
 obj-$(CONFIG_MTD_NAND_GPMI_NAND)	+= gpmi-nand/
 obj-$(CONFIG_MTD_NAND_XWAY)		+= xway_nand.o
 obj-$(CONFIG_MTD_NAND_BCM47XXNFLASH)	+= bcm47xxnflash/
+obj-$(CONFIG_MTD_NAND_RTK)              += luna_nand.o
+obj-$(CONFIG_MTD_SPI_NAND_RTK)		+= luna_mtd_nand/
+obj-$(CONFIG_MTD_ONFI_NAND_RTK)		+= luna_mtd_nand/
 
-nand-objs := nand_base.o nand_bbt.o nand_timings.o
+ifeq ($(CONFIG_MTD_NAND_RTK),y)
+	nand-objs += nand_base_luna.o luna_nand_protect_proc.o
+else ifeq ($(CONFIG_MTD_SPI_NAND_RTK),y)
+	nand-objs := nand_base.o nand_bbt.o
+else ifeq ($(CONFIG_MTD_ONFI_NAND_RTK),y)
+	nand-objs := nand_base.o nand_bbt.o
+else
+	nand-objs := nand_base.o nand_bbt.o nand_timings.o
+endif

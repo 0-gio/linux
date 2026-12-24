@@ -1017,6 +1017,10 @@ SYSCALL_DEFINE2(clock_settime, const clockid_t, which_clock,
 	return kc->clock_set(which_clock, &new_tp);
 }
 
+
+#ifdef CONFIG_CMCC_DMIPS
+extern void cmcc_coremark_process(struct timespec *tp);
+#endif
 SYSCALL_DEFINE2(clock_gettime, const clockid_t, which_clock,
 		struct timespec __user *,tp)
 {
@@ -1028,7 +1032,9 @@ SYSCALL_DEFINE2(clock_gettime, const clockid_t, which_clock,
 		return -EINVAL;
 
 	error = kc->clock_get(which_clock, &kernel_tp);
-
+#ifdef CONFIG_CMCC_DMIPS
+	cmcc_coremark_process(&kernel_tp);
+#endif
 	if (!error && copy_to_user(tp, &kernel_tp, sizeof (kernel_tp)))
 		error = -EFAULT;
 

@@ -40,6 +40,9 @@
 #include <linux/log2.h>
 #include <linux/inetdevice.h>
 #include <net/addrconf.h>
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+#include "../ipv4/fastpath/fastpath_core.h"
+#endif
 
 #define DEBUG
 #define NEIGH_DEBUG 1
@@ -237,7 +240,14 @@ static void neigh_flush_dev(struct neigh_table *tbl, struct net_device *dev)
 				n->arp_queue_len_bytes = 0;
 				n->output = neigh_blackhole;
 				if (n->nud_state & NUD_VALID)
+				{
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+					if(FastPath_Enabled()) {
+						rtl867x_delArp(*(u32*)n->primary_key);
+					}
+#endif
 					n->nud_state = NUD_NOARP;
+				}
 				else
 					n->nud_state = NUD_NONE;
 				neigh_dbg(2, "neigh %p is stray\n", n);
@@ -802,6 +812,12 @@ static void neigh_periodic_work(struct work_struct *work)
 			if (atomic_read(&n->refcnt) == 1 &&
 			    (state == NUD_FAILED ||
 			     time_after(jiffies, n->used + NEIGH_VAR(n->parms, GC_STALETIME)))) {
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+				if (FastPath_Enabled() && (state & NUD_VALID)) {
+					rtl867x_delArp(*(u32*)n->primary_key);
+				}
+#endif
+
 				*np = n->next;
 				n->dead = 1;
 				write_unlock(&n->lock);
@@ -942,6 +958,11 @@ static void neigh_timer_handler(unsigned long arg)
 
 	if ((neigh->nud_state & (NUD_INCOMPLETE | NUD_PROBE)) &&
 	    atomic_read(&neigh->probes) >= neigh_max_probes(neigh)) {
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH) 
+		if (FastPath_Enabled() && (neigh->nud_state & NUD_VALID)) {
+			rtl867x_delArp(*(u32*)neigh->primary_key);
+		}
+#endif
 		neigh->nud_state = NUD_FAILED;
 		notify = 1;
 		neigh_invalidate(neigh);
@@ -963,6 +984,16 @@ out:
 
 	if (notify)
 		neigh_update_notify(neigh);
+
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+	if (FastPath_Enabled()) {
+		if ((neigh->nud_state & NUD_VALID) && !(state & NUD_VALID)) {
+			rtl867x_addArp(*(u32*)neigh->primary_key, (ether_t*)neigh->ha, ARP_NONE);
+		} else if ((state & NUD_VALID) && !(neigh->nud_state & NUD_VALID)) {
+			rtl867x_delArp(*(u32*)neigh->primary_key);
+		}
+	}
+#endif
 
 	neigh_release(neigh);
 }
@@ -987,6 +1018,13 @@ int __neigh_event_send(struct neighbour *neigh, struct sk_buff *skb)
 
 			atomic_set(&neigh->probes,
 				   NEIGH_VAR(neigh->parms, UCAST_PROBES));
+
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH) 
+			if (FastPath_Enabled() && (neigh->nud_state & NUD_VALID)) {
+				rtl867x_delArp(*(u32*)neigh->primary_key);
+			}
+#endif
+
 			neigh->nud_state     = NUD_INCOMPLETE;
 			neigh->updated = now;
 			next = now + max(NEIGH_VAR(neigh->parms, RETRANS_TIME),
@@ -994,6 +1032,14 @@ int __neigh_event_send(struct neighbour *neigh, struct sk_buff *skb)
 			neigh_add_timer(neigh, next);
 			immediate_probe = true;
 		} else {
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH) 
+			if (FastPath_Enabled()) {
+				if (neigh->nud_state & NUD_VALID) {
+					rtl867x_delArp(*(u32*)neigh->primary_key);
+				}
+			}
+#endif
+
 			neigh->nud_state = NUD_FAILED;
 			neigh->updated = jiffies;
 			write_unlock_bh(&neigh->lock);
@@ -1185,6 +1231,14 @@ int neigh_update(struct neighbour *neigh, const u8 *lladdr, u8 new,
 	}
 
 	if (lladdr != neigh->ha) {
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+		if (FastPath_Enabled()) {
+			if (old & NUD_VALID) {
+				rtl867x_modifyArp(*(u32*)neigh->primary_key, (ether_t*)lladdr, ARP_NONE);
+			}
+		}
+#endif
+
 		write_seqlock(&neigh->ha_lock);
 		memcpy(&neigh->ha, lladdr, dev->addr_len);
 		write_sequnlock(&neigh->ha_lock);
@@ -1247,6 +1301,16 @@ out:
 	if (notify)
 		neigh_update_notify(neigh);
 
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+	if (FastPath_Enabled()) {
+		if ((neigh->nud_state & NUD_VALID) && !(old & NUD_VALID)) {
+			rtl867x_addArp(*(u32*)neigh->primary_key, (ether_t*)neigh->ha, ARP_NONE);
+		} else if ((old & NUD_VALID) && !(neigh->nud_state & NUD_VALID)) {
+			rtl867x_delArp(*(u32*)neigh->primary_key);
+		}
+	}
+#endif
+
 	return err;
 }
 EXPORT_SYMBOL(neigh_update);
@@ -1282,7 +1346,7 @@ struct neighbour *neigh_event_ns(struct neigh_table *tbl,
 EXPORT_SYMBOL(neigh_event_ns);
 
 /* called with read_lock_bh(&n->lock); */
-static void neigh_hh_init(struct neighbour *n, struct dst_entry *dst)
+/*static*/ void neigh_hh_init(struct neighbour *n, struct dst_entry *dst)
 {
 	struct net_device *dev = dst->dev;
 	__be16 prot = dst->ops->protocol;

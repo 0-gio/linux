@@ -53,6 +53,10 @@ retry:
 		atomic_set(&dump_lock, -1);
 
 	preempt_enable();
+#ifdef CONFIG_RTK_LOG_SAVE
+	extern void log_save_event(void);
+	log_save_event();
+#endif
 }
 #else
 asmlinkage __visible void dump_stack(void)

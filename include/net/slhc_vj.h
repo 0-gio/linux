@@ -117,8 +117,11 @@
  */
 
 typedef __u8 byte_t;
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+#define int32 __u32
+#else
 typedef __u32 int32;
-
+#endif
 /*
  * "state" data for each active tcp conversation on the wire.  This is
  * basically a copy of the entire IP/TCP header from the last packet

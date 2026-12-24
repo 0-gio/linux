@@ -41,11 +41,13 @@
 
 #include "signal-common.h"
 
+#ifdef CONFIG_MIPS_FPU
 static int (*save_fp_context)(struct sigcontext __user *sc);
 static int (*restore_fp_context)(struct sigcontext __user *sc);
 
 extern asmlinkage int _save_fp_context(struct sigcontext __user *sc);
 extern asmlinkage int _restore_fp_context(struct sigcontext __user *sc);
+#endif
 
 struct sigframe {
 	u32 sf_ass[4];		/* argument save space for o32 */
@@ -65,6 +67,7 @@ struct rt_sigframe {
  * Thread saved context copy to/from a signal context presumed to be on the
  * user stack, and therefore accessed with appropriate macros from uaccess.h.
  */
+#ifdef CONFIG_MIPS_FPU
 static int copy_fp_to_sigcontext(struct sigcontext __user *sc)
 {
 	int i;
@@ -163,12 +166,15 @@ static int protected_restore_fp_context(struct sigcontext __user *sc)
 #endif
 	return err;
 }
+#endif
 
 int setup_sigcontext(struct pt_regs *regs, struct sigcontext __user *sc)
 {
 	int err = 0;
 	int i;
+#ifdef CONFIG_MIPS_FPU
 	unsigned int used_math;
+#endif
 
 	err |= __put_user(regs->cp0_epc, &sc->sc_pc);
 
@@ -191,6 +197,7 @@ int setup_sigcontext(struct pt_regs *regs, struct sigcontext __user *sc)
 		err |= __put_user(rddsp(DSP_MASK), &sc->sc_dsp);
 	}
 
+#ifdef CONFIG_MIPS_FPU
 	used_math = !!used_math();
 	err |= __put_user(used_math, &sc->sc_used_math);
 
@@ -201,9 +208,11 @@ int setup_sigcontext(struct pt_regs *regs, struct sigcontext __user *sc)
 		 */
 		err |= protected_save_fp_context(sc);
 	}
+#endif
 	return err;
 }
 
+#ifdef CONFIG_MIPS_FPU
 int fpcsr_pending(unsigned int __user *fpcsr)
 {
 	int err, sig = 0;
@@ -234,10 +243,13 @@ check_and_restore_fp_context(struct sigcontext __user *sc)
 	err |= protected_restore_fp_context(sc);
 	return err ?: sig;
 }
+#endif
 
 int restore_sigcontext(struct pt_regs *regs, struct sigcontext __user *sc)
 {
+#ifdef CONFIG_MIPS_FPU
 	unsigned int used_math;
+#endif
 	unsigned long treg;
 	int err = 0;
 	int i;
@@ -265,6 +277,7 @@ int restore_sigcontext(struct pt_regs *regs, struct sigcontext __user *sc)
 	for (i = 1; i < 32; i++)
 		err |= __get_user(regs->regs[i], &sc->sc_regs[i]);
 
+#ifdef CONFIG_MIPS_FPU
 	err |= __get_user(used_math, &sc->sc_used_math);
 	conditional_used_math(used_math);
 
@@ -276,6 +289,7 @@ int restore_sigcontext(struct pt_regs *regs, struct sigcontext __user *sc)
 		/* signal handler may have used FPU.  Give it up. */
 		lose_fpu(0);
 	}
+#endif
 
 	return err;
 }
@@ -628,6 +642,7 @@ asmlinkage void do_notify_resume(struct pt_regs *regs, void *unused,
 	user_enter();
 }
 
+#ifdef CONFIG_MIPS_FPU
 #ifdef CONFIG_SMP
 #ifndef CONFIG_EVA
 static int smp_save_fp_context(struct sigcontext __user *sc)
@@ -671,3 +686,4 @@ static int signal_setup(void)
 }
 
 arch_initcall(signal_setup);
+#endif

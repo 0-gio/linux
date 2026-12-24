@@ -26,6 +26,9 @@
 #include <linux/smpboot.h>
 #include <linux/tick.h>
 #include <linux/irq.h>
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+#include "../net/ipv4/ip_speedup.h"
+#endif
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/irq.h>
@@ -261,10 +264,17 @@ restart:
 		h += softirq_bit - 1;
 
 		vec_nr = h - softirq_vec;
+#ifdef IP_SPEEDUP_DEBUG
+		g_vec_nr = vec_nr;
+#endif
 		prev_count = preempt_count();
 
 		kstat_incr_softirqs_this_cpu(vec_nr);
 
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+		if (isHostSpeedUpEnable())
+			send_delay_ack_timer();
+#endif
 		trace_softirq_entry(vec_nr);
 		h->action(h);
 		trace_softirq_exit(vec_nr);
@@ -282,6 +292,21 @@ restart:
 	local_irq_disable();
 
 	pending = local_softirq_pending();
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+	if (isHostSpeedUpEnable())
+	{
+		int unAckSegment;
+		
+		unAckSegment = send_delay_ack_timer();
+		if (unAckSegment)
+		{
+			if (pending || time_before(jiffies, end))
+				goto restart;
+
+			//printk("unAck in softirq!\n");
+		}
+	}
+#endif
 	if (pending) {
 		if (time_before(jiffies, end) && !need_resched() &&
 		    --max_restart)
@@ -536,6 +561,10 @@ static void tasklet_hi_action(struct softirq_action *a)
 					BUG();
 				t->func(t->data);
 				tasklet_unlock(t);
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+				if (isHostSpeedUpEnable())
+					send_delay_ack_timer();
+#endif
 				continue;
 			}
 			tasklet_unlock(t);

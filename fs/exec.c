@@ -1096,7 +1096,9 @@ void would_dump(struct linux_binprm *bprm, struct file *file)
 		bprm->interp_flags |= BINPRM_FLAGS_ENFORCE_NONDUMP;
 }
 EXPORT_SYMBOL(would_dump);
-
+#ifdef CONFIG_YUEME_DMIPS_FEATURE
+extern void cpu_clock_switch(int input_val);
+#endif
 void setup_new_exec(struct linux_binprm * bprm)
 {
 	arch_pick_mmap_layout(current->mm);
@@ -1128,6 +1130,13 @@ void setup_new_exec(struct linux_binprm * bprm)
 			set_dumpable(current->mm, suid_dumpable);
 	}
 
+#ifdef CONFIG_YUEME_DMIPS_FEATURE
+    if (strstr(current->comm, "dmipsapp") > 0) {
+		 set_user_nice(current, MIN_NICE);
+ //         printk("%s.%d: new task=%s, %d, prio(%d), static_prio(%d)\n", __func__, __LINE__,  current->comm, current->pid, current->prio, current->static_prio);
+      cpu_clock_switch(1);//cpu->675 
+    }
+#endif
 	/* An exec changes our domain. We are no longer part of the thread
 	   group */
 	current->self_exec_id++;

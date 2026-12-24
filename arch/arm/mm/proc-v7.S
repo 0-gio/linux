@@ -25,6 +25,10 @@
 #include "proc-v7-2level.S"
 #endif
 
+#ifdef CONFIG_CPU_ARMA9
+#define CPU_CAN_IDLE_WITHOUT_DSB
+#endif
+
 ENTRY(cpu_v7_proc_init)
 	ret	lr
 ENDPROC(cpu_v7_proc_init)
@@ -69,7 +73,9 @@ ENDPROC(cpu_v7_reset)
  *	IRQs are already disabled.
  */
 ENTRY(cpu_v7_do_idle)
+#ifndef CPU_CAN_IDLE_WITHOUT_DSB
 	dsb					@ WFI may enter a low-power mode
+#endif
 	wfi
 	ret	lr
 ENDPROC(cpu_v7_do_idle)
@@ -393,6 +399,12 @@ __v7_setup:
 	mcrlt	p15, 0, r10, c15, c0, 1		@ write diagnostic register
 1:
 #endif
+	mrc	p15, 0, r10, c1, c0, 1		@ read aux control register
+#ifdef CONFIG_CACHE_L2X0
+	orr	r10, r10, #(1 << 1)		@ set L2 Prefetch Enable to 1
+#endif
+	orr	r10, r10, #(1 << 2)		@ set L1 Prefetch Enable to 1
+	mcr	p15, 0, r10, c1, c0, 1		@ write aux control register
 
 	/* Cortex-A15 Errata */
 3:	ldr	r10, =0x00000c0f		@ Cortex-A15 primary part number

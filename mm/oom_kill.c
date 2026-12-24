@@ -661,6 +661,37 @@ void out_of_memory(struct zonelist *zonelist, gfp_t gfp_mask,
 	constraint = constrained_alloc(zonelist, gfp_mask, nodemask,
 						&totalpages);
 	mpol_mask = (constraint == CONSTRAINT_MEMORY_POLICY) ? nodemask : NULL;
+#ifdef CONFIG_YUEME
+	if (sysctl_oom_kill_allocating_task && current->mm &&
+	    !oom_unkillable_task(current, NULL, nodemask) &&
+	    current->signal->oom_score_adj != OOM_SCORE_ADJ_MIN) {
+		get_task_struct(current);
+		oom_kill_process(current, gfp_mask, order, 0, totalpages, NULL,
+				 nodemask,
+				 "Out of memory (oom_kill_allocating_task)");
+	}
+	
+	if(sysctl_panic_on_oom || !sysctl_oom_kill_allocating_task)
+	{
+		if(!force_kill)force_kill = (sysctl_panic_on_oom)?1:0;
+		printk(">> %s:%d >>>>>>>>>>>>>>>>>>>>  %d\n", __FUNCTION__,__LINE__, force_kill);
+		p = select_bad_process(&points, totalpages, mpol_mask, force_kill);
+		/* Found nothing?!?! Either we hang forever, or we panic. */
+		if (!p) {
+			dump_header(NULL, gfp_mask, order, NULL, mpol_mask);
+			panic("Out of memory and no killable processes...\n");
+		}
+		if (p != (void *)-1UL) {
+			printk(">> %s:%d >>>>>>>>>>>>>>>>>>> %d >>>>   \n", __FUNCTION__,__LINE__, task_pid_nr(p));
+			oom_kill_process(p, gfp_mask, order, points, totalpages, NULL,
+					 nodemask, "Out of memory");
+			killed = 1;
+		}
+	}
+	
+	check_panic_on_oom(constraint, gfp_mask, order, mpol_mask);
+	
+#else
 	check_panic_on_oom(constraint, gfp_mask, order, mpol_mask);
 
 	if (sysctl_oom_kill_allocating_task && current->mm &&
@@ -684,6 +715,7 @@ void out_of_memory(struct zonelist *zonelist, gfp_t gfp_mask,
 				 nodemask, "Out of memory");
 		killed = 1;
 	}
+#endif
 out:
 	/*
 	 * Give the killed threads a good chance of exiting before trying to

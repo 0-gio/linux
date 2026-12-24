@@ -1171,6 +1171,18 @@ init_task_pid(struct task_struct *task, enum pid_type type, struct pid *pid)
 	 task->pids[type].pid = pid;
 }
 
+
+#ifdef CONFIG_YUEME_APP_FORK_LIMIT_FEATURE
+extern int rtk_appframework_app_check(void);
+extern int rtk_appframework_app_thread_limit(void);
+#endif
+
+#ifdef CONFIG_CMCC_JAVA_THREAD_CPU_LIMIT
+extern atomic_t cmcc_enable_value;
+extern void rtk_cmcc_add_work_q(pid_t pid);
+extern  int rtk_cmcc_cgroup_path_check(struct task_struct *pt);
+#endif
+
 /*
  * This creates a new process as a copy of the old one,
  * but does not actually start it yet.
@@ -1250,12 +1262,20 @@ static struct task_struct *copy_process(unsigned long clone_flags,
 	DEBUG_LOCKS_WARN_ON(!p->softirqs_enabled);
 #endif
 	retval = -EAGAIN;
+
 	if (atomic_read(&p->real_cred->user->processes) >=
 			task_rlimit(p, RLIMIT_NPROC)) {
 		if (p->real_cred->user != INIT_USER &&
 		    !capable(CAP_SYS_RESOURCE) && !capable(CAP_SYS_ADMIN))
 			goto bad_fork_free;
 	}
+
+#ifdef CONFIG_YUEME_APP_FORK_LIMIT_FEATURE
+       if(rtk_appframework_app_check()){
+  	    	goto bad_fork_free;
+ 	}
+#endif	
+
 	current->flags &= ~PF_NPROC_EXCEEDED;
 
 	retval = copy_creds(p, clone_flags);
@@ -1270,6 +1290,12 @@ static struct task_struct *copy_process(unsigned long clone_flags,
 	retval = -EAGAIN;
 	if (nr_threads >= max_threads)
 		goto bad_fork_cleanup_count;
+
+#ifdef CONFIG_YUEME_APP_FORK_LIMIT_FEATURE
+	if(rtk_appframework_app_thread_limit()){
+		goto bad_fork_cleanup_count;
+	}
+#endif	
 
 	if (!try_module_get(task_thread_info(p)->exec_domain->module))
 		goto bad_fork_cleanup_count;
@@ -1545,6 +1571,17 @@ static struct task_struct *copy_process(unsigned long clone_flags,
 
 	trace_task_newtask(p, clone_flags);
 	uprobe_copy_process(p, clone_flags);
+
+
+#ifdef CONFIG_CMCC_JAVA_THREAD_CPU_LIMIT
+  if((atomic_read(&cmcc_enable_value) ==1) && (strncmp(p->comm , "java", 4) == 0) && (rtk_cmcc_cgroup_path_check(current) == 1) && (p->parent->pid == 1) ){
+#if 0
+	  printk(KERN_WARNING "\033[1;34m[%s]  thread(%s, %d), parent(%s,%d), current(%s,%d)\033[0m\n", __func__, p->comm, p->pid, 
+		   p->parent->comm, p->parent->pid, current->comm, current->pid);
+#endif
+	  rtk_cmcc_add_work_q(p->pid);
+	}
+#endif
 
 	return p;
 

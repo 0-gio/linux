@@ -69,3 +69,7 @@ obj-$(CONFIG_IP_NF_ARP_MANGLE) += arpt_mangle.o
 
 # just filtering instance of ARP tables for now
 obj-$(CONFIG_IP_NF_ARPFILTER) += arptable_filter.o
+obj-$(CONFIG_CMCC) += nf_traffic_monitor_ipv4.o nf_mac_filter.o
+obj-$(CONFIG_CMCC) += nf_traffic_detail_netlink.o nf_traffic_detail_process.o nf_traffic_detail_process_h3.o
+obj-$(CONFIG_CU) += nf_traffic_monitor_ipv4.o nf_mac_filter.o
+obj-$(CONFIG_CU) += nf_traffic_detail_netlink.o nf_traffic_detail_process.o nf_traffic_detail_process_h3.o

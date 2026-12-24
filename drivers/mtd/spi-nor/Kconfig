@@ -9,7 +9,7 @@ if MTD_SPI_NOR
 
 config MTD_SPI_NOR_USE_4K_SECTORS
 	bool "Use small 4096 B erase sectors"
-	default y
+	default n
 	help
 	  Many flash memories support erasing small (4096 B) sectors. Depending
 	  on the usage this feature may provide performance gain in comparison
@@ -28,4 +28,26 @@ config SPI_FSL_QUADSPI
 	  This enables support for the Quad SPI controller in master mode.
 	  We only connect the NOR to this controller now.
 
+choice
+	prompt "NOR SPI flash controller"
+	depends on MTD && !MTD_NAND
+
+	config MTD_LUNA_NOR_SPI
+		bool "Gen. 1/Gen. 2"
+		select MTD_CMDLINE_PARTS
+
+	config MTD_NOR_SPIF_G3
+		bool "Gen. 3"
+		select MTD_CMDLINE_PARTS
+		select MTD_PHYSMAP
+endchoice
+
+config LUNA_NOR_SPI_SIO_READ
+	bool "LUNA NOR SPI flash READ SIO mode only"
+	depends on MTD_LUNA_NOR_SPI
+	default FALSE
+	help
+	  Support SPI flash for MX25L series.
+
 endif # MTD_SPI_NOR
+

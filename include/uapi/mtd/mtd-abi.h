@@ -99,6 +99,10 @@ struct mtd_write_req {
 #define MTD_UBIVOLUME		7
 #define MTD_MLCNANDFLASH	8	/* MLC NAND (including TLC) */
 
+/*linux-2.6.19*/
+//added for SPI flash
+#define MTD_OTHER		14
+
 #define MTD_WRITEABLE		0x400	/* Device is writeable */
 #define MTD_BIT_WRITEABLE	0x800	/* Single bits can be flipped */
 #define MTD_NO_ERASE		0x1000	/* No erase necessary */

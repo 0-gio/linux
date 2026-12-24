@@ -2,6 +2,17 @@ menu "Mapping drivers for chip access"
 	depends on MTD!=n
 	depends on HAS_IOMEM
 
+config MTD_RTL8686
+        bool "Support RTL8686 mappings of flash chips"
+        depends on MTD
+        default n
+        help
+          This addes support for flash mapping for RTL8686 Platform.
+
+config BOOT_SIZE
+        hex "boot section size"
+        default 0x10000
+
 config MTD_COMPLEX_MAPPINGS
 	bool "Support non-linear mappings of flash chips"
 	help
@@ -10,7 +21,7 @@ config MTD_COMPLEX_MAPPINGS
 
 config MTD_PHYSMAP
 	tristate "Flash device in physical memory map"
-	depends on MTD_CFI || MTD_JEDECPROBE || MTD_ROM || MTD_LPDDR
+	depends on MTD_CFI || MTD_JEDECPROBE || MTD_ROM || MTD_LPDDR || MTD_NOR_SPIF_G3
 	help
 	  This provides a 'mapping' driver which allows the NOR Flash and
 	  ROM driver code to communicate with chips which are mapped

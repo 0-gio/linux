@@ -1044,6 +1044,11 @@ static void usb_debugfs_cleanup(void)
 /*
  * Init
  */
+#ifdef CONFIG_RTL8672
+extern void usb_enable_IP(void);
+extern void set_usbphy(void);
+#endif
+	
 static int __init usb_init(void)
 {
 	int retval;
@@ -1051,6 +1056,12 @@ static int __init usb_init(void)
 		pr_info("%s: USB support disabled\n", usbcore_name);
 		return 0;
 	}
+	
+	#ifdef CONFIG_RTL8672
+	usb_enable_IP();
+	set_usbphy();
+	#endif
+	
 	usb_init_pool_max();
 
 	retval = usb_debugfs_init();

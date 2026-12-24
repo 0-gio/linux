@@ -103,6 +103,11 @@ config NETWORK_PHY_TIMESTAMPING
 
 	  If you are unsure how to answer this question, answer N.
 
+config DOS
+	bool "Denial-of-service support"
+	help
+	  This enables DOS.
+
 menuconfig NETFILTER
 	bool "Network packet filtering framework (Netfilter)"
 	---help---
@@ -292,6 +297,13 @@ config NET_FLOW_LIMIT
 	  with many clients some protection against DoS by a single (spoofed)
 	  flow that greatly exceeds average workload.
 
+config UNTAG_CVID_WHEN_RECEIVE
+	boolean "Remove CVLAN tag after receiving"
+	---help---
+	  Say Y if you want to remove CVLAN tag after receiving skb.
+	  This option is just a temporary solution. If you find you cannot
+	  connect to CPE, you can try to enable this option.
+
 menu "Network testing"
 
 config NET_PKTGEN
@@ -370,6 +382,18 @@ source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
 source "net/nfc/Kconfig"
 
+menu "Realtek Networking options"
+choice 
+	prompt "IPv4 Acceleration"
+	default RTL867X_IPV4_ACC_NONE
+	depends on RTL8672
+
+config RTL867X_IPV4_ACC_NONE
+	bool "No acceleration"
+config RTL867X_IPTABLES_FAST_PATH
+	bool "RTL8672 FastPath"
+endchoice
+endmenu
 
 endif   # if NET
 

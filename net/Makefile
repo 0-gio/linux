@@ -73,3 +73,5 @@ obj-$(CONFIG_OPENVSWITCH)	+= openvswitch/
 obj-$(CONFIG_VSOCKETS)	+= vmw_vsock/
 obj-$(CONFIG_NET_MPLS_GSO)	+= mpls/
 obj-$(CONFIG_HSR)		+= hsr/
+
+EXTRA_CFLAGS += -I $(DIR_LINUX)/net/ipv4/fastpath/

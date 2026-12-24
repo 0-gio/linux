@@ -41,6 +41,10 @@
 /* Section 5.3.3 - MaxPorts */
 #define MAX_HC_PORTS		127
 
+#ifdef CONFIG_RTL8672
+//#define readl(x)                cpu_to_le32((*(volatile unsigned int *)(x)))
+//#define writel(val, addr)         (void)((*(volatile unsigned int *) (addr)) = (cpu_to_le32(val)))
+#endif
 /*
  * xHCI register interface.
  * This corresponds to the eXtensible Host Controller Interface (xHCI)

@@ -110,7 +110,7 @@ static void ppp_async_process(unsigned long arg);
 static void async_lcp_peek(struct asyncppp *ap, unsigned char *data,
 			   int len, int inbound);
 
-static const struct ppp_channel_ops async_ops = {
+/*static*/ const struct ppp_channel_ops async_ops = {
 	.start_xmit = ppp_async_send,
 	.ioctl      = ppp_async_ioctl,
 };

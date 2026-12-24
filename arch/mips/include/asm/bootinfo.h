@@ -25,6 +25,8 @@
  * Valid machtype values for group unknown
  */
 #define  MACH_UNKNOWN		0	/* whatever...			*/
+#define  CL_SIZE        COMMAND_LINE_SIZE
+
 
 /*
  * Valid machtype for group DEC

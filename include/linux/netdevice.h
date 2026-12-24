@@ -1228,6 +1228,17 @@ enum netdev_priv_flags {
 	IFF_LIVE_ADDR_CHANGE		= 1<<20,
 	IFF_MACVLAN			= 1<<21,
 	IFF_XMIT_DST_RELEASE_PERM	= 1<<22,
+/*===Realtek private definition start===*/
+
+#ifdef CONFIG_RTL_MULTI_ETH_WAN
+	IFF_RSMUX			= 1<<23, /* smux real interface, e.g. nas0*/
+	IFF_OSMUX               	= 1<<24, /* smux overlay interface, e.g. nas0_1*/
+	IFF_VSMUX               	= 1<<25,/* vlan tag enable on this smux overlay interface */
+#endif
+	IFF_DOMAIN_ELAN			= 1<<26,
+	IFF_DOMAIN_WAN			= 1<<27,
+	IFF_DOMAIN_WLAN			= 1<<28,
+/*===Realtek private definition end===*/
 };
 
 #define IFF_802_1Q_VLAN			IFF_802_1Q_VLAN
@@ -1253,6 +1264,15 @@ enum netdev_priv_flags {
 #define IFF_LIVE_ADDR_CHANGE		IFF_LIVE_ADDR_CHANGE
 #define IFF_MACVLAN			IFF_MACVLAN
 #define IFF_XMIT_DST_RELEASE_PERM	IFF_XMIT_DST_RELEASE_PERM
+
+/*===Realtek private definition start===*/
+#define IFF_DOMAIN_ELAN     IFF_DOMAIN_ELAN
+#define IFF_DOMAIN_WAN	    IFF_DOMAIN_WAN	
+#define IFF_DOMAIN_WLAN     IFF_DOMAIN_WLAN
+#define IFF_RSMUX			IFF_RSMUX
+#define IFF_OSMUX			IFF_OSMUX
+#define IFF_VSMUX			IFF_VSMUX
+/*===Realtek private definition end===*/
 
 /**
  *	struct net_device - The DEVICE structure.
@@ -1709,6 +1729,8 @@ struct net_device {
 	struct lock_class_key *qdisc_tx_busylock;
 	int group;
 	struct pm_qos_request	pm_qos_req;
+	/*Realtek private fields*/
+	void                    *priv;  /* pointer to private data      */
 };
 #define to_net_dev(d) container_of(d, struct net_device, dev)
 
@@ -1902,8 +1924,8 @@ struct napi_gro_cb {
 	/* Used in ipv6_gro_receive() and foo-over-udp */
 	u16	proto;
 
-	/* Used in udp_gro_receive */
-	u8	udp_mark:1;
+	/* Used in tunnel GRO receive */
+	u8	encap_mark:1;
 
 	/* GRO checksum is valid */
 	u8	csum_valid:1;
@@ -2837,6 +2859,9 @@ static inline void dev_consume_skb_irq(struct sk_buff *skb)
 
 static inline void dev_kfree_skb_any(struct sk_buff *skb)
 {
+#ifdef SKB_DOUBLE_FREE_DBG
+	add_skb_trace_log(skb, __builtin_return_address(0), (void *)dev_kfree_skb_any, 0);
+#endif
 	__dev_kfree_skb_any(skb, SKB_REASON_DROPPED);
 }
 

@@ -22,6 +22,7 @@ config USB_EHCI_BIG_ENDIAN_DESC
 menuconfig USB_SUPPORT
 	bool "USB support"
 	depends on HAS_IOMEM
+#	depends on HW_HAS_USB
 	default y
 	---help---
 	  This option adds core support for Universal Serial Bus (USB).
@@ -29,13 +30,32 @@ menuconfig USB_SUPPORT
 
 if USB_SUPPORT
 
+# many non-PCI SOC chips embed OHCI
+config USB_ARCH_HAS_OHCI
+	boolean "OHCI support"
+	default y if RTL8686
+
+# some non-PCI hcds implement EHCI
+config USB_ARCH_HAS_EHCI
+	boolean "EHCI support"
+	default y if RTL8686
+
+# some non-PCI HCDs implement xHCI
+config USB_ARCH_HAS_XHCI
+	boolean "XHCI support"
+	default y if RTL8686
+
 config USB_COMMON
 	tristate
 	default y
 	depends on USB || USB_GADGET
 
 config USB_ARCH_HAS_HCD
-	def_bool y
+	boolean
+	default y if USB_ARCH_HAS_OHCI
+	default y if USB_ARCH_HAS_EHCI
+	default y if USB_ARCH_HAS_XHCI
+	default y if RTL8672
 
 # ARM SA1111 chips have a non-PCI based "OHCI-compatible" USB host interface.
 config USB

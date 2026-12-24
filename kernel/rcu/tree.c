@@ -59,6 +59,9 @@
 
 #include "tree.h"
 #include "rcu.h"
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+#include "../../net/ipv4/ip_speedup.h"
+#endif
 
 MODULE_ALIAS("rcutree");
 #ifdef MODULE_PARAM_PREFIX
@@ -2332,6 +2335,10 @@ static void rcu_do_batch(struct rcu_state *rsp, struct rcu_data *rdp)
 		if (__rcu_reclaim(rsp->name, list))
 			count_lazy++;
 		list = next;
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+		if (isHostSpeedUpEnable())
+			send_delay_ack_timer();
+#endif
 		/* Stop only if limit reached and CPU has something to do. */
 		if (++count >= bl &&
 		    (need_resched() ||

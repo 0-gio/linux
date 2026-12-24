@@ -203,6 +203,10 @@ config NET_IPGRE
 	  tunneling" above). In addition, GRE allows multicast redistribution
 	  through the tunnel.
 
+config FON_GRE
+	bool "FON GRE ENABLE"
+	depends on NET_IPGRE_DEMUX && NET_IPGRE
+
 config NET_IPGRE_BROADCAST
 	bool "IP: broadcast GRE over IP"
 	depends on IP_MULTICAST && NET_IPGRE
@@ -440,6 +444,11 @@ config INET_UDP_DIAG
 	---help---
 	  Support for UDP socket monitoring interface used by the ss tool.
 	  If unsure, say Y.
+
+config RTK_HOST_SPEEDUP
+        bool "TCP: Host SPEEDUP support"
+	---help---
+	  Support for local in/out network traffic which does not pass through netfilter.
 
 menuconfig TCP_CONG_ADVANCED
 	bool "TCP: advanced congestion control"

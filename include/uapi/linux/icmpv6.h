@@ -88,6 +88,8 @@ struct icmp6hdr {
 #define ICMPV6_PKT_TOOBIG		2
 #define ICMPV6_TIME_EXCEED		3
 #define ICMPV6_PARAMPROB		4
+/* RTK for RFC 7084*/
+#define ICMPV6_POLICY_FAIL		5
 
 #define ICMPV6_INFOMSG_MASK		0x80
 

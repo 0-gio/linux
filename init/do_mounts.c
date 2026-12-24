@@ -287,9 +287,18 @@ done:
 	return res;
 }
 
+extern unsigned long fw_arg0, fw_arg1, fw_arg2, fw_arg3;
 static int __init root_dev_setup(char *line)
 {
 	strlcpy(saved_root_name, line, sizeof(saved_root_name));
+#ifdef CONFIG_MTD_NAND
+#ifdef CONFIG_MTD_NAND_RTK
+	pr_info("%s line %d fw_arg0 %lu\n", __FUNCTION__, __LINE__, fw_arg0);
+	if(fw_arg0) //RUN backup image!
+		saved_root_name[3]++;
+#endif
+#endif
+	pr_info("%s line %d root: %s\n", __FUNCTION__, __LINE__, saved_root_name);
 	return 1;
 }
 

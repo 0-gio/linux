@@ -13,14 +13,14 @@
 #include <asm/pgtable.h>
 #include <asm/tlbdebug.h>
 
-extern int r3k_have_wired_reg;	/* defined in tlb-r3k.c */
-
 static void dump_tlb(int first, int last)
 {
 	int	i;
 	unsigned int asid;
+	unsigned int index;
 	unsigned long entryhi, entrylo0;
 
+	index = read_c0_index();
 	asid = read_c0_entryhi() & 0xfc0;
 
 	for (i = first; i <= last; i++) {
@@ -34,7 +34,7 @@ static void dump_tlb(int first, int last)
 		entrylo0 = read_c0_entrylo0();
 
 		/* Unused entries have a virtual address of KSEG0.  */
-		if ((entryhi & 0xfffff000) != 0x80000000
+		if ((entryhi & 0xfffff000) != KSEG0
 		    && (entryhi & 0xfc0) == asid) {
 			/*
 			 * Only print entries in use
@@ -54,7 +54,7 @@ static void dump_tlb(int first, int last)
 	}
 	printk("\n");
 
-	write_c0_entryhi(asid);
+	write_c0_index(index);
 }
 
 void dump_tlb_all(void)

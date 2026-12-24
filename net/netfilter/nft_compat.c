@@ -595,7 +595,7 @@ nft_match_select_ops(const struct nft_ctx *ctx,
 				return ERR_PTR(-ENOENT);
 
 			return &nft_match->ops;
-		}
+	}
 	}
 
 	match = xt_request_find_match(family, mt_name, rev);
@@ -675,7 +675,7 @@ nft_target_select_ops(const struct nft_ctx *ctx,
 				return ERR_PTR(-ENOENT);
 
 			return &nft_target->ops;
-		}
+	}
 	}
 
 	target = xt_request_find_target(family, tg_name, rev);

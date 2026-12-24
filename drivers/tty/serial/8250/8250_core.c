@@ -59,6 +59,18 @@ static unsigned int nr_uarts = CONFIG_SERIAL_8250_RUNTIME_UARTS;
 
 static struct uart_driver serial8250_reg;
 
+#ifdef CONFIG_RTK_LOG_SAVE
+extern void log_save_inject_char(char c);
+
+static void log_save_serial_out(struct uart_port *p, int offset, int value)
+{
+	if(UART_TX == offset)
+	{
+		log_save_inject_char((char)value);
+	}
+}
+#endif
+
 static int serial_index(struct uart_port *port)
 {
 	return (serial8250_reg.minor - 64) + port->line;
@@ -374,6 +386,9 @@ static unsigned int au_serial_in(struct uart_port *p, int offset)
 static void au_serial_out(struct uart_port *p, int offset, int value)
 {
 	offset = au_io_out_map[offset] << p->regshift;
+#ifdef CONFIG_RTK_LOG_SAVE
+	log_save_serial_out(p, offset, value);
+#endif
 	__raw_writel(value, p->membase + offset);
 }
 
@@ -400,6 +415,9 @@ static unsigned int hub6_serial_in(struct uart_port *p, int offset)
 static void hub6_serial_out(struct uart_port *p, int offset, int value)
 {
 	offset = offset << p->regshift;
+#ifdef CONFIG_RTK_LOG_SAVE
+	log_save_serial_out(p, offset, value);
+#endif
 	outb(p->hub6 - 1 + offset, p->iobase);
 	outb(value, p->iobase + 1);
 }
@@ -413,12 +431,18 @@ static unsigned int mem_serial_in(struct uart_port *p, int offset)
 static void mem_serial_out(struct uart_port *p, int offset, int value)
 {
 	offset = offset << p->regshift;
+#ifdef CONFIG_RTK_LOG_SAVE
+	log_save_serial_out(p, offset, value);
+#endif
 	writeb(value, p->membase + offset);
 }
 
 static void mem32_serial_out(struct uart_port *p, int offset, int value)
 {
 	offset = offset << p->regshift;
+#ifdef CONFIG_RTK_LOG_SAVE
+	log_save_serial_out(p, offset, value);
+#endif
 	writel(value, p->membase + offset);
 }
 
@@ -437,6 +461,9 @@ static unsigned int io_serial_in(struct uart_port *p, int offset)
 static void io_serial_out(struct uart_port *p, int offset, int value)
 {
 	offset = offset << p->regshift;
+#ifdef CONFIG_RTK_LOG_SAVE
+	log_save_serial_out(p, offset, value);
+#endif
 	outb(value, p->iobase + offset);
 }
 
@@ -3100,7 +3127,8 @@ static void __init serial8250_isa_init_ports(void)
 
 		init_timer(&up->timer);
 		up->timer.function = serial8250_timeout;
-		up->cur_iotype = 0xFF;
+		if (!(up->port.flags & UPF_SKIP_TEST))
+			up->cur_iotype = 0xFF;
 
 		/*
 		 * ALPHA_KLUDGE_MCR needs to be killed.

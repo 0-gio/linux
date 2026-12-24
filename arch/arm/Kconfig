@@ -1,3 +1,11 @@
+# Realtek Semiconductor Corp.
+#
+# RLX Linux Kernel Configuration
+#
+# Tony Wu (tonywu@realtek.com)
+# Dec. 07, 2008
+#
+
 config ARM
 	bool
 	default y
@@ -260,6 +268,7 @@ config NEED_MACH_MEMORY_H
 config PHYS_OFFSET
 	hex "Physical address of main memory" if MMU
 	depends on !ARM_PATCH_PHYS_VIRT
+	default 0x0 if MMU
 	default DRAM_BASE if !MMU
 	default 0x00000000 if ARCH_EBSA110 || \
 			EP93XX_SDCE3_SYNC_PHYS_OFFSET || \
@@ -303,7 +312,17 @@ config MMU
 choice
 	prompt "ARM system type"
 	default ARCH_VERSATILE if !MMU
-	default ARCH_MULTIPLATFORM if MMU
+	default ARCH_SHEIPA if MMU
+
+config ARCH_SHEIPA
+	bool "Realtek ARM platform"
+	depends on MMU
+	select COMMON_CLK
+	select CLKDEV_LOOKUP
+	select GENERIC_CLOCKEVENTS
+	select ARCH_HAS_CPUFREQ
+	select USE_OF
+	select ARM_AMBA
 
 config ARCH_MULTIPLATFORM
 	bool "Allow multiple platforms to be selected"
@@ -975,6 +994,8 @@ source "arch/arm/mach-w90x900/Kconfig"
 
 source "arch/arm/mach-zynq/Kconfig"
 
+source "arch/arm/Kconfig.formosa"
+
 # Definitions to make life easier
 config ARCH_ACORN
 	bool
@@ -1281,7 +1302,8 @@ config ISA_DMA_API
 	bool
 
 config PCI
-	bool "PCI support" if MIGHT_HAVE_PCI
+	bool "PCI support"
+	depends on HW_HAS_PCI
 	help
 	  Find out whether you have a PCI motherboard. PCI is the name of a
 	  bus system, i.e. the way the CPU talks to the other stuff inside
@@ -1398,10 +1420,18 @@ config HAVE_ARM_ARCH_TIMER
 	help
 	  This option enables support for the ARM architected timer
 
+config HAVE_ARM_GLOBAL_TIMER
+	bool "Global timer support"
+	depends on CPU_V7
+	select ARM_GLOBAL_TIMER
+	select GENERIC_CLOCKEVENTS
+	help
+	  This option enables support for the ARM global timer
+
 config HAVE_ARM_TWD
 	bool
-	depends on SMP
 	select CLKSRC_OF if OF
+	depends on SMP
 	help
 	  This options enables support for the ARM timer and watchdog unit
 
@@ -1612,6 +1642,7 @@ config ARM_ASM_UNIFIED
 
 config AEABI
 	bool "Use the ARM EABI to compile the kernel"
+	default y
 	help
 	  This option allows for the kernel to be compiled using the latest
 	  ARM ABI (aka EABI).  This is only useful if you are using a user
@@ -1628,6 +1659,7 @@ config AEABI
 config OABI_COMPAT
 	bool "Allow old ABI binaries to run with this kernel (EXPERIMENTAL)"
 	depends on AEABI && !THUMB2_KERNEL
+	default n
 	help
 	  This option preserves the old syscall interface along with the
 	  new (ARM EABI) one. It also provides a compatibility layer to

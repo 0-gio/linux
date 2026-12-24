@@ -344,6 +344,16 @@ config IP_NF_RAW
 	  If you want to compile it as a module, say M here and read
 	  <file:Documentation/kbuild/modules.txt>.  If unsure, say `N'.
 
+	  
+# client limit
+config CTC_E8_CLIENT_LIMIT
+	tristate "Client limit"
+	depends on E8B
+	---help---
+	  Restrict number of lan clients that connect to wan.
+
+	  To compile it as a module, choose M here.  If unsure, say N.	  
+	  
 # security table for MAC policy
 config IP_NF_SECURITY
 	tristate "Security table"

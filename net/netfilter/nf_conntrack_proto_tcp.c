@@ -32,6 +32,9 @@
 #include <net/netfilter/nf_log.h>
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
+#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+#include "../ipv4/fastpath/fastpath_core.h"
+#endif
 
 /* "Be conservative in what you do,
     be liberal in what you accept from others."
@@ -68,7 +71,7 @@ static const char *const tcp_conntrack_names[] = {
 #define HOURS * 60 MINS
 #define DAYS * 24 HOURS
 
-static unsigned int tcp_timeouts[TCP_CONNTRACK_TIMEOUT_MAX] __read_mostly = {
+/*static*/ unsigned int tcp_timeouts[TCP_CONNTRACK_TIMEOUT_MAX] __read_mostly = {
 	[TCP_CONNTRACK_SYN_SENT]	= 2 MINS,
 	[TCP_CONNTRACK_SYN_RECV]	= 60 SECS,
 	[TCP_CONNTRACK_ESTABLISHED]	= 5 DAYS,
@@ -436,6 +439,8 @@ static void tcp_options(const struct sk_buff *skb,
 	}
 }
 
+#ifdef CONFIG_RTL8672
+#if !defined(CONFIG_RTL867X_IPTABLES_FAST_PATH) && !defined(CONFIG_RTL_HARDWARE_NAT)
 static void tcp_sack(const struct sk_buff *skb, unsigned int dataoff,
                      const struct tcphdr *tcph, __u32 *sack)
 {
@@ -732,6 +737,8 @@ static bool tcp_in_window(const struct nf_conn *ct,
 
 	return res;
 }
+#endif
+#endif
 
 /* table of valid flag combinations - PUSH, ECE and CWR are always valid */
 static const u8 tcp_valid_flags[(TCPHDR_FIN|TCPHDR_SYN|TCPHDR_RST|TCPHDR_ACK|
@@ -1004,11 +1011,18 @@ static int tcp_packet(struct nf_conn *ct,
 		break;
 	}
 
+#ifdef CONFIG_RTL8672
+	#if !defined(CONFIG_RTL867X_IPTABLES_FAST_PATH) && !defined(CONFIG_RTL_HARDWARE_NAT)
+	// skip sanity check if we are using fastpath, andrew 2008/02/27
 	if (!tcp_in_window(ct, &ct->proto.tcp, dir, index,
 			   skb, dataoff, th, pf)) {
 		spin_unlock_bh(&ct->lock);
 		return -NF_ACCEPT;
 	}
+	#endif
+#endif //CONFIG_RTL8672
+
+
      in_window:
 	/* From now on we have got in-window packets */
 	ct->proto.tcp.last_index = index;

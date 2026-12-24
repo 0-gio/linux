@@ -106,8 +106,10 @@ static inline void jffs2_init_inode_info(struct jffs2_inode_info *f)
 #else
 #define jffs2_can_mark_obsolete(c) (c->mtd->flags & (MTD_BIT_WRITEABLE))
 #endif
+//eric patch for RTK nand controller
+//#define jffs2_cleanmarker_oob(c) (c->mtd->type == MTD_NANDFLASH)
+#define jffs2_cleanmarker_oob(c) (0) //disable clean marker
 
-#define jffs2_cleanmarker_oob(c) (c->mtd->type == MTD_NANDFLASH)
 
 #define jffs2_wbuf_dirty(c) (!!(c)->wbuf_len)
 

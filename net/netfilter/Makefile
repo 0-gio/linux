@@ -117,6 +117,7 @@ obj-$(CONFIG_NETFILTER_XT_TARGET_REDIRECT) += xt_REDIRECT.o
 obj-$(CONFIG_NETFILTER_XT_TARGET_SECMARK) += xt_SECMARK.o
 obj-$(CONFIG_NETFILTER_XT_TARGET_TPROXY) += xt_TPROXY.o
 obj-$(CONFIG_NETFILTER_XT_TARGET_TCPMSS) += xt_TCPMSS.o
+obj-$(CONFIG_CTC_AWIFI_KERNEL_JITUAN) += xt_TCPMAC.o
 obj-$(CONFIG_NETFILTER_XT_TARGET_TCPOPTSTRIP) += xt_TCPOPTSTRIP.o
 obj-$(CONFIG_NETFILTER_XT_TARGET_TEE) += xt_TEE.o
 obj-$(CONFIG_NETFILTER_XT_TARGET_TRACE) += xt_TRACE.o
@@ -155,6 +156,7 @@ obj-$(CONFIG_NETFILTER_XT_MATCH_CGROUP) += xt_cgroup.o
 obj-$(CONFIG_NETFILTER_XT_MATCH_PHYSDEV) += xt_physdev.o
 obj-$(CONFIG_NETFILTER_XT_MATCH_PKTTYPE) += xt_pkttype.o
 obj-$(CONFIG_NETFILTER_XT_MATCH_POLICY) += xt_policy.o
+obj-${CONFIG_NETFILTER_XT_MATCH_PSD} += xt_psd.o
 obj-$(CONFIG_NETFILTER_XT_MATCH_QUOTA) += xt_quota.o
 obj-$(CONFIG_NETFILTER_XT_MATCH_RATEEST) += xt_rateest.o
 obj-$(CONFIG_NETFILTER_XT_MATCH_REALM) += xt_realm.o
@@ -165,6 +167,7 @@ obj-$(CONFIG_NETFILTER_XT_MATCH_STATE) += xt_state.o
 obj-$(CONFIG_NETFILTER_XT_MATCH_STATISTIC) += xt_statistic.o
 obj-$(CONFIG_NETFILTER_XT_MATCH_STRING) += xt_string.o
 obj-$(CONFIG_NETFILTER_XT_MATCH_TCPMSS) += xt_tcpmss.o
+obj-$(CONFIG_CTC_AWIFI_KERNEL_JITUAN) += xt_TCPMAC.o
 obj-$(CONFIG_NETFILTER_XT_MATCH_TIME) += xt_time.o
 obj-$(CONFIG_NETFILTER_XT_MATCH_U32) += xt_u32.o
 
@@ -173,3 +176,17 @@ obj-$(CONFIG_IP_SET) += ipset/
 
 # IPVS
 obj-$(CONFIG_IP_VS) += ipvs/
+
+ifeq ($(CONFIG_YUEME),y)
+ifeq ($(CONFIG_APOLLO_ROMEDRIVER),y)
+EXTRA_CFLAGS+=-I./drivers/net/ethernet/realtek/rtl86900/romeDriver
+EXTRA_CFLAGS+=-I./drivers/net/ethernet/realtek/
+endif
+endif
+
+ifeq ($(CONFIG_TRUE),y)
+ifeq ($(CONFIG_APOLLO_ROMEDRIVER),y)
+EXTRA_CFLAGS+=-I./drivers/net/ethernet/realtek/rtl86900/romeDriver
+EXTRA_CFLAGS+=-I./drivers/net/ethernet/realtek/
+endif
+endif

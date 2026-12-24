@@ -147,6 +147,10 @@
 #include <linux/mroute.h>
 #include <linux/netlink.h>
 
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+#include "ip_speedup.h"
+extern int checkSMBIPPort(struct sk_buff *skb, int hook);
+#endif
 /*
  *	Process Router Attention IP option (RFC 2113)
  */
@@ -252,7 +256,13 @@ int ip_local_deliver(struct sk_buff *skb)
 		if (ip_defrag(skb, IP_DEFRAG_LOCAL_DELIVER))
 			return 0;
 	}
-
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+	if (isHostCheck(skb, NF_INET_LOCAL_IN, 2) == 1) 
+		return ip_local_deliver_finish(skb);
+	else if ( checkSMBIPPort(skb, NF_INET_LOCAL_IN) == 1)
+		return ip_local_deliver_finish(skb);
+	else 
+#endif		
 	return NF_HOOK(NFPROTO_IPV4, NF_INET_LOCAL_IN, skb, skb->dev, NULL,
 		       ip_local_deliver_finish);
 }
@@ -450,6 +460,13 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, 
 	/* Must drop socket now because of tproxy. */
 	skb_orphan(skb);
 
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+	if (isHostCheck(skb, NF_INET_PRE_ROUTING, 2) == 1)		
+		return ip_rcv_finish(skb);
+	else if ( checkSMBIPPort(skb, NF_INET_PRE_ROUTING) == 1)
+		return ip_rcv_finish(skb);
+	else
+#endif
 	return NF_HOOK(NFPROTO_IPV4, NF_INET_PRE_ROUTING, skb, dev, NULL,
 		       ip_rcv_finish);
 

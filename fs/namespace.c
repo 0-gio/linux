@@ -1983,7 +1983,9 @@ static int do_change_type(struct path *path, int flag)
 	namespace_unlock();
 	return err;
 }
-
+// REALTEK
+#ifndef CONFIG_YUEME
+// yueme appframework disable the locked children check
 static bool has_locked_children(struct mount *mnt, struct dentry *dentry)
 {
 	struct mount *child;
@@ -1996,7 +1998,7 @@ static bool has_locked_children(struct mount *mnt, struct dentry *dentry)
 	}
 	return false;
 }
-
+#endif 
 /*
  * do loopback mount.
  */
@@ -2031,10 +2033,12 @@ static int do_loopback(struct path *path, const char *old_name,
 
 	if (!check_mnt(parent) || !check_mnt(old))
 		goto out2;
-
+// REALTEK
+#ifndef CONFIG_YUEME
+// yueme appframework disable the locked children check
 	if (!recurse && has_locked_children(old, old_path.dentry))
 		goto out2;
-
+#endif
 	if (recurse)
 		mnt = copy_tree(old, old_path.dentry, CL_COPY_MNT_NS_FILE);
 	else

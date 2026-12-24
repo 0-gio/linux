@@ -38,6 +38,9 @@
 #include <linux/ftrace_event.h>
 
 #include "rcu.h"
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+#include "../../net/ipv4/ip_speedup.h"
+#endif
 
 /* Forward declarations for tiny_plugin.h. */
 struct rcu_ctrlblk;
@@ -307,6 +310,10 @@ static void __rcu_process_callbacks(struct rcu_ctrlblk *rcp)
 		local_bh_enable();
 		list = next;
 		RCU_TRACE(cb_count++);
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+		if (isHostSpeedUpEnable())
+			send_delay_ack_timer();
+#endif
 	}
 	RCU_TRACE(rcu_trace_sub_qlen(rcp, cb_count));
 	RCU_TRACE(trace_rcu_batch_end(rcp->name,

@@ -167,6 +167,12 @@ config NF_CT_PROTO_UDPLITE
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
+config IP_NF_ALG_ONOFF
+	tristate "alg on-off support"
+	depends on NF_CONNTRACK
+    help
+      by alg on-off,you can enable or disable the specified alg immediately.
+	  
 config NF_CONNTRACK_AMANDA
 	tristate "Amanda backup protocol support"
 	depends on NETFILTER_ADVANCED
@@ -267,7 +273,18 @@ config NF_CONNTRACK_SNMP
 	  netmask and broadcast address.
 
 	  To compile it as a module, choose M here.  If unsure, say N.
+config NF_CONNTRACK_IPSEC
+	tristate 'IPSec protocol conntrack support'
+	depends on NETFILTER_ADVANCED
+	help
+	  This module adds support for IPSec connection tracking.
 
+config NF_CONNTRACK_L2TP
+	tristate 'L2TP protocol conntrack support'
+	depends on NETFILTER_ADVANCED
+	help
+	  This module adds support for L2TP connection tracking.
+	  
 config NF_CONNTRACK_PPTP
 	tristate "PPtP protocol support"
 	depends on NETFILTER_ADVANCED
@@ -323,6 +340,24 @@ config NF_CONNTRACK_TFTP
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
+# force portal
+config CTC_E8_FORCE_PORTAL
+	tristate "E8 Force portal"
+	depends on E8B
+	---help---
+	  When lan clients access wan first time, redirect requests to assigned web site.
+
+	  To compile it as a module, choose M here.  If unsure, say N.
+
+config NF_CONNTRACK_RTSP 
+	tristate "RTSP protocol support" 
+	depends on NF_CONNTRACK 
+	help 
+			Support the RTSP protocol.  This allows UDP transports to be setup 
+			properly, including RTP and RDT. 
+	
+			If you want to compile it as a module, say 'M' here and read 
+			Documentation/modules.txt.  If unsure, say 'Y'. 
 config NF_CT_NETLINK
 	tristate 'Connection tracking netlink interface'
 	select NETFILTER_NETLINK
@@ -1265,6 +1300,14 @@ config NETFILTER_XT_MATCH_POLICY
 	  be used during encapsulation.
 
 	  To compile it as a module, choose M here.  If unsure, say N.
+
+config NETFILTER_XT_MATCH_PSD
+	tristate '"psd" match support'
+	depends on NETFILTER_ADVANCED
+	help
+		Support port scan detection from xtables-addon-2.12.
+
+		To compile it as a module, choose M here.  If unsure, say N.
 
 config NETFILTER_XT_MATCH_PHYSDEV
 	tristate '"physdev" match support'

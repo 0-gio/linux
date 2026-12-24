@@ -3,6 +3,7 @@
 #
 
 obj-$(CONFIG_BRIDGE) += bridge.o
+obj-$(CONFIG_RTK_FASTBRIDGE) += brg_shortcut.o
 
 bridge-y	:= br.o br_device.o br_fdb.o br_forward.o br_if.o br_input.o \
 			br_ioctl.o br_stp.o br_stp_bpdu.o \
@@ -19,3 +20,10 @@ bridge-$(CONFIG_BRIDGE_IGMP_SNOOPING) += br_multicast.o br_mdb.o
 bridge-$(CONFIG_BRIDGE_VLAN_FILTERING) += br_vlan.o
 
 obj-$(CONFIG_NETFILTER) += netfilter/
+
+EXTRA_CFLAGS += -I$(DIR_LINUX)/drivers/net/ethernet/realtek/rtl86900/sdk/system/include/
+EXTRA_CFLAGS += -I$(DIR_LINUX)/drivers/net/ethernet/realtek/
+EXTRA_CFLAGS += -I$(DIR_LINUX)/drivers/net/ethernet/realtek/rtl86900/sdk/include/
+EXTRA_CFLAGS += -I$(DIR_LINUX)/drivers/net/ethernet/realtek/rtl86900/romeDriver/
+
+EXTRA_AFLAGS += $(EXTRA_CFLAGS)

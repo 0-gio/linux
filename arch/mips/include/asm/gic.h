@@ -4,6 +4,7 @@
  * for more details.
  *
  * Copyright (C) 2000, 07 MIPS Technologies, Inc.
+ * Copyright (C) 2012 Tony Wu (tonywu@realtek.com)
  *
  * GIC Register Definitions
  *
@@ -11,6 +12,9 @@
 #ifndef _ASM_GICREGS_H
 #define _ASM_GICREGS_H
 
+#ifdef CONFIG_CPU_RLX
+#include <asm/taroko-gic.h>
+#else
 #include <linux/bitmap.h>
 #include <linux/threads.h>
 
@@ -23,6 +27,17 @@
 #define GIC_POL_NEG			0
 #define GIC_TRIG_EDGE			1
 #define GIC_TRIG_LEVEL			0
+
+#include <bspcpu.h>
+#ifndef GIC_NUM_INTRS
+#define GIC_NUM_INTRS			64
+#endif
+
+#define GIC_IPI_RESCHED_BASE		(GIC_NUM_INTRS - NR_CPUS * 2)
+#define GIC_IPI_CALL_BASE		(GIC_NUM_INTRS - NR_CPUS)
+
+#define GIC_IPI_RESCHED(cpu)		(GIC_IPI_RESCHED_BASE + (cpu))
+#define GIC_IPI_CALL(cpu)		(GIC_IPI_CALL_BASE + (cpu))
 
 #define MSK(n) ((1 << (n)) - 1)
 #define REG32(addr)		(*(volatile unsigned int *) (addr))
@@ -311,14 +326,22 @@
  * Interrupt Meta-data specification. The ipiflag helps
  * in building ipi_map.
  */
+#define GIC_FLAG_SHARED_MASK	0x00ff
+#define GIC_FLAG_VPE_MASK	0xff00
+
+#define GIC_UNUSED		0xdead		/* Dummy data */
+#define GIC_FLAG_TRANSPARENT	0x0001
+#define GIC_FLAG_VPE_SWINT0	0x0100		/* VPE local flags */
+#define GIC_FLAG_VPE_SWINT1	0x0200
+#define GIC_FLAG_VPE_TIMER	0x0400
+#define GIC_FLAG_VPE_PERFCTR	0x0800
+
 struct gic_intr_map {
 	unsigned int cpunum;	/* Directed to this CPU */
-#define GIC_UNUSED		0xdead			/* Dummy data */
 	unsigned int pin;	/* Directed to this Pin */
 	unsigned int polarity;	/* Polarity : +/-	*/
 	unsigned int trigtype;	/* Trigger  : Edge/Levl */
 	unsigned int flags;	/* Misc flags	*/
-#define GIC_FLAG_TRANSPARENT   0x01
 };
 
 /*
@@ -331,6 +354,10 @@ struct gic_shared_intr_map {
 	unsigned int intr_list[GIC_MAX_SHARED_INTR];
 	unsigned int local_intr_mask;
 };
+
+/* GIC IRQ BASE is always set to 16 */
+#define GIC_IRQ_BASE		16
+#define MIPS_GIC_IRQ_BASE	GIC_IRQ_BASE
 
 /* GIC nomenclature for Core Interrupt Pins. */
 #define GIC_CPU_INT0		0 /* Core Interrupt 2 */
@@ -356,29 +383,28 @@ struct gic_shared_intr_map {
 extern unsigned int gic_present;
 extern unsigned int gic_frequency;
 extern unsigned long _gic_base;
-extern unsigned int gic_irq_base;
 extern unsigned int gic_irq_flags[];
 extern struct gic_shared_intr_map gic_shared_intr_map[];
 
-extern void gic_init(unsigned long gic_base_addr,
-	unsigned long gic_addrspace_size, struct gic_intr_map *intrmap,
-	unsigned int intrmap_size, unsigned int irqbase);
+extern void gic_init(unsigned long gic_base_addr, unsigned long gic_base_size,
+		     struct gic_intr_map *intrmap);
+
 extern void gic_clocksource_init(unsigned int);
 extern unsigned int gic_compare_int (void);
 extern cycle_t gic_read_count(void);
 extern cycle_t gic_read_compare(void);
 extern void gic_write_compare(cycle_t cnt);
 extern void gic_write_cpu_compare(cycle_t cnt, int cpu);
+extern void gic_setup_ipi(unsigned int resched, unsigned int call);
 extern void gic_send_ipi(unsigned int intr);
 extern unsigned int plat_ipi_call_int_xlate(unsigned int);
 extern unsigned int plat_ipi_resched_int_xlate(unsigned int);
 extern void gic_bind_eic_interrupt(int irq, int set);
 extern unsigned int gic_get_timer_pending(void);
 extern void gic_get_int_mask(unsigned long *dst, const unsigned long *src);
-extern unsigned int gic_get_int(void);
+extern int gic_get_int(void);
 extern void gic_enable_interrupt(int irq_vec);
 extern void gic_disable_interrupt(int irq_vec);
-extern void gic_irq_ack(struct irq_data *d);
-extern void gic_finish_irq(struct irq_data *d);
 extern void gic_platform_init(int irqs, struct irq_chip *irq_controller);
+#endif
 #endif /* _ASM_GICREGS_H */

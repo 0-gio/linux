@@ -43,6 +43,9 @@
 #include <asm/unistd.h>
 #include <asm/siginfo.h>
 #include <asm/cacheflush.h>
+#ifdef CONFIG_RTK_KERNEL_OMD
+#include <asm/fatalSignal.h>
+#endif
 #include "audit.h"	/* audit_signal_info() */
 
 /*
@@ -2176,6 +2179,11 @@ int get_signal(struct ksignal *ksig)
 	struct signal_struct *signal = current->signal;
 	int signr;
 
+#ifdef CONFIG_RTK_KERNEL_OMD
+	extern unsigned int signal_num_flag;
+	extern unsigned int 	exit_app_num;
+	extern fatalSignal_t	exitProcessArray[MAX_EXIT_PROCESS];
+#endif
 	if (unlikely(current->task_works))
 		task_work_run();
 
@@ -2258,6 +2266,19 @@ relock:
 
 		if (ka->sa.sa_handler == SIG_IGN) /* Do nothing.  */
 			continue;
+#ifdef CONFIG_RTK_KERNEL_OMD
+	/* Martin ZHU add for Yueme OMD */
+		if( (exit_app_num<MAX_EXIT_PROCESS) &&(signr<32) && ( (1<<(signr-1) )&signal_num_flag) )
+		{
+			if(current->comm)
+			{
+				strncpy(exitProcessArray[exit_app_num].pName,  current->comm,  MAX_PROCESS_NAME_LEN-1 );
+				exitProcessArray[exit_app_num].pName[MAX_PROCESS_NAME_LEN-1]=0;
+			}
+			exitProcessArray[exit_app_num].signal_no = signr;
+			exit_app_num++;
+		}
+#endif	
 		if (ka->sa.sa_handler != SIG_DFL) {
 			/* Run the handler.  */
 			ksig->ka = *ka;

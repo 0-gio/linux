@@ -62,3 +62,6 @@ js-rtc-y = rtc.o
 
 obj-$(CONFIG_TILE_SROM)		+= tile-srom.o
 obj-$(CONFIG_XILLYBUS)		+= xillybus/
+#obj-$(CONFIG_RTL8686_IPC_DEV)	+= aipc/
+
+obj-$(CONFIG_AVM_SAMMEL)	+= avm_new/

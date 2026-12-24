@@ -89,7 +89,29 @@
 #define GICH_MISR_EOI			(1 << 0)
 #define GICH_MISR_U			(1 << 1)
 
+#define GIC_IRQ_BASE			0
+#define GIC_IRQ_OFS			27
+
+/* armv7a generic PPI */
+#define GIC_IRQ_LFIQ			28
+#define GIC_IRQ_LIRQ			31
+
+/* cortex-a9 timer PPI */
+#define GIC_IRQ_GTIMER			27
+#define GIC_IRQ_PTIMER			29
+#define GIC_IRQ_WDTIMER			30
+
+/* cortex-a7 timer PPI */
+#define GIC_IRQ_HYP_TIMER		26
+#define GIC_IRQ_VIRT_TIMER		27
+#define GIC_IRQ_PHYS_NSTIMER		29
+#define GIC_IRQ_PHYS_STIMER		30
+
+#define GIC_IRQ_SPI(n)			(32+(n))
+
 #ifndef __ASSEMBLY__
+
+#include <linux/irqdomain.h>
 
 struct device_node;
 
@@ -105,6 +127,8 @@ static inline void gic_init(unsigned int nr, int start,
 {
 	gic_init_bases(nr, start, dist, cpu, 0, NULL);
 }
+
+int gicv2m_of_init(struct device_node *node, struct irq_domain *parent);
 
 void gic_send_sgi(unsigned int cpu_id, unsigned int irq);
 int gic_get_cpu_id(unsigned int cpu);

@@ -135,6 +135,22 @@
 #include <linux/errqueue.h>
 
 #include "net-sysfs.h"
+#ifdef CONFIG_DOS
+#include "../ipv4/dos.h"
+#endif
+
+#ifdef	CONFIG_RTL867X_IPTABLES_FAST_PATH
+#include "../ipv4/fastpath/fastpath_core.h"
+#endif
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+#include "../../net/ipv4/ip_speedup.h"
+#endif
+
+#if defined(CONFIG_APOLLO_ROMEDRIVER)
+extern int DumpProtocolStackRx_debug;
+extern int DumpProtocolStackTx_debug;
+extern void dump_packet(u8 *pkt,u32 size,char *memo);
+#endif
 
 /* Instead of increasing this, you should create a hash table. */
 #define MAX_GRO_SKBS 8
@@ -2235,6 +2251,9 @@ void __dev_kfree_skb_irq(struct sk_buff *skb, enum skb_free_reason reason)
 	} else if (likely(!atomic_dec_and_test(&skb->users))) {
 		return;
 	}
+#ifdef SKB_DOUBLE_FREE_DBG
+	add_skb_trace_log(skb, __builtin_return_address(0), (void *)__dev_kfree_skb_irq, 0);
+#endif
 	get_kfree_skb_cb(skb)->reason = reason;
 	local_irq_save(flags);
 	skb->next = __this_cpu_read(softnet_data.completion_queue);
@@ -2246,6 +2265,9 @@ EXPORT_SYMBOL(__dev_kfree_skb_irq);
 
 void __dev_kfree_skb_any(struct sk_buff *skb, enum skb_free_reason reason)
 {
+#ifdef SKB_DOUBLE_FREE_DBG
+	add_skb_trace_log(skb, __builtin_return_address(0), (void *)__dev_kfree_skb_any, 0);
+#endif
 	if (in_irq() || irqs_disabled())
 		__dev_kfree_skb_irq(skb, reason);
 	else
@@ -2636,6 +2658,29 @@ struct sk_buff *dev_hard_start_xmit(struct sk_buff *first, struct net_device *de
 {
 	struct sk_buff *skb = first;
 	int rc = NETDEV_TX_OK;
+
+#if defined(CONFIG_APOLLO_ROMEDRIVER)
+        if(DumpProtocolStackTx_debug)
+        {
+                char *data;
+                int total_len;
+                if(skb_mac_header_was_set(skb))
+                {
+                        data = skb_mac_header(skb);
+                        if(skb->mac_header > 0)
+				total_len = skb->len + (skb->data-(skb->head+skb->mac_header));
+                }
+                else
+                {
+                        data = skb->data;
+                        total_len = skb->len;
+                }
+                printk("\n(%s)info->dev : %s ",__func__,skb->dev->name);
+                printk("\n(%s)--------packet content -----------------\n",__func__);
+                dump_packet(data,total_len,"Protocol Stack Tx");
+                printk("\n------------------------------------------\n");
+        }
+#endif
 
 	while (skb) {
 		struct sk_buff *next = skb->next;
@@ -3376,6 +3421,19 @@ static int netif_rx_internal(struct sk_buff *skb)
 	return ret;
 }
 
+#ifdef CONFIG_RTL867X_IPTABLES_FAST_PATH
+#if 0
+#ifdef CONFIG_PPPOL2TP
+extern int l2tp_down_fastpath(struct sk_buff **skb);
+extern int isL2tpPacket(struct sk_buff *skb);
+#endif //endof CONFIG_PPPOL2TP
+#ifdef CONFIG_NET_IPIP
+int ipip_down_fastpath(struct sk_buff *skb);
+#endif//end of CONFIG_NET_IPIP
+#endif
+#endif //endof CONFIG_RTL867X_IPTABLES_FAST_PATH
+
+
 /**
  *	netif_rx	-	post buffer to the network code
  *	@skb: buffer to post
@@ -3393,7 +3451,157 @@ static int netif_rx_internal(struct sk_buff *skb)
 
 int netif_rx(struct sk_buff *skb)
 {
+	int ret;
 	trace_netif_rx_entry(skb);
+
+#ifdef CONFIG_DOS
+	if ( (skb->dev->priv_flags & IFF_RSMUX) || 
+			(skb->dev->priv_flags & IFF_DOMAIN_WLAN) || 
+			(skb->dev->priv_flags & IFF_DOMAIN_ELAN) ) {
+		if (skb->protocol == htons(ETH_P_PPP_SES)) {// PPPoE session, protocol 0x8864
+			if (((u16 *)skb->data)[3] == 0x0021)	// pppoe data (IP protocol)
+			{
+				skb_pull(skb, 8);
+				skb_reset_network_header(skb);
+				
+				if(dos(skb)) {
+					kfree_skb(skb);
+					return NET_RX_DROP;
+				}
+				skb_push(skb, 8);
+			}
+		}
+		else if (skb->protocol == htons(ETH_P_IP)) {//IPoE
+			if((skb->dev != NULL) && (!skb->dev->rx_handler)){
+				skb_reset_network_header(skb);
+			
+				if(dos(skb)) {
+					kfree_skb(skb);
+					return NET_RX_DROP;
+				}
+			}
+		}
+	}
+#endif
+
+#ifdef CONFIG_RTK_VOIP_QOS // VoIP Short Cut
+	extern void **udp_rtk_trap_profile_header;
+	extern int (*udp_rtk_trap_hook)(struct sk_buff *skb);
+	extern int voip_rx_shortcut_enable;
+
+	if(voip_rx_shortcut_enable){
+		/* all packet send to udp_rtk_trap_hook */
+		if( *udp_rtk_trap_profile_header != NULL)
+			{
+			skb_reset_network_header(skb); 
+				if (udp_rtk_trap_hook(skb) == 0){				
+					return NET_RX_SUCCESS;
+		        }
+		}
+	}
+
+#endif
+
+#ifdef CONFIG_RTL_MULTI_ETH_WAN
+	if(skb->dev->priv_flags & IFF_RSMUX) {
+		extern int smux_pkt_recv(struct sk_buff *skb, struct net_device *dev);
+		//atomic_inc(&skb->users);
+		if((ret = smux_pkt_recv(skb, skb->dev)) != 2){ // 2: ignore by smux
+			if(ret == 0){
+				skb->vlan_tci=0;  //Clear vlan_tci, to avoid access incorrect vlan dev
+			}
+			return NET_RX_SUCCESS;
+		}
+	}
+#endif
+
+#if defined(CONFIG_APOLLO_ROMEDRIVER)
+	if(DumpProtocolStackRx_debug)
+        {
+                char *data;
+		int total_len;
+                if(skb_mac_header_was_set(skb))
+		{
+                        data = skb_mac_header(skb);
+			if(skb->mac_header > 0)
+				total_len = skb->len + (skb->data-(skb->head+skb->mac_header))+4/*CRC*/;
+		}
+                else
+		{
+                        data = skb->data;
+			total_len = skb->len;
+		}
+                printk("\n(%s)info->dev : %s ",__func__,skb->dev->name);
+                printk("\n(%s)--------packet content -----------------\n",__func__);
+		dump_packet(data,total_len,"Protocol Stack Rx");
+                printk("\n------------------------------------------\n");
+        }
+#endif
+
+/*  IP fastpath  */
+	//printk("(%s %s) enter.\n",__func__, skb->dev->name);
+#ifdef CONFIG_RTL867X_IPTABLES_FAST_PATH
+	if(skb->pkt_type == PACKET_HOST &&
+		(fp_on==2 || (fp_on==1 && skb->dev->priv_flags & IFF_DOMAIN_WAN)) ) 
+	{
+		//printk("(%s %s)Try IP fastpath.\n",__func__, skb->dev->name);
+
+		skb_reset_network_header(skb);
+
+		unsigned int flags=(irqs_disabled())?1:0; 
+		if(flags)
+			local_irq_enable();
+
+		if (skb->protocol == ETH_P_PPP_SES) {// PPPoE session, protocol 0x8864
+			if (FastPath_Enabled() && ((u16 *)skb->data)[3] == 0x0021){// pppoe data (IP protocol)
+#ifdef CONFIG_PPPOE 
+				if (pppoe_fastpath(skb)==1)
+				{
+					if(flags)
+						local_irq_disable();
+					return NET_RX_SUCCESS;
+				}
+#endif
+			}
+		} else if (FastPath_Enabled() && skb->protocol == ETH_P_IP) {	// Only IP packet for fast path
+#if 0
+#ifdef CONFIG_PPTP
+			extern int pptp_down_fastpath(struct sk_buff **skb);
+			if (IPPROTO_GRE == skb->data[9]) {
+				if (1 == pptp_down_fastpath(&skb))
+					return NET_RX_SUCCESS;
+			}
+			else
+#endif //endof CONFIG_PPTP
+#ifdef CONFIG_PPPOL2TP
+			/*check l2tp pkt according to udp src_port*/
+			if (isL2tpPacket(skb))
+			{
+				if (1 == l2tp_down_fastpath(&skb))
+					return NET_RX_SUCCESS;
+			}
+			else
+#endif //endof CONFIG_PPPOL2TP
+#ifdef CONFIG_NET_IPIP
+			if (IPPROTO_IPIP == skb->data[9])
+			{
+				if (1 == ipip_down_fastpath(skb))
+					return NET_RX_SUCCESS;
+			}
+			else
+#endif//end of CONFIG_NET_IPIP
+#endif
+			if (FastPath_Enter(skb)== 1) {
+				if(flags)
+					local_irq_disable();
+				return NET_RX_SUCCESS;
+			}
+
+			if(flags)
+				local_irq_disable();
+		}
+	}
+#endif //CONFIG_RTL867X_IPTABLES_UPSTREAM_FAST_PATH
 
 	return netif_rx_internal(skb);
 }
@@ -3437,6 +3645,10 @@ static void net_tx_action(struct softirq_action *h)
 			else
 				trace_kfree_skb(skb, net_tx_action);
 			__kfree_skb(skb);
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+			if (isHostSpeedUpEnable())
+				send_delay_ack_timer();
+#endif
 		}
 	}
 
@@ -3472,6 +3684,10 @@ static void net_tx_action(struct softirq_action *h)
 						  &q->state);
 				}
 			}
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+			if (isHostSpeedUpEnable())
+				send_delay_ack_timer();
+#endif
 		}
 	}
 }
@@ -3715,8 +3931,15 @@ ncls:
 	}
 
 	if (unlikely(vlan_tx_tag_present(skb))) {
+
+// This is a temporary solution for LUNA HWNAT.
+#ifndef CONFIG_UNTAG_CVID_WHEN_RECEIVE
+#ifdef CONFIG_RTL_MULTI_ETH_WAN 
+		if(!(skb->dev->priv_flags & IFF_VSMUX))
+#endif
 		if (vlan_tx_tag_get_id(skb))
 			skb->pkt_type = PACKET_OTHERHOST;
+#endif
 		/* Note: we might in the future use prio bits
 		 * and set skb->priority like in vlan_do_receive()
 		 * For the time being, just ignore Priority Code Point
@@ -3758,7 +3981,7 @@ out:
 	return ret;
 }
 
-static int __netif_receive_skb(struct sk_buff *skb)
+/*static */int __netif_receive_skb(struct sk_buff *skb)
 {
 	int ret;
 
@@ -4020,7 +4243,7 @@ static enum gro_result dev_gro_receive(struct napi_struct *napi, struct sk_buff 
 		NAPI_GRO_CB(skb)->same_flow = 0;
 		NAPI_GRO_CB(skb)->flush = 0;
 		NAPI_GRO_CB(skb)->free = 0;
-		NAPI_GRO_CB(skb)->udp_mark = 0;
+		NAPI_GRO_CB(skb)->encap_mark = 0;
 
 		/* Setup for GRO checksum validation */
 		switch (skb->ip_summed) {
@@ -4344,12 +4567,21 @@ static int process_backlog(struct napi_struct *napi, int quota)
 		struct sk_buff *skb;
 
 		while ((skb = __skb_dequeue(&sd->process_queue))) {
+			extern int rtk_fastbridge(struct sk_buff *skb); 
 			rcu_read_lock();
 			local_irq_enable();
-			__netif_receive_skb(skb);
+			#ifdef CONFIG_RTK_FASTBRIDGE
+			if (rtk_fastbridge(skb))
+			#endif
+				__netif_receive_skb(skb);
+			
 			rcu_read_unlock();
 			local_irq_disable();
 			input_queue_head_incr(sd);
+#if 0//def CONFIG_RTK_HOST_SPEEDUP
+			if (isHostSpeedUpEnable())
+				send_delay_ack_timer();
+#endif
 			if (++work >= quota) {
 				local_irq_enable();
 				return work;
@@ -4898,6 +5130,7 @@ static inline bool netdev_adjacent_is_neigh_list(struct net_device *dev,
 
 static int __netdev_adjacent_dev_insert(struct net_device *dev,
 					struct net_device *adj_dev,
+					u16 ref_nr,
 					struct list_head *dev_list,
 					void *private, bool master)
 {
@@ -4907,7 +5140,7 @@ static int __netdev_adjacent_dev_insert(struct net_device *dev,
 	adj = __netdev_find_adj(dev, adj_dev, dev_list);
 
 	if (adj) {
-		adj->ref_nr++;
+		adj->ref_nr += ref_nr;
 		return 0;
 	}
 
@@ -4917,7 +5150,7 @@ static int __netdev_adjacent_dev_insert(struct net_device *dev,
 
 	adj->dev = adj_dev;
 	adj->master = master;
-	adj->ref_nr = 1;
+	adj->ref_nr = ref_nr;
 	adj->private = private;
 	dev_hold(adj_dev);
 
@@ -4956,6 +5189,7 @@ free_adj:
 
 static void __netdev_adjacent_dev_remove(struct net_device *dev,
 					 struct net_device *adj_dev,
+					 u16 ref_nr,
 					 struct list_head *dev_list)
 {
 	struct netdev_adjacent *adj;
@@ -4968,10 +5202,10 @@ static void __netdev_adjacent_dev_remove(struct net_device *dev,
 		BUG();
 	}
 
-	if (adj->ref_nr > 1) {
-		pr_debug("%s to %s ref_nr-- = %d\n", dev->name, adj_dev->name,
-			 adj->ref_nr-1);
-		adj->ref_nr--;
+	if (adj->ref_nr > ref_nr) {
+		pr_debug("%s to %s ref_nr-%d = %d\n", dev->name, adj_dev->name,
+			 ref_nr, adj->ref_nr-ref_nr);
+		adj->ref_nr -= ref_nr;
 		return;
 	}
 
@@ -4990,21 +5224,22 @@ static void __netdev_adjacent_dev_remove(struct net_device *dev,
 
 static int __netdev_adjacent_dev_link_lists(struct net_device *dev,
 					    struct net_device *upper_dev,
+					    u16 ref_nr,
 					    struct list_head *up_list,
 					    struct list_head *down_list,
 					    void *private, bool master)
 {
 	int ret;
 
-	ret = __netdev_adjacent_dev_insert(dev, upper_dev, up_list, private,
+	ret = __netdev_adjacent_dev_insert(dev, upper_dev, ref_nr, up_list, private,
 					   master);
 	if (ret)
 		return ret;
 
-	ret = __netdev_adjacent_dev_insert(upper_dev, dev, down_list, private,
+	ret = __netdev_adjacent_dev_insert(upper_dev, dev, ref_nr, down_list, private,
 					   false);
 	if (ret) {
-		__netdev_adjacent_dev_remove(dev, upper_dev, up_list);
+		__netdev_adjacent_dev_remove(dev, upper_dev, ref_nr, up_list);
 		return ret;
 	}
 
@@ -5012,9 +5247,10 @@ static int __netdev_adjacent_dev_link_lists(struct net_device *dev,
 }
 
 static int __netdev_adjacent_dev_link(struct net_device *dev,
-				      struct net_device *upper_dev)
+				      struct net_device *upper_dev,
+				      u16 ref_nr)
 {
-	return __netdev_adjacent_dev_link_lists(dev, upper_dev,
+	return __netdev_adjacent_dev_link_lists(dev, upper_dev, ref_nr,
 						&dev->all_adj_list.upper,
 						&upper_dev->all_adj_list.lower,
 						NULL, false);
@@ -5022,17 +5258,19 @@ static int __netdev_adjacent_dev_link(struct net_device *dev,
 
 static void __netdev_adjacent_dev_unlink_lists(struct net_device *dev,
 					       struct net_device *upper_dev,
+					       u16 ref_nr,
 					       struct list_head *up_list,
 					       struct list_head *down_list)
 {
-	__netdev_adjacent_dev_remove(dev, upper_dev, up_list);
-	__netdev_adjacent_dev_remove(upper_dev, dev, down_list);
+	__netdev_adjacent_dev_remove(dev, upper_dev, ref_nr, up_list);
+	__netdev_adjacent_dev_remove(upper_dev, dev, ref_nr, down_list);
 }
 
 static void __netdev_adjacent_dev_unlink(struct net_device *dev,
-					 struct net_device *upper_dev)
+					 struct net_device *upper_dev,
+					 u16 ref_nr)
 {
-	__netdev_adjacent_dev_unlink_lists(dev, upper_dev,
+	__netdev_adjacent_dev_unlink_lists(dev, upper_dev, ref_nr,
 					   &dev->all_adj_list.upper,
 					   &upper_dev->all_adj_list.lower);
 }
@@ -5041,17 +5279,17 @@ static int __netdev_adjacent_dev_link_neighbour(struct net_device *dev,
 						struct net_device *upper_dev,
 						void *private, bool master)
 {
-	int ret = __netdev_adjacent_dev_link(dev, upper_dev);
+	int ret = __netdev_adjacent_dev_link(dev, upper_dev, 1);
 
 	if (ret)
 		return ret;
 
-	ret = __netdev_adjacent_dev_link_lists(dev, upper_dev,
+	ret = __netdev_adjacent_dev_link_lists(dev, upper_dev, 1,
 					       &dev->adj_list.upper,
 					       &upper_dev->adj_list.lower,
 					       private, master);
 	if (ret) {
-		__netdev_adjacent_dev_unlink(dev, upper_dev);
+		__netdev_adjacent_dev_unlink(dev, upper_dev, 1);
 		return ret;
 	}
 
@@ -5061,8 +5299,8 @@ static int __netdev_adjacent_dev_link_neighbour(struct net_device *dev,
 static void __netdev_adjacent_dev_unlink_neighbour(struct net_device *dev,
 						   struct net_device *upper_dev)
 {
-	__netdev_adjacent_dev_unlink(dev, upper_dev);
-	__netdev_adjacent_dev_unlink_lists(dev, upper_dev,
+	__netdev_adjacent_dev_unlink(dev, upper_dev, 1);
+	__netdev_adjacent_dev_unlink_lists(dev, upper_dev, 1,
 					   &dev->adj_list.upper,
 					   &upper_dev->adj_list.lower);
 }
@@ -5103,7 +5341,7 @@ static int __netdev_upper_dev_link(struct net_device *dev,
 		list_for_each_entry(j, &upper_dev->all_adj_list.upper, list) {
 			pr_debug("Interlinking %s with %s, non-neighbour\n",
 				 i->dev->name, j->dev->name);
-			ret = __netdev_adjacent_dev_link(i->dev, j->dev);
+			ret = __netdev_adjacent_dev_link(i->dev, j->dev, i->ref_nr);
 			if (ret)
 				goto rollback_mesh;
 		}
@@ -5113,7 +5351,7 @@ static int __netdev_upper_dev_link(struct net_device *dev,
 	list_for_each_entry(i, &upper_dev->all_adj_list.upper, list) {
 		pr_debug("linking %s's upper device %s with %s\n",
 			 upper_dev->name, i->dev->name, dev->name);
-		ret = __netdev_adjacent_dev_link(dev, i->dev);
+		ret = __netdev_adjacent_dev_link(dev, i->dev, i->ref_nr);
 		if (ret)
 			goto rollback_upper_mesh;
 	}
@@ -5122,7 +5360,7 @@ static int __netdev_upper_dev_link(struct net_device *dev,
 	list_for_each_entry(i, &dev->all_adj_list.lower, list) {
 		pr_debug("linking %s's lower device %s with %s\n", dev->name,
 			 i->dev->name, upper_dev->name);
-		ret = __netdev_adjacent_dev_link(i->dev, upper_dev);
+		ret = __netdev_adjacent_dev_link(i->dev, upper_dev, i->ref_nr);
 		if (ret)
 			goto rollback_lower_mesh;
 	}
@@ -5135,7 +5373,7 @@ rollback_lower_mesh:
 	list_for_each_entry(i, &dev->all_adj_list.lower, list) {
 		if (i == to_i)
 			break;
-		__netdev_adjacent_dev_unlink(i->dev, upper_dev);
+		__netdev_adjacent_dev_unlink(i->dev, upper_dev, i->ref_nr);
 	}
 
 	i = NULL;
@@ -5145,7 +5383,7 @@ rollback_upper_mesh:
 	list_for_each_entry(i, &upper_dev->all_adj_list.upper, list) {
 		if (i == to_i)
 			break;
-		__netdev_adjacent_dev_unlink(dev, i->dev);
+		__netdev_adjacent_dev_unlink(dev, i->dev, i->ref_nr);
 	}
 
 	i = j = NULL;
@@ -5157,7 +5395,7 @@ rollback_mesh:
 		list_for_each_entry(j, &upper_dev->all_adj_list.upper, list) {
 			if (i == to_i && j == to_j)
 				break;
-			__netdev_adjacent_dev_unlink(i->dev, j->dev);
+			__netdev_adjacent_dev_unlink(i->dev, j->dev, i->ref_nr);
 		}
 		if (i == to_i)
 			break;
@@ -5233,16 +5471,16 @@ void netdev_upper_dev_unlink(struct net_device *dev,
 	 */
 	list_for_each_entry(i, &dev->all_adj_list.lower, list)
 		list_for_each_entry(j, &upper_dev->all_adj_list.upper, list)
-			__netdev_adjacent_dev_unlink(i->dev, j->dev);
+			__netdev_adjacent_dev_unlink(i->dev, j->dev, i->ref_nr);
 
 	/* remove also the devices itself from lower/upper device
 	 * list
 	 */
 	list_for_each_entry(i, &dev->all_adj_list.lower, list)
-		__netdev_adjacent_dev_unlink(i->dev, upper_dev);
+		__netdev_adjacent_dev_unlink(i->dev, upper_dev, i->ref_nr);
 
 	list_for_each_entry(i, &upper_dev->all_adj_list.upper, list)
-		__netdev_adjacent_dev_unlink(dev, i->dev);
+		__netdev_adjacent_dev_unlink(dev, i->dev, i->ref_nr);
 
 	call_netdevice_notifiers(NETDEV_CHANGEUPPER, dev);
 }
@@ -6668,6 +6906,9 @@ struct net_device *alloc_netdev_mqs(int sizeof_priv, const char *name,
 	dev->gso_max_size = GSO_MAX_SIZE;
 	dev->gso_max_segs = GSO_MAX_SEGS;
 	dev->gso_min_segs = 0;
+	/*Realtek added*/
+        if (sizeof_priv)
+                dev->priv = netdev_priv(dev);
 
 	INIT_LIST_HEAD(&dev->napi_list);
 	INIT_LIST_HEAD(&dev->unreg_list);

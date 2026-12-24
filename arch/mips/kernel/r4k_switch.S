@@ -43,6 +43,7 @@
 	cpu_save_nonscratch a0
 	LONG_S	ra, THREAD_REG31(a0)
 
+#ifdef CONFIG_MIPS_FPU
 	/*
 	 * Check whether we need to save any FP context. FP context is saved
 	 * iff the process has used the context with the scalar FPU or the MSA
@@ -81,6 +82,7 @@
 	fpu_save_double a0 t0 t1		# c0_status passed in t0
 						# clobbers t1
 2:
+#endif
 
 #if defined(CONFIG_CC_STACKPROTECTOR) && !defined(CONFIG_SMP)
 	PTR_LA	t8, __stack_chk_guard
@@ -111,6 +113,7 @@
 
 #endif /* USE_ALTERNATE_RESUME_IMPL */
 
+#ifdef CONFIG_MIPS_FPU
 /*
  * Save a thread's fp context.
  */
@@ -304,3 +307,4 @@ LEAF(_init_fpu)
 	END(_init_fpu)
 
 	.set pop	/* SET_HARDFLOAT */
+#endif

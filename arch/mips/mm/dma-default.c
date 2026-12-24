@@ -64,10 +64,7 @@ static inline struct page *dma_addr_to_page(struct device *dev,
  */
 static inline int cpu_needs_post_dma_flush(struct device *dev)
 {
-	return !plat_device_is_coherent(dev) &&
-	       (boot_cpu_type() == CPU_R10000 ||
-		boot_cpu_type() == CPU_R12000 ||
-		boot_cpu_type() == CPU_BMIPS5000);
+	return !plat_device_is_coherent(dev);
 }
 
 static gfp_t massage_gfp_flags(const struct device *dev, gfp_t gfp)

@@ -79,7 +79,10 @@
 #include <linux/mroute.h>
 #include <linux/netlink.h>
 #include <linux/tcp.h>
-
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+#include "ip_speedup.h"
+extern int checkSMBIPPort(struct sk_buff *skb, int hook);
+#endif
 int sysctl_ip_default_ttl __read_mostly = IPDEFTTL;
 EXPORT_SYMBOL(sysctl_ip_default_ttl);
 
@@ -97,6 +100,13 @@ int __ip_local_out(struct sk_buff *skb)
 
 	iph->tot_len = htons(skb->len);
 	ip_send_check(iph);
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+if ( isHostCheck(skb, NF_INET_LOCAL_OUT, 1) == 1) 
+		return dst_output(skb);
+	else if ( checkSMBIPPort(skb, NF_INET_LOCAL_OUT) == 1)
+		return dst_output(skb);
+	else
+#endif
 	return nf_hook(NFPROTO_IPV4, NF_INET_LOCAL_OUT, skb, NULL,
 		       skb_dst(skb)->dev, dst_output);
 }
@@ -334,12 +344,22 @@ int ip_mc_output(struct sock *sk, struct sk_buff *skb)
 int ip_output(struct sock *sk, struct sk_buff *skb)
 {
 	struct net_device *dev = skb_dst(skb)->dev;
+	int speedup;
 
 	IP_UPD_PO_STATS(dev_net(dev), IPSTATS_MIB_OUT, skb->len);
-
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+	speedup = isHostCheck(skb, NF_INET_POST_ROUTING, 1);
+#endif
 	skb->dev = dev;
 	skb->protocol = htons(ETH_P_IP);
 
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+	if (speedup==1)		
+		return ip_finish_output(skb);
+	else if ( checkSMBIPPort(skb, NF_INET_POST_ROUTING) == 1)
+		return ip_finish_output(skb);
+	else 
+#endif		
 	return NF_HOOK_COND(NFPROTO_IPV4, NF_INET_POST_ROUTING, skb, NULL, dev,
 			    ip_finish_output,
 			    !(IPCB(skb)->flags & IPSKB_REROUTED));
@@ -1581,7 +1601,9 @@ void __init ip_init(void)
 {
 	ip_rt_init();
 	inet_initpeers();
-
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+	HostSpeedUP_proc_init();
+#endif
 #if defined(CONFIG_IP_MULTICAST)
 	igmp_mc_init();
 #endif

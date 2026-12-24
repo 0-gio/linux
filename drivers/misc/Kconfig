@@ -92,6 +92,18 @@ config DUMMY_IRQ
 	  The sole purpose of this module is to help with debugging of systems on
 	  which spurious IRQs would happen on disabled IRQ vector.
 
+config RLX_HARDWARE_WATCHPOINTS
+	tristate "Hardware Watchpoints"
+	default n
+	help
+	  This is hardware watchpoints module
+
+config BUS_TIMEOUT_MONITOR
+	tristate "Bus Timeout Monitor"
+	default n
+	help
+	  This is bus timeout monitor module
+
 config IBM_ASM
 	tristate "Device driver for IBM RSA service processor"
 	depends on X86 && PCI && INPUT

@@ -656,7 +656,9 @@ static void __clocksource_select(bool skipcur)
 	}
 
 	if (curr_clocksource != best && !timekeeping_notify(best)) {
+#ifndef CONFIG_CMCC_GBM
 		pr_info("Switched to clocksource %s\n", best->name);
+#endif
 		curr_clocksource = best;
 	}
 }

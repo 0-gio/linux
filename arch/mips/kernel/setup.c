@@ -37,6 +37,7 @@
 #include <asm/smp-ops.h>
 #include <asm/prom.h>
 
+#define BOOTARGS_FROM_UBOOT
 struct cpuinfo_mips cpu_data[NR_CPUS] __read_mostly;
 
 EXPORT_SYMBOL(cpu_data);
@@ -610,10 +611,89 @@ static void __init request_crashkernel(struct resource *res)
 }
 #endif /* !defined(CONFIG_KEXEC)  */
 
+/*ericchung add to get booargs from uboot 
+  some customer need get bootargs from Uboot to linux kernel, 
+  Currently RTK SDK use menuconfig to define boot cmdline,  so we not enable this feature 
+*/
+#ifdef BOOTARGS_FROM_UBOOT //ericchung add to get booargs from uboot 
+int prom_argc;
+int *_prom_argv, *_prom_envp;
+void __init prom_init_cmdline(void)
+{
+	char *cp;
+	int actr;
+#if defined(CONFIG_MTD_NOR_SPIF_G3)
+	char old_map_dev_name[] = "mtdparts=rtk_spi_nor_mtd";
+	char new_map_dev_name[] = "  mtdparts=physmap-flash";
+	char *map_dev_name_pos;
+#endif
+
+	actr = 1; /* Always ignore argv[0] */
+
+	cp = arcs_cmdline;
+
+	while (actr < prom_argc) {
+		strcpy(cp, (char*)(*(_prom_argv+actr)));
+		cp += strlen((char *)(*(_prom_argv+actr)));
+		*cp++ = ' ';
+		actr++;
+	}
+
+	if (cp != arcs_cmdline)		/* get rid of trailing space */
+		--cp;
+	*cp = '\0';
+
+#if defined(CONFIG_MTD_NOR_SPIF_G3)
+	map_dev_name_pos = strstr(arcs_cmdline, old_map_dev_name);
+	if (map_dev_name_pos) {
+		printk(KERN_INFO "II: Kernel command line modified: %s -> %s\n",
+		       old_map_dev_name, new_map_dev_name);
+		strncpy(map_dev_name_pos, new_map_dev_name, sizeof(new_map_dev_name) - 1);
+	}
+#endif
+}
+
+extern void prom_printf(char *fmt, ...);
+int check_argv(void)
+{
+        int i;
+
+        for(i=1;i<prom_argc;i++) {
+                if((char*)*(_prom_argv+i)==NULL) {
+                        prom_printf("Null pointer ==> argv[%d] !!!\n",i);
+                        return 0;
+                }
+        }
+        return 1;
+}
+
+void __init uboot_bootargs_init(void)
+{
+	prom_argc = fw_arg0;
+	_prom_argv = (int*)fw_arg1;
+	_prom_envp = (int*)fw_arg2;
+
+	/* Only retrieve bootargs when it exists */
+	 if(prom_argc > 1) {
+                if(check_argv()) {
+                        memset(arcs_cmdline, 0, CL_SIZE);
+                        prom_init_cmdline();
+                } else {
+                        prom_printf("Null bootargs. Skip parsing bootargs !!!\n");
+                }
+        }
+
+}
+#endif //end ericchung add to get booargs from uboot 
+
+extern void __weak reset_sram(void);
+
+#if !defined(CONFIG_ARCH_LUNA_SLAVE) && defined(CONFIG_USE_PRELOADER_PARAMETERS)
+extern void preloader_parameters_init(void);
+#endif
 static void __init arch_mem_init(char **cmdline_p)
 {
 	struct memblock_region *reg;
-	extern void plat_mem_setup(void);
 
 	/* call board setup routine */
 	plat_mem_setup();
@@ -634,15 +714,26 @@ static void __init arch_mem_init(char **cmdline_p)
 	pr_info("Determined physical RAM map:\n");
 	print_memory_map();
 
+#ifdef BOOTARGS_FROM_UBOOT //eric add to get booargs from uboot
+	uboot_bootargs_init();
+#endif //end ericchung add to get booargs from uboot 
+
+#if !defined(CONFIG_ARCH_LUNA_SLAVE) && defined(CONFIG_USE_PRELOADER_PARAMETERS)
+	preloader_parameters_init();
+#endif
+	if(reset_sram) reset_sram(); //reset SRAM after preloader_parameters_init()
+
 #ifdef CONFIG_CMDLINE_BOOL
 #ifdef CONFIG_CMDLINE_OVERRIDE
 	strlcpy(boot_command_line, builtin_cmdline, COMMAND_LINE_SIZE);
 #else
 	if (builtin_cmdline[0]) {
-		strlcat(arcs_cmdline, " ", COMMAND_LINE_SIZE);
-		strlcat(arcs_cmdline, builtin_cmdline, COMMAND_LINE_SIZE);
+		strlcpy(boot_command_line, builtin_cmdline, COMMAND_LINE_SIZE);
+		strlcat(boot_command_line, " ", COMMAND_LINE_SIZE);
+		strlcat(boot_command_line, arcs_cmdline, COMMAND_LINE_SIZE);
+	} else {
+		strlcpy(boot_command_line, arcs_cmdline, COMMAND_LINE_SIZE);
 	}
-	strlcpy(boot_command_line, arcs_cmdline, COMMAND_LINE_SIZE);
 #endif
 #else
 	strlcpy(boot_command_line, arcs_cmdline, COMMAND_LINE_SIZE);

@@ -4865,7 +4865,13 @@ again:
 	} while (cfs_rq);
 
 	p = task_of(se);
-
+#ifdef CONFIG_YUEME_DMIPS_FEATURE
+    if ((strncmp(prev->comm, "dmipsapp", 8) == 0) && (prev->state == 0 ) &&(strncmp(p->comm, "dmipsapp", 8) != 0)) {
+ //printk("\n%s.%d: prev task=%s, %d, prio(%d), static_prio(%d),state(%d)\n", __func__, __LINE__,  prev->comm, prev->pid, prev->prio, prev->static_prio, prev->state);
+ //printk("  %s.%d: next task=%s, %d, prio(%d), static_prio(%d),state(%d)\n", __func__, __LINE__,  p->comm, p->pid, p->prio, p->static_prio, p->state);
+       p = prev;
+    }
+#endif
 	/*
 	 * Since we haven't yet done put_prev_entity and if the selected task
 	 * is a different task than we started out with, try and touch the
@@ -5419,6 +5425,13 @@ static int detach_tasks(struct lb_env *env)
 		return 0;
 
 	while (!list_empty(tasks)) {
+		/*
+		 * We don't want to steal all, otherwise we may be treated likewise,
+		 * which could at worst lead to a livelock crash.
+		 */
+		if (env->idle != CPU_NOT_IDLE && env->src_rq->nr_running <= 1)
+			break;
+
 		p = list_first_entry(tasks, struct task_struct, se.group_node);
 
 		env->loop++;
