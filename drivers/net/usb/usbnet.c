@@ -30,6 +30,7 @@
 #include <linux/slab.h>
 #include <linux/kernel.h>
 #include <linux/pm_runtime.h>
+#include <linux/if_arp.h>
 
 /*-------------------------------------------------------------------------*/
 
@@ -353,7 +354,11 @@ void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 	if (skb_defer_rx_timestamp(skb))
 		return;
 
-	status = netif_rx (skb);
+	if (dev->driver_info->flags & FLAG_NAPI_RX) {
+		status = usbnet_napi_rx(dev, skb);
+	} else {
+		status = netif_rx (skb);
+	}
 	if (status != NET_RX_SUCCESS)
 		netif_dbg(dev, rx_err, dev->net,
 			  "netif_rx status %d\n", status);
@@ -370,7 +375,7 @@ void usbnet_update_max_qlen(struct usbnet *dev)
 	switch (speed) {
 	case USB_SPEED_HIGH:
 		dev->rx_qlen = MAX_QUEUE_MEMORY / dev->rx_urb_size;
-		dev->tx_qlen = MAX_QUEUE_MEMORY / dev->hard_mtu;
+		dev->tx_qlen = MAX_QUEUE_MEMORY / dev->hard_mtu / 2;
 		break;
 	case USB_SPEED_SUPER:
 	case USB_SPEED_SUPER_PLUS:
@@ -380,7 +385,7 @@ void usbnet_update_max_qlen(struct usbnet *dev)
 		 * work well
 		 */
 		dev->rx_qlen = 5 * MAX_QUEUE_MEMORY / dev->rx_urb_size;
-		dev->tx_qlen = 5 * MAX_QUEUE_MEMORY / dev->hard_mtu;
+		dev->tx_qlen = MAX_QUEUE_MEMORY / dev->hard_mtu;
 		break;
 	default:
 insanity:
@@ -404,7 +409,7 @@ int usbnet_change_mtu (struct net_device *net, int new_mtu)
 	int		old_rx_urb_size = dev->rx_urb_size;
 
 	// no second zero-length packet read wanted after mtu-sized packets
-	if ((ll_mtu % dev->maxpacket) == 0)
+	if (((ll_mtu % dev->maxpacket) == 0) && (net->type != ARPHRD_NONE))
 		return -EDOM;
 	net->mtu = new_mtu;
 
@@ -505,10 +510,18 @@ static int rx_submit (struct usbnet *dev, struct urb *urb, gfp_t flags)
 		return -ENOLINK;
 	}
 
-	if (test_bit(EVENT_NO_IP_ALIGN, &dev->flags))
-		skb = __netdev_alloc_skb(dev->net, size, flags);
-	else
-		skb = __netdev_alloc_skb_ip_align(dev->net, size, flags);
+	if (test_bit(EVENT_NO_IP_ALIGN, &dev->flags)) {
+		if (dev->driver_info->flags & FLAG_PAGE_FRAG)
+			skb = __netdev_alloc_skb_frag(dev->net, size, flags);
+		else
+			skb = __netdev_alloc_skb(dev->net, size, flags);
+	} else {
+		if (dev->driver_info->flags & FLAG_PAGE_FRAG)
+			skb = __netdev_alloc_skb_frag_ip_align(dev->net, size, flags);
+		else
+			skb = __netdev_alloc_skb_ip_align(dev->net, size, flags);
+	}
+
 	if (!skb) {
 		netif_dbg(dev, rx_err, dev->net, "no rx skb\n");
 		usbnet_defer_kevent (dev, EVENT_RX_MEMORY);
@@ -571,14 +584,20 @@ static int rx_submit (struct usbnet *dev, struct urb *urb, gfp_t flags)
 
 static inline int rx_process(struct usbnet *dev, struct sk_buff *skb)
 {
+	int ret = 1;
+
 	if (dev->driver_info->rx_fixup &&
-	    !dev->driver_info->rx_fixup (dev, skb)) {
+	    !(ret = dev->driver_info->rx_fixup (dev, skb))) {
 		/* With RX_ASSEMBLE, rx_fixup() must update counters */
 		if (!(dev->driver_info->flags & FLAG_RX_ASSEMBLE))
 			dev->net->stats.rx_errors++;
 		return -EPROTO;
 	}
 	// else network stack removes extra byte if we forced a short packet
+
+	/* subdriver already consumed the packet */
+	if (ret == -EALREADY)
+		return 0;
 
 	/* all data was already cloned from skb inside the driver */
 	if (dev->driver_info->flags & FLAG_MULTI_PACKET)
@@ -593,6 +612,55 @@ static inline int rx_process(struct usbnet *dev, struct sk_buff *skb)
 
 	usbnet_skb_return(dev, skb);
 	return 0;
+}
+
+/*-------------------------------------------------------------------------*/
+
+static inline void usb_free_skb(struct sk_buff *skb);
+
+int usbnet_napi_rx_poll(struct napi_struct *napi, int budget) {
+	struct usbnet *dev = container_of(napi, struct usbnet, rx_napi);
+	int done = 0;
+
+	while (done < budget) {
+		struct sk_buff *skb = __skb_dequeue(&dev->rx_napi_complete);
+
+		if (!skb)
+			break;
+
+		napi_gro_receive(napi, skb);
+		done++;
+	}
+
+	dev->rx_napi_budget = budget - done;
+
+	while (dev->rx_napi_budget > 0) {
+		struct sk_buff *urb = skb_dequeue(&dev->rx_napi_pending);
+
+		if (!urb)
+			break;
+
+		if (rx_process(dev, urb))
+			usb_free_skb(urb);
+	}
+
+	done = budget - dev->rx_napi_budget;
+
+	if (done < budget)
+		napi_complete_done(napi, done);
+
+	return done;
+}
+
+/*-------------------------------------------------------------------------*/
+
+static void usbnet_skb_unlink_nested(struct sk_buff *skb, struct sk_buff_head *list)
+{
+	unsigned long flags_t;
+
+	spin_lock_irqsave_nested(&list->lock, flags_t, SINGLE_DEPTH_NESTING);
+	__skb_unlink(skb, list);
+	spin_unlock_irqrestore(&list->lock, flags_t);
 }
 
 /*-------------------------------------------------------------------------*/
@@ -673,7 +741,30 @@ block:
 			set_bit(EVENT_RX_KILL, &dev->flags);
 	}
 
-	state = defer_bh(dev, skb, &dev->rxq, state);
+	if (dev->driver_info->flags & FLAG_NAPI_RX) {
+		if (state == rx_done) {
+			unsigned long flags;
+
+			spin_lock_irqsave(&dev->rx_napi_pending.lock, flags);
+
+			if (skb_queue_len(&dev->rx_napi_pending) < USBNET_RX_NAPI_QLEN) {
+				usbnet_skb_unlink_nested(skb, &dev->rxq);
+				__skb_queue_tail(&dev->rx_napi_pending, skb);
+				napi_schedule(&dev->rx_napi);
+			} else {
+				dev->net->stats.rx_dropped++;
+				state = rx_cleanup;
+			}
+
+			spin_unlock_irqrestore(&dev->rx_napi_pending.lock, flags);
+		}
+
+		if (state != rx_done) {
+			state = defer_bh(dev, skb, &dev->rxq, state);
+		}
+	} else {
+		state = defer_bh(dev, skb, &dev->rxq, state);
+	}
 
 	if (urb) {
 		if (netif_running (dev->net) &&
@@ -856,6 +947,12 @@ int usbnet_stop (struct net_device *net)
 
 	usbnet_status_stop(dev);
 
+	if (info->flags & FLAG_NAPI_RX) {
+		napi_disable(&dev->rx_napi);
+		skb_queue_purge(&dev->rx_napi_pending);
+		skb_queue_purge(&dev->rx_napi_complete);
+	}
+
 	usbnet_purge_paused_rxq(dev);
 
 	mpn = !test_and_clear_bit(EVENT_NO_RUNTIME_PM, &dev->flags);
@@ -926,6 +1023,10 @@ int usbnet_open (struct net_device *net)
 	if (info->check_connect && (retval = info->check_connect (dev)) < 0) {
 		netif_err(dev, ifup, dev->net, "can't open; %d\n", retval);
 		goto done;
+	}
+
+	if (info->flags & FLAG_NAPI_RX) {
+		napi_enable(&dev->rx_napi);
 	}
 
 	/* start any status interrupt transfer */
@@ -1223,7 +1324,7 @@ fail_halt:
 				usb_free_urb(urb);
 				goto fail_lowmem;
 			}
-			if (rx_submit (dev, urb, GFP_KERNEL) == -ENOLINK)
+			if (rx_submit (dev, urb, GFP_ATOMIC) == -ENOLINK)
 				resched = 0;
 			usb_autopm_put_interface(dev->intf);
 fail_lowmem:
@@ -1442,7 +1543,7 @@ netdev_tx_t usbnet_start_xmit (struct sk_buff *skb,
 	}
 	urb->transfer_buffer_length = length;
 
-	if (info->flags & FLAG_MULTI_PACKET) {
+	if (info->tx_fixup && (info->flags & FLAG_MULTI_PACKET)) {
 		/* Driver has set number of packets and a length delta.
 		 * Calculate the complete length and ensure that it's
 		 * positive.
@@ -1663,11 +1764,14 @@ void usbnet_disconnect (struct usb_interface *intf)
 	if (dev->driver_info->unbind)
 		dev->driver_info->unbind(dev, intf);
 
+	if (dev->driver_info->flags & FLAG_NAPI_RX) {
+		netif_napi_del(&dev->rx_napi);
+	}
+
 	usb_kill_urb(dev->interrupt);
 	usb_free_urb(dev->interrupt);
 	kfree(dev->padding_pkt);
 
-	free_percpu(net->tstats);
 	free_netdev(net);
 }
 EXPORT_SYMBOL_GPL(usbnet_disconnect);
@@ -1744,10 +1848,6 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 	dev->rx_speed = SPEED_UNSET;
 	dev->tx_speed = SPEED_UNSET;
 
-	net->tstats = netdev_alloc_pcpu_stats(struct pcpu_sw_netstats);
-	if (!net->tstats)
-		goto out0;
-
 	dev->msg_enable = netif_msg_init (msg_level, NETIF_MSG_DRV
 				| NETIF_MSG_PROBE | NETIF_MSG_LINK);
 	init_waitqueue_head(&dev->wait);
@@ -1772,6 +1872,7 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 	dev->hard_mtu = net->mtu + net->hard_header_len;
 	net->min_mtu = 0;
 	net->max_mtu = ETH_MAX_MTU;
+	net->pcpu_stat_type = NETDEV_PCPU_STAT_TSTATS;
 
 	net->netdev_ops = &usbnet_netdev_ops;
 	net->watchdog_timeo = TX_TIMEOUT_JIFFIES;
@@ -1801,12 +1902,9 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		if ((dev->driver_info->flags & FLAG_NOARP) != 0)
 			net->flags |= IFF_NOARP;
 
-		if (net->max_mtu > (dev->hard_mtu - net->hard_header_len))
-			net->max_mtu = dev->hard_mtu - net->hard_header_len;
-
-		if (net->mtu > net->max_mtu)
-			net->mtu = net->max_mtu;
-
+		/* maybe the remote can't receive an Ethernet MTU */
+		if (net->mtu > (dev->hard_mtu - net->hard_header_len))
+			net->mtu = dev->hard_mtu - net->hard_header_len;
 	} else if (!info->in || !info->out)
 		status = usbnet_get_endpoints (dev, udev);
 	else {
@@ -1861,6 +1959,13 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		}
 	}
 
+	if (info->flags & FLAG_NAPI_RX) {
+		skb_queue_head_init (&dev->rx_napi_pending);
+		skb_queue_head_init (&dev->rx_napi_complete);
+		net->threaded = 1;
+		netif_napi_add_weight(net, &dev->rx_napi, usbnet_napi_rx_poll, USBNET_RX_NAPI_WEIGHT);
+	}
+
 	status = register_netdev (net);
 	if (status)
 		goto out5;
@@ -1897,8 +2002,6 @@ out1:
 	usbnet_mark_going_away(dev);
 	cancel_work_sync(&dev->kevent);
 	del_timer_sync(&dev->delay);
-	free_percpu(net->tstats);
-out0:
 	free_netdev(net);
 out:
 	return status;
@@ -1983,7 +2086,7 @@ int usbnet_resume (struct usb_interface *intf)
 			if (netif_device_present(dev->net) &&
 				!timer_pending(&dev->delay) &&
 				!test_bit(EVENT_RX_HALT, &dev->flags))
-					rx_alloc_submit(dev, GFP_NOIO);
+					rx_alloc_submit(dev, GFP_ATOMIC);
 
 			if (!(dev->txq.qlen >= TX_QLEN(dev)))
 				netif_tx_wake_all_queues(dev->net);

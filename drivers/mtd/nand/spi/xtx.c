@@ -49,8 +49,9 @@ static int xt26g0xa_ooblayout_free(struct mtd_info *mtd, int section,
 	if (section)
 		return -ERANGE;
 
-	region->offset = 1;
-	region->length = 47;
+	/* Reserve 2 bytes for the BBM. */
+	region->offset = 2;
+	region->length = 62;
 
 	return 0;
 }

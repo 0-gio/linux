@@ -82,6 +82,13 @@ struct usbnet {
  * that must be broken
  */
 #		define EVENT_UNPLUG		31
+
+#define USBNET_RX_NAPI_QLEN 128
+#define USBNET_RX_NAPI_WEIGHT 64
+	struct napi_struct      rx_napi;
+	struct sk_buff_head     rx_napi_pending;
+	struct sk_buff_head     rx_napi_complete;
+	int                     rx_napi_budget;
 };
 
 static inline bool usbnet_going_away(struct usbnet *ubn)
@@ -130,6 +137,8 @@ struct driver_info {
 #define FLAG_MULTI_PACKET	0x2000
 #define FLAG_RX_ASSEMBLE	0x4000	/* rx packets may span >1 frames */
 #define FLAG_NOARP		0x8000	/* device can't do ARP */
+#define FLAG_PAGE_FRAG		0x10000	/* Allocate usb transfer buffers as page fragments */
+#define FLAG_NAPI_RX		0x20000	/* Support handling rx_fixup in napi ctx */
 
 	/* init device ... can sleep, or cause probe() failure */
 	int	(*bind)(struct usbnet *, struct usb_interface *);
@@ -297,5 +306,69 @@ extern int usbnet_status_start(struct usbnet *dev, gfp_t mem_flags);
 extern void usbnet_status_stop(struct usbnet *dev);
 
 extern void usbnet_update_max_qlen(struct usbnet *dev);
+
+/**
+ * @brief helper for implementing zero-copy rx-fixup on agregating driverss
+ *
+ * @param net netdev
+ * @param skb must be one provided via usbnet's rx_fixup, and FLAG_PAGE_FRAG must be set
+ * @param offset offset into input skb
+ * @param len length of final sk_buff
+ * @param linear_len amount of header to keep inside skb->head
+ * @param headroom extra headoom in output skb
+ * @param tailroom extra tailroom in output skb
+ *
+ * @return struct sk_buff* skb representing sublice [offset; offset + len)
+ */
+static inline struct sk_buff *usbnet_clone_zerocopy(struct net_device *net,
+						 struct sk_buff *skb,
+						 unsigned int offset,
+						 unsigned int len,
+						 unsigned int linear_len,
+						 unsigned int headroom,
+						 unsigned int tailroom)
+{
+	struct sk_buff *nskb;
+	struct page *page;
+	unsigned int poff;
+
+	// This function assumes input skb is taken straight from usbnet.
+	// Assume these hold:
+	// BUG_ON(!skb->head_frag);
+	// BUG_ON(skb_is_nonlinear(skb));
+
+	if (len <= 128) {
+		// Don't bother with small packets, copy them whole
+		linear_len = len;
+	} else {
+		linear_len = min(linear_len, len);
+	}
+
+	nskb = __netdev_alloc_skb_frag(net, headroom + linear_len + tailroom, GFP_ATOMIC);
+	if (!nskb)
+		return NULL;
+
+	skb_reserve(nskb, headroom);
+	skb_put_data(nskb, skb->data + offset, linear_len);
+
+	if (linear_len != len) {
+		page = virt_to_head_page(skb->data);
+		poff = (void *)(skb->data + offset + linear_len) - page_address(page);
+		skb_add_rx_frag(nskb, 0, page, poff, len - linear_len, len);
+		skb_frag_ref(nskb, 0);
+	}
+
+	return nskb;
+}
+
+static inline int usbnet_napi_rx(struct usbnet *dev, struct sk_buff *skb) {
+	if (dev->rx_napi_budget > 0) {
+		dev->rx_napi_budget--;
+		napi_gro_receive(&dev->rx_napi, skb);
+	} else {
+		__skb_queue_tail(&dev->rx_napi_complete, skb);
+	}
+	return NET_RX_SUCCESS;
+}
 
 #endif /* __LINUX_USB_USBNET_H */

@@ -33,6 +33,13 @@ struct ppp_channel_ops {
 	int	(*fill_forward_path)(struct net_device_path_ctx *,
 				     struct net_device_path *,
 				     const struct ppp_channel *);
+
+	/* Get channel protocol type, one of PX_PROTO_XYZ or specific to the channel subtype */
+	int	(*get_channel_protocol)(struct ppp_channel *);
+	/* Hold the channel from being destroyed */
+	void	(*hold)(struct ppp_channel *);
+	/* Release hold on the channel */
+	void	(*release)(struct ppp_channel *);
 };
 
 struct ppp_channel {
@@ -47,6 +54,16 @@ struct ppp_channel {
 };
 
 #ifdef __KERNEL__
+/* Call this to obtain the underlying protocol of the PPP channel, e.g. PX_PROTO_OE */
+extern int ppp_channel_get_protocol(struct ppp_channel *);
+/* Release hold on PPP channels */
+extern void ppp_release_channels(struct ppp_channel *channels[], unsigned int chan_sz);
+/* Hold PPP channels for the PPP device */
+extern int ppp_hold_channels(struct net_device *dev, struct ppp_channel *channels[], unsigned int chan_sz);
+
+/* Test if the ppp device is a multi-link ppp device */
+extern int ppp_is_multilink(struct net_device *dev);
+
 /* Called by the channel when it can send some more data. */
 extern void ppp_output_wakeup(struct ppp_channel *);
 

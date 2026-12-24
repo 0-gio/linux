@@ -1074,6 +1074,8 @@ bool __skb_flow_dissect(const struct net *net,
 								     &offset);
 				hlen -= offset;
 				nhoff += offset;
+			} else {
+				proto = ((__be16 *)skb->data)[-1];
 			}
 		}
 #endif
@@ -1777,10 +1779,7 @@ static inline u32 __flow_hash_from_keys(struct flow_keys *keys,
 {
 	u32 hash;
 
-	__flow_hash_consistentify(keys);
-
-	hash = siphash(flow_keys_hash_start(keys),
-		       flow_keys_hash_length(keys), keyval);
+	hash = jhash(flow_keys_hash_start(keys), flow_keys_hash_length(keys), *(u32*)keyval);
 	if (!hash)
 		hash = 1;
 
@@ -1790,6 +1789,7 @@ static inline u32 __flow_hash_from_keys(struct flow_keys *keys,
 u32 flow_hash_from_keys(struct flow_keys *keys)
 {
 	__flow_hash_secret_init();
+	__flow_hash_consistentify(keys);
 	return __flow_hash_from_keys(keys, &hashrnd);
 }
 EXPORT_SYMBOL(flow_hash_from_keys);
@@ -1843,6 +1843,7 @@ u32 __skb_get_hash_symmetric(const struct sk_buff *skb)
 	__skb_flow_dissect(NULL, skb, &flow_keys_dissector_symmetric,
 			   &keys, NULL, 0, 0, 0, 0);
 
+	__flow_hash_consistentify(&keys);
 	return __flow_hash_from_keys(&keys, &hashrnd);
 }
 EXPORT_SYMBOL_GPL(__skb_get_hash_symmetric);

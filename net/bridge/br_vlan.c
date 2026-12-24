@@ -106,14 +106,28 @@ static int __vlan_vid_add(struct net_device *dev, struct net_bridge *br,
 {
 	int err;
 
-	/* Try switchdev op first. In case it is not supported, fallback to
-	 * 8021q add.
+	/* Try local switchdev op first. In case it is not supported, fallback to
+	 * 8021q add. 
+	 * Also try foreign switchdev op to update switchdevs that might care
+	 * about this.
 	 */
+
+	err = br_switchdev_port_vlan_no_foreign_add(dev, v->vid, flags, false, extack);
+	if (err != -EOPNOTSUPP) {
+		v->priv_flags |= BR_VLFLAG_ADDED_BY_SWITCHDEV | BR_VLFLAG_TAGGING_BY_SWITCHDEV;
+		if (err)
+			return err;
+	}
+
 	err = br_switchdev_port_vlan_add(dev, v->vid, flags, false, extack);
-	if (err == -EOPNOTSUPP)
+	if (err && err != -EOPNOTSUPP) {
+		v->priv_flags |= BR_VLFLAG_ADDED_BY_SWITCHDEV;
+		return err;
+	}
+
+	if (!(v->priv_flags & BR_VLFLAG_ADDED_BY_SWITCHDEV))
 		return vlan_vid_add(dev, br->vlan_proto, v->vid);
-	v->priv_flags |= BR_VLFLAG_ADDED_BY_SWITCHDEV;
-	return err;
+	return 0;
 }
 
 static void __vlan_add_list(struct net_bridge_vlan *v)
@@ -1489,7 +1503,7 @@ int br_vlan_fill_forward_path_mode(struct net_bridge *br,
 
 	if (path->bridge.vlan_mode == DEV_PATH_BR_VLAN_TAG)
 		path->bridge.vlan_mode = DEV_PATH_BR_VLAN_KEEP;
-	else if (v->priv_flags & BR_VLFLAG_ADDED_BY_SWITCHDEV)
+	else if (v->priv_flags & BR_VLFLAG_TAGGING_BY_SWITCHDEV)
 		path->bridge.vlan_mode = DEV_PATH_BR_VLAN_UNTAG_HW;
 	else
 		path->bridge.vlan_mode = DEV_PATH_BR_VLAN_UNTAG;

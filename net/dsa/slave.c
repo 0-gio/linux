@@ -2591,6 +2591,80 @@ int dsa_slave_resume(struct net_device *slave_dev)
 	return 0;
 }
 
+static ssize_t isolation_show(struct device *d, struct device_attribute *attr,
+			      char *buf)
+{
+	bool isolated;
+	struct net_device *dev = to_net_dev(d);
+	struct dsa_port *dp = dsa_slave_to_port(dev);
+	if (!rtnl_trylock())
+		return restart_syscall();
+	isolated = dp->isolated;
+	rtnl_unlock();
+	return sprintf(buf, "%c\n", isolated ? 'Y' : 'N');
+}
+
+static ssize_t isolation_store(struct device *d, struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	bool bv;
+	int err;
+	struct net_device *dev = to_net_dev(d);
+	struct dsa_port *dp = dsa_slave_to_port(dev);
+	struct net_device *br;
+
+	err = kstrtobool(buf, &bv);
+	if (err)
+		return err;
+
+	if (!rtnl_trylock())
+		return restart_syscall();
+
+	if (dp->isolated == bv)
+		goto out_unlock;
+
+	if (bv) {
+		// Enable isolation
+
+		br = dsa_port_bridge_dev_get(dp);
+		if (br) {
+			// Remove exisiting bridge
+			dsa_port_pre_bridge_leave(dp, br);
+			dsa_port_bridge_leave(dp, br);
+		}
+		dp->isolated = true;
+		dp->isolated_br = br;
+	} else {
+		// Disable isolation
+
+		br = dp->isolated_br;
+		dp->isolated = false;
+		dp->isolated_br = NULL;
+		if (br) {
+			// Restore existing bridge
+			dsa_port_bridge_join(dp, br, NULL);
+		}
+	}
+
+out_unlock:
+	rtnl_unlock();
+	if (err)
+		return err;
+	return count;
+}
+
+static DEVICE_ATTR(isolation, 0664, isolation_show, isolation_store);
+
+static struct attribute *dsa_slave_attrs[] = {
+	&dev_attr_isolation.attr,
+	NULL
+};
+
+static const struct attribute_group port_group = {
+	.name = "dsa_port",
+	.attrs = dsa_slave_attrs,
+};
+
 int dsa_slave_create(struct dsa_port *port)
 {
 	struct net_device *master = dsa_port_to_master(port);
@@ -2699,6 +2773,13 @@ int dsa_slave_create(struct dsa_port *port)
 	if (ret)
 		goto out_unregister;
 
+	if (dsa_is_user_port(ds, port->index)) {
+		ret = sysfs_create_group(&slave_dev->dev.kobj, &port_group);
+		sysfs_group_change_owner(&slave_dev->dev.kobj, &port_group, GLOBAL_ROOT_UID, GLOBAL_DOT1X_GID);
+	}
+	if (ret)
+		goto out_unregister;
+
 	return 0;
 
 out_unregister:
@@ -2722,6 +2803,9 @@ void dsa_slave_destroy(struct net_device *slave_dev)
 	struct net_device *master = dsa_slave_to_master(slave_dev);
 	struct dsa_port *dp = dsa_slave_to_port(slave_dev);
 	struct dsa_slave_priv *p = netdev_priv(slave_dev);
+
+	if (dsa_is_user_port(dp->ds, dp->index))
+		sysfs_remove_group(&slave_dev->dev.kobj, &port_group);
 
 	netif_carrier_off(slave_dev);
 	rtnl_lock();

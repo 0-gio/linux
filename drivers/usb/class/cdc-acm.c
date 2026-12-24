@@ -2000,6 +2000,21 @@ static const struct usb_device_id acm_ids[] = {
 	{ USB_DEVICE(0x04e2, 0x1424), .driver_info = IGNORE_DEVICE },
 #endif
 
+	/* Ignore CH9101 usb serail, it have own cdc driver  */
+	{ USB_DEVICE(0x1A86, 0x55d8),
+	.driver_info = IGNORE_DEVICE,
+	},
+
+	/* Ignore CH343 usb serail, it have own cdc driver  */
+	{ USB_DEVICE(0x1A86, 0x55d3),
+	.driver_info = IGNORE_DEVICE,
+	},
+
+	/* Ignore CH9102 usb serail, it have own cdc driver  */
+	{ USB_DEVICE(0x1A86, 0x55d4),
+	.driver_info = IGNORE_DEVICE,
+	},
+
 	/*Samsung phone in firmware update mode */
 	{ USB_DEVICE(0x04e8, 0x685d),
 	.driver_info = IGNORE_DEVICE,

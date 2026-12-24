@@ -7,6 +7,7 @@
 #include <linux/bio.h>
 #include <linux/blkdev.h>
 #include <linux/scatterlist.h>
+#include <linux/delay.h>
 
 #include "blk.h"
 
@@ -305,8 +306,7 @@ int blkdev_issue_secure_erase(struct block_device *bdev, sector_t sector,
 {
 	sector_t bs_mask = (bdev_logical_block_size(bdev) >> 9) - 1;
 	unsigned int max_sectors = bdev_max_secure_erase_sectors(bdev);
-	struct bio *bio = NULL;
-	struct blk_plug plug;
+	struct bio *bio;
 	int ret = 0;
 
 	/* make sure that "len << SECTOR_SHIFT" doesn't overflow */
@@ -321,24 +321,23 @@ int blkdev_issue_secure_erase(struct block_device *bdev, sector_t sector,
 	if (bdev_read_only(bdev))
 		return -EPERM;
 
-	blk_start_plug(&plug);
 	for (;;) {
 		unsigned int len = min_t(sector_t, nr_sects, max_sectors);
 
-		bio = blk_next_bio(bio, bdev, 0, REQ_OP_SECURE_ERASE, gfp);
+		bio = bio_alloc(bdev, 0, REQ_OP_SECURE_ERASE, gfp);
 		bio->bi_iter.bi_sector = sector;
 		bio->bi_iter.bi_size = len << SECTOR_SHIFT;
 
 		sector += len;
 		nr_sects -= len;
-		if (!nr_sects) {
-			ret = submit_bio_wait(bio);
-			bio_put(bio);
+		ret = submit_bio_wait(bio);
+		bio_put(bio);
+
+		if (!nr_sects)
 			break;
-		}
-		cond_resched();
+
+		msleep(10);
 	}
-	blk_finish_plug(&plug);
 
 	return ret;
 }

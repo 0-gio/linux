@@ -767,6 +767,7 @@ int xfrm_replay_overflow(struct xfrm_state *x, struct sk_buff *skb)
 	return __xfrm_replay_overflow(x, skb);
 }
 #endif
+EXPORT_SYMBOL(xfrm_replay_overflow);
 
 int xfrm_init_replay(struct xfrm_state *x, struct netlink_ext_ack *extack)
 {

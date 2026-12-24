@@ -36,6 +36,11 @@ const char * const led_colors[LED_COLOR_ID_MAX] = {
 	[LED_COLOR_ID_IR] = "ir",
 	[LED_COLOR_ID_MULTI] = "multicolor",
 	[LED_COLOR_ID_RGB] = "rgb",
+	[LED_COLOR_ID_PURPLE] = "purple",
+	[LED_COLOR_ID_ORANGE] = "orange",
+	[LED_COLOR_ID_PINK] = "pink",
+	[LED_COLOR_ID_CYAN] = "cyan",
+	[LED_COLOR_ID_LIME] = "lime",
 };
 EXPORT_SYMBOL_GPL(led_colors);
 
@@ -111,7 +116,8 @@ static void led_timer_function(struct timer_list *t)
 		}
 	}
 
-	mod_timer(&led_cdev->blink_timer, jiffies + msecs_to_jiffies(delay));
+	led_cdev->next_blink += msecs_to_jiffies(delay);
+	mod_timer(&led_cdev->blink_timer, led_cdev->next_blink);
 }
 
 static void set_brightness_delayed_set_brightness(struct led_classdev *led_cdev,
@@ -174,7 +180,8 @@ static void set_brightness_delayed(struct work_struct *ws)
 
 static void led_set_software_blink(struct led_classdev *led_cdev,
 				   unsigned long delay_on,
-				   unsigned long delay_off)
+				   unsigned long delay_off,
+				   unsigned long *offset)
 {
 	int current_brightness;
 
@@ -186,6 +193,7 @@ static void led_set_software_blink(struct led_classdev *led_cdev,
 
 	led_cdev->blink_delay_on = delay_on;
 	led_cdev->blink_delay_off = delay_off;
+	led_cdev->blink_offset = offset ? *offset : 0;
 
 	/* never on - just set to off */
 	if (!delay_on) {
@@ -200,14 +208,29 @@ static void led_set_software_blink(struct led_classdev *led_cdev,
 		return;
 	}
 
+	if (offset) {
+		unsigned long cycle = msecs_to_jiffies(
+			led_cdev->blink_delay_on + led_cdev->blink_delay_off);
+		unsigned long new_offset =
+			msecs_to_jiffies(led_cdev->blink_offset);
+		led_cdev->next_blink =
+			((jiffies + cycle - new_offset) / cycle) * cycle +
+			new_offset;
+
+		led_set_brightness_nosleep(led_cdev, LED_OFF);
+	} else {
+		led_cdev->next_blink = jiffies + 1;
+	}
+
 	set_bit(LED_BLINK_SW, &led_cdev->work_flags);
-	mod_timer(&led_cdev->blink_timer, jiffies + 1);
+	mod_timer(&led_cdev->blink_timer, led_cdev->next_blink);
 }
 
 
 static void led_blink_setup(struct led_classdev *led_cdev,
 		     unsigned long *delay_on,
-		     unsigned long *delay_off)
+		     unsigned long *delay_off,
+		     unsigned long *offset)
 {
 	if (!test_bit(LED_BLINK_ONESHOT, &led_cdev->work_flags) &&
 	    led_cdev->blink_set &&
@@ -218,7 +241,7 @@ static void led_blink_setup(struct led_classdev *led_cdev,
 	if (!*delay_on && !*delay_off)
 		*delay_on = *delay_off = 500;
 
-	led_set_software_blink(led_cdev, *delay_on, *delay_off);
+	led_set_software_blink(led_cdev, *delay_on, *delay_off, offset);
 }
 
 void led_init_core(struct led_classdev *led_cdev)
@@ -229,9 +252,10 @@ void led_init_core(struct led_classdev *led_cdev)
 }
 EXPORT_SYMBOL_GPL(led_init_core);
 
-void led_blink_set(struct led_classdev *led_cdev,
-		   unsigned long *delay_on,
-		   unsigned long *delay_off)
+void led_blink_set_offset(struct led_classdev *led_cdev,
+			  unsigned long *delay_on,
+			  unsigned long *delay_off,
+			  unsigned long *offset)
 {
 	del_timer_sync(&led_cdev->blink_timer);
 
@@ -239,7 +263,15 @@ void led_blink_set(struct led_classdev *led_cdev,
 	clear_bit(LED_BLINK_ONESHOT, &led_cdev->work_flags);
 	clear_bit(LED_BLINK_ONESHOT_STOP, &led_cdev->work_flags);
 
-	led_blink_setup(led_cdev, delay_on, delay_off);
+	led_blink_setup(led_cdev, delay_on, delay_off, offset);
+}
+EXPORT_SYMBOL_GPL(led_blink_set_offset);
+
+void led_blink_set(struct led_classdev *led_cdev,
+		   unsigned long *delay_on,
+		   unsigned long *delay_off)
+{
+	led_blink_set_offset(led_cdev, delay_on, delay_off, 0);
 }
 EXPORT_SYMBOL_GPL(led_blink_set);
 
@@ -260,7 +292,7 @@ void led_blink_set_oneshot(struct led_classdev *led_cdev,
 	else
 		clear_bit(LED_BLINK_INVERT, &led_cdev->work_flags);
 
-	led_blink_setup(led_cdev, delay_on, delay_off);
+	led_blink_setup(led_cdev, delay_on, delay_off, NULL);
 }
 EXPORT_SYMBOL_GPL(led_blink_set_oneshot);
 
@@ -285,6 +317,7 @@ void led_stop_software_blink(struct led_classdev *led_cdev)
 	del_timer_sync(&led_cdev->blink_timer);
 	led_cdev->blink_delay_on = 0;
 	led_cdev->blink_delay_off = 0;
+	led_cdev->next_blink = 0;
 	clear_bit(LED_BLINK_SW, &led_cdev->work_flags);
 }
 EXPORT_SYMBOL_GPL(led_stop_software_blink);

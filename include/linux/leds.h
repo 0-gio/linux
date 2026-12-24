@@ -171,7 +171,8 @@ struct led_classdev {
 	struct list_head	 node;			/* LED Device list */
 	const char		*default_trigger;	/* Trigger to use */
 
-	unsigned long		 blink_delay_on, blink_delay_off;
+	unsigned long		 blink_delay_on, blink_delay_off, blink_offset;
+	unsigned long		 next_blink;
 	struct timer_list	 blink_timer;
 	int			 blink_brightness;
 	int			 new_blink_brightness;
@@ -336,6 +337,9 @@ struct led_classdev *__must_check devm_of_led_get_optional(struct device *dev,
  */
 void led_blink_set(struct led_classdev *led_cdev, unsigned long *delay_on,
 		   unsigned long *delay_off);
+void led_blink_set_offset(struct led_classdev *led_cdev,
+			  unsigned long *delay_on, unsigned long *delay_off,
+			  unsigned long *offset);
 
 /**
  * led_blink_set_nosleep - set blinking, guaranteed to not sleep
@@ -586,6 +590,9 @@ enum led_trigger_netdev_modes {
 	TRIGGER_NETDEV_LINK_10,
 	TRIGGER_NETDEV_LINK_100,
 	TRIGGER_NETDEV_LINK_1000,
+	TRIGGER_NETDEV_LINK_2500,
+	TRIGGER_NETDEV_LINK_5000,
+	TRIGGER_NETDEV_LINK_10000,
 	TRIGGER_NETDEV_HALF_DUPLEX,
 	TRIGGER_NETDEV_FULL_DUPLEX,
 	TRIGGER_NETDEV_TX,

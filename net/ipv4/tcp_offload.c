@@ -333,6 +333,10 @@ found:
 	else
 		NAPI_GRO_CB(p)->is_atomic = false;
 
+	if (IS_ENABLED(CONFIG_TCP_GRO_AVOID_FRAGLIST) &&
+	    skb_shinfo(p)->nr_frags + 1 + skb_shinfo(skb)->nr_frags > MAX_SKB_FRAGS)
+		flush |= 1;
+
 	mss = skb_shinfo(p)->gso_size;
 
 	/* If skb is a GRO packet, make sure its gso_size matches prior packet mss.

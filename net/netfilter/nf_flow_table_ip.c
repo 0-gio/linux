@@ -14,7 +14,9 @@
 #include <net/ip6_route.h>
 #include <net/neighbour.h>
 #include <net/netfilter/nf_flow_table.h>
+#include <net/netfilter/nf_flow_table_xfrm.h>
 #include <net/netfilter/nf_conntrack_acct.h>
+#include <net/esp.h>
 /* For layer 4 checksum field offset. */
 #include <linux/tcp.h>
 #include <linux/udp.h>
@@ -203,6 +205,11 @@ static int nf_flow_tuple_ip(struct nf_flowtable_ctx *ctx, struct sk_buff *skb,
 		ctx->hdrsize = sizeof(struct gre_base_hdr);
 		break;
 #endif
+#ifdef CONFIG_NF_FLOW_TABLE_XFRM
+	case IPPROTO_ESP:
+		ctx->hdrsize = sizeof(struct ip_esp_hdr);
+		break;
+#endif
 	default:
 		return -1;
 	}
@@ -228,6 +235,14 @@ static int nf_flow_tuple_ip(struct nf_flowtable_ctx *ctx, struct sk_buff *skb,
 			return -1;
 		break;
 	}
+#ifdef CONFIG_NF_FLOW_TABLE_XFRM
+	case IPPROTO_ESP: {
+		struct ip_esp_hdr *esph;
+		esph = (struct ip_esp_hdr *)(skb_network_header(skb) + thoff);
+		tuple->spi = esph->spi;
+		break;
+	}
+#endif
 	}
 
 	iph = (struct iphdr *)(skb_network_header(skb) + ctx->offset);
@@ -238,6 +253,9 @@ static int nf_flow_tuple_ip(struct nf_flowtable_ctx *ctx, struct sk_buff *skb,
 	tuple->l4proto		= ipproto;
 	tuple->iifidx		= ctx->in->ifindex;
 	nf_flow_tuple_encap(skb, tuple);
+
+	if (nf_flow_xfrm_tuple_disect(skb, &tuple->xfrm_tuple))
+		return -1;
 
 	return 0;
 }
@@ -256,20 +274,19 @@ static bool nf_flow_exceeds_mtu(const struct sk_buff *skb, unsigned int mtu)
 
 static inline bool nf_flow_dst_check(struct flow_offload_tuple *tuple)
 {
-	if (tuple->xmit_type != FLOW_OFFLOAD_XMIT_NEIGH &&
-	    tuple->xmit_type != FLOW_OFFLOAD_XMIT_XFRM)
+	if (tuple->route.xmit_type != FLOW_OFFLOAD_XMIT_NEIGH &&
+	    tuple->route.xmit_type != FLOW_OFFLOAD_XMIT_XFRM)
 		return true;
 
-	return dst_check(tuple->dst_cache, tuple->dst_cookie);
+	return dst_check(tuple->route.dst_cache, tuple->route.dst_cookie);
 }
 
-static unsigned int nf_flow_xmit_xfrm(struct sk_buff *skb,
-				      const struct nf_hook_state *state,
+static unsigned int nf_flow_xmit_xfrm(struct sk_buff *skb, struct net *net,
 				      struct dst_entry *dst)
 {
 	skb_orphan(skb);
 	skb_dst_set_noref(skb, dst);
-	dst_output(state->net, state->sk, skb);
+	dst_output(net, NULL, skb);
 	return NF_STOLEN;
 }
 
@@ -330,18 +347,18 @@ static void nf_flow_encap_pop(struct sk_buff *skb,
 }
 
 static unsigned int nf_flow_queue_xmit(struct net *net, struct sk_buff *skb,
-				       const struct flow_offload_tuple_rhash *tuplehash,
+				       const struct flow_offload_tuple *tuple,
 				       unsigned short type)
 {
 	struct net_device *outdev;
 
-	outdev = dev_get_by_index_rcu(net, tuplehash->tuple.out.ifidx);
+	outdev = dev_get_by_index_rcu(net, tuple->route.out.ifidx);
 	if (!outdev)
 		return NF_DROP;
 
 	skb->dev = outdev;
-	dev_hard_header(skb, skb->dev, type, tuplehash->tuple.out.h_dest,
-			tuplehash->tuple.out.h_source, skb->len);
+	dev_hard_header(skb, skb->dev, type, tuple->route.out.h_dest,
+			tuple->route.out.h_source, skb->len);
 	dev_queue_xmit(skb);
 
 	return NF_STOLEN;
@@ -372,11 +389,12 @@ static int nf_flow_offload_forward(struct nf_flowtable_ctx *ctx,
 	struct flow_offload *flow;
 	unsigned int thoff, mtu;
 	struct iphdr *iph;
+	u32 totlen;
 
 	dir = tuplehash->tuple.dir;
 	flow = container_of(tuplehash, struct flow_offload, tuplehash[dir]);
 
-	mtu = flow->tuplehash[dir].tuple.mtu + ctx->offset;
+	mtu = flow->tuplehash[dir].tuple.route.mtu + ctx->offset;
 	if (unlikely(nf_flow_exceeds_mtu(skb, mtu)))
 		return 0;
 
@@ -399,6 +417,11 @@ static int nf_flow_offload_forward(struct nf_flowtable_ctx *ctx,
 	thoff -= ctx->offset;
 
 	iph = ip_hdr(skb);
+
+	totlen = iph_totlen(skb, iph) + skb_network_offset(skb);
+	if (pskb_trim_rcsum(skb, totlen))
+		return -1;
+
 	nf_flow_nat_ip(flow, skb, thoff, dir, iph);
 
 	ip_decrease_ttl(iph);
@@ -408,6 +431,151 @@ static int nf_flow_offload_forward(struct nf_flowtable_ctx *ctx,
 		nf_ct_acct_update(flow->ct, tuplehash->tuple.dir, skb->len);
 
 	return 1;
+}
+
+unsigned int nf_flow_offload_ip_hook_tail(struct sk_buff *skb,
+					  struct flow_offload *flow,
+					  struct flow_offload_tuple *tuple)
+{
+	struct net_device *outdev;
+	struct rtable *rt;
+	struct net *net = flow_offload_net(flow);
+	__be32 nexthop;
+	int ret;
+
+	if (unlikely(tuple->route.xmit_type == FLOW_OFFLOAD_XMIT_XFRM)) {
+		rt = (struct rtable *)tuple->route.dst_cache;
+		return nf_flow_xmit_xfrm(skb, net, &rt->dst);
+	}
+
+	switch (tuple->route.xmit_type) {
+	case FLOW_OFFLOAD_XMIT_NEIGH:
+		rt = (struct rtable *)tuple->route.dst_cache;
+		outdev = rt->dst.dev;
+		skb->dev = outdev;
+		nexthop = rt_nexthop(
+			rt, flow->tuplehash[tuple->dir].tuple.route.xmit_dst_ip.ip);
+		skb_dst_set_noref(skb, &rt->dst);
+		neigh_xmit(NEIGH_ARP_TABLE, outdev, &nexthop, skb);
+		ret = NF_STOLEN;
+		break;
+	case FLOW_OFFLOAD_XMIT_DIRECT:
+		ret = nf_flow_queue_xmit(net, skb, tuple, ETH_P_IP);
+		if (ret == NF_DROP)
+			flow_offload_teardown(flow);
+		break;
+	}
+
+	return ret;
+}
+
+static unsigned int
+nf_flow_offload_ip_hook_route(struct nf_flowtable_ctx *ctx,
+			      struct nf_flowtable *flow_table,
+			      struct sk_buff *skb, struct flow_offload *flow,
+			      enum flow_offload_tuple_dir dir)
+{
+	struct flow_offload_tuple_rhash *tuplehash = &flow->tuplehash[dir];
+	int ret;
+
+	ret = nf_flow_offload_forward(ctx, flow_table, tuplehash, skb);
+	if (ret < 0)
+		return NF_DROP;
+	else if (ret == 0)
+		return NF_ACCEPT;
+
+#ifdef CONFIG_NF_FLOW_TABLE_XFRM
+	if (nf_flow_route_has_bundle(&tuplehash->tuple.route.xfrm_route)) {
+		return nf_flow_xmit_xfrm_direct(skb, flow, dir);
+	}
+#endif
+	memset(skb->cb, 0, sizeof(struct inet_skb_parm));
+	IPCB(skb)->iif = skb->dev->ifindex;
+	IPCB(skb)->flags = IPSKB_FORWARDED;
+
+	return nf_flow_offload_ip_hook_tail(skb, flow, &tuplehash->tuple);
+}
+
+#ifdef CONFIG_NF_FLOW_TABLE_XFRM
+static inline unsigned int
+nf_flow_offload_ip_hook_xfrm(struct nf_flowtable_ctx *ctx,
+			     struct nf_flowtable *flow_table,
+			     struct sk_buff *skb, struct flow_offload *flow)
+{
+	struct flow_offload_tuple *tuple = &flow->tuplehash[0].tuple;
+	struct xfrm_offload *xo;
+	struct xfrm_state *x;
+
+	flow_offload_refresh(flow_table, flow, false);
+
+	skb_set_network_header(skb, skb_network_offset(skb) + ctx->offset);
+	if (!pskb_pull(skb, skb_network_offset(skb) + (ip_hdr(skb)->ihl * 4)))
+		return NF_DROP;
+
+	skb_reset_transport_header(skb);
+
+	xo = xfrm_offload(skb);
+	if (!xo || !(xo->flags & CRYPTO_DONE)) {
+		struct sec_path *sp = secpath_set(skb);
+
+		if (!sp)
+			goto out;
+
+		if (sp->len == XFRM_MAX_DEPTH)
+			goto out_reset;
+
+		x = tuple->xfrm.x;
+		xfrm_state_hold(x);
+
+		skb->mark = xfrm_smark_get(skb->mark, x);
+
+		sp->xvec[sp->len++] = x;
+		sp->olen++;
+
+		xo = xfrm_offload(skb);
+		if (!xo) {
+			xfrm_state_put(x);
+			goto out_reset;
+		}
+	}
+
+	xo->flags |= XFRM_GRO;
+
+	XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip4 = NULL;
+	XFRM_SPI_SKB_CB(skb)->family = AF_INET;
+	XFRM_SPI_SKB_CB(skb)->daddroff = offsetof(struct iphdr, daddr);
+	XFRM_SPI_SKB_CB(skb)->seq = ip_esp_hdr(skb)->seq_no;
+
+	/* We don't need to handle errors from xfrm_input, it does all
+	 * the error handling and frees the resources on error. */
+	xfrm_input(skb, IPPROTO_ESP, ip_esp_hdr(skb)->spi, -2);
+
+	return NF_STOLEN;
+out_reset:
+	secpath_reset(skb);
+out:
+	skb_push(skb, skb_transport_offset(skb));
+	return NF_ACCEPT;
+}
+#endif
+
+static unsigned int
+nf_flow_offload_ip_hook_action(struct nf_flowtable_ctx *ctx,
+			       struct nf_flowtable *flow_table,
+			       struct sk_buff *skb, struct flow_offload *flow,
+			       enum flow_offload_tuple_dir dir)
+{
+	switch (flow->type) {
+	case NF_FLOW_OFFLOAD_ROUTE:
+		return nf_flow_offload_ip_hook_route(ctx, flow_table, skb, flow,
+						     dir);
+#ifdef CONFIG_NF_FLOW_TABLE_XFRM
+	case NF_FLOW_OFFLOAD_XFRM:
+		return nf_flow_offload_ip_hook_xfrm(ctx, flow_table, skb, flow);
+#endif
+	default:
+		return NF_ACCEPT;
+	}
 }
 
 unsigned int
@@ -421,54 +589,15 @@ nf_flow_offload_ip_hook(void *priv, struct sk_buff *skb,
 		.in	= state->in,
 	};
 	struct flow_offload *flow;
-	struct net_device *outdev;
-	struct rtable *rt;
-	__be32 nexthop;
-	int ret;
 
 	tuplehash = nf_flow_offload_lookup(&ctx, flow_table, skb);
 	if (!tuplehash)
 		return NF_ACCEPT;
 
-	ret = nf_flow_offload_forward(&ctx, flow_table, tuplehash, skb);
-	if (ret < 0)
-		return NF_DROP;
-	else if (ret == 0)
-		return NF_ACCEPT;
-
-	if (unlikely(tuplehash->tuple.xmit_type == FLOW_OFFLOAD_XMIT_XFRM)) {
-		rt = (struct rtable *)tuplehash->tuple.dst_cache;
-		memset(skb->cb, 0, sizeof(struct inet_skb_parm));
-		IPCB(skb)->iif = skb->dev->ifindex;
-		IPCB(skb)->flags = IPSKB_FORWARDED;
-		return nf_flow_xmit_xfrm(skb, state, &rt->dst);
-	}
-
 	dir = tuplehash->tuple.dir;
 	flow = container_of(tuplehash, struct flow_offload, tuplehash[dir]);
 
-	switch (tuplehash->tuple.xmit_type) {
-	case FLOW_OFFLOAD_XMIT_NEIGH:
-		rt = (struct rtable *)tuplehash->tuple.dst_cache;
-		outdev = rt->dst.dev;
-		skb->dev = outdev;
-		nexthop = rt_nexthop(rt, flow->tuplehash[!dir].tuple.src_v4.s_addr);
-		skb_dst_set_noref(skb, &rt->dst);
-		neigh_xmit(NEIGH_ARP_TABLE, outdev, &nexthop, skb);
-		ret = NF_STOLEN;
-		break;
-	case FLOW_OFFLOAD_XMIT_DIRECT:
-		ret = nf_flow_queue_xmit(state->net, skb, tuplehash, ETH_P_IP);
-		if (ret == NF_DROP)
-			flow_offload_teardown(flow);
-		break;
-	default:
-		WARN_ON_ONCE(1);
-		ret = NF_DROP;
-		break;
-	}
-
-	return ret;
+	return nf_flow_offload_ip_hook_action(&ctx, flow_table, skb, flow, dir);
 }
 EXPORT_SYMBOL_GPL(nf_flow_offload_ip_hook);
 
@@ -603,6 +732,11 @@ static int nf_flow_tuple_ipv6(struct nf_flowtable_ctx *ctx, struct sk_buff *skb,
 		ctx->hdrsize = sizeof(struct gre_base_hdr);
 		break;
 #endif
+#ifdef CONFIG_NF_FLOW_TABLE_XFRM
+	case IPPROTO_ESP:
+		ctx->hdrsize = sizeof(struct ip_esp_hdr);
+		break;
+#endif
 	default:
 		return -1;
 	}
@@ -628,6 +762,14 @@ static int nf_flow_tuple_ipv6(struct nf_flowtable_ctx *ctx, struct sk_buff *skb,
 			return -1;
 		break;
 	}
+#ifdef CONFIG_NF_FLOW_TABLE_XFRM
+	case IPPROTO_ESP: {
+		struct ip_esp_hdr *esph;
+		esph = (struct ip_esp_hdr *)(skb_network_header(skb) + thoff);
+		tuple->spi = esph->spi;
+		break;
+	}
+#endif
 	}
 
 	ip6h = (struct ipv6hdr *)(skb_network_header(skb) + ctx->offset);
@@ -638,6 +780,9 @@ static int nf_flow_tuple_ipv6(struct nf_flowtable_ctx *ctx, struct sk_buff *skb,
 	tuple->l4proto		= nexthdr;
 	tuple->iifidx		= ctx->in->ifindex;
 	nf_flow_tuple_encap(skb, tuple);
+
+	if (nf_flow_xfrm_tuple_disect(skb, &tuple->xfrm_tuple))
+		return -1;
 
 	return 0;
 }
@@ -651,11 +796,12 @@ static int nf_flow_offload_ipv6_forward(struct nf_flowtable_ctx *ctx,
 	struct flow_offload *flow;
 	unsigned int thoff, mtu;
 	struct ipv6hdr *ip6h;
+	u32 pkt_len;
 
 	dir = tuplehash->tuple.dir;
 	flow = container_of(tuplehash, struct flow_offload, tuplehash[dir]);
 
-	mtu = flow->tuplehash[dir].tuple.mtu + ctx->offset;
+	mtu = flow->tuplehash[dir].tuple.route.mtu + ctx->offset;
 	if (unlikely(nf_flow_exceeds_mtu(skb, mtu)))
 		return 0;
 
@@ -677,6 +823,12 @@ static int nf_flow_offload_ipv6_forward(struct nf_flowtable_ctx *ctx,
 	nf_flow_encap_pop(skb, tuplehash);
 
 	ip6h = ipv6_hdr(skb);
+
+	pkt_len = ntohs(ip6h->payload_len);
+	if (pkt_len &&
+		pskb_trim_rcsum(skb, pkt_len + sizeof(struct ipv6hdr) + skb_network_offset(skb)))
+		return -1;
+
 	nf_flow_nat_ipv6(flow, skb, dir, ip6h);
 
 	ip6h->hop_limit--;
@@ -705,6 +857,153 @@ nf_flow_offload_ipv6_lookup(struct nf_flowtable_ctx *ctx,
 	return flow_offload_lookup(flow_table, &tuple);
 }
 
+unsigned int nf_flow_offload_ipv6_hook_tail(struct sk_buff *skb,
+					   struct flow_offload *flow,
+					   struct flow_offload_tuple *tuple)
+{
+	struct net_device *outdev;
+	struct rt6_info *rt;
+	struct net *net = flow_offload_net(flow);
+	const struct in6_addr *nexthop;
+	int ret;
+
+	if (unlikely(tuple->route.xmit_type == FLOW_OFFLOAD_XMIT_XFRM)) {
+		rt = (struct rt6_info *)tuple->route.dst_cache;
+		return nf_flow_xmit_xfrm(skb, net, &rt->dst);
+	}
+
+	switch (tuple->route.xmit_type) {
+	case FLOW_OFFLOAD_XMIT_NEIGH:
+		rt = (struct rt6_info *)tuple->route.dst_cache;
+		outdev = rt->dst.dev;
+		skb->dev = outdev;
+		nexthop = rt6_nexthop(
+			rt, &flow->tuplehash[tuple->dir].tuple.route.xmit_dst_ip.in6);
+		skb_dst_set_noref(skb, &rt->dst);
+		neigh_xmit(NEIGH_ND_TABLE, outdev, nexthop, skb);
+		ret = NF_STOLEN;
+		break;
+	case FLOW_OFFLOAD_XMIT_DIRECT:
+		ret = nf_flow_queue_xmit(net, skb, tuple, ETH_P_IPV6);
+		if (ret == NF_DROP)
+			flow_offload_teardown(flow);
+		break;
+	}
+
+	return ret;
+}
+
+#ifdef CONFIG_NF_FLOW_TABLE_XFRM
+static inline unsigned int
+nf_flow_offload_ipv6_hook_xfrm(struct nf_flowtable_ctx *ctx,
+			       struct nf_flowtable *flow_table,
+			       struct sk_buff *skb, struct flow_offload *flow)
+{
+	struct flow_offload_tuple *tuple = &flow->tuplehash[0].tuple;
+	struct xfrm_offload *xo;
+	struct xfrm_state *x;
+
+	flow_offload_refresh(flow_table, flow, false);
+
+	skb_set_network_header(skb, skb_network_offset(skb) + ctx->offset);
+	if (!pskb_pull(skb, skb_network_offset(skb) + sizeof(struct ipv6hdr)))
+		return NF_DROP;
+
+	skb_reset_transport_header(skb);
+
+	xo = xfrm_offload(skb);
+	if (!xo || !(xo->flags & CRYPTO_DONE)) {
+		struct sec_path *sp = secpath_set(skb);
+
+		if (!sp)
+			goto out;
+
+		if (sp->len == XFRM_MAX_DEPTH)
+			goto out_reset;
+
+		x = tuple->xfrm.x;
+		xfrm_state_hold(x);
+
+		skb->mark = xfrm_smark_get(skb->mark, x);
+
+		sp->xvec[sp->len++] = x;
+		sp->olen++;
+
+		xo = xfrm_offload(skb);
+		if (!xo) {
+			xfrm_state_put(x);
+			goto out_reset;
+		}
+	}
+
+	xo->flags |= XFRM_GRO;
+
+	IP6CB(skb)->nhoff = offsetof(struct ipv6hdr, nexthdr);
+	XFRM_TUNNEL_SKB_CB(skb)->tunnel.ip6 = NULL;
+	XFRM_SPI_SKB_CB(skb)->family = AF_INET6;
+	XFRM_SPI_SKB_CB(skb)->daddroff = offsetof(struct ipv6hdr, daddr);
+	XFRM_SPI_SKB_CB(skb)->seq = ip_esp_hdr(skb)->seq_no;
+
+	/* We don't need to handle errors from xfrm_input, it does all
+	 * the error handling and frees the resources on error. */
+	xfrm_input(skb, IPPROTO_ESP, ip_esp_hdr(skb)->spi, -2);
+
+	return NF_STOLEN;
+out_reset:
+	secpath_reset(skb);
+out:
+	skb_push(skb, skb_transport_offset(skb));
+	return NF_ACCEPT;
+}
+#endif
+
+static unsigned int
+nf_flow_offload_ipv6_hook_route(struct nf_flowtable_ctx *ctx,
+				struct nf_flowtable *flow_table,
+				struct sk_buff *skb, struct flow_offload *flow,
+				enum flow_offload_tuple_dir dir)
+{
+	struct flow_offload_tuple_rhash *tuplehash = &flow->tuplehash[dir];
+	int ret;
+
+	ret = nf_flow_offload_ipv6_forward(ctx, flow_table, tuplehash, skb);
+	if (ret < 0)
+		return NF_DROP;
+	else if (ret == 0)
+		return NF_ACCEPT;
+
+#ifdef CONFIG_NF_FLOW_TABLE_XFRM
+	if (nf_flow_route_has_bundle(&tuplehash->tuple.route.xfrm_route)) {
+		return nf_flow_xmit_xfrm_direct(skb, flow, dir);
+	}
+#endif
+	memset(skb->cb, 0, sizeof(struct inet6_skb_parm));
+	IP6CB(skb)->iif = skb->dev->ifindex;
+	IP6CB(skb)->flags = IP6SKB_FORWARDED;
+
+	return nf_flow_offload_ipv6_hook_tail(skb, flow, &tuplehash->tuple);
+}
+
+static unsigned int
+nf_flow_offload_ipv6_hook_action(struct nf_flowtable_ctx *ctx,
+				 struct nf_flowtable *flow_table,
+				 struct sk_buff *skb, struct flow_offload *flow,
+				 enum flow_offload_tuple_dir dir)
+{
+	switch (flow->type) {
+	case NF_FLOW_OFFLOAD_ROUTE:
+		return nf_flow_offload_ipv6_hook_route(ctx, flow_table, skb,
+						       flow, dir);
+#ifdef CONFIG_NF_FLOW_TABLE_XFRM
+	case NF_FLOW_OFFLOAD_XFRM:
+		return nf_flow_offload_ipv6_hook_xfrm(ctx, flow_table, skb,
+						      flow);
+#endif
+	default:
+		return NF_ACCEPT;
+	}
+}
+
 unsigned int
 nf_flow_offload_ipv6_hook(void *priv, struct sk_buff *skb,
 			  const struct nf_hook_state *state)
@@ -715,54 +1014,15 @@ nf_flow_offload_ipv6_hook(void *priv, struct sk_buff *skb,
 	struct nf_flowtable_ctx ctx = {
 		.in	= state->in,
 	};
-	const struct in6_addr *nexthop;
 	struct flow_offload *flow;
-	struct net_device *outdev;
-	struct rt6_info *rt;
-	int ret;
 
 	tuplehash = nf_flow_offload_ipv6_lookup(&ctx, flow_table, skb);
 	if (tuplehash == NULL)
 		return NF_ACCEPT;
 
-	ret = nf_flow_offload_ipv6_forward(&ctx, flow_table, tuplehash, skb);
-	if (ret < 0)
-		return NF_DROP;
-	else if (ret == 0)
-		return NF_ACCEPT;
-
-	if (unlikely(tuplehash->tuple.xmit_type == FLOW_OFFLOAD_XMIT_XFRM)) {
-		rt = dst_rt6_info(tuplehash->tuple.dst_cache);
-		memset(skb->cb, 0, sizeof(struct inet6_skb_parm));
-		IP6CB(skb)->iif = skb->dev->ifindex;
-		IP6CB(skb)->flags = IP6SKB_FORWARDED;
-		return nf_flow_xmit_xfrm(skb, state, &rt->dst);
-	}
-
 	dir = tuplehash->tuple.dir;
 	flow = container_of(tuplehash, struct flow_offload, tuplehash[dir]);
 
-	switch (tuplehash->tuple.xmit_type) {
-	case FLOW_OFFLOAD_XMIT_NEIGH:
-		rt = dst_rt6_info(tuplehash->tuple.dst_cache);
-		outdev = rt->dst.dev;
-		skb->dev = outdev;
-		nexthop = rt6_nexthop(rt, &flow->tuplehash[!dir].tuple.src_v6);
-		skb_dst_set_noref(skb, &rt->dst);
-		neigh_xmit(NEIGH_ND_TABLE, outdev, nexthop, skb);
-		ret = NF_STOLEN;
-		break;
-	case FLOW_OFFLOAD_XMIT_DIRECT:
-		ret = nf_flow_queue_xmit(state->net, skb, tuplehash, ETH_P_IPV6);
-		if (ret == NF_DROP)
-			flow_offload_teardown(flow);
-		break;
-	default:
-		WARN_ON_ONCE(1);
-		ret = NF_DROP;
-		break;
-	}
-
-	return ret;
+	return nf_flow_offload_ipv6_hook_action(&ctx, flow_table, skb, flow, dir);
 }
 EXPORT_SYMBOL_GPL(nf_flow_offload_ipv6_hook);

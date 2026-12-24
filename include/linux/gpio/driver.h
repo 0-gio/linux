@@ -825,4 +825,10 @@ static inline struct fwnode_handle *gpiochip_node_get_first(struct device *dev)
 	return NULL;
 }
 
+struct gpio_desc *gpiochip_get_desc(struct gpio_chip *gc, unsigned int hwnum);
+int tlt_gpio_set_line_name(struct gpio_chip *chip, const char *line_name, int index);
+int tlt_gpio_set_active_low(struct gpio_chip *chip, int index);
+struct gpio_chip *gpiochip_find_by_id(int id);
+int tlt_gpio_get_line_by_name(struct gpio_chip *chip, const char *line_name);
+
 #endif /* __LINUX_GPIO_DRIVER_H */

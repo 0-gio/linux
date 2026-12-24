@@ -159,7 +159,8 @@ static ssize_t disable_store(struct device *dev, struct device_attribute *attr,
 
 	return rc;
 }
-static DEVICE_ATTR_RW(disable);
+static DEVICE_ATTR(disable, 0664, disable_show, disable_store);
+
 
 static ssize_t location_show(struct device *dev,
 			     struct device_attribute *attr, char *buf)
@@ -753,6 +754,10 @@ int usb_hub_create_port_device(struct usb_hub *hub, int port1)
 	if (retval) {
 		put_device(&port_dev->dev);
 		return retval;
+	}
+
+	if (sysfs_groups_change_owner(&port_dev->dev.kobj, port_dev->dev.groups, GLOBAL_ROOT_UID, GLOBAL_USB_PORT_GID)) {
+		dev_err(&port_dev->dev, "Failed to update sysfs ownership\n");
 	}
 
 	port_dev->state_kn = sysfs_get_dirent(port_dev->dev.kobj.sd, "state");

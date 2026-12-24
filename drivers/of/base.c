@@ -27,7 +27,7 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/proc_fs.h>
-
+#include <linux/sysfs-mnfinfo.h>
 #include "of_private.h"
 
 LIST_HEAD(aliases_lookup);
@@ -415,6 +415,217 @@ int of_machine_is_compatible(const char *compat)
 }
 EXPORT_SYMBOL(of_machine_is_compatible);
 
+bool __of_mnf_name_is_compatible(const struct device_node *device) {
+	size_t l;
+	int i, j;
+	const char *p, *end, *dev_name;
+	const struct property *prop;
+
+	prop = __of_find_property(device, "tlt-mnf,device" , NULL);
+	if (!prop)
+		return true;
+
+	if (!prop->value) {
+		pr_err("%s:%d %s->%s has no value\n", __func__, __LINE__, device->full_name, prop->name);
+		return false;
+	}
+
+	if (!(dev_name = mnf_info_get_device_name())) {
+		pr_debug("%s:%d Failed to get device name\n", __func__, __LINE__);
+		return false;
+	}
+
+	p = prop->value;
+	end = p + prop->length;
+
+	for (i = 0; p < end; i++, p += l) {
+		l = strnlen(p, end - p) + 1;
+		if (p + l > end)
+			goto err;
+
+		for (j=0; j < strlen(p); j++)
+			if (p[j] != '*' && p[j] != dev_name[j])
+				break;
+
+		if (j == strlen(p)) {
+			pr_debug("%s:%d Compatible %s->%s=\"%s\" for %s\n", __func__, __LINE__,
+					device->full_name, prop->name, p, dev_name);
+			return true;
+		}
+	}
+err:
+	pr_debug("%s:%d Incompatible %s->%s=\"%s\"\n", __func__, __LINE__,
+			device->full_name, prop->name, dev_name);
+	return false;
+}
+
+bool __of_mnf_branch_is_compatible(const struct device_node *device) {
+	size_t l;
+	int i;
+	const char *p, *end, *branch;
+	const struct property *prop;
+
+	prop = __of_find_property(device, "tlt-mnf,branch" , NULL);
+	if (!prop)
+		return true;
+
+	if (!prop->value) {
+		pr_err("%s:%d %s->%s has no value\n", __func__, __LINE__, device->full_name, prop->name);
+		return false;
+	}
+
+	if (!(branch = mnf_info_get_branch())) {
+		pr_debug("%s:%d Failed to get hw branch\n", __func__, __LINE__);
+		return false;
+	}
+
+	p = prop->value;
+	end = p + prop->length;
+
+	for (i = 0; p < end; i++, p += l) {
+		l = strnlen(p, end - p) + 1;
+		if (p + l > end) {
+			pr_err("%s:%d Parsing failure for %s->%s\n", __func__, __LINE__, device->full_name, prop->name);
+			return false;
+		}
+		if (strstr(branch, p)) {
+			pr_debug("%s:%d Compatible %s->%s=%s \n", __func__, __LINE__, device->full_name, prop->name, branch);
+			return true; /* Found it */
+		}
+	}
+
+	pr_debug("%s:%d Incompatible %s->%s=%s \n", __func__, __LINE__, device->full_name, prop->name, branch);
+
+	return false;
+}
+
+bool __of_mnf_branch_is_incompatible(const struct device_node *device) {
+	size_t l;
+	int i;
+	const char *p, *end, *branch;
+	const struct property *prop;
+
+	prop = __of_find_property(device, "tlt-mnf,incompatible_branch" , NULL);
+	if (!prop)
+		return true;
+
+	if (!prop->value) {
+		pr_err("%s:%d %s->%s has no value\n", __func__, __LINE__, device->full_name, prop->name);
+		return false;
+	}
+
+	if (!(branch = mnf_info_get_branch())) {
+		pr_debug("%s:%d Failed to get hw branch\n", __func__, __LINE__);
+		return true;
+	}
+
+	p = prop->value;
+	end = p + prop->length;
+
+	for (i = 0; p < end; i++, p += l) {
+		l = strnlen(p, end - p) + 1;
+		if (p + l > end) {
+			pr_err("%s:%d Parsing failure for %s->%s\n", __func__, __LINE__, device->full_name, prop->name);
+			return false;
+		}
+
+		if (strstr(branch, p)) {
+			pr_debug("%s:%d Incompatible %s->%s=%s \n", __func__, __LINE__, device->full_name, prop->name, branch);
+			return false; /* Found it */
+		}
+	}
+	pr_debug("%s:%d Compatible %s->%s=%s \n", __func__, __LINE__, device->full_name, prop->name, branch);
+
+	return true;
+}
+
+bool __of_mnf_hwver_is_compatible(const struct device_node *device) {
+	int cur_hwver = 0, i, len;
+	const __be32 *val;
+	const struct property *prop;
+
+	prop = __of_find_property(device, "tlt-mnf,hwver" , NULL);
+	if (!prop){
+		prop = __of_find_property(device, "tlt-mnf,hwver,weak" , NULL);
+		if (!prop)
+			return true;
+	}
+
+
+	if ((cur_hwver = mnf_info_get_full_hw_version()) < 0) {
+		pr_debug("%s:%d Failed to get full hw version\n", __func__, __LINE__);
+		return !!__of_find_property(device, "tlt-mnf,hwver,weak" , NULL);
+	}
+
+	if (!cur_hwver) {
+		pr_info("Forced compatability for %s->%s\n", device->full_name, prop->name);
+		return true;
+	}
+
+	if (!prop->value) {
+		pr_err("%s:%d %s->%s has no value\n", __func__, __LINE__, device->full_name, prop->name);
+		return false;
+	}
+
+	len = prop->length / sizeof(__be32);
+
+	if (len < 2) {
+		pr_err("%s:%d %s->%s has to have at least 2 values\n", __func__, __LINE__, device->full_name, prop->name);
+		return false;
+	}
+
+	val = prop->value;
+
+	for (i = 0; i < len; i += 2) {
+		if (be32_to_cpup(val + i) <= cur_hwver && cur_hwver <= be32_to_cpup(val + i + 1)) {
+			pr_debug("%s:%d Compatible %s->%s %d <= %d <= %d\n", __func__, __LINE__,
+					device->full_name, prop->name, be32_to_cpup(val + i), cur_hwver, be32_to_cpup(val + i + 1));
+			return true;
+		}
+	}
+
+	pr_debug("%s:%d Incompatible hwver for %s->%s\n", __func__, __LINE__, device->full_name, prop->name);
+
+	return false;
+}
+
+
+static bool __of_device_is_mnf_compatible(const struct device_node *device)
+{
+	if (!device)
+		return false;
+
+	if (!__of_mnf_name_is_compatible(device))
+		goto err;
+
+	if (!__of_mnf_branch_is_compatible(device))
+		goto err;
+
+	if (!__of_mnf_hwver_is_compatible(device))
+		goto err;
+
+	if (!__of_mnf_branch_is_incompatible(device))
+		goto err;
+
+	return true;
+err:
+	pr_debug("%s:%d Incompatible device=%s\n", __func__, __LINE__, device->full_name);
+	return false;
+}
+
+bool of_device_is_mnf_compatible(const struct device_node *device)
+{
+	unsigned long flags;
+	bool res;
+
+	raw_spin_lock_irqsave(&devtree_lock, flags);
+	res = __of_device_is_mnf_compatible(device);
+	raw_spin_unlock_irqrestore(&devtree_lock, flags);
+	return res;
+
+}
+EXPORT_SYMBOL(of_device_is_mnf_compatible);
+
 /**
  *  __of_device_is_available - check if a device is available for use
  *
@@ -431,6 +642,9 @@ static bool __of_device_is_available(const struct device_node *device)
 	if (!device)
 		return false;
 
+	if (!__of_device_is_mnf_compatible(device))
+		return false;
+
 	status = __of_get_property(device, "status", &statlen);
 	if (status == NULL)
 		return true;
@@ -442,7 +656,6 @@ static bool __of_device_is_available(const struct device_node *device)
 
 	return false;
 }
-
 /**
  *  of_device_is_available - check if a device is available for use
  *

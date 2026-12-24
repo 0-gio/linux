@@ -67,7 +67,7 @@ unlock:
 	mutex_unlock(&led_cdev->led_access);
 	return ret;
 }
-static DEVICE_ATTR_RW(brightness);
+static DEVICE_ATTR(brightness, 0664, brightness_show, brightness_store);
 
 static ssize_t max_brightness_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
@@ -84,7 +84,7 @@ static ssize_t max_brightness_show(struct device *dev,
 static DEVICE_ATTR_RO(max_brightness);
 
 #ifdef CONFIG_LEDS_TRIGGERS
-static BIN_ATTR(trigger, 0644, led_trigger_read, led_trigger_write, 0);
+static BIN_ATTR(trigger, 0664, led_trigger_read, led_trigger_write, 0);
 static struct bin_attribute *led_trigger_bin_attrs[] = {
 	&bin_attr_trigger,
 	NULL,
@@ -241,10 +241,19 @@ static struct led_classdev *led_module_get(struct device *led_dev)
 	return led_cdev;
 }
 
+static void leds_get_ownership(const struct device *d, kuid_t *uid, kgid_t *gid)
+{
+	(void)d;
+
+	*uid = GLOBAL_ROOT_UID;
+	*gid = GLOBAL_LEDS_GID;
+}
+
 static const struct class leds_class = {
 	.name = "leds",
 	.dev_groups = led_groups,
 	.pm = &leds_class_dev_pm_ops,
+	.get_ownership = leds_get_ownership,
 };
 
 /**

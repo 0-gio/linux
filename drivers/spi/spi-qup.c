@@ -272,9 +272,6 @@ static void spi_qup_read(struct spi_qup *controller, u32 *opflags)
 		writel_relaxed(QUP_OP_IN_SERVICE_FLAG,
 			       controller->base + QUP_OPERATIONAL);
 
-		if (!remainder)
-			goto exit;
-
 		if (is_block_mode) {
 			num_words = (remainder > words_per_block) ?
 					words_per_block : remainder;
@@ -304,13 +301,11 @@ static void spi_qup_read(struct spi_qup *controller, u32 *opflags)
 	 * to refresh opflags value because MAX_INPUT_DONE_FLAG may now be
 	 * present and this is used to determine if transaction is complete
 	 */
-exit:
-	if (!remainder) {
-		*opflags = readl_relaxed(controller->base + QUP_OPERATIONAL);
-		if (is_block_mode && *opflags & QUP_OP_MAX_INPUT_DONE_FLAG)
-			writel_relaxed(QUP_OP_IN_SERVICE_FLAG,
-				       controller->base + QUP_OPERATIONAL);
-	}
+	*opflags = readl_relaxed(controller->base + QUP_OPERATIONAL);
+	if (is_block_mode && *opflags & QUP_OP_MAX_INPUT_DONE_FLAG)
+		writel_relaxed(QUP_OP_IN_SERVICE_FLAG,
+			       controller->base + QUP_OPERATIONAL);
+
 }
 
 static void spi_qup_write_to_fifo(struct spi_qup *controller, u32 num_words)
@@ -357,10 +352,6 @@ static void spi_qup_write(struct spi_qup *controller)
 		/* ACK by clearing service flag */
 		writel_relaxed(QUP_OP_OUT_SERVICE_FLAG,
 			       controller->base + QUP_OPERATIONAL);
-
-		/* make sure the interrupt is valid */
-		if (!remainder)
-			return;
 
 		if (is_block_mode) {
 			num_words = (remainder > words_per_block) ?
@@ -575,19 +566,6 @@ static int spi_qup_do_pio(struct spi_device *spi, struct spi_transfer *xfer,
 	return 0;
 }
 
-static bool spi_qup_data_pending(struct spi_qup *controller)
-{
-	unsigned int remainder_tx, remainder_rx;
-
-	remainder_tx = DIV_ROUND_UP(spi_qup_len(controller) -
-				    controller->tx_bytes, controller->w_size);
-
-	remainder_rx = DIV_ROUND_UP(spi_qup_len(controller) -
-				    controller->rx_bytes, controller->w_size);
-
-	return remainder_tx || remainder_rx;
-}
-
 static irqreturn_t spi_qup_qup_irq(int irq, void *dev_id)
 {
 	struct spi_qup *controller = dev_id;
@@ -623,11 +601,6 @@ static irqreturn_t spi_qup_qup_irq(int irq, void *dev_id)
 		error = -EIO;
 	}
 
-	spin_lock(&controller->lock);
-	if (!controller->error)
-		controller->error = error;
-	spin_unlock(&controller->lock);
-
 	if (spi_qup_is_dma_xfer(controller->mode)) {
 		writel_relaxed(opflags, controller->base + QUP_OPERATIONAL);
 	} else {
@@ -636,21 +609,10 @@ static irqreturn_t spi_qup_qup_irq(int irq, void *dev_id)
 
 		if (opflags & QUP_OP_OUT_SERVICE_FLAG)
 			spi_qup_write(controller);
-
-		if (!spi_qup_data_pending(controller))
-			complete(&controller->done);
 	}
 
-	if (error)
+	if ((opflags & QUP_OP_MAX_INPUT_DONE_FLAG) || error)
 		complete(&controller->done);
-
-	if (opflags & QUP_OP_MAX_INPUT_DONE_FLAG) {
-		if (!spi_qup_is_dma_xfer(controller->mode)) {
-			if (spi_qup_data_pending(controller))
-				return IRQ_HANDLED;
-		}
-		complete(&controller->done);
-	}
 
 	return IRQ_HANDLED;
 }

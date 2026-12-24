@@ -420,6 +420,8 @@ extern int of_update_property(struct device_node *np, struct property *newprop);
 extern int of_attach_node(struct device_node *);
 extern int of_detach_node(struct device_node *);
 
+extern bool of_device_is_mnf_compatible(const struct device_node *device);
+
 #define of_match_ptr(_ptr)	(_ptr)
 
 /*

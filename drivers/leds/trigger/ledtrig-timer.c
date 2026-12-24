@@ -34,7 +34,8 @@ static ssize_t led_delay_on_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	led_blink_set(led_cdev, &state, &led_cdev->blink_delay_off);
+	led_blink_set_offset(led_cdev, &state, &led_cdev->blink_delay_off,
+			     &led_cdev->blink_offset);
 	led_cdev->blink_delay_on = state;
 
 	return size;
@@ -59,18 +60,48 @@ static ssize_t led_delay_off_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	led_blink_set(led_cdev, &led_cdev->blink_delay_on, &state);
+	led_blink_set_offset(led_cdev, &led_cdev->blink_delay_on, &state,
+			     &led_cdev->blink_offset);
 	led_cdev->blink_delay_off = state;
 
 	return size;
 }
 
-static DEVICE_ATTR(delay_on, 0644, led_delay_on_show, led_delay_on_store);
-static DEVICE_ATTR(delay_off, 0644, led_delay_off_show, led_delay_off_store);
+static ssize_t led_offset_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct led_classdev *led_cdev = led_trigger_get_led(dev);
+
+	return sprintf(buf, "%lu\n", led_cdev->blink_offset);
+}
+
+static ssize_t led_offset_store(struct device *dev,
+				struct device_attribute *attr, const char *buf,
+				size_t size)
+{
+	struct led_classdev *led_cdev = led_trigger_get_led(dev);
+	unsigned long state;
+	ssize_t ret;
+
+	ret = kstrtoul(buf, 10, &state);
+	if (ret)
+		return ret;
+
+	led_blink_set_offset(led_cdev, &led_cdev->blink_delay_on,
+			     &led_cdev->blink_delay_off, &state);
+	led_cdev->blink_offset = state;
+
+	return size;
+}
+
+static DEVICE_ATTR(delay_on, 0664, led_delay_on_show, led_delay_on_store);
+static DEVICE_ATTR(delay_off, 0664, led_delay_off_show, led_delay_off_store);
+static DEVICE_ATTR(offset, 0664, led_offset_show, led_offset_store);
 
 static struct attribute *timer_trig_attrs[] = {
 	&dev_attr_delay_on.attr,
 	&dev_attr_delay_off.attr,
+	&dev_attr_offset.attr,
 	NULL
 };
 ATTRIBUTE_GROUPS(timer_trig);
@@ -93,6 +124,7 @@ static void pattern_init(struct led_classdev *led_cdev)
 
 	led_cdev->blink_delay_on = pattern[0];
 	led_cdev->blink_delay_off = pattern[1];
+	led_cdev->blink_offset = 0;
 	/* led_blink_set() called by caller */
 
 out:
@@ -110,8 +142,9 @@ static int timer_trig_activate(struct led_classdev *led_cdev)
 		led_cdev->flags &= ~LED_INIT_DEFAULT_TRIGGER;
 	}
 
-	led_blink_set(led_cdev, &led_cdev->blink_delay_on,
-		      &led_cdev->blink_delay_off);
+	led_blink_set_offset(led_cdev, &led_cdev->blink_delay_on,
+			     &led_cdev->blink_delay_off,
+			     &led_cdev->blink_offset);
 
 	return 0;
 }

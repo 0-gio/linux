@@ -700,6 +700,7 @@ resume:
 		goto drop;
 
 	nf_reset_ct(skb);
+	skb_clear_hash(skb);
 
 	if (decaps) {
 		sp = skb_sec_path(skb);

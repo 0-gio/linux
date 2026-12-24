@@ -45,6 +45,7 @@ enum qdisc_state2_t {
 	 * Use qdisc_run_begin/end() or qdisc_is_running() instead.
 	 */
 	__QDISC_STATE2_RUNNING,
+	__QDISC_STATE2_PEEKING,
 };
 
 #define QDISC_STATE_MISSED	BIT(__QDISC_STATE_MISSED)
@@ -1144,13 +1145,18 @@ static inline struct sk_buff *qdisc_peek_dequeued(struct Qdisc *sch)
 
 	/* we can reuse ->gso_skb because peek isn't called for root qdiscs */
 	if (!skb) {
+		__set_bit(__QDISC_STATE2_PEEKING, &sch->state2);
 		skb = sch->dequeue(sch);
+		__clear_bit(__QDISC_STATE2_PEEKING, &sch->state2);
 
 		if (skb) {
 			__skb_queue_head(&sch->gso_skb, skb);
 			/* it's still part of the queue */
 			qdisc_qstats_backlog_inc(sch, skb);
 			sch->q.qlen++;
+		} else {
+			/* make sure we call qlen_notify if queue is actually empty */
+			qdisc_tree_reduce_backlog(sch, 0, 0);
 		}
 	}
 

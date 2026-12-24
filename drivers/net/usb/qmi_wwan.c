@@ -21,6 +21,8 @@
 #include <linux/usb/usbnet.h>
 #include <linux/usb/cdc-wdm.h>
 #include <linux/u64_stats_sync.h>
+#include <linux/bitfield.h>
+#include <net/sock.h>
 
 /* This driver supports wwan (3G/LTE/?) devices using a vendor
  * specific management protocol called Qualcomm MSM Interface (QMI) -
@@ -46,6 +48,17 @@
  * commands on a serial interface
  */
 
+#ifndef ETH_P_MAP
+#define ETH_P_MAP 0xDA1A
+#endif
+
+#if (ETH_P_MAP == 0x00F9)
+#undef ETH_P_MAP
+#define ETH_P_MAP 0xDA1A
+#endif
+
+#define RMNET_V5_URB_SIZE 31744 // 31 bit * 1024
+
 /* driver specific data */
 struct qmi_wwan_state {
 	struct usb_driver *subdriver;
@@ -53,6 +66,17 @@ struct qmi_wwan_state {
 	unsigned long flags;
 	struct usb_interface *control;
 	struct usb_interface *data;
+};
+
+struct qmi_wwan_priv {
+	struct sk_buff *qmimux_tx_curr_aggr_skb;
+	struct tasklet_struct bh;
+	/* spinlock for tx packets aggregation */
+	spinlock_t qmimux_tx_mtx;
+	u32 timer_interval;
+	u32 qmimux_tx_max_datagrams;
+	u32 qmimux_tx_max_size;
+	u32 qmimux_tx_current_datagrams_n;
 };
 
 enum qmi_wwan_flags {
@@ -63,6 +87,7 @@ enum qmi_wwan_flags {
 
 enum qmi_wwan_quirks {
 	QMI_WWAN_QUIRK_DTR = 1 << 0,	/* needs "set DTR" request */
+	QMI_WWAN_V5_HEAD = 1 << 1,
 };
 
 struct qmimux_hdr {
@@ -73,8 +98,30 @@ struct qmimux_hdr {
 
 struct qmimux_priv {
 	struct net_device *real_dev;
+	u8 qmap_v5;
 	u8 mux_id;
 };
+
+enum rmnet_map_v5_header_type {
+	RMNET_MAP_HEADER_TYPE_UNKNOWN,
+	RMNET_MAP_HEADER_TYPE_COALESCING = 0x1,
+	RMNET_MAP_HEADER_TYPE_CSUM_OFFLOAD = 0x2,
+	RMNET_MAP_HEADER_TYPE_ENUM_LENGTH
+};
+
+struct rmnet_map_header {
+	u8 flags; // MAP_CMD_FLAG, MAP_PAD_LEN_MASK
+	u8 mux_id;
+	__be16 pkt_len; // Length of packet, including pad
+} __aligned(1);
+
+struct rmnet_map_v5_csum_header {
+	u8 header_info;
+	u8 csum_info;
+	__be16 reserved;
+} __aligned(1);
+
+#define MAPV5_CSUMINFO_VALID_FLAG	BIT(7)
 
 static int qmimux_open(struct net_device *dev)
 {
@@ -95,26 +142,235 @@ static int qmimux_stop(struct net_device *dev)
 	return 0;
 }
 
+#define RMNET_FLAGS_EGRESS_MAP_CKSUMV5 (1U << 5)
+#define MAPV5_HDRINFO_HDR_TYPE_FMASK GENMASK(7, 1)
+#define MAP_PAD_LEN_MASK GENMASK(5, 0)
+#define MAP_NEXT_HEADER_FLAG BIT(6)
+#define MAP_CMD_FLAG BIT(7)
+
+static void map_v5_checksum_uplink_packet(struct sk_buff *skb)
+{
+	struct rmnet_map_v5_csum_header *ul_header;
+
+	ul_header = skb_push(skb, sizeof(*ul_header));
+	memset(ul_header, 0, sizeof(*ul_header));
+	ul_header->header_info =
+		u8_encode_bits(RMNET_MAP_HEADER_TYPE_CSUM_OFFLOAD,
+			       MAPV5_HDRINFO_HDR_TYPE_FMASK);
+
+	/* In case of checksum issues --- this is here it should be applied for tx */
+}
+
+static struct rmnet_map_header *add_map_header(struct sk_buff *skb, int hdrlen,
+					       int pad)
+{
+	struct rmnet_map_header *map_header;
+	u32 padding, map_datalen;
+	u8 *padbytes;
+
+	map_datalen = skb->len - hdrlen;
+	map_header = (struct rmnet_map_header *)skb_push(
+		skb, sizeof(struct rmnet_map_header));
+	memset(map_header, 0, sizeof(struct rmnet_map_header));
+
+	// Set next_hdr bit for csum offload packets
+	map_header->flags |= MAP_NEXT_HEADER_FLAG;
+
+	if (!pad) {
+		map_header->pkt_len = htons(map_datalen);
+		return map_header;
+	}
+
+	// Padding for now is not needed
+	padding = ALIGN(map_datalen, 4) - map_datalen;
+
+	if (!padding)
+		goto done;
+
+	if (skb_tailroom(skb) < padding)
+		return NULL;
+
+	padbytes = (u8 *)skb_put(skb, padding);
+	memset(padbytes, 0, padding);
+done:
+
+	map_header->pkt_len = htons(map_datalen + padding);
+	/* This is a data packet, so the CMD bit is 0 */
+	map_header->flags = padding & MAP_PAD_LEN_MASK;
+
+	return map_header;
+}
+
+static int handle_egress(struct sk_buff *skb, struct net_device *dev)
+{
+	struct net_device *orig_dev;
+	struct qmimux_priv *priv;
+	struct rmnet_map_header *map_header;
+	u8 mux_id;
+	int required_headroom, additional_header_len, csum_type = 0;
+
+	sk_pacing_shift_update(skb->sk, 8);
+
+	orig_dev = skb->dev;
+	priv = netdev_priv(dev);
+	skb->dev = priv->real_dev;
+	mux_id = priv->mux_id;
+
+	additional_header_len = 0;
+	required_headroom = sizeof(struct rmnet_map_header);
+
+	additional_header_len = sizeof(struct rmnet_map_v5_csum_header);
+	csum_type = RMNET_FLAGS_EGRESS_MAP_CKSUMV5;
+
+	required_headroom += additional_header_len;
+
+	if (skb_cow_head(skb, required_headroom) < 0)
+		return -ENOMEM;
+
+	map_v5_checksum_uplink_packet(skb);
+
+	map_header = add_map_header(skb, additional_header_len, 0);
+
+	if (!map_header)
+		return -ENOMEM;
+
+	map_header->mux_id = mux_id;
+
+	skb->protocol = htons(ETH_P_MAP);
+
+	return 0;
+}
+
+static void qmimux_tx_schedule(struct qmi_wwan_priv *priv)
+{
+	tasklet_schedule(&priv->bh);
+}
+
+static void qmimux_tx_put_data(struct sk_buff *aggr_skb, struct sk_buff *skb) {
+	void *data = skb_put(aggr_skb, skb->len);
+	skb_copy_bits(skb, 0, data, skb->len);
+}
+
+static struct sk_buff *qmimux_fill_tx_frame(struct usbnet *dev,
+					    struct sk_buff *skb,
+					    unsigned int *n, unsigned int *len)
+{
+	struct qmi_wwan_priv *priv = dev->driver_priv;
+	struct sk_buff *skb_current = NULL;
+
+	if (!priv->qmimux_tx_curr_aggr_skb) {
+		/* The incoming skb size should be less than max ul packet aggregated size
+                * otherwise it is dropped.
+                */
+		if (skb->len > priv->qmimux_tx_max_size) {
+			*n = 0;
+			goto exit_skb;
+		}
+
+		priv->qmimux_tx_curr_aggr_skb =
+			alloc_skb(priv->qmimux_tx_max_size, GFP_ATOMIC);
+		if (!priv->qmimux_tx_curr_aggr_skb) {
+			/* If memory allocation fails we simply return the skb in input */
+			skb_current = skb;
+		} else {
+			priv->qmimux_tx_curr_aggr_skb->dev = dev->net;
+			priv->qmimux_tx_current_datagrams_n = 1;
+			qmimux_tx_put_data(priv->qmimux_tx_curr_aggr_skb, skb);
+			dev_kfree_skb_any(skb);
+		}
+	} else {
+		/* Queue the incoming skb */
+		if (skb->len + priv->qmimux_tx_curr_aggr_skb->len >
+		    priv->qmimux_tx_max_size) {
+			/* Send the current skb and copy the incoming one in a new buffer */
+			skb_current = priv->qmimux_tx_curr_aggr_skb;
+			*n = priv->qmimux_tx_current_datagrams_n;
+			*len = skb_current->len -
+			       priv->qmimux_tx_current_datagrams_n * 4;
+			priv->qmimux_tx_curr_aggr_skb =
+				alloc_skb(priv->qmimux_tx_max_size, GFP_ATOMIC);
+			if (priv->qmimux_tx_curr_aggr_skb) {
+				priv->qmimux_tx_curr_aggr_skb->dev = dev->net;
+				qmimux_tx_put_data(priv->qmimux_tx_curr_aggr_skb, skb);
+
+				dev_kfree_skb_any(skb);
+				priv->qmimux_tx_current_datagrams_n = 1;
+				/* Start the timer, since we already have something to send */
+				qmimux_tx_schedule(priv);
+			}
+		} else {
+			/* Copy to current skb */
+			qmimux_tx_put_data(priv->qmimux_tx_curr_aggr_skb, skb);
+			dev_kfree_skb_any(skb);
+			priv->qmimux_tx_current_datagrams_n++;
+			if (priv->qmimux_tx_current_datagrams_n ==
+			    priv->qmimux_tx_max_datagrams) {
+				/* Maximum number of datagrams reached, send them */
+				skb_current = priv->qmimux_tx_curr_aggr_skb;
+				*n = priv->qmimux_tx_current_datagrams_n;
+				*len = skb_current->len -
+				       priv->qmimux_tx_current_datagrams_n * 4;
+				priv->qmimux_tx_curr_aggr_skb = NULL;
+			} else {
+			}
+		}
+	}
+
+	if (skb_current)
+		skb_current->protocol = htons(ETH_P_MAP);
+exit_skb:
+	if (!skb_current)
+		qmimux_tx_schedule(priv);
+
+	return skb_current;
+}
+
 static netdev_tx_t qmimux_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct qmimux_priv *priv = netdev_priv(dev);
+	struct qmi_wwan_priv *usbdev_priv;
 	unsigned int len = skb->len;
 	struct qmimux_hdr *hdr;
-	netdev_tx_t ret;
+	struct sk_buff *skb_current;
+	struct usbnet *usbdev;
+	unsigned int n = 1;
 
-	hdr = skb_push(skb, sizeof(struct qmimux_hdr));
-	hdr->pad = 0;
-	hdr->mux_id = priv->mux_id;
-	hdr->pkt_len = cpu_to_be16(len);
-	skb->dev = priv->real_dev;
-	ret = dev_queue_xmit(skb);
+	usbdev = netdev_priv(priv->real_dev);
+	usbdev_priv = usbdev->driver_priv;
 
-	if (likely(ret == NET_XMIT_SUCCESS || ret == NET_XMIT_CN))
-		dev_sw_netstats_tx_add(dev, 1, len);
-	else
+	if (!priv->qmap_v5) {
+		if (skb_cow_head(skb, sizeof(struct qmimux_hdr)) < 0)
+			return -ENOMEM;
+
+		hdr = skb_push(skb, sizeof(struct qmimux_hdr));
+		hdr->pad = 0;
+		hdr->mux_id = priv->mux_id;
+		hdr->pkt_len = cpu_to_be16(len);
+		skb->dev = priv->real_dev;
+	} else {
+		handle_egress(skb, dev);
+	}
+
+	if (usbdev_priv->qmimux_tx_max_datagrams == 1) {
+		/* No tx aggregation requested */
+		skb_current = skb;
+	} else {
+		spin_lock_bh(&usbdev_priv->qmimux_tx_mtx);
+		skb_current = qmimux_fill_tx_frame(usbdev, skb, &n, &len);
+		spin_unlock_bh(&usbdev_priv->qmimux_tx_mtx);
+	}
+
+	if (skb_current) {
+		skb_current->protocol = htons(ETH_P_MAP);
+		dev_queue_xmit(skb_current);
+	} else if (n == 0) {
 		dev->stats.tx_dropped++;
+		return NET_XMIT_DROP;
+	}
 
-	return ret;
+	dev_sw_netstats_tx_add(dev, 1, len);
+
+	return NET_XMIT_SUCCESS;
 }
 
 static const struct net_device_ops qmimux_netdev_ops = {
@@ -133,7 +389,9 @@ static void qmimux_setup(struct net_device *dev)
 	dev->flags           = IFF_POINTOPOINT | IFF_NOARP | IFF_MULTICAST;
 	dev->netdev_ops      = &qmimux_netdev_ops;
 	dev->mtu             = 1500;
+	dev->pcpu_stat_type  = NETDEV_PCPU_STAT_TSTATS;
 	dev->needs_free_netdev = true;
+	dev->features        |= NETIF_F_SG | NETIF_F_FRAGLIST;
 }
 
 static struct net_device *qmimux_find_dev(struct usbnet *dev, u8 mux_id)
@@ -159,22 +417,48 @@ static bool qmimux_has_slaves(struct usbnet *dev)
 	return !list_empty(&dev->net->adj_list.upper);
 }
 
+static bool qmimux_is_qmap_v5(struct usbnet *dev) {
+	return (dev->driver_info->data & QMI_WWAN_V5_HEAD) != 0;
+}
+
+static void qmimux_rx_csum(struct sk_buff* skb, struct rmnet_map_v5_csum_header *csum_hdr) {
+	if (csum_hdr->csum_info & MAPV5_CSUMINFO_VALID_FLAG) {
+		skb->ip_summed = CHECKSUM_UNNECESSARY;
+	} else {
+		skb->ip_summed = CHECKSUM_NONE;
+	}
+}
+
 static int qmimux_rx_fixup(struct usbnet *dev, struct sk_buff *skb)
 {
-	unsigned int len, offset = 0, pad_len, pkt_len;
+	unsigned int len, offset = 0, pad_len, pkt_len, hdr_len;
 	struct qmimux_hdr *hdr;
+	struct rmnet_map_v5_csum_header *csum_hdr;
 	struct net_device *net;
 	struct sk_buff *skbn;
 	u8 qmimux_hdr_sz = sizeof(*hdr);
+	bool ipv6;
+
+	if (dev->driver_info->data & QMI_WWAN_V5_HEAD) {
+		qmimux_hdr_sz += sizeof(struct rmnet_map_v5_csum_header);
+	}
 
 	while (offset + qmimux_hdr_sz < skb->len) {
 		hdr = (struct qmimux_hdr *)(skb->data + offset);
+		offset += sizeof(*hdr);
+
+		if (qmimux_is_qmap_v5(dev)) {
+			csum_hdr = (struct rmnet_map_v5_csum_header *)(skb->data + offset);
+			offset += sizeof(*csum_hdr);
+		}
+
 		len = be16_to_cpu(hdr->pkt_len);
 
 		/* drop the packet, bogus length */
-		if (offset + len + qmimux_hdr_sz > skb->len)
+		if (offset + len > skb->len)
 			return 0;
 
+		/* struct rmnet_map_header has the same size as qmimux_hdr */
 		/* control packet, we do not know what to do */
 		if (hdr->pad & 0x80)
 			goto skip;
@@ -185,35 +469,47 @@ static int qmimux_rx_fixup(struct usbnet *dev, struct sk_buff *skb)
 			goto skip;
 		pkt_len = len - pad_len;
 
-		net = qmimux_find_dev(dev, hdr->mux_id);
-		if (!net)
-			goto skip;
-		skbn = netdev_alloc_skb(net, pkt_len + LL_MAX_HEADER);
-		if (!skbn)
-			return 0;
-
-	       /* Raw IP packets don't have a MAC header, but other subsystems
-		* (like xfrm) may still access MAC header offsets, so they must
-		* be initialized.
-		*/
-		skb_reset_mac_header(skbn);
-
-		switch (skb->data[offset + qmimux_hdr_sz] & 0xf0) {
+		switch (skb->data[offset] & 0xf0) {
 		case 0x40:
-			skbn->protocol = htons(ETH_P_IP);
+			ipv6 = false;
 			break;
 		case 0x60:
-			skbn->protocol = htons(ETH_P_IPV6);
+			ipv6 = true;
 			break;
 		default:
 			/* not ip - do not know what to do */
-			kfree_skb(skbn);
 			goto skip;
 		}
 
-		skb_reserve(skbn, LL_MAX_HEADER);
-		skb_put_data(skbn, skb->data + offset + qmimux_hdr_sz, pkt_len);
-		if (netif_rx(skbn) != NET_RX_SUCCESS) {
+		net = qmimux_find_dev(dev, hdr->mux_id);
+		if (!net)
+			goto skip;
+
+		/* Optimize for most common case:
+                * IPv4/6 header + TCP header with timestamp option (+ 2 byte padding for it)
+                * Any more and we introduce extra fragmention afrer GRO
+                * Any less and we suffer from slow skb_copy_bits calls downstream */
+		hdr_len = ipv6 ? 72 : 52;
+
+		skbn = usbnet_clone_zerocopy(net, skb, offset, pkt_len, hdr_len,
+					     0, 64);
+		if (!skbn)
+			goto skip;
+
+		/* packet doesn't have mac header
+                * so reset its offset */
+		skb_reset_mac_header(skbn);
+
+		if (ipv6)
+			skbn->protocol = htons(ETH_P_IPV6);
+		else
+			skbn->protocol = htons(ETH_P_IP);
+
+		if (qmimux_is_qmap_v5(dev)) {
+			qmimux_rx_csum(skbn, csum_hdr);
+		}
+
+		if (usbnet_napi_rx(dev, skbn) != NET_RX_SUCCESS) {
 			net->stats.rx_errors++;
 			return 0;
 		} else {
@@ -221,7 +517,7 @@ static int qmimux_rx_fixup(struct usbnet *dev, struct sk_buff *skb)
 		}
 
 skip:
-		offset += len + qmimux_hdr_sz;
+		offset += len;
 	}
 	return 1;
 }
@@ -248,7 +544,26 @@ static struct attribute_group qmi_wwan_sysfs_qmimux_attr_group = {
 	.attrs = qmi_wwan_sysfs_qmimux_attrs,
 };
 
-static int qmimux_register_device(struct net_device *real_dev, u8 mux_id)
+static void qmimux_txpath_bh(unsigned long data)
+{
+	struct qmi_wwan_priv *priv = (struct qmi_wwan_priv *)data;
+
+	if (!priv)
+		return;
+
+	spin_lock(&priv->qmimux_tx_mtx);
+	if (priv->qmimux_tx_curr_aggr_skb) {
+		struct sk_buff *skb = priv->qmimux_tx_curr_aggr_skb;
+
+		priv->qmimux_tx_curr_aggr_skb = NULL;
+		spin_unlock(&priv->qmimux_tx_mtx);
+		dev_queue_xmit(skb);
+	} else {
+		spin_unlock(&priv->qmimux_tx_mtx);
+	}
+}
+
+static int qmimux_register_device(struct net_device *real_dev, u8 mux_id, int qmap_v5)
 {
 	struct net_device *new_dev;
 	struct qmimux_priv *priv;
@@ -263,12 +578,7 @@ static int qmimux_register_device(struct net_device *real_dev, u8 mux_id)
 	priv = netdev_priv(new_dev);
 	priv->mux_id = mux_id;
 	priv->real_dev = real_dev;
-
-	new_dev->tstats = netdev_alloc_pcpu_stats(struct pcpu_sw_netstats);
-	if (!new_dev->tstats) {
-		err = -ENOBUFS;
-		goto out_free_newdev;
-	}
+	priv->qmap_v5 = qmap_v5;
 
 	new_dev->sysfs_groups[0] = &qmi_wwan_sysfs_qmimux_attr_group;
 
@@ -296,18 +606,12 @@ out_free_newdev:
 	return err;
 }
 
-static void qmimux_unregister_device(struct net_device *dev,
-				     struct list_head *head)
+static void qmimux_unlink_device(struct net_device *dev)
 {
 	struct qmimux_priv *priv = netdev_priv(dev);
 	struct net_device *real_dev = priv->real_dev;
 
-	free_percpu(dev->tstats);
 	netdev_upper_dev_unlink(real_dev, dev);
-	unregister_netdevice_queue(dev, head);
-
-	/* Get rid of the reference to real_dev */
-	dev_put(real_dev);
 }
 
 static void qmi_wwan_netdev_setup(struct net_device *net)
@@ -322,7 +626,7 @@ static void qmi_wwan_netdev_setup(struct net_device *net)
 		net->addr_len        = 0;
 		net->flags           = IFF_POINTOPOINT | IFF_NOARP | IFF_MULTICAST;
 		set_bit(EVENT_NO_IP_ALIGN, &dev->flags);
-		netdev_dbg(net, "mode: raw IP\n");
+		netdev_info(net, "mode: raw IP\n");
 	} else if (!net->header_ops) { /* don't bother if already set */
 		ether_setup(net);
 		/* Restoring min/max mtu values set originally by usbnet */
@@ -436,7 +740,7 @@ static ssize_t add_mux_store(struct device *d,  struct device_attribute *attr, c
 		goto err;
 	}
 
-	ret = qmimux_register_device(dev->net, mux_id);
+	ret = qmimux_register_device(dev->net, mux_id, dev->driver_info->data & QMI_WWAN_V5_HEAD);
 	if (!ret) {
 		info->flags |= QMI_WWAN_FLAG_MUX;
 		ret = len;
@@ -471,7 +775,9 @@ static ssize_t del_mux_store(struct device *d,  struct device_attribute *attr, c
 		ret = -EINVAL;
 		goto err;
 	}
-	qmimux_unregister_device(del_dev, NULL);
+	qmimux_unlink_device(del_dev);
+	unregister_netdevice_queue(del_dev, NULL);
+	dev_put(dev->net);
 
 	if (!qmimux_has_slaves(dev))
 		info->flags &= ~QMI_WWAN_FLAG_MUX;
@@ -524,16 +830,84 @@ static ssize_t pass_through_store(struct device *d,
 	return len;
 }
 
+static ssize_t tx_max_datagrams_mux_store(struct device *d,
+					  struct device_attribute *attr,
+					  const char *buf, size_t len)
+{
+	struct usbnet *dev = netdev_priv(to_net_dev(d));
+	struct qmi_wwan_priv *priv = dev->driver_priv;
+	u8 qmimux_tx_max_datagrams;
+
+	if (netif_running(dev->net)) {
+		netdev_err(dev->net, "Cannot change a running device\n");
+		return -EBUSY;
+	}
+
+	if (kstrtou8(buf, 0, &qmimux_tx_max_datagrams))
+		return -EINVAL;
+
+	if (qmimux_tx_max_datagrams < 1)
+		return -EINVAL;
+
+	priv->qmimux_tx_max_datagrams = qmimux_tx_max_datagrams;
+
+	return len;
+}
+
+static ssize_t tx_max_datagrams_mux_show(struct device *d,
+					 struct device_attribute *attr,
+					 char *buf)
+{
+	struct usbnet *dev = netdev_priv(to_net_dev(d));
+	struct qmi_wwan_priv *priv = dev->driver_priv;
+
+	return sysfs_emit(buf, "%u\n", priv->qmimux_tx_max_datagrams);
+}
+
+static ssize_t tx_max_size_mux_store(struct device *d,
+				     struct device_attribute *attr,
+				     const char *buf, size_t len)
+{
+	struct usbnet *dev = netdev_priv(to_net_dev(d));
+	struct qmi_wwan_priv *priv = dev->driver_priv;
+	unsigned long qmimux_tx_max_size;
+
+	if (netif_running(dev->net)) {
+		netdev_err(dev->net, "Cannot change a running device\n");
+		return -EBUSY;
+	}
+
+	if (kstrtoul(buf, 0, &qmimux_tx_max_size))
+		return -EINVAL;
+
+	priv->qmimux_tx_max_size = qmimux_tx_max_size;
+
+	return len;
+}
+
+static ssize_t tx_max_size_mux_show(struct device *d,
+				    struct device_attribute *attr, char *buf)
+{
+	struct usbnet *dev = netdev_priv(to_net_dev(d));
+	struct qmi_wwan_priv *priv = dev->driver_priv;
+
+	return sysfs_emit(buf, "%u\n", priv->qmimux_tx_max_size);
+}
+
 static DEVICE_ATTR_RW(raw_ip);
 static DEVICE_ATTR_RW(add_mux);
 static DEVICE_ATTR_RW(del_mux);
 static DEVICE_ATTR_RW(pass_through);
+static DEVICE_ATTR_RW(tx_max_datagrams_mux);
+static DEVICE_ATTR_RW(tx_max_size_mux);
 
 static struct attribute *qmi_wwan_sysfs_attrs[] = {
 	&dev_attr_raw_ip.attr,
 	&dev_attr_add_mux.attr,
 	&dev_attr_del_mux.attr,
 	&dev_attr_pass_through.attr,
+	&dev_attr_tx_max_datagrams_mux.attr,
+	&dev_attr_tx_max_size_mux.attr,
 	NULL,
 };
 
@@ -596,7 +970,7 @@ static int qmi_wwan_rx_fixup(struct usbnet *dev, struct sk_buff *skb)
 		if (rawip)
 			return 0;
 		if (is_multicast_ether_addr(skb->data))
-			return 1;
+			goto send_it;
 		/* possibly bogus destination - rewrite just in case */
 		skb_reset_mac_header(skb);
 		goto fix_dest;
@@ -604,13 +978,13 @@ static int qmi_wwan_rx_fixup(struct usbnet *dev, struct sk_buff *skb)
 		if (rawip)
 			return 0;
 		/* pass along other packets without modifications */
-		return 1;
+		goto send_it;
 	}
 	if (rawip) {
 		skb_reset_mac_header(skb);
 		skb->dev = dev->net; /* normally set by eth_type_trans */
 		skb->protocol = proto;
-		return 1;
+		goto send_it;
 	}
 
 	if (skb_headroom(skb) < ETH_HLEN)
@@ -621,7 +995,9 @@ static int qmi_wwan_rx_fixup(struct usbnet *dev, struct sk_buff *skb)
 	eth_zero_addr(eth_hdr(skb)->h_source);
 fix_dest:
 	memcpy(eth_hdr(skb)->h_dest, dev->net->dev_addr, ETH_ALEN);
-	return 1;
+send_it:
+	usbnet_skb_return(dev, skb);
+	return -EALREADY;
 }
 
 /* very simplistic detection of IPv4 or IPv6 headers */
@@ -760,9 +1136,15 @@ static int qmi_wwan_bind(struct usbnet *dev, struct usb_interface *intf)
 	struct usb_driver *driver = driver_of(intf);
 	struct qmi_wwan_state *info = (void *)&dev->data;
 	struct usb_cdc_parsed_header hdr;
+	struct qmi_wwan_priv *priv;
 
 	BUILD_BUG_ON((sizeof(((struct usbnet *)0)->data) <
 		      sizeof(struct qmi_wwan_state)));
+
+	priv = kzalloc(sizeof(*priv), GFP_KERNEL);
+	if (!priv)
+		return -ENOMEM;
+	dev->driver_priv = priv;
 
 	/* set up initial state */
 	info->control = intf;
@@ -832,6 +1214,13 @@ static int qmi_wwan_bind(struct usbnet *dev, struct usb_interface *intf)
 		qmi_wwan_change_dtr(dev, true);
 	}
 
+	/* QMAP tx packets aggregation info */
+	tasklet_init(&priv->bh, qmimux_txpath_bh, (unsigned long)priv);
+	spin_lock_init(&priv->qmimux_tx_mtx);
+	/* tx packets aggregation disabled by default and max size set to default MTU */
+	priv->qmimux_tx_max_datagrams = 1;
+	priv->qmimux_tx_max_size = dev->net->mtu;
+
 	/* Never use the same address on both ends of the link, even if the
 	 * buggy firmware told us to. Or, if device is assigned the well-known
 	 * buggy firmware MAC address, replace it with a random address,
@@ -850,6 +1239,13 @@ static int qmi_wwan_bind(struct usbnet *dev, struct usb_interface *intf)
 	}
 	dev->net->netdev_ops = &qmi_wwan_netdev_ops;
 	dev->net->sysfs_groups[0] = &qmi_wwan_sysfs_attr_group;
+
+	if (dev->driver_info->data & QMI_WWAN_V5_HEAD) {
+		dev->rx_urb_size = RMNET_V5_URB_SIZE;
+		//dev->net->flags |= IFF_NOARP;
+		//dev->net->flags &= ~(IFF_BROADCAST | IFF_MULTICAST);
+		//printk("QMI_WWAN: extending urb size to %d\n", dev->rx_urb_size);
+	}
 err:
 	return status;
 }
@@ -859,12 +1255,17 @@ static void qmi_wwan_unbind(struct usbnet *dev, struct usb_interface *intf)
 	struct qmi_wwan_state *info = (void *)&dev->data;
 	struct usb_driver *driver = driver_of(intf);
 	struct usb_interface *other;
+	struct qmi_wwan_priv *priv = dev->driver_priv;
+
+	tasklet_kill(&priv->bh);
+	kfree(priv);
 
 	if (info->subdriver && info->subdriver->disconnect)
 		info->subdriver->disconnect(info->control);
 
 	/* disable MDM9x30 quirk */
-	if (le16_to_cpu(dev->udev->descriptor.bcdUSB) >= 0x0201) {
+	if (dev->driver_info->data & QMI_WWAN_QUIRK_DTR ||
+	    le16_to_cpu(dev->udev->descriptor.bcdUSB) >= 0x0201) {
 		qmi_wwan_change_dtr(dev, false);
 		qmi_wwan_manage_power(dev, 0);
 	}
@@ -936,7 +1337,8 @@ err:
 
 static const struct driver_info	qmi_wwan_info = {
 	.description	= "WWAN/QMI device",
-	.flags		= FLAG_WWAN | FLAG_SEND_ZLP,
+	.flags		= FLAG_WWAN | FLAG_SEND_ZLP | FLAG_MULTI_PACKET
+	                | FLAG_PAGE_FRAG | FLAG_NAPI_RX,
 	.bind		= qmi_wwan_bind,
 	.unbind		= qmi_wwan_unbind,
 	.manage_power	= qmi_wwan_manage_power,
@@ -945,12 +1347,25 @@ static const struct driver_info	qmi_wwan_info = {
 
 static const struct driver_info	qmi_wwan_info_quirk_dtr = {
 	.description	= "WWAN/QMI device",
-	.flags		= FLAG_WWAN | FLAG_SEND_ZLP,
+	.flags		= FLAG_WWAN | FLAG_SEND_ZLP | FLAG_MULTI_PACKET
+	                | FLAG_PAGE_FRAG | FLAG_NAPI_RX,
 	.bind		= qmi_wwan_bind,
 	.unbind		= qmi_wwan_unbind,
 	.manage_power	= qmi_wwan_manage_power,
 	.rx_fixup       = qmi_wwan_rx_fixup,
 	.data           = QMI_WWAN_QUIRK_DTR,
+};
+
+static const struct driver_info qmi_wwan_info_quirk_dtr_sdx55 = {
+	.description    = "WWAN/QMI device",
+	.flags          = FLAG_WWAN | FLAG_RX_ASSEMBLE | FLAG_NOARP
+	                | FLAG_SEND_ZLP | FLAG_MULTI_PACKET | FLAG_PAGE_FRAG
+			| FLAG_NAPI_RX,
+	.bind           = qmi_wwan_bind,
+	.unbind         = qmi_wwan_unbind,
+	.manage_power   = qmi_wwan_manage_power,
+	.rx_fixup       = qmi_wwan_rx_fixup,
+	.data           = QMI_WWAN_QUIRK_DTR | QMI_WWAN_V5_HEAD,
 };
 
 #define HUAWEI_VENDOR_ID	0x12D1
@@ -985,6 +1400,11 @@ static const struct driver_info	qmi_wwan_info_quirk_dtr = {
 	USB_DEVICE_AND_INTERFACE_INFO(vend, prod, USB_CLASS_VENDOR_SPEC, \
 				      USB_SUBCLASS_VENDOR_SPEC, 0xff), \
 	.driver_info = (unsigned long)&qmi_wwan_info_quirk_dtr
+
+#define QMI_MATCH_FF_RAWIP_INTF(vend, prod, chip)                              \
+	USB_DEVICE_AND_INTERFACE_INFO(vend, prod, USB_CLASS_VENDOR_SPEC,       \
+				      USB_SUBCLASS_VENDOR_SPEC, 0xff),         \
+		.driver_info = (unsigned long)&qmi_wwan_info_quirk_dtr_##chip
 
 static const struct usb_device_id products[] = {
 	/* 1. CDC ECM like devices match on the control interface */
@@ -1093,10 +1513,21 @@ static const struct usb_device_id products[] = {
 	{QMI_MATCH_FF_FF_FF(0x2c7c, 0x0122)},	/* Quectel RG650V */
 	{QMI_MATCH_FF_FF_FF(0x2c7c, 0x0125)},	/* Quectel EC25, EC20 R2.0  Mini PCIe */
 	{QMI_MATCH_FF_FF_FF(0x2c7c, 0x0306)},	/* Quectel EP06/EG06/EM06 */
+	{QMI_MATCH_FF_FF_FF(0x2c7c, 0x030b)},	/* Quectel EG060K */
+	{ 					/* Quectel RG255C */
+		USB_DEVICE_AND_INTERFACE_INFO(0x2c7c, 0x0316,
+					      USB_CLASS_VENDOR_SPEC,
+					      USB_SUBCLASS_VENDOR_SPEC, 0x50),
+		.driver_info = (unsigned long)&qmi_wwan_info_quirk_dtr,
+	},
 	{QMI_MATCH_FF_FF_FF(0x2c7c, 0x0512)},	/* Quectel EG12/EM12 */
 	{QMI_MATCH_FF_FF_FF(0x2c7c, 0x0620)},	/* Quectel EM160R-GL */
-	{QMI_MATCH_FF_FF_FF(0x2c7c, 0x0800)},	/* Quectel RM500Q-GL */
-	{QMI_MATCH_FF_FF_FF(0x2c7c, 0x0801)},	/* Quectel RM520N */
+	{QMI_MATCH_FF_FF_FF(0x05c6, 0xf601)},   /* MeigLink SLM750 */
+	{QMI_MATCH_FF_RAWIP_INTF(0x2c7c, 0x0800, sdx55)},       /* Quectel RM500Q-GL */
+	{QMI_MATCH_FF_RAWIP_INTF(0x2c7c, 0x0801, sdx55)},       /* Quectel RM520N-EU */
+	{QMI_MATCH_FF_FF_FF(0x2dee, 0x4d22)},   /* MeigLink SLM828 */
+
+	{USB_VENDOR_AND_INTERFACE_INFO(0x2dee, 0xff, 0x10, 0x06)}, //rmnet
 
 	/* 3. Combined interface devices matching on interface number */
 	{QMI_FIXED_INTF(0x0408, 0xea42, 4)},	/* Yota / Megafon M100-1 */
@@ -1590,14 +2021,18 @@ static void qmi_wwan_disconnect(struct usb_interface *intf)
 		return;
 	info = (void *)&dev->data;
 	if (info->flags & QMI_WWAN_FLAG_MUX) {
-		if (!rtnl_trylock()) {
-			restart_syscall();
-			return;
-		}
+		rtnl_lock();
 		rcu_read_lock();
 		netdev_for_each_upper_dev_rcu(dev->net, ldev, iter)
-			qmimux_unregister_device(ldev, &list);
+			unregister_netdevice_queue(ldev, &list);
 		rcu_read_unlock();
+
+		list_for_each_entry(ldev, &list, unreg_list) {
+			qmimux_unlink_device(ldev);
+			/* Get rid of the reference to lower netdev */
+			dev_put(dev->net);
+		}
+
 		unregister_netdevice_many(&list);
 		rtnl_unlock();
 		info->flags &= ~QMI_WWAN_FLAG_MUX;

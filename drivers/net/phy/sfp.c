@@ -517,6 +517,9 @@ static const struct sfp_quirk sfp_quirks[] = {
 	// FS 2.5G Base-T
 	SFP_QUIRK_M("FS", "SFP-2.5G-T", sfp_quirk_oem_2_5g),
 
+	// OEM SFP-GE-T is 1000Base-T module
+	SFP_QUIRK_F("OEM", "SFP-GE-T", sfp_fixup_ignore_tx_fault),
+
 	// Lantech 8330-262D-E can operate at 2500base-X, but incorrectly report
 	// 2500MBd NRZ in their EEPROM
 	SFP_QUIRK_M("Lantech", "8330-262D-E", sfp_quirk_2500basex),
@@ -541,6 +544,9 @@ static const struct sfp_quirk sfp_quirks[] = {
 	SFP_QUIRK_F("OEM", "RTSFP-10G", sfp_fixup_rollball_cc),
 	SFP_QUIRK_F("Turris", "RTSFP-10", sfp_fixup_rollball),
 	SFP_QUIRK_F("Turris", "RTSFP-10G", sfp_fixup_rollball),
+
+	SFP_QUIRK_M("EmergeOpto", "EMSFP212H-ELE2", sfp_quirk_2500basex),
+	SFP_QUIRK_M("EmergeOpto", "EMSFP235H-ELE2", sfp_quirk_2500basex),
 };
 
 static size_t sfp_strlen(const char *str, size_t maxlen)
@@ -2283,7 +2289,7 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
 	/* Validate the checksum over the base structure */
 	check = sfp_check(&id.base, sizeof(id.base) - 1);
 	if (check != id.base.cc_base) {
-		if (cotsworks) {
+		if (true) {
 			dev_warn(sfp->dev,
 				 "EEPROM base structure checksum failure (0x%02x != 0x%02x)\n",
 				 check, id.base.cc_base);
@@ -2312,7 +2318,7 @@ static int sfp_sm_mod_probe(struct sfp *sfp, bool report)
 
 	check = sfp_check(&id.ext, sizeof(id.ext) - 1);
 	if (check != id.ext.cc_ext) {
-		if (cotsworks) {
+		if (true) {
 			dev_warn(sfp->dev,
 				 "EEPROM extended structure checksum failure (0x%02x != 0x%02x)\n",
 				 check, id.ext.cc_ext);

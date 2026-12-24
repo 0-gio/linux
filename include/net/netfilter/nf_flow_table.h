@@ -12,6 +12,7 @@
 #include <net/dst.h>
 #include <linux/if_pppox.h>
 #include <linux/ppp_defs.h>
+#include <net/netfilter/nf_conntrack_extend.h>
 
 struct nf_flowtable;
 struct nf_flow_rule;
@@ -75,6 +76,9 @@ enum nf_flowtable_flags {
 
 struct nf_flowtable {
 	struct list_head		list;
+	struct hlist_head		flows;
+	spinlock_t			flows_lock;
+	spinlock_t			insertion_lock; /* Guards non-atomic flow insertions */
 	struct rhashtable		rhashtable;
 	int				priority;
 	const struct nf_flowtable_type	*type;
@@ -82,13 +86,26 @@ struct nf_flowtable {
 	unsigned int			flags;
 	struct flow_block		flow_block;
 	struct rw_semaphore		flow_block_lock; /* Guards flow_block */
-	possible_net_t			net;
 };
 
 static inline bool nf_flowtable_hw_offload(struct nf_flowtable *flowtable)
 {
 	return flowtable->flags & NF_FLOWTABLE_HW_OFFLOAD;
 }
+
+#define NF_FLOW_XFRM_SP_MAX_LEN 1
+
+struct flow_xfrm_tuple {
+#ifdef CONFIG_XFRM
+	struct xfrm_state *secpath[NF_FLOW_XFRM_SP_MAX_LEN];
+#endif
+};
+
+struct flow_xfrm_route {
+#ifdef CONFIG_NF_FLOW_TABLE_XFRM
+	struct dst_entry *bundle;
+#endif
+};
 
 enum flow_offload_tuple_dir {
 	FLOW_OFFLOAD_DIR_ORIGINAL = IP_CT_DIR_ORIGINAL,
@@ -106,6 +123,41 @@ enum flow_offload_xmit_type {
 
 #define NF_FLOW_TABLE_ENCAP_MAX		2
 
+struct flow_offload_tuple_route {
+	u8				xmit_type:3,
+					out_encap_num:2,
+					out_ingress_vlans:2;
+	u16				mtu;
+
+	struct flow_xfrm_route		xfrm_route;
+
+	union {
+		struct {
+			struct dst_entry *dst_cache;
+			u32		dst_cookie;
+			union nf_inet_addr xmit_dst_ip;
+		};
+		struct {
+			u32		ifidx;
+			u32		hw_ifidx;
+			u8		h_source[ETH_ALEN];
+			u8		h_dest[ETH_ALEN];
+		} out;
+		struct {
+			u32		iifidx;
+		} tc;
+	};
+	struct dst_entry		*dst_reverse;
+	struct {
+		u16		id;
+		__be16		proto;
+	} out_encap[NF_FLOW_TABLE_ENCAP_MAX];
+};
+
+struct flow_offload_tuple_xfrm {
+	struct xfrm_state		*x;
+};
+
 struct flow_offload_tuple {
 	union {
 		struct in_addr		src_v4;
@@ -115,9 +167,12 @@ struct flow_offload_tuple {
 		struct in_addr		dst_v4;
 		struct in6_addr		dst_v6;
 	};
-	struct {
-		__be16			src_port;
-		__be16			dst_port;
+	union {
+		struct {
+			__be16		src_port;
+			__be16		dst_port;
+		};
+		__be32			spi;
 	};
 
 	int				iifidx;
@@ -132,25 +187,19 @@ struct flow_offload_tuple {
 	/* All members above are keys for lookups, see flow_offload_hash(). */
 	struct { }			__hash;
 
+	// XFRM info likely to be unique in relation to above fields, don't hash, just check.
+	struct flow_xfrm_tuple		xfrm_tuple;
+
+	/* All members above are keys for comparison, see flow_offload_hash_cmp(). */
+	struct { }			__key;
+
 	u8				dir:2,
-					xmit_type:3,
 					encap_num:2,
 					in_vlan_ingress:2;
-	u16				mtu;
+
 	union {
-		struct {
-			struct dst_entry *dst_cache;
-			u32		dst_cookie;
-		};
-		struct {
-			u32		ifidx;
-			u32		hw_ifidx;
-			u8		h_source[ETH_ALEN];
-			u8		h_dest[ETH_ALEN];
-		} out;
-		struct {
-			u32		iifidx;
-		} tc;
+		struct flow_offload_tuple_route route;
+		struct flow_offload_tuple_xfrm	xfrm;
 	};
 };
 
@@ -167,22 +216,28 @@ enum nf_flow_flags {
 	NF_FLOW_HW_DYING,
 	NF_FLOW_HW_DEAD,
 	NF_FLOW_HW_PENDING,
-	NF_FLOW_HW_BIDIRECTIONAL,
+	NF_FLOW_TUPLE_ORIG,
+	NF_FLOW_TUPLE_REPLY,
 	NF_FLOW_HW_ESTABLISHED,
 };
 
 enum flow_offload_type {
 	NF_FLOW_OFFLOAD_UNSPEC	= 0,
 	NF_FLOW_OFFLOAD_ROUTE,
+	NF_FLOW_OFFLOAD_XFRM,
 };
 
 struct flow_offload {
 	struct flow_offload_tuple_rhash		tuplehash[FLOW_OFFLOAD_DIR_MAX];
+	struct hlist_node			list;
+	possible_net_t				_net;
 	struct nf_conn				*ct;
 	unsigned long				flags;
 	u16					type;
 	u32					timeout;
 	struct rcu_head				rcu_head;
+	spinlock_t				lock;
+	atomic_t				refs;
 };
 
 #define NF_FLOW_TIMEOUT (30 * HZ)
@@ -190,35 +245,141 @@ struct flow_offload {
 
 unsigned long flow_offload_get_timeout(struct flow_offload *flow);
 
+static inline struct net *flow_offload_net(struct flow_offload *flow)
+{
+	return read_pnet(&flow->_net);
+}
+
 static inline __s32 nf_flow_timeout_delta(unsigned int timeout)
 {
 	return (__s32)(timeout - nf_flowtable_time_stamp);
 }
 
 struct nf_flow_route {
+	struct dst_entry		*dst;
+	struct dst_entry		*dst_reverse;
 	struct {
-		struct dst_entry		*dst;
+		u32			ifindex;
 		struct {
-			u32			ifindex;
-			struct {
-				u16		id;
-				__be16		proto;
-			} encap[NF_FLOW_TABLE_ENCAP_MAX];
-			u8			num_encaps:2,
-						ingress_vlans:2;
-		} in;
+			u16		id;
+			__be16		proto;
+		} encap[NF_FLOW_TABLE_ENCAP_MAX];
+		struct flow_xfrm_tuple	xfrm_tuple;
+		u8			num_encaps:2,
+					ingress_vlans:2;
+	} in;
+	struct {
+		u32			ifindex;
+		u32			hw_ifindex;
+		u8			h_source[ETH_ALEN];
+		u8			h_dest[ETH_ALEN];
 		struct {
-			u32			ifindex;
-			u32			hw_ifindex;
-			u8			h_source[ETH_ALEN];
-			u8			h_dest[ETH_ALEN];
-		} out;
-		enum flow_offload_xmit_type	xmit_type;
-	} tuple[FLOW_OFFLOAD_DIR_MAX];
+			u16		id;
+			__be16		proto;
+		} encap[NF_FLOW_TABLE_ENCAP_MAX];
+		u8			num_encaps:2,
+					ingress_vlans:2;
+		struct flow_xfrm_route	xfrm_route;
+		union nf_inet_addr 	xmit_dst_ip;
+	} out;
+	enum flow_offload_xmit_type	xmit_type;
 };
+
+struct nf_flow_xfrm {
+	struct {
+		union {
+			struct in_addr	src_v4;
+			struct in6_addr	src_v6;
+		};
+		union {
+			struct in_addr	dst_v4;
+			struct in6_addr	dst_v6;
+		};
+		union {
+			struct {
+				__be16	src_port;
+				__be16	dst_port;
+			};
+			__be32		spi;
+		};
+
+		int			iifidx;
+
+		u8			l3proto;
+		u8			l4proto;
+		struct {
+			u16		id;
+			__be16		proto;
+		} encap[NF_FLOW_TABLE_ENCAP_MAX];
+
+		struct flow_xfrm_tuple		xfrm_tuple;
+
+		u8			encap_num:2,
+					in_vlan_ingress:2;
+	} tuple;
+
+	struct xfrm_state		*x;
+};
+
+struct nf_conn_flow {
+	struct flow_offload __rcu *flow;
+};
+
+static inline struct nf_conn_flow *nf_ct_flow_ext_find(struct nf_conn *ct)
+{
+	return nf_ct_ext_find(ct, NF_CT_EXT_FLOW_OFFLOAD);
+}
+
+static inline struct nf_conn_flow *nf_ct_flow_ext_add(struct nf_conn *ct)
+{
+	struct nf_conn_flow *flow_ext;
+
+	if (nf_ct_is_confirmed(ct))
+		return NULL;
+
+	flow_ext = nf_ct_ext_add(ct, NF_CT_EXT_FLOW_OFFLOAD, GFP_ATOMIC);
+	if (!flow_ext)
+		return NULL;
+
+	RCU_INIT_POINTER(flow_ext->flow, NULL);
+	return flow_ext;
+}
+
+static inline void flow_offload_lock(struct flow_offload *flow)
+{
+	spin_lock_bh(&flow->lock);
+}
+
+static inline void flow_offload_unlock(struct flow_offload *flow)
+{
+	spin_unlock_bh(&flow->lock);
+}
+
+static inline void nf_flow_offload_hold(struct flow_offload *flow)
+{
+	atomic_inc(&flow->refs);
+}
+
+static inline void nf_flow_offload_put(struct flow_offload *flow)
+{
+	int refs = atomic_dec_return_release(&flow->refs);
+
+	if (unlikely(refs < 0))
+		WARN_ONCE(1, "flow_offload: reference underflow");
+}
 
 struct flow_offload *flow_offload_alloc(struct nf_conn *ct);
 void flow_offload_free(struct flow_offload *flow);
+
+static inline bool flow_offload_has_orig(struct flow_offload *flow)
+{
+	return test_bit(NF_FLOW_TUPLE_ORIG, &flow->flags);
+}
+
+static inline bool flow_offload_has_reply(struct flow_offload *flow)
+{
+	return test_bit(NF_FLOW_TUPLE_REPLY, &flow->flags);
+}
 
 static inline int
 nf_flow_table_offload_add_cb(struct nf_flowtable *flow_table,
@@ -274,10 +435,11 @@ nf_flow_table_offload_del_cb(struct nf_flowtable *flow_table,
 		flow_table->type->put(flow_table);
 }
 
-void flow_offload_route_init(struct flow_offload *flow,
-			     struct nf_flow_route *route);
+int flow_offload_add_route(struct nf_flowtable *flow_table, struct nf_conn *ct,
+		     struct nf_flow_route *route, enum flow_offload_tuple_dir dir);
+int flow_offload_add_xfrm(struct nf_flowtable *flow_table,
+			  struct nf_flow_xfrm *xfrm, struct net *net);
 
-int flow_offload_add(struct nf_flowtable *flow_table, struct flow_offload *flow);
 void flow_offload_refresh(struct nf_flowtable *flow_table,
 			  struct flow_offload *flow, bool force);
 
@@ -292,6 +454,11 @@ int nf_flow_table_init(struct nf_flowtable *flow_table);
 void nf_flow_table_free(struct nf_flowtable *flow_table);
 
 void flow_offload_teardown(struct flow_offload *flow);
+
+void nf_flow_table_iterate(struct nf_flowtable *flow_table,
+                      void (*iter)(struct nf_flowtable *flowtable,
+                                   struct flow_offload *flow, void *data),
+                      void *data);
 
 void nf_flow_snat_port(const struct flow_offload *flow,
 		       struct sk_buff *skb, unsigned int thoff,
@@ -308,6 +475,13 @@ unsigned int nf_flow_offload_ip_hook(void *priv, struct sk_buff *skb,
 				     const struct nf_hook_state *state);
 unsigned int nf_flow_offload_ipv6_hook(void *priv, struct sk_buff *skb,
 				       const struct nf_hook_state *state);
+
+unsigned int nf_flow_offload_ip_hook_tail(struct sk_buff *skb,
+					  struct flow_offload *flow,
+					  struct flow_offload_tuple *tuple);
+unsigned int nf_flow_offload_ipv6_hook_tail(struct sk_buff *skb,
+					   struct flow_offload *flow,
+					   struct flow_offload_tuple *tuple);
 
 #define MODULE_ALIAS_NF_FLOWTABLE(family)	\
 	MODULE_ALIAS("nf-flowtable-" __stringify(family))

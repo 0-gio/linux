@@ -108,7 +108,7 @@ static ssize_t direction_store(struct device *dev,
 
 	return status ? : size;
 }
-static DEVICE_ATTR_RW(direction);
+static DEVICE_ATTR(direction, 0664, direction_show, direction_store);
 
 static ssize_t value_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
@@ -152,7 +152,7 @@ static ssize_t value_store(struct device *dev,
 
 	return status;
 }
-static DEVICE_ATTR_PREALLOC(value, S_IWUSR | S_IRUGO, value_show, value_store);
+static DEVICE_ATTR_PREALLOC(value, 0664, value_show, value_store);
 
 static irqreturn_t gpio_sysfs_irq(int irq, void *priv)
 {
@@ -288,7 +288,7 @@ out_unlock:
 
 	return status;
 }
-static DEVICE_ATTR_RW(edge);
+static DEVICE_ATTR(edge, 0664, edge_show, edge_store);
 
 /* Caller holds gpiod-data mutex. */
 static int gpio_sysfs_set_active_low(struct device *dev, int value)
@@ -348,7 +348,7 @@ static ssize_t active_low_store(struct device *dev,
 
 	return status ? : size;
 }
-static DEVICE_ATTR_RW(active_low);
+static DEVICE_ATTR(active_low, 0664, active_low_show, active_low_store);
 
 static umode_t gpio_is_visible(struct kobject *kobj, struct attribute *attr,
 			       int n)
@@ -491,7 +491,7 @@ done:
 		pr_debug("%s: status %d\n", __func__, status);
 	return status ? : len;
 }
-static CLASS_ATTR_WO(export);
+struct class_attribute class_attr_export = __ATTR(export, 0220, NULL, export_store);
 
 static ssize_t unexport_store(const struct class *class,
 				const struct class_attribute *attr,
@@ -528,7 +528,7 @@ done:
 		pr_debug("%s: status %d\n", __func__, status);
 	return status ? : len;
 }
-static CLASS_ATTR_WO(unexport);
+struct class_attribute class_attr_unexport = __ATTR(unexport, 0220, NULL, unexport_store);
 
 static struct attribute *gpio_class_attrs[] = {
 	&class_attr_export.attr,
@@ -537,8 +537,17 @@ static struct attribute *gpio_class_attrs[] = {
 };
 ATTRIBUTE_GROUPS(gpio_class);
 
+static void gpio_get_ownership(const struct device *d, kuid_t *uid, kgid_t *gid)
+{
+	(void)d;
+
+	*uid = GLOBAL_ROOT_UID;
+	*gid = GLOBAL_GPIO_GID;
+}
+
 static struct class gpio_class = {
 	.name =		"gpio",
+	.get_ownership = gpio_get_ownership,
 	.class_groups = gpio_class_groups,
 };
 
@@ -558,7 +567,7 @@ static struct class gpio_class = {
  *
  * Returns zero on success, else an error.
  */
-int gpiod_export(struct gpio_desc *desc, bool direction_may_change)
+int __gpiod_export(struct gpio_desc *desc, bool direction_may_change, const char *name)
 {
 	struct gpio_chip	*chip;
 	struct gpio_device	*gdev;
@@ -620,6 +629,8 @@ int gpiod_export(struct gpio_desc *desc, bool direction_may_change)
 	offset = gpio_chip_hwgpio(desc);
 	if (chip->names && chip->names[offset])
 		ioname = chip->names[offset];
+	if (name)
+		ioname = name;
 
 	dev = device_create_with_groups(&gpio_class, &gdev->dev,
 					MKDEV(0, 0), data, gpio_groups,
@@ -641,7 +652,20 @@ err_unlock:
 	gpiod_dbg(desc, "%s: status %d\n", __func__, status);
 	return status;
 }
+EXPORT_SYMBOL_GPL(__gpiod_export);
+
+int gpiod_export(struct gpio_desc *desc, bool direction_may_change)
+{
+	return __gpiod_export(desc, direction_may_change, NULL);
+}
 EXPORT_SYMBOL_GPL(gpiod_export);
+
+int gpio_export_with_name(struct gpio_desc *desc, bool direction_may_change,
+			  const char *name)
+{
+	return __gpiod_export(desc, direction_may_change, name);
+}
+EXPORT_SYMBOL_GPL(gpio_export_with_name);
 
 static int match_export(struct device *dev, const void *desc)
 {

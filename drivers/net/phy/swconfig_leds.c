@@ -163,7 +163,7 @@ swconfig_trig_port_mask_show(struct device *dev, struct device_attribute *attr,
 	return strlen(buf) + 1;
 }
 
-static DEVICE_ATTR(port_mask, 0644, swconfig_trig_port_mask_show,
+static DEVICE_ATTR(port_mask, 0664, swconfig_trig_port_mask_show,
 		   swconfig_trig_port_mask_store);
 
 /* speed_mask file handler - display value */
@@ -206,7 +206,7 @@ static ssize_t swconfig_trig_speed_mask_store(struct device *dev,
 }
 
 /* speed_mask special file */
-static DEVICE_ATTR(speed_mask, 0644, swconfig_trig_speed_mask_show,
+static DEVICE_ATTR(speed_mask, 0664, swconfig_trig_speed_mask_show,
 		   swconfig_trig_speed_mask_store);
 
 static ssize_t swconfig_trig_mode_show(struct device *dev,
@@ -279,7 +279,7 @@ static ssize_t swconfig_trig_mode_store(struct device *dev,
 }
 
 /* mode special file */
-static DEVICE_ATTR(mode, 0644, swconfig_trig_mode_show,
+static DEVICE_ATTR(mode, 0664, swconfig_trig_mode_show,
 		   swconfig_trig_mode_store);
 
 static int

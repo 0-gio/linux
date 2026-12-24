@@ -34,6 +34,7 @@
 #include <net/netfilter/nf_conntrack_zones.h>
 #include <linux/netfilter/nf_conntrack_proto_gre.h>
 #include <linux/netfilter/nf_conntrack_pptp.h>
+#include <linux/moduleparam.h>
 
 #define NF_CT_PPTP_VERSION "3.1"
 
@@ -44,6 +45,10 @@ MODULE_ALIAS("ip_conntrack_pptp");
 MODULE_ALIAS_NFCT_HELPER("pptp");
 
 static DEFINE_SPINLOCK(nf_pptp_lock);
+
+static int fw_detect = 0;
+module_param(fw_detect, int, S_IRUGO);
+MODULE_PARM_DESC(fw_detect, "Dummy parameter so we're detected by fw3 and fw4");
 
 const struct nf_nat_pptp_hook __rcu *nf_nat_pptp_hook;
 EXPORT_SYMBOL_GPL(nf_nat_pptp_hook);

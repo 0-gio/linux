@@ -145,6 +145,34 @@ struct gpio_leds_priv {
 	struct gpio_led_data leds[];
 };
 
+static int led_name_available(struct gpio_leds_priv *priv, struct fwnode_handle *fwnode)
+{
+
+	const char *label;
+	int ret, i;
+
+	if (!fwnode)
+		return -EINVAL;
+
+	if (fwnode_property_present(fwnode, "label")) {
+		ret = fwnode_property_read_string(fwnode, "label", &label);
+		if (ret) {
+			pr_err("Error parsing 'label' property (%d)\n", ret);
+			return ret;
+		}
+	}
+
+	for (i = 0; i < priv->num_leds; i++) {
+		if (priv->leds[i].cdev.dev && priv->leds[i].cdev.dev->kobj.name
+				&& !strcmp(priv->leds[i].cdev.dev->kobj.name, label)) {
+			pr_debug("%s:%d label %s is in use\n", __func__, __LINE__, label);
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
 static struct gpio_leds_priv *gpio_leds_create(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -163,6 +191,14 @@ static struct gpio_leds_priv *gpio_leds_create(struct platform_device *pdev)
 	device_for_each_child_node(dev, child) {
 		struct gpio_led_data *led_dat = &priv->leds[priv->num_leds];
 		struct gpio_led led = {};
+		struct device_node *node;
+
+		node = to_of_node(child);
+		if (!of_device_is_mnf_compatible(node))
+			continue;
+
+		if (led_name_available(priv, child))
+			continue;
 
 		/*
 		 * Acquire gpiod from DT with uninitialized label, which

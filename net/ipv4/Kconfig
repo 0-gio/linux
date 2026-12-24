@@ -315,7 +315,7 @@ config NET_IPVTI
 	  on top.
 
 config NET_UDP_TUNNEL
-	tristate
+	tristate "IP: UDP tunneling support"
 	select NET_IP_TUNNEL
 	default n
 
@@ -423,6 +423,7 @@ config INET_TUNNEL
 
 config INET_DIAG
 	tristate "INET: socket monitoring interface"
+	select SOCK_DIAG
 	default y
 	help
 	  Support for INET (TCP, DCCP, etc) socket monitoring interface used by
@@ -464,6 +465,17 @@ config INET_DIAG_DESTROY
 	  this way interrupts any blocking read/write/connect operations on
 	  the socket and causes future socket calls to behave as if the socket
 	  had been disconnected.
+	  If unsure, say N.
+
+config TCP_GRO_AVOID_FRAGLIST
+	bool "TCP: avoid generating fraglist skbs in GRO receive path"
+	default n
+	help
+	  Some networking drivers might not support TSO with fraglist skbs,
+	  or with skbs that have excessive number of segments. In these cases
+	  limiting tcp GRO receive to acumulate only up to MAX_SKB_FRAGS can
+	  lead to better performance in the general case.
+
 	  If unsure, say N.
 
 menuconfig TCP_CONG_ADVANCED

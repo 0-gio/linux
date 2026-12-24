@@ -28,6 +28,10 @@
 
 #define NETDEV_LED_DEFAULT_INTERVAL	50
 
+
+static LIST_HEAD(netdev_leds);
+static DEFINE_MUTEX(netdev_leds_lock);
+
 /*
  * Configurable sysfs attributes:
  *
@@ -44,7 +48,6 @@ struct led_netdev_data {
 	struct mutex lock;
 
 	struct delayed_work work;
-	struct notifier_block notifier;
 
 	struct led_classdev *led_cdev;
 	struct net_device *net_dev;
@@ -59,6 +62,8 @@ struct led_netdev_data {
 
 	bool carrier_link_up;
 	bool hw_control;
+
+	struct list_head list;
 };
 
 static void set_baseline_state(struct led_netdev_data *trigger_data)
@@ -97,6 +102,18 @@ static void set_baseline_state(struct led_netdev_data *trigger_data)
 
 		if (test_bit(TRIGGER_NETDEV_LINK_1000, &trigger_data->mode) &&
 		    trigger_data->link_speed == SPEED_1000)
+			blink_on = true;
+
+		if (test_bit(TRIGGER_NETDEV_LINK_2500, &trigger_data->mode) &&
+		    trigger_data->link_speed == SPEED_2500)
+			blink_on = true;
+
+		if (test_bit(TRIGGER_NETDEV_LINK_5000, &trigger_data->mode) &&
+		    trigger_data->link_speed == SPEED_5000)
+			blink_on = true;
+
+		if (test_bit(TRIGGER_NETDEV_LINK_10000, &trigger_data->mode) &&
+		    trigger_data->link_speed == SPEED_10000)
 			blink_on = true;
 
 		if (test_bit(TRIGGER_NETDEV_HALF_DUPLEX, &trigger_data->mode) &&
@@ -276,7 +293,7 @@ static ssize_t device_name_store(struct device *dev,
 	return size;
 }
 
-static DEVICE_ATTR_RW(device_name);
+static DEVICE_ATTR(device_name, 0664, device_name_show, device_name_store);
 
 static ssize_t netdev_led_attr_show(struct device *dev, char *buf,
 				    enum led_trigger_netdev_modes attr)
@@ -289,6 +306,9 @@ static ssize_t netdev_led_attr_show(struct device *dev, char *buf,
 	case TRIGGER_NETDEV_LINK_10:
 	case TRIGGER_NETDEV_LINK_100:
 	case TRIGGER_NETDEV_LINK_1000:
+	case TRIGGER_NETDEV_LINK_2500:
+	case TRIGGER_NETDEV_LINK_5000:
+	case TRIGGER_NETDEV_LINK_10000:
 	case TRIGGER_NETDEV_HALF_DUPLEX:
 	case TRIGGER_NETDEV_FULL_DUPLEX:
 	case TRIGGER_NETDEV_TX:
@@ -319,6 +339,9 @@ static ssize_t netdev_led_attr_store(struct device *dev, const char *buf,
 	case TRIGGER_NETDEV_LINK_10:
 	case TRIGGER_NETDEV_LINK_100:
 	case TRIGGER_NETDEV_LINK_1000:
+	case TRIGGER_NETDEV_LINK_2500:
+	case TRIGGER_NETDEV_LINK_5000:
+	case TRIGGER_NETDEV_LINK_10000:
 	case TRIGGER_NETDEV_HALF_DUPLEX:
 	case TRIGGER_NETDEV_FULL_DUPLEX:
 	case TRIGGER_NETDEV_TX:
@@ -337,7 +360,10 @@ static ssize_t netdev_led_attr_store(struct device *dev, const char *buf,
 	if (test_bit(TRIGGER_NETDEV_LINK, &mode) &&
 	    (test_bit(TRIGGER_NETDEV_LINK_10, &mode) ||
 	     test_bit(TRIGGER_NETDEV_LINK_100, &mode) ||
-	     test_bit(TRIGGER_NETDEV_LINK_1000, &mode)))
+	     test_bit(TRIGGER_NETDEV_LINK_1000, &mode) ||
+	     test_bit(TRIGGER_NETDEV_LINK_2500, &mode) ||
+	     test_bit(TRIGGER_NETDEV_LINK_5000, &mode) ||
+	     test_bit(TRIGGER_NETDEV_LINK_10000, &mode)))
 		return -EINVAL;
 
 	cancel_delayed_work_sync(&trigger_data->work);
@@ -361,12 +387,15 @@ static ssize_t netdev_led_attr_store(struct device *dev, const char *buf,
 	{ \
 		return netdev_led_attr_store(dev, buf, size, trigger); \
 	} \
-	static DEVICE_ATTR_RW(trigger_name)
+	static DEVICE_ATTR(trigger_name, 0664, trigger_name##_show, trigger_name##_store)
 
 DEFINE_NETDEV_TRIGGER(link, TRIGGER_NETDEV_LINK);
 DEFINE_NETDEV_TRIGGER(link_10, TRIGGER_NETDEV_LINK_10);
 DEFINE_NETDEV_TRIGGER(link_100, TRIGGER_NETDEV_LINK_100);
 DEFINE_NETDEV_TRIGGER(link_1000, TRIGGER_NETDEV_LINK_1000);
+DEFINE_NETDEV_TRIGGER(link_2500, TRIGGER_NETDEV_LINK_2500);
+DEFINE_NETDEV_TRIGGER(link_5000, TRIGGER_NETDEV_LINK_5000);
+DEFINE_NETDEV_TRIGGER(link_10000, TRIGGER_NETDEV_LINK_10000);
 DEFINE_NETDEV_TRIGGER(half_duplex, TRIGGER_NETDEV_HALF_DUPLEX);
 DEFINE_NETDEV_TRIGGER(full_duplex, TRIGGER_NETDEV_FULL_DUPLEX);
 DEFINE_NETDEV_TRIGGER(tx, TRIGGER_NETDEV_TX);
@@ -407,7 +436,7 @@ static ssize_t interval_store(struct device *dev,
 	return size;
 }
 
-static DEVICE_ATTR_RW(interval);
+static DEVICE_ATTR(interval, 0664, interval_show, interval_store);
 
 static ssize_t offloaded_show(struct device *dev,
 			      struct device_attribute *attr, char *buf)
@@ -425,6 +454,9 @@ static struct attribute *netdev_trig_attrs[] = {
 	&dev_attr_link_10.attr,
 	&dev_attr_link_100.attr,
 	&dev_attr_link_1000.attr,
+	&dev_attr_link_2500.attr,
+	&dev_attr_link_5000.attr,
+	&dev_attr_link_10000.attr,
 	&dev_attr_full_duplex.attr,
 	&dev_attr_half_duplex.attr,
 	&dev_attr_rx.attr,
@@ -435,13 +467,11 @@ static struct attribute *netdev_trig_attrs[] = {
 };
 ATTRIBUTE_GROUPS(netdev_trig);
 
-static int netdev_trig_notify(struct notifier_block *nb,
+static int netdev_trig_notify(struct led_netdev_data *trigger_data,
 			      unsigned long evt, void *dv)
 {
 	struct net_device *dev =
 		netdev_notifier_info_to_dev((struct netdev_notifier_info *)dv);
-	struct led_netdev_data *trigger_data =
-		container_of(nb, struct led_netdev_data, notifier);
 
 	if (evt != NETDEV_UP && evt != NETDEV_DOWN && evt != NETDEV_CHANGE
 	    && evt != NETDEV_REGISTER && evt != NETDEV_UNREGISTER
@@ -486,6 +516,26 @@ static int netdev_trig_notify(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
+static int netdev_trig_notify_all(struct notifier_block *nb, unsigned long evt,
+				  void *dv)
+{
+	struct led_netdev_data *trigger_data;
+
+	mutex_lock(&netdev_leds_lock);
+
+	list_for_each_entry(trigger_data, &netdev_leds, list)
+		netdev_trig_notify(trigger_data, evt, dv);
+
+	mutex_unlock(&netdev_leds_lock);
+
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block netdev_led_trigger_notifier = {
+	.notifier_call = netdev_trig_notify_all,
+	.priority = 10
+};
+
 /* here's the real work! */
 static void netdev_trig_work(struct work_struct *work)
 {
@@ -522,6 +572,9 @@ static void netdev_trig_work(struct work_struct *work)
 			 test_bit(TRIGGER_NETDEV_LINK_10, &trigger_data->mode) ||
 			 test_bit(TRIGGER_NETDEV_LINK_100, &trigger_data->mode) ||
 			 test_bit(TRIGGER_NETDEV_LINK_1000, &trigger_data->mode) ||
+			 test_bit(TRIGGER_NETDEV_LINK_2500, &trigger_data->mode) ||
+			 test_bit(TRIGGER_NETDEV_LINK_5000, &trigger_data->mode) ||
+			 test_bit(TRIGGER_NETDEV_LINK_10000, &trigger_data->mode) ||
 			 test_bit(TRIGGER_NETDEV_HALF_DUPLEX, &trigger_data->mode) ||
 			 test_bit(TRIGGER_NETDEV_FULL_DUPLEX, &trigger_data->mode);
 		interval = jiffies_to_msecs(
@@ -550,9 +603,6 @@ static int netdev_trig_activate(struct led_classdev *led_cdev)
 		return -ENOMEM;
 
 	mutex_init(&trigger_data->lock);
-
-	trigger_data->notifier.notifier_call = netdev_trig_notify;
-	trigger_data->notifier.priority = 10;
 
 	INIT_DELAYED_WORK(&trigger_data->work, netdev_trig_work);
 
@@ -583,18 +633,20 @@ static int netdev_trig_activate(struct led_classdev *led_cdev)
 
 	led_set_trigger_data(led_cdev, trigger_data);
 
-	rc = register_netdevice_notifier(&trigger_data->notifier);
-	if (rc)
-		kfree(trigger_data);
+	mutex_lock(&netdev_leds_lock);
+	list_add_tail(&trigger_data->list, &netdev_leds);
+	mutex_unlock(&netdev_leds_lock);
 
-	return rc;
+	return 0;
 }
 
 static void netdev_trig_deactivate(struct led_classdev *led_cdev)
 {
 	struct led_netdev_data *trigger_data = led_get_trigger_data(led_cdev);
 
-	unregister_netdevice_notifier(&trigger_data->notifier);
+	mutex_lock(&netdev_leds_lock);
+	list_del(&trigger_data->list);
+	mutex_unlock(&netdev_leds_lock);
 
 	cancel_delayed_work_sync(&trigger_data->work);
 
@@ -612,7 +664,24 @@ static struct led_trigger netdev_led_trigger = {
 	.groups = netdev_trig_groups,
 };
 
-module_led_trigger(netdev_led_trigger);
+static int __init netdev_led_trigger_init(void)
+{
+	int ret;
+
+	ret = register_netdevice_notifier(&netdev_led_trigger_notifier);
+	if (ret)
+		return ret;
+
+	return led_trigger_register(&(netdev_led_trigger));
+}
+module_init(netdev_led_trigger_init);
+
+static void __exit netdev_led_trigger_exit(void)
+{
+	led_trigger_unregister(&(netdev_led_trigger));
+	unregister_netdevice_notifier(&netdev_led_trigger_notifier);
+}
+module_exit(netdev_led_trigger_exit);
 
 MODULE_AUTHOR("Ben Whitten <ben.whitten@gmail.com>");
 MODULE_AUTHOR("Oliver Jowett <oliver@opencloud.com>");

@@ -789,7 +789,7 @@ void qdisc_tree_reduce_backlog(struct Qdisc *sch, int n, int len)
 		if (sch->flags & TCQ_F_NOPARENT)
 			break;
 		/* Notify parent qdisc only if child qdisc becomes empty. */
-		notify = !sch->q.qlen;
+		notify = !sch->q.qlen && !test_bit(__QDISC_STATE2_PEEKING, &sch->state2);
 		/* TODO: perform the search on a per txq basis */
 		sch = qdisc_lookup_rcu(qdisc_dev(sch), TC_H_MAJ(parentid));
 		if (sch == NULL) {
