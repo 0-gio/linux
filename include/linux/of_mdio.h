@@ -101,6 +101,7 @@ static inline int of_mdio_parse_addr(struct device *dev,
 {
 	return -ENOSYS;
 }
+
 static inline int of_phy_register_fixed_link(struct device_node *np)
 {
 	return -ENOSYS;
