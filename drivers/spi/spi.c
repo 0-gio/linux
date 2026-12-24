@@ -4,6 +4,16 @@
 // Copyright (C) 2005 David Brownell
 // Copyright (C) 2008 Secret Lab Technologies Ltd.
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #include <linux/kernel.h>
 #include <linux/device.h>
 #include <linux/init.h>
@@ -1771,6 +1781,14 @@ static int spi_init_queue(struct spi_controller *ctlr)
 	 */
 	if (ctlr->rt)
 		spi_set_thread_rt(ctlr);
+
+/* TODO: find alternative to param structure */
+//#if defined (CONFIG_MACH_PUMA5) || defined (CONFIG_MACH_PUMA6) || defined (CONFIG_MACH_PUMA7)
+//    param.sched_priority = 95 ;
+//    dev_info(&master->dev,
+//        "will run message pump with RR %d priority\n", param.sched_priority);
+//    sched_setscheduler(master->kworker_task, SCHED_RR, &param);
+//#endif
 
 	return 0;
 }

@@ -1,3 +1,5 @@
+# Includes Intel Corporation's changes/modifications dated: 2017-2019.
+# Changed/modified portions - Copyright (c) 2017-2019, Intel Corporation.
 # SPDX-License-Identifier: GPL-2.0
 VERSION = 5
 PATCHLEVEL = 15
@@ -506,6 +508,7 @@ USERINCLUDE    := \
 		-I$(objtree)/arch/$(SRCARCH)/include/generated/uapi \
 		-I$(srctree)/include/uapi \
 		-I$(objtree)/include/generated/uapi \
+		$(USERINCLUDE_AVM_SUBPROJECTS) \
                 -include $(srctree)/include/linux/compiler-version.h \
                 -include $(srctree)/include/linux/kconfig.h
 
@@ -516,6 +519,8 @@ LINUXINCLUDE    := \
 		-I$(objtree)/arch/$(SRCARCH)/include/generated \
 		$(if $(building_out_of_srctree),-I$(srctree)/include) \
 		-I$(objtree)/include \
+		$(LINUXINCLUDE_AVM_SUBPROJECTS) \
+		-I$(srctree)/include/linux/avalanche/generic \
 		$(USERINCLUDE)
 
 KBUILD_AFLAGS   := -D__ASSEMBLY__ -fno-PIE
@@ -524,6 +529,21 @@ KBUILD_CFLAGS   := -Wall -Wundef -Werror=strict-prototypes -Wno-trigraphs \
 		   -Werror=implicit-function-declaration -Werror=implicit-int \
 		   -Werror=return-type -Wno-format-security \
 		   -std=gnu89
+
+LINUXINCLUDE	+= -include include/generated/autoconf.h \
+		-include $(srctree)/include/linux/puma_autoconf.h \
+		-I$(srctree)/include/asm-arm/arch-avalanche/generic
+
+ifeq ($(DOCSIS_SOC),PUMA5)
+LINUXINCLUDE += -I$(srctree)/include/asm-arm/arch-avalanche/puma5
+endif
+ifeq ($(DOCSIS_SOC),PUMA6)
+LINUXINCLUDE += -I$(srctree)/include/asm-arm/arch-avalanche/puma6
+endif
+ifeq ($(DOCSIS_SOC),PUMA7)
+LINUXINCLUDE += -I$(srctree)/include/asm-arm/arch-avalanche/puma7
+endif
+
 KBUILD_CPPFLAGS := -D__KERNEL__
 KBUILD_AFLAGS_KERNEL :=
 KBUILD_CFLAGS_KERNEL :=
@@ -587,7 +607,7 @@ outputmakefile:
 		echo >&2 "***"; \
 		false; \
 	fi
-	$(Q)ln -fsn $(srctree) source
+	$(Q)ln --relative -fsn $(srctree) source
 	$(call cmd,makefile)
 	$(Q)test -e .gitignore || \
 	{ echo "# this is build directory, ignore it"; echo "*"; } > .gitignore
@@ -819,7 +839,7 @@ else
 # Warn about unmarked fall-throughs in switch statement.
 # Disabled for clang while comment to attribute conversion happens and
 # https://github.com/ClangBuiltLinux/linux/issues/636 is discussed.
-KBUILD_CFLAGS += $(call cc-option,-Wimplicit-fallthrough=5,)
+KBUILD_CFLAGS += $(call cc-option,-Wimplicit-fallthrough=3,)
 # gcc inanely warns about local variables called 'main'
 KBUILD_CFLAGS += -Wno-main
 endif
@@ -841,7 +861,7 @@ else
 # incompatible with -fomit-frame-pointer with current GCC, so we don't use
 # -fomit-frame-pointer with FUNCTION_TRACER.
 ifndef CONFIG_FUNCTION_TRACER
-KBUILD_CFLAGS	+= -fomit-frame-pointer
+KBUILD_CFLAGS	+= -fno-omit-frame-pointer
 endif
 endif
 
@@ -1325,6 +1345,13 @@ headerdep:
 
 # ---------------------------------------------------------------------------
 # Kernel headers
+# This section is used for exporting Kernel Headers for use by user space.
+# Kbuild defines destination-y: destination directory of all headers in the dir & header-y: headers to install.
+# destination-y must be defined (and not blank) in the Kbuild files (otherwise hdr-dst will override)!
+# subdirectories to visit are also defined inside the Kbuild files.
+#include include/asm-arm/arch-avalanche/generic/Kbuild
+#kernel-headers-dir := $(TARGET_HOME)/ti/include/asm-arm/arch-avalanche/generic/
+#update := cp -uf  $(addprefix $(destination-y), $(header-y))
 
 #Default location for installed headers
 export INSTALL_HDR_PATH = $(objtree)/usr
@@ -1335,9 +1362,39 @@ quiet_cmd_headers_install = INSTALL $(INSTALL_HDR_PATH)/include
 	rsync -mrl --include='*/' --include='*\.h' --exclude='*' \
 	usr/include $(INSTALL_HDR_PATH)
 
+## Special cmd defines to fix up MXL/Intel header installation (AVM fixup for SDK delivery)
+# In case of merge conflicts, contact your local kbuild team
+
+# Due to mistakes in arch-avalanche Kbuild files, installed header files are
+# misplaced.  Fix location of header files by moving, as MXL does in its
+# yocto-recipes.
+quiet_cmd_headers_install_avalanche_generic = INSTALL $(INSTALL_HDR_PATH)/include/asm-arm/arch-avalanche/generic
+      cmd_headers_install_avalanche_generic = \
+	mkdir -p $(INSTALL_HDR_PATH)/include/asm-arm/arch-avalanche/generic/; \
+	mv $(INSTALL_HDR_PATH)/include/generic/* $(INSTALL_HDR_PATH)/include/asm-arm/arch-avalanche/generic/
+
+puma = $(DOCSIS_SOC:PUMA%=puma%)
+quiet_cmd_headers_install_avalanche_iofsb_drv = INSTALL $(INSTALL_HDR_PATH)/include/asm-arm/arch-avalanche/$(puma)/iofsb_drv
+      cmd_headers_install_avalanche_iofsb_drv = \
+	mkdir -p $(INSTALL_HDR_PATH)/include/asm-arm/arch-avalanche/$(puma)/iosfsb_drv/; \
+	mv $(INSTALL_HDR_PATH)/include/$(puma)/iosfsb_drv/iosfsb_api.h $(INSTALL_HDR_PATH)/include/asm-arm/arch-avalanche/$(puma)/iosfsb_drv/
+
+# Header files that shall be exported to user space, are placed below
+# include/uapi/, usually, while all other paths are used for kernel-internal
+# header files only.  Fix misplacement with an ugly 'install'
+# (scripts/headers_install.sh cannot be used instead, as it does not allow
+# leakage of Kconfig symbols).
+quiet_cmd_headers_install_avalanche_puma = INSTALL $(INSTALL_HDR_PATH)/include/asm-arm/arch-avalanche/$(puma)
+      cmd_headers_install_avalanche_puma = \
+	find $(INSTALL_HDR_PATH)/include/puma7/ -name '*.h' -exec mv {} $(INSTALL_HDR_PATH)/include/ \;
+
 PHONY += headers_install
 headers_install: headers
 	$(call cmd,headers_install)
+	@# Fix up MXL/Intel header installation (AVM fixup for SDK delivery)
+	$(call cmd,headers_install_avalanche_generic)
+	$(call cmd,headers_install_avalanche_iofsb_drv)
+	$(call cmd,headers_install_avalanche_puma)
 
 PHONY += archheaders archscripts
 
@@ -1348,6 +1405,9 @@ headers: $(version_h) scripts_unifdef uapi-asm-generic archheaders archscripts
 	$(if $(filter um, $(SRCARCH)), $(error Headers not exportable for UML))
 	$(Q)$(MAKE) $(hdr-inst)=include/uapi
 	$(Q)$(MAKE) $(hdr-inst)=arch/$(SRCARCH)/include/uapi
+	$(Q)$(MAKE) $(hdr-inst)=include/asm-arm/arch-avalanche $(hdr-dst)
+	$(Q)$(update) $(kernel-headers-dir)
+	$(Q)$(MAKE) lisi-headers
 
 # Deprecated. It is no-op now.
 PHONY += headers_check
@@ -2027,6 +2087,8 @@ existing-targets := $(wildcard $(sort $(targets)))
 
 endif # config-build
 endif # mixed-build
+
+-include $(srctree)/avm/make/generated/linux.make
 endif # need-sub-make
 
 PHONY += FORCE

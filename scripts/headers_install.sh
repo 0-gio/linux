@@ -89,6 +89,17 @@ include/uapi/linux/atmdev.h:CONFIG_COMPAT
 include/uapi/linux/eventpoll.h:CONFIG_PM_SLEEP
 include/uapi/linux/hw_breakpoint.h:CONFIG_HAVE_MIXED_BREAKPOINTS_REGS
 include/uapi/linux/pktcdvd.h:CONFIG_CDROM_PKTCDVD_WCACHE
+include/uapi/linux/if_ether.h:CONFIG_INTEL_PP_TUNNEL_SUPPORT
+include/uapi/linux/if_packet.h:CONFIG_TI_AUXDATA_SOCKOPT
+include/uapi/linux/if_packet.h:CONFIG_TI_META_DATA
+include/uapi/linux/in.h:CONFIG_TI_IP_PKTINFO_SOCKOPT
+include/uapi/linux/in.h:CONFIG_TI_META_DATA
+include/uapi/linux/in6.h:CONFIG_TI_IP_PKTINFO_SOCKOPT
+include/uapi/linux/netfilter.h:CONFIG_TI_PACKET_PROCESSOR
+include/uapi/linux/ti_ppm.h:CONFIG_INTEL_PP_TUNNEL_SUPPORT
+include/uapi/linux/ti_pp_path.h:CONFIG_FTRACE
+include/uapi/linux/mmc/mmc.h:CONFIG_ARCH_GEN3
+include/asm-arm/arch-avalanche/.*:CONFIG_.*
 "
 
 for c in $configs

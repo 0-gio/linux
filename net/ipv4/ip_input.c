@@ -105,6 +105,11 @@
  *		output should probably do its own fragmentation at the UDP/RAW layer. TCP shouldn't cause
  *		fragmentation anyway.
  */
+/*
+         Includes Intel Corporation's changes/modifications dated: [Dec.2013].
+         Changed/modified portions - Copyright © 2011, Intel Corporation
+         1. PP Hook
+*/
 
 #define pr_fmt(fmt) "IPv4: " fmt
 
@@ -141,6 +146,10 @@
 #include <linux/mroute.h>
 #include <linux/netlink.h>
 #include <net/dst_metadata.h>
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+#include <linux/ti_hil.h>
+#endif
 
 /*
  *	Process Router Attention IP option (RFC 2113)
@@ -419,6 +428,10 @@ static int ip_rcv_finish_core(struct net *net, struct sock *sk,
 	return NET_RX_SUCCESS;
 
 drop:
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Create a NULL PP device, to drop all dropped packets before they reach the host */
+    ti_hil_pp_event (TI_IP_DISCARD_PKT_IPV4, (void *)skb);
+#endif //CONFIG_TI_PACKET_PROCESSOR	
 	kfree_skb_reason(skb, drop_reason);
 	return NET_RX_DROP;
 

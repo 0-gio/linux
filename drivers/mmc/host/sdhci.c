@@ -8,7 +8,10 @@
  *
  *     - JMicron (hardware and technical support)
  */
-
+/* 
+ * Includes Intel Corporation's changes/modifications dated: 2014, 2018.
+ * Changed/modified portions - Copyright © 2012-2018 , Intel Corporation.
+ */ 
 #include <linux/bitfield.h>
 #include <linux/delay.h>
 #include <linux/dmaengine.h>
@@ -109,6 +112,16 @@ void sdhci_dumpregs(struct sdhci_host *host)
 				   sdhci_readl(host, SDHCI_ADMA_ADDRESS));
 		}
 	}
+
+#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
+	SDHCI_DUMP("==== HWMUTEX AND SDHCI ADDITIONAL STATE ====\n");
+	if (SDHCI_HOST_SUPPORTS_HW_MUTEX(host)) {
+		SDHCI_DUMP("HWMUTEX is locked: %s\n", (hw_mutex_is_locked(HW_MUTEX_EMMC) ? "Yes" : "No"));
+		SDHCI_DUMP("SDHCI host IRQ counter: %d\n", host->irq_enable_count);
+	} else {
+		SDHCI_DUMP("Host doesn't support HWMUTEX\n");
+	}
+#endif
 
 	if (host->ops->dump_vendor_regs)
 		host->ops->dump_vendor_regs(host);
@@ -1859,6 +1872,27 @@ static u16 sdhci_get_preset_value(struct sdhci_host *host)
 	return preset;
 }
 
+#ifdef CONFIG_ARCH_GEN3
+void sdhci_clock_gating(struct sdhci_host *host, bool enable)
+{
+        u16 clk;
+
+        clk = sdhci_readw(host, SDHCI_CLOCK_CONTROL);
+        /* Check if bit 2 already has requested value */
+        if ((clk & SDHCI_CLOCK_CARD_EN) != enable)
+        {
+                if (enable) {
+                        clk |= SDHCI_CLOCK_CARD_EN;
+                }
+                else {
+                        clk &= ~SDHCI_CLOCK_CARD_EN;
+                }
+                dev_dbg(mmc_dev(host->mmc), "Clock gating clk=0x%x, enable=%d\n", clk, enable);
+                sdhci_writew(host, clk, SDHCI_CLOCK_CONTROL);
+        }
+}
+#endif
+
 u16 sdhci_calc_clk(struct sdhci_host *host, unsigned int clock,
 		   unsigned int *actual_clock)
 {
@@ -2161,8 +2195,24 @@ void sdhci_request(struct mmc_host *mmc, struct mmc_request *mrq)
 
 	sdhci_led_activate(host);
 
+#ifdef CONFIG_ARCH_GEN3
+	/* Check if clock is set correctly - P7 ATOM might shutdown mmc */
+	if (!(sdhci_readw(host, SDHCI_CLOCK_CONTROL) & SDHCI_CLOCK_INT_EN))
+	{
+		pr_err("%s: Internal clock is not enable !!!.\n", mmc_hostname(host->mmc));
+		sdhci_dumpregs(host);
+		present = 0;
+	}
+#endif
+
 	if (sdhci_present_error(host, mrq->cmd, present))
+	{
+#ifdef CONFIG_ARCH_GEN3
+		pr_err("%s: No device !!!.\n", mmc_hostname(host->mmc));
+		sdhci_dumpregs(host);
+#endif
 		goto out_finish;
+	}
 
 	cmd = sdhci_manual_cmd23(host, mrq) ? mrq->sbc : mrq->cmd;
 
@@ -2458,10 +2508,37 @@ void sdhci_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 }
 EXPORT_SYMBOL_GPL(sdhci_set_ios);
 
+#ifdef CONFIG_ARCH_GEN3
+int sdhci_is_card_stable(struct sdhci_host *host)
+{
+	return !!(sdhci_readl(host, SDHCI_PRESENT_STATE) & SDHCI_CARD_IS_STABLE);
+}
+
+void sdhci_wait_for_card_stable(struct sdhci_host *host)
+{
+    int cnt = 0;
+
+    while(!sdhci_is_card_stable(host) && cnt < 12)
+    {
+        mdelay(100);
+        cnt++;
+    }
+
+    if(!sdhci_is_card_stable(host))
+    {
+        pr_err("%s: Card Present signal not stable\n", mmc_hostname(host->mmc));
+    }
+}
+#endif
+
 static int sdhci_get_cd(struct mmc_host *mmc)
 {
 	struct sdhci_host *host = mmc_priv(mmc);
-	int gpio_cd = mmc_gpio_get_cd(mmc);
+	int gpio_cd = 0;
+#ifdef CONFIG_ARCH_GEN3
+	sdhci_wait_for_card_stable(host);
+#endif
+	gpio_cd = mmc_gpio_get_cd(mmc);
 
 	if (host->flags & SDHCI_DEVICE_DEAD)
 		return 0;
@@ -2879,6 +2956,14 @@ int sdhci_execute_tuning(struct mmc_host *mmc, u32 opcode)
 		goto out;
 
 	case MMC_TIMING_MMC_HS200:
+#ifdef CONFIG_ARCH_GEN3
+		/* Skip tuning if certain quirk is enabled */
+		if (host->quirks2 & SDHCI_QUIRK2_DONT_TUNE_HS200) {
+			pr_info(DRIVER_NAME ": skip hs200 tuning for %s\n", mmc_hostname(host->mmc));
+			err = 0;
+			goto out;
+		}
+#endif
 		/*
 		 * Periodic re-tuning for HS400 is not expected to be needed, so
 		 * disable it here.
@@ -3487,6 +3572,22 @@ static irqreturn_t sdhci_irq(int irq, void *dev_id)
 	int max_loops = 16;
 	int i;
 
+#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
+	/* eMMC card interrupt can be classified as:
+	 * 1: Insert/Remove interrupt
+	 * 2: Data/Command interrupt
+	 * 3: Unexpected error interrupt
+	 * It is assumed that interrupts happen only when a task owns the 
+	 * HW Mutex
+	 */
+	
+    if (MMC_HOST_SUPPORTS_HW_MUTEX(host->mmc)) {
+	  if (!EMMC_HW_MUTEX_IS_LOCKED()) {
+	      return IRQ_NONE;
+	  }
+	}
+#endif
+
 	spin_lock(&host->lock);
 
 	if (host->runtime_suspended) {
@@ -3615,6 +3716,12 @@ out:
 			   mmc_hostname(host->mmc), unexpected);
 		sdhci_dumpregs(host);
 	}
+
+#ifdef CONFIG_ARCH_GEN3
+    /* Clear ITNC - In Puma for LEVEL interrupts source, the INTC must be clear,
+       to avoid a second dummy intterrupt */
+     ack_irq(host->irq);
+#endif
 
 	return result;
 }
@@ -3785,13 +3892,36 @@ int sdhci_runtime_suspend_host(struct sdhci_host *host)
 
 	mmc_retune_timer_stop(host->mmc);
 
-	spin_lock_irqsave(&host->lock, flags);
-	host->ier &= SDHCI_INT_CARD_INT;
-	sdhci_writel(host, host->ier, SDHCI_INT_ENABLE);
-	sdhci_writel(host, host->ier, SDHCI_SIGNAL_ENABLE);
-	spin_unlock_irqrestore(&host->lock, flags);
+#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
+    if (MMC_HOST_SUPPORTS_HW_MUTEX(host->mmc))
+    {
+        /*
+         * This host controller is shared with another processor. Instead of
+         * masking interrupts at the host controller level, do it at the OS
+         * level. Danger: this irq must not be shared, or it will obviously
+         * affect other devices sharing the irq.
+         */
+        disable_irq(host->irq);
+    }
+    else
+    {
+		spin_lock_irqsave(&host->lock, flags);
+		host->ier &= SDHCI_INT_CARD_INT;
+		sdhci_writel(host, host->ier, SDHCI_INT_ENABLE);
+		sdhci_writel(host, host->ier, SDHCI_SIGNAL_ENABLE);
+		spin_unlock_irqrestore(&host->lock, flags);
 
-	synchronize_hardirq(host->irq);
+		synchronize_hardirq(host->irq);
+    }
+#else
+		spin_lock_irqsave(&host->lock, flags);
+		host->ier &= SDHCI_INT_CARD_INT;
+		sdhci_writel(host, host->ier, SDHCI_INT_ENABLE);
+		sdhci_writel(host, host->ier, SDHCI_SIGNAL_ENABLE);
+		spin_unlock_irqrestore(&host->lock, flags);
+
+		synchronize_hardirq(host->irq);
+#endif
 
 	spin_lock_irqsave(&host->lock, flags);
 	host->runtime_suspended = true;
@@ -3807,6 +3937,16 @@ int sdhci_runtime_resume_host(struct sdhci_host *host, int soft_reset)
 	unsigned long flags;
 	int host_flags = host->flags;
 
+#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
+    if (MMC_HOST_SUPPORTS_HW_MUTEX(host->mmc))
+    {
+        /*
+         * Unmask the interrupt at the OS level. Corresponds to disable_irq()
+         * call in sdhci_runtime_suspend_host().
+         */
+        enable_irq(host->irq);
+    }
+#endif
 	if (host_flags & (SDHCI_USE_SDMA | SDHCI_USE_ADMA)) {
 		if (host->ops->enable_dma)
 			host->ops->enable_dma(host);
@@ -4014,6 +4154,9 @@ struct sdhci_host *sdhci_alloc_host(struct device *dev,
 	host->max_adma = 65536;
 
 	host->max_timeout_count = 0xE;
+#if (defined(CONFIG_ARCH_GEN3) && defined(CONFIG_HW_MUTEXES))
+	host->irq_enable_count = 0;
+#endif
 
 	return host;
 }
@@ -4227,6 +4370,18 @@ int sdhci_setup_host(struct sdhci_host *host)
 		       mmc_hostname(mmc), host->version);
 	}
 
+#ifdef CONFIG_ARCH_GEN3
+    pr_warn("%s: Caps0 = 0x%X\n",mmc_hostname(host->mmc),host->caps);
+    pr_warn("%s: Caps1 = 0x%X\n",mmc_hostname(host->mmc),host->caps1);
+
+    /* Puma7: Disable timer tuning */
+    if ((host->caps1 & SDHCI_RETUNING_TIMER_COUNT_MASK) != 0)
+    {
+        pr_warn("%s: Disable priodic tuning\n",mmc_hostname(host->mmc));
+        host->caps1 &=  ~SDHCI_RETUNING_TIMER_COUNT_MASK;
+    }
+    
+#endif
 	if (host->quirks & SDHCI_QUIRK_FORCE_DMA)
 		host->flags |= SDHCI_USE_SDMA;
 	else if (!(host->caps & SDHCI_CAN_DO_SDMA))
@@ -4269,6 +4424,10 @@ int sdhci_setup_host(struct sdhci_host *host)
 	}
 
 	if (host->flags & (SDHCI_USE_SDMA | SDHCI_USE_ADMA)) {
+#ifdef CONFIG_ARCH_GEN3
+/* For preventing dma return error code */
+		mmc_dev(mmc)->dma_mask = &host->dma_mask;
+#endif
 		if (host->ops->set_dma_mask)
 			ret = host->ops->set_dma_mask(host);
 		else
@@ -4784,6 +4943,14 @@ int __sdhci_add_host(struct sdhci_host *host)
 		goto unwq;
 	}
 
+#if defined (CONFIG_ARCH_GEN3) && defined (CONFIG_INTEL_IRQ_THREAD_CHANGE_PRIORITY)
+	host->irq_thread = irq_set_sched(host->irq,SCHED_FIFO,60);
+#endif
+
+#ifdef CONFIG_MMC_DEBUG
+        sdhci_dumpregs(host);
+#endif
+
 	ret = sdhci_led_register(host);
 	if (ret) {
 		pr_err("%s: Failed to register LED device: %d\n",
@@ -4854,6 +5021,9 @@ void sdhci_remove_host(struct sdhci_host *host, int dead)
 		if (sdhci_has_requests(host)) {
 			pr_err("%s: Controller removed during "
 				" transfer!\n", mmc_hostname(mmc));
+#ifdef CONFIG_ARCH_GEN3
+			sdhci_dumpregs(host);
+#endif
 			sdhci_error_out_mrqs(host, -ENOMEDIUM);
 		}
 
