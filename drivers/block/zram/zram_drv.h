@@ -125,5 +125,7 @@ struct zram {
 #ifdef CONFIG_ZRAM_MEMORY_TRACKING
 	struct dentry *debugfs_dir;
 #endif
+	/* Used to add useful information to the oom info */
+	struct notifier_block oom_info_block;
 };
 #endif

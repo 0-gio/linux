@@ -76,6 +76,10 @@ struct kmem_cache_order_objects {
 	unsigned int x;
 };
 
+#if defined(CONFIG_SYSFS)
+#define SLAB_SUPPORTS_SYSFS
+#endif
+
 /*
  * Slab cache management.
  */
@@ -104,7 +108,7 @@ struct kmem_cache {
 	unsigned int red_left_pad;	/* Left redzone padding size */
 	const char *name;	/* Name (only for display!) */
 	struct list_head list;	/* List of slab caches */
-#ifdef CONFIG_SYSFS
+#ifdef SLAB_SUPPORTS_SYSFS
 	struct kobject kobj;	/* For sysfs */
 	struct work_struct kobj_remove_work;
 #endif

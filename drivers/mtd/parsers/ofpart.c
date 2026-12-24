@@ -116,7 +116,7 @@ static int parse_fixed_partitions(struct mtd_info *master,
 
 		if (of_get_property(pp, "lock", &len))
 			parts[i].mask_flags |= MTD_POWERUP_LOCK;
-
+        pr_debug("[%s]: Found partition %d; name=%s\n", __func__, i, partname);  // DEBUG AMV
 		i++;
 	}
 

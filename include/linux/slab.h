@@ -39,6 +39,10 @@
 #define SLAB_STORE_USER		((slab_flags_t __force)0x00010000U)
 /* Panic if kmem_cache_create() fails */
 #define SLAB_PANIC		((slab_flags_t __force)0x00040000U)
+/* AVM: need for slab_allocator usage */
+#define SLAB_STORE_USER_LITE    ((slab_flags_t __force)0x01000000U)
+/* AVM: Panic if alloc/free consistency check fails */
+#define SLAB_PANIC_CORRUPTION	((slab_flags_t __force)0x20000000U)
 /*
  * SLAB_TYPESAFE_BY_RCU - **WARNING** READ THIS!
  *

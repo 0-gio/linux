@@ -713,6 +713,13 @@ static void decompress_record(struct pstore_record *record)
 	record->compressed = false;
 }
 
+ssize_t pstore_copy(enum pstore_type_id type, u64 id, void **buf)
+{
+	if (!psinfo->copy)
+		return -EOPNOTSUPP;
+	return psinfo->copy(type, id, buf, psinfo);
+}
+
 /*
  * Read all the records from one persistent store backend. Create
  * files in our filesystem.  Don't warn about -EEXIST errors

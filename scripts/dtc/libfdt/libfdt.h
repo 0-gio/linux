@@ -262,6 +262,7 @@ fdt_set_hdr_(size_dt_strings);
 fdt_set_hdr_(size_dt_struct);
 #undef fdt_set_hdr_
 
+
 /**
  * fdt_header_size - return the size of the tree's header
  * @fdt: pointer to a flattened device tree
