@@ -19,6 +19,8 @@
  * 	YOSHIFUJI Hideaki @USAGI: Remove ipv6_parse_exthdrs().
  */
 
+/* Modifications were made by Linksys on or before Thu Feb 5 13:32:14 PST 2015 */
+
 #include <linux/errno.h>
 #include <linux/types.h>
 #include <linux/socket.h>
@@ -45,7 +47,14 @@
 #include <net/addrconf.h>
 #include <net/xfrm.h>
 
+// IPV6 Passthrough hook
+static int (* ipv6_passthrough_hook)(struct sk_buff *skb) = NULL;
 
+void set_ipv6_passthrough_fn(int (* passthrough_fn)(struct sk_buff *skb))
+{
+        ipv6_passthrough_hook = passthrough_fn;
+}
+EXPORT_SYMBOL(set_ipv6_passthrough_fn);
 
 int ip6_rcv_finish(struct sk_buff *skb)
 {
@@ -69,6 +78,15 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 	struct inet6_dev *idev;
 	struct net *net = dev_net(skb->dev);
 
+        // Linksys added hook to implement ipv6 passthrough
+ 	if(ipv6_passthrough_hook != NULL) {
+ 		int rc = ipv6_passthrough_hook(skb);
+ 	        if (rc == NET_RX_SUCCESS || rc == NET_RX_DROP) {
+ 		        // Packet was handled by passthrough code
+ 	                return(rc);
+ 	        }
+ 	}
+ 
 	if (skb->pkt_type == PACKET_OTHERHOST) {
 		kfree_skb(skb);
 		return NET_RX_DROP;

@@ -378,6 +378,11 @@ int __init jffs2_compressors_init(void)
 #ifdef CONFIG_JFFS2_LZO
 	jffs2_lzo_init();
 #endif
+#if defined(CONFIG_SUPPORT_OPENWRT)
+#ifdef CONFIG_JFFS2_LZMA
+        jffs2_lzma_init();
+#endif
+#endif
 /* Setting default compression mode */
 #ifdef CONFIG_JFFS2_CMODE_NONE
 	jffs2_compression_mode = JFFS2_COMPR_MODE_NONE;
@@ -400,7 +405,12 @@ int __init jffs2_compressors_init(void)
 
 int jffs2_compressors_exit(void)
 {
+#if defined(CONFIG_SUPPORT_OPENWRT)
 /* Unregistering compressors */
+#ifdef CONFIG_JFFS2_LZMA
+        jffs2_lzma_exit();
+#endif
+#endif
 #ifdef CONFIG_JFFS2_LZO
 	jffs2_lzo_exit();
 #endif

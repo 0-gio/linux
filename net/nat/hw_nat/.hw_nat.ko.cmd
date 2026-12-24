@@ -1,0 +1,1 @@
+cmd_net/nat/hw_nat/hw_nat.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/jekyll/output/production/ipcentral/publication/src/linux/extracted/linux-3.10.108/scripts/module-common.lds --build-id  -o net/nat/hw_nat/hw_nat.ko net/nat/hw_nat/hw_nat.o net/nat/hw_nat/hw_nat.mod.o

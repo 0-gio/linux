@@ -19,6 +19,8 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
+/* modified by Cisco Systems, Inc. on 11/30/2012 */
+
 #include <linux/module.h>
 #include <linux/capability.h>
 #include <linux/errno.h>
@@ -909,7 +911,17 @@ static netdev_tx_t ipip6_tunnel_xmit(struct sk_buff *skb,
 	iph 			=	ip_hdr(skb);
 	iph->version		=	4;
 	iph->ihl		=	sizeof(struct iphdr)>>2;
-	iph->frag_off		=	df;
+	/*
+	 *  cshen@cisco.com:
+	 *
+	 *  Reference: RFC 3056
+	 *  Section 4. Maximum Transmission Unit
+	 *
+	 *  The IPv4 "do not fragment" bit SHOULD NOT be set in the encapsulating
+	 *  IPv4 header.
+	 */
+	// iph->frag_off		=	df;
+	iph->frag_off		=	0;
 	iph->protocol		=	IPPROTO_IPV6;
 	iph->tos		=	INET_ECN_encapsulate(tos, ipv6_get_dsfield(iph6));
 	iph->daddr		=	fl4.daddr;

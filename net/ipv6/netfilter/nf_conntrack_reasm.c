@@ -1,3 +1,4 @@
+/* Modifications were made by Cisco Systems, Inc. on or before Tues Sep 6 00:58:52 PST 2013 */
 /*
  * IPv6 fragment reassembly for connection tracking
  *
@@ -304,7 +305,7 @@ found:
 
 	/* Check for overlap with preceding fragment. */
 	if (prev &&
-	    (NFCT_FRAG6_CB(prev)->offset + prev->len) > offset)
+	    (NFCT_FRAG6_CB(prev)->offset + (int)prev->len) > offset)
 		goto discard_fq;
 
 	/* Look for overlap with succeeding segment. */

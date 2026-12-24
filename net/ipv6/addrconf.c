@@ -40,6 +40,8 @@
 
 #define pr_fmt(fmt) "IPv6: " fmt
 
+/* modified by Cisco Systems, Inc. on 11/30/2012 */
+
 #include <linux/errno.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
@@ -2150,6 +2152,13 @@ void addrconf_prefix_rcv(struct net_device *dev, u8 *opt, int len, bool sllao)
 					       dev,
 					       RTF_ADDRCONF | RTF_PREFIX_RT,
 					       RTF_GATEWAY | RTF_DEFAULT);
+		/*
+		 * cshen@cisco.com
+		 *
+		 * If on-link route is in the routing cache, the following code
+		 *   fails to update timer, making route to expire and decimate.
+		 */
+#if 0
 
 		if (rt) {
 			/* Autoconf prefix route */
@@ -2163,6 +2172,8 @@ void addrconf_prefix_rcv(struct net_device *dev, u8 *opt, int len, bool sllao)
 				rt6_clean_expires(rt);
 			}
 		} else if (valid_lft) {
+#endif
+		if (valid_lft) {
 			clock_t expires = 0;
 			int flags = RTF_ADDRCONF | RTF_PREFIX_RT;
 			if (addrconf_finite_timeout(rt_expires)) {

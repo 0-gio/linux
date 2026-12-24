@@ -110,6 +110,12 @@ config IP_NF_TARGET_REJECT
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
+config IP_NF_TARGET_ROUTE
+        tristate "ROUTE target support"
+        depends on IP_NF_MANGLE
+        help
+          To compile it as a module, choose M here.  If unsure, say N.
+
 config IP_NF_TARGET_ULOG
 	tristate "ULOG target support"
 	default m if NETFILTER_ADVANCED=n
@@ -210,6 +216,11 @@ config NF_NAT_PPTP
 	depends on NF_CONNTRACK && NF_NAT_IPV4
 	default NF_NAT_IPV4 && NF_CONNTRACK_PPTP
 	select NF_NAT_PROTO_GRE
+
+config NF_NAT_RTSP
+        tristate
+        depends on IP_NF_IPTABLES && NF_CONNTRACK && NF_NAT
+        default NF_NAT && NF_CONNTRACK_RTSP
 
 config NF_NAT_H323
 	tristate

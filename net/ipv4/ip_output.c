@@ -41,6 +41,12 @@
  *					datagrams.
  *		Hirokazu Takahashi:	sendfile() on UDP works now.
  */
+/*
+ * Modification is to bypass ipv4 fragmentation if the output interface is the dslite interface.
+ * This is done to allow dslite to fragment ipv6 packets.
+ */
+/* modified by Cisco Systems, Inc. on 09/28/2012 */
+
 
 #include <asm/uaccess.h>
 #include <linux/module.h>
@@ -80,6 +86,16 @@
 #include <linux/netlink.h>
 #include <linux/tcp.h>
 
+#if defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
+#include "../../net/nat/hw_nat/ra_nat.h"
+#include "../../net/nat/hw_nat/frame_engine.h"
+#endif
+
+#ifdef CONFIG_NF_SHORTCUT_HOOK
+extern int (*smb_nf_local_out_hook)(struct sk_buff *skb);
+extern int (*smb_nf_post_routing_hook)(struct sk_buff *skb);
+#endif
+
 int sysctl_ip_default_ttl __read_mostly = IPDEFTTL;
 EXPORT_SYMBOL(sysctl_ip_default_ttl);
 
@@ -97,9 +113,12 @@ int __ip_local_out(struct sk_buff *skb)
 
 	iph->tot_len = htons(skb->len);
 	ip_send_check(iph);
-
 	skb->protocol = htons(ETH_P_IP);
-
+#ifdef CONFIG_NF_SHORTCUT_HOOK
+	if (smb_nf_local_out_hook && smb_nf_local_out_hook(skb))
+		return dst_output(skb);
+	else 
+#endif 
 	return nf_hook(NFPROTO_IPV4, NF_INET_LOCAL_OUT, skb, NULL,
 		       skb_dst(skb)->dev, dst_output);
 }
@@ -231,7 +250,11 @@ static int ip_finish_output(struct sk_buff *skb)
 		return dst_output(skb);
 	}
 #endif
-	if (skb->len > ip_skb_dst_mtu(skb) && !skb_is_gso(skb))
+        // Cisco Systems. Don't fragment ipv4 packets headed for the dslite tunnel
+        // Note that the interface name is hardcoded to dslite, so the tunnel name must be dslite in tunnel creation code
+        if ( skb->len > ip_skb_dst_mtu(skb) && 0 == strcmp(skb->dev->name, "dslite") )
+                return ip_finish_output2(skb);
+        else if (skb->len > ip_skb_dst_mtu(skb) && !skb_is_gso(skb))
 		return ip_fragment(skb, ip_finish_output2);
 	else
 		return ip_finish_output2(skb);
@@ -307,6 +330,11 @@ int ip_output(struct sk_buff *skb)
 	skb->dev = dev;
 	skb->protocol = htons(ETH_P_IP);
 
+#ifdef CONFIG_NF_SHORTCUT_HOOK
+	if (smb_nf_post_routing_hook && smb_nf_post_routing_hook(skb))
+		return ip_finish_output(skb);
+	else 
+#endif
 	return NF_HOOK_COND(NFPROTO_IPV4, NF_INET_POST_ROUTING, skb, NULL, dev,
 			    ip_finish_output,
 			    !(IPCB(skb)->flags & IPSKB_REROUTED));
@@ -401,6 +429,23 @@ packet_routed:
 
 	skb->priority = sk->sk_priority;
 	skb->mark = sk->sk_mark;
+
+#if  defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
+#if defined (CONFIG_RA_HW_NAT_PPTP_L2TP)
+    /* only clear headeroom for TCP OR not L2TP packets */
+    	if( (iph->protocol == 0x6) || (ntohs(udp_hdr(skb)->dest) != 1701) ) {
+    		if(IS_SPACE_AVAILABLED(skb)){
+        		FOE_MAGIC_TAG(skb) = 0;
+        		FOE_AI(skb) = UN_HIT;
+        	}	
+    	}
+#else
+	if(IS_SPACE_AVAILABLED(skb)){
+    		FOE_MAGIC_TAG(skb) = 0;
+    		FOE_AI(skb) = UN_HIT;
+    	}
+#endif
+#endif
 
 	res = ip_local_out(skb);
 	rcu_read_unlock();

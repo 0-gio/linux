@@ -16,6 +16,8 @@
  * as published by the Free Software Foundation; either version
  * 2 of the License, or (at your option) any later version.
  */
+/* modified by Cisco Systems, Inc. on 11/30/2012 Added handling for ICMPv6 message type 1 code 5 */
+
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/gfp.h>
@@ -205,6 +207,9 @@ reject_tg6(struct sk_buff *skb, const struct xt_action_param *par)
 	case IP6T_ICMP6_PORT_UNREACH:
 		send_unreach(net, skb, ICMPV6_PORT_UNREACH, par->hooknum);
 		break;
+	case IP6T_ICMP6_SRC_ADDR_FAIL_POLICY:
+		send_unreach(net, skb, ICMPV6_POLICY_FAIL, par->hooknum);
+
 	case IP6T_ICMP6_ECHOREPLY:
 		/* Do nothing */
 		break;

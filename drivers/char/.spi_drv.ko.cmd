@@ -1,0 +1,1 @@
+cmd_drivers/char/spi_drv.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/jekyll/output/production/ipcentral/publication/src/linux/extracted/linux-3.10.108/scripts/module-common.lds --build-id  -o drivers/char/spi_drv.ko drivers/char/spi_drv.o drivers/char/spi_drv.mod.o
