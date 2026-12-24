@@ -1,0 +1,50 @@
+#####################################################################################
+#
+#   vim: noexpandtab
+#
+#####################################################################################
+
+EXTRA_CFLAGS	+= -g -ggdb -O1
+
+obj-$(CONFIG_AVM_POWER) += avm_power.o 
+
+ifeq ($(CONFIG_AVM_POWER),y)
+avm_power-objs	:=   avm_power_file.o 
+
+ifeq ($(CONFIG_MIPS_OHIO),y)
+avm_power-objs	+=   \
+					 wyatt_earp.o \
+					 we_ethernet.o \
+					 we_xilinx.o \
+					 we_usb.o \
+					 we_isdn.o \
+					 we_led.o \
+					 we_wlan.o
+endif
+ifeq ($(CONFIG_MIPS_AR7),y)
+avm_power-objs	+=   \
+					 wyatt_earp.o \
+					 we_ethernet.o \
+					 we_xilinx.o \
+					 we_usb.o \
+					 we_isdn.o \
+					 we_led.o \
+					 we_wlan.o
+endif
+ifeq ($(CONFIG_MIPS_UR8),y)
+avm_power-objs	+=   \
+					 wyatt_earp.o \
+					 we_ethernet.o \
+					 we_xilinx.o \
+					 we_usb.o \
+					 we_isdn.o \
+					 we_led.o \
+					 we_wlan.o
+endif
+ifeq ($(CONFIG_MIPS_FUSIV),y)
+avm_power-objs	+=   \
+					 wyatt_earp_vx180.o \
+					 dynpll.o \
+					 i2c.o
+endif
+endif
