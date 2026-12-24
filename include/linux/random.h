@@ -79,6 +79,7 @@ extern void add_interrupt_randomness(int irq, int irq_flags);
 
 extern void random_input_words(__u32 *buf, size_t wordcount, int ent_count);
 extern int random_input_wait(void);
+extern void add_hwgenerator_randomness(const char *buffer, size_t count, size_t entropy);
 #define HAS_RANDOM_INPUT_WAIT 1
 
 extern void get_random_bytes(void *buf, int nbytes);

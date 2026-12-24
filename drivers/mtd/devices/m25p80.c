@@ -44,6 +44,7 @@
 #define	OPCODE_PP		0x02	/* Page program (up to 256 bytes) */
 #define	OPCODE_BE_4K		0x20	/* Erase 4KiB block */
 #define	OPCODE_BE_32K		0x52	/* Erase 32KiB block */
+#define	OPCODE_WR_EXT		0xc5	/* Write extended address */
 #define	OPCODE_CHIP_ERASE	0xc7	/* Erase whole flash chip */
 #define	OPCODE_BE_4K_PMC	0xd7	/* Erase 4KiB block on PMC chips*/
 #define	OPCODE_SE		0xd8	/* Sector erase (usually 64KiB) */
@@ -90,6 +91,10 @@
 #define PREFER_SMALL_SECTOR_ERASE 0
 #endif
 
+#define FLASH_16M_SIZE		0x1000000
+#define GET_EXT_3BS(addr)	((addr) % FLASH_16M_SIZE)
+#define GET_EXT_4B(addr)	((addr) >> 24)
+
 /****************************************************************************/
 
 struct m25p {
@@ -100,6 +105,7 @@ struct m25p {
 	u16			addr_width;
 	u8			erase_opcode;
 	u8			*command;
+	size_t			max_read_len;
 };
 
 static inline struct m25p *mtd_to_m25p(struct mtd_info *mtd)
@@ -209,6 +215,24 @@ static int wait_till_ready(struct m25p *flash)
 	return 1;
 }
 
+static inline int enter_ext_addr(struct m25p *flash, u8 addr)
+{
+	if (wait_till_ready(flash))
+		return -1;
+
+	write_enable(flash);
+
+	flash->command[0] = OPCODE_WR_EXT;
+	flash->command[1] = addr;
+
+	return spi_write(flash->spi, flash->command, 2);
+}
+
+static inline int exit_ext_addr(struct m25p *flash, bool ext)
+{
+	return ext ? enter_ext_addr(flash, 0) : 0;
+}
+
 /*
  * Erase the whole flash memory
  *
@@ -290,6 +314,7 @@ static int m25p80_erase(struct mtd_info *mtd, struct erase_info *instr)
 	struct m25p *flash = mtd_to_m25p(mtd);
 	u32 addr,len;
 	uint32_t rem;
+	bool ext = false;
 
 	pr_debug("%s: %s at 0x%llx, len %lld\n", dev_name(&flash->spi->dev),
 			__func__, (long long)instr->addr,
@@ -322,9 +347,18 @@ static int m25p80_erase(struct mtd_info *mtd, struct erase_info *instr)
 
 	/* "sector"-at-a-time erase */
 	} else {
+		if (flash->addr_width == 3 && addr >= FLASH_16M_SIZE) {
+			ext = true;
+			enter_ext_addr(flash, GET_EXT_4B(addr));
+			addr = GET_EXT_3BS(addr);
+		}
+
 		while (len) {
 			if (erase_sector(flash, addr)) {
 				instr->state = MTD_ERASE_FAILED;
+
+				exit_ext_addr(flash, ext);
+
 				mutex_unlock(&flash->lock);
 				return -EIO;
 			}
@@ -333,6 +367,8 @@ static int m25p80_erase(struct mtd_info *mtd, struct erase_info *instr)
 			len -= mtd->erasesize;
 		}
 	}
+
+	exit_ext_addr(flash, ext);
 
 	mutex_unlock(&flash->lock);
 
@@ -352,6 +388,9 @@ static int m25p80_read(struct mtd_info *mtd, loff_t from, size_t len,
 	struct m25p *flash = mtd_to_m25p(mtd);
 	struct spi_transfer t[2];
 	struct spi_message m;
+	loff_t ofs;
+	int ret;
+	bool ext = false;
 
 	pr_debug("%s: %s from 0x%08x, len %zd\n", dev_name(&flash->spi->dev),
 			__func__, (u32)from, len);
@@ -370,12 +409,12 @@ static int m25p80_read(struct mtd_info *mtd, loff_t from, size_t len,
 	 * OPCODE_FAST_READ (if available) is faster.
 	 * Should add 1 byte DUMMY_BYTE.
 	 */
+	t[0].type = SPI_TRANSFER_FLASH_READ_CMD;
 	t[0].tx_buf = flash->command;
 	t[0].len = m25p_cmdsz(flash) + FAST_READ_DUMMY_BYTE;
 	spi_message_add_tail(&t[0], &m);
 
-	t[1].rx_buf = buf;
-	t[1].len = len;
+	t[1].type = SPI_TRANSFER_FLASH_READ_DATA;
 	spi_message_add_tail(&t[1], &m);
 
 	/* Byte count starts at zero. */
@@ -383,11 +422,10 @@ static int m25p80_read(struct mtd_info *mtd, loff_t from, size_t len,
 
 	mutex_lock(&flash->lock);
 
-	/* Wait till previous write/erase is done. */
-	if (wait_till_ready(flash)) {
-		/* REVISIT status return?? */
-		mutex_unlock(&flash->lock);
-		return 1;
+	if (flash->addr_width == 3 && from >= FLASH_16M_SIZE) {
+		ext = true;
+		enter_ext_addr(flash, GET_EXT_4B(from));
+		from = GET_EXT_3BS(from);
 	}
 
 	/* FIXME switch to OPCODE_FAST_READ.  It's required for higher
@@ -397,15 +435,48 @@ static int m25p80_read(struct mtd_info *mtd, loff_t from, size_t len,
 
 	/* Set up the write data buffer. */
 	flash->command[0] = OPCODE_READ;
-	m25p_addr2cmd(flash, from, flash->command);
 
-	spi_sync(flash->spi, &m);
+	ofs = 0;
+	while (len) {
+		size_t readlen;
+		size_t done;
 
-	*retlen = m.actual_length - m25p_cmdsz(flash) - FAST_READ_DUMMY_BYTE;
+		ret = wait_till_ready(flash);
+		if (ret)
+			goto fail;
+
+		if (flash->max_read_len > 0 &&
+		    flash->max_read_len < len)
+			readlen = flash->max_read_len;
+		else
+			readlen = len;
+
+		t[1].rx_buf = buf + ofs;
+		t[1].len = readlen;
+
+		m25p_addr2cmd(flash, from + ofs, flash->command);
+
+		spi_sync(flash->spi, &m);
+
+		done = m.actual_length - m25p_cmdsz(flash) -
+		       FAST_READ_DUMMY_BYTE;
+		if (done != readlen) {
+			ret = 1;
+			goto fail;
+		}
+
+		ofs += done;
+		len -= done;
+	}
+
+	*retlen = ofs;
+	ret  = 0;
+
+fail:
+	exit_ext_addr(flash, ext);
 
 	mutex_unlock(&flash->lock);
-
-	return 0;
+	return ret;
 }
 
 /*
@@ -420,6 +491,7 @@ static int m25p80_write(struct mtd_info *mtd, loff_t to, size_t len,
 	u32 page_offset, page_size;
 	struct spi_transfer t[2];
 	struct spi_message m;
+	bool ext = false;
 
 	pr_debug("%s: %s to 0x%08x, len %zd\n", dev_name(&flash->spi->dev),
 			__func__, (u32)to, len);
@@ -449,6 +521,12 @@ static int m25p80_write(struct mtd_info *mtd, loff_t to, size_t len,
 	if (wait_till_ready(flash)) {
 		mutex_unlock(&flash->lock);
 		return 1;
+	}
+
+	if (flash->addr_width == 3 && to >= FLASH_16M_SIZE) {
+		ext = true;
+		enter_ext_addr(flash, GET_EXT_4B(to));
+		to = GET_EXT_3BS(to);
 	}
 
 	write_enable(flash);
@@ -498,6 +576,8 @@ static int m25p80_write(struct mtd_info *mtd, loff_t to, size_t len,
 			*retlen += m.actual_length - m25p_cmdsz(flash);
 		}
 	}
+
+	exit_ext_addr(flash, ext);
 
 	mutex_unlock(&flash->lock);
 
@@ -695,6 +775,13 @@ static const struct spi_device_id m25p_ids[] = {
 	{ "mx25l25635e", INFO(0xc22019, 0, 64 * 1024, 512, 0) },
 	{ "mx25l25655e", INFO(0xc22619, 0, 64 * 1024, 512, 0) },
 
+	/* Micron */
+	{ "n25q064",     INFO(0x20ba17, 0, 64 * 1024,  128, 0) },
+	{ "n25q128a11",  INFO(0x20bb18, 0, 64 * 1024,  256, 0) },
+	{ "n25q128a13",  INFO(0x20ba18, 0, 64 * 1024,  256, 0) },
+	{ "n25q256a",    INFO(0x20ba19, 0, 64 * 1024,  512, SECT_4K) },
+	{ "n25q512a",    INFO(0x20bb20, 0, 64 * 1024, 1024, SECT_4K) },
+
 	/* PMC -- pm25x "blocks" are 32K, sectors are 4K */
 	{ "pm25lv512", INFO(0, 0, 32 * 1024, 2, SECT_4K_PMC) },
 	{ "pm25lv010", INFO(0, 0, 32 * 1024, 4, SECT_4K_PMC) },
@@ -773,6 +860,7 @@ static const struct spi_device_id m25p_ids[] = {
 	{ "w25x64", INFO(0xef3017, 0, 64 * 1024, 128, SECT_4K) },
 	{ "w25q64", INFO(0xef4017, 0, 64 * 1024, 128, SECT_4K) },
 	{ "w25q128", INFO(0xef4018, 0, 64 * 1024, 256, SECT_4K) },
+	{ "w25q256", INFO(0xef4019, 0, 64 * 1024, 512, SECT_4K) },
 
 	/* Catalyst / On Semiconductor -- non-JEDEC */
 	{ "cat25c11", CAT25_INFO(  16, 8, 16, 1) },
@@ -780,9 +868,40 @@ static const struct spi_device_id m25p_ids[] = {
 	{ "cat25c09", CAT25_INFO( 128, 8, 32, 2) },
 	{ "cat25c17", CAT25_INFO( 256, 8, 32, 2) },
 	{ "cat25128", CAT25_INFO(2048, 8, 64, 2) },
+
+	{ "md25d40",  INFO(0x514013, 0, 64 * 1024,  8,  SECT_4K) },
+	{ "gd25d20",  INFO(0xc84012, 0, 64 * 1024,  4,  SECT_4K) },
+	{ "gd25d40",  INFO(0xc84013, 0, 64 * 1024,  8,  SECT_4K) },
+	{ "gd25q128", INFO(0xc84018, 0, 64 * 1024,  256,  SECT_4K) },
+
 	{ },
 };
 MODULE_DEVICE_TABLE(spi, m25p_ids);
+
+/*
+ * The Extended Address Register is used only when the device is operating in
+ * the 3-Byte Address Mode (ADS=0). The lower 128Mb memory array (00000000h –
+ * 00FFFFFFh) is selected when A24=0, all instructions with 3-Byte addresses
+ * will be executed within that region. When A24=1, the upper 128Mb memory array
+ * (01000000h – 01FFFFFFh) will be selected.
+ * Upon power up or after the execution of a Software/Hardware Reset, the
+ * Extended Address Register values will be cleared to 0.
+ */
+static const u32 m25p_ext_addr_ids[] = {
+	0xef4019,
+	/* add id here */
+};
+
+static int m25p_ext_addr_mode(u32 jedec_id)
+{
+	int id;
+
+	for (id = 0; id < ARRAY_SIZE(m25p_ext_addr_ids); id++)
+		if (jedec_id == m25p_ext_addr_ids[id])
+			return 1;
+
+	return 0;
+}
 
 static const struct spi_device_id *__devinit jedec_probe(struct spi_device *spi)
 {
@@ -925,6 +1044,12 @@ static int __devinit m25p_probe(struct spi_device *spi)
 	flash->mtd.erase = m25p80_erase;
 	flash->mtd.read = m25p80_read;
 
+	if (data && data->max_read_len) {
+		flash->max_read_len = data->max_read_len;
+		dev_warn(&spi->dev, "max_read_len set to %d bytes\n",
+			flash->max_read_len);
+	}
+
 	/* sst flash chips use AAI word program */
 	if (JEDEC_MFR(info->jedec_id) == CFI_MFR_SST)
 		flash->mtd.write = sst_write;
@@ -946,6 +1071,7 @@ static int __devinit m25p_probe(struct spi_device *spi)
 	if (info->flags & M25P_NO_ERASE)
 		flash->mtd.flags |= MTD_NO_ERASE;
 
+	memset(&ppdata, '\0', sizeof(ppdata));
 	ppdata.of_node = spi->dev.of_node;
 	flash->mtd.dev.parent = &spi->dev;
 	flash->page_size = info->page_size;
@@ -955,7 +1081,8 @@ static int __devinit m25p_probe(struct spi_device *spi)
 		flash->addr_width = info->addr_width;
 	else {
 		/* enable 4-byte addressing if the device exceeds 16MiB */
-		if (flash->mtd.size > 0x1000000) {
+		if (flash->mtd.size > FLASH_16M_SIZE &&
+				!m25p_ext_addr_mode(info->jedec_id)) {
 			flash->addr_width = 4;
 			set_4byte(flash, info->jedec_id, 1);
 		} else
@@ -986,7 +1113,9 @@ static int __devinit m25p_probe(struct spi_device *spi)
 	/* partitions should match sector boundaries; and it may be good to
 	 * use readonly partitions for writeprotected sectors (BP2..BP0).
 	 */
-	return mtd_device_parse_register(&flash->mtd, NULL, &ppdata,
+	return mtd_device_parse_register(&flash->mtd,
+			data ? data->part_probes : NULL,
+			&ppdata,
 			data ? data->parts : NULL,
 			data ? data->nr_parts : 0);
 }

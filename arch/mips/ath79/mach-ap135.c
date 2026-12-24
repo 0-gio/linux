@@ -201,7 +201,9 @@ static void __init ap135_setup(void)
 static void __init ap135_dual_setup(void)
 {
 	ap135_setup();
+#ifdef CONFIG_ATH79_DEV_NAND
 	ath79_register_nand();
+#endif
 }
 
 MIPS_MACHINE(ATH79_MACH_AP135, "AP135", "Atheros AP135 reference board",

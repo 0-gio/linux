@@ -26,6 +26,10 @@
 
 #include "br_private.h"
 
+/* Hook for external forwarding logic */
+br_port_dev_get_hook_t __rcu *br_port_dev_get_hook __read_mostly;
+EXPORT_SYMBOL_GPL(br_port_dev_get_hook);
+
 /*
  * Determine initial path cost based on speed.
  * using recommendations from 802.1d standard
@@ -463,7 +467,8 @@ void __net_exit br_net_exit(struct net *net)
  *
  * NOTE: Return NULL if given dev is not a bridge or the mac has no associated port
  */
-struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr)
+struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr,
+	struct sk_buff *skb, unsigned int cookie)
 {
 	struct net_bridge_fdb_entry *fdbe;
 	struct net_bridge *br;
@@ -476,11 +481,36 @@ struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr)
 		return NULL;
 	}
 
+	rcu_read_lock();
+
+	/*
+	 * If the hook exists and the skb isn't NULL, try and get the port
+	 */
+	if (skb) {
+		br_port_dev_get_hook_t *port_dev_get_hook;
+		port_dev_get_hook = rcu_dereference(br_port_dev_get_hook);
+		if (port_dev_get_hook) {
+			struct net_bridge_port *pdst =
+				__br_get(port_dev_get_hook, NULL, dev, skb,
+					 addr, cookie);
+			if (pdst) {
+				dev_hold(pdst->dev);
+				pdev = pdst->dev;
+				goto out;
+			}
+		}
+	}
+
+	/*
+	 * Either there is no hook, or can't
+	 * determine the port to use - fall back to using FDB
+	 */
+
 	/*
 	 * Lookup the fdb entry
 	 */
 	br = netdev_priv(dev);
-	rcu_read_lock();
+
 	fdbe = __br_fdb_get(br, addr);
 	if (!fdbe) {
 		rcu_read_unlock();
@@ -492,6 +522,7 @@ struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr)
 	 */
 	pdev = fdbe->dst->dev;
 	dev_hold(pdev);
+out:
 	rcu_read_unlock();
 
 	return pdev;

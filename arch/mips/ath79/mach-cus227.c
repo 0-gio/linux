@@ -16,9 +16,13 @@
 #include <linux/delay.h>
 #include <linux/gpio.h>
 #include <linux/mtd/mtd.h>
+#include <linux/i2c.h>
+#include <linux/i2c-gpio.h>
 
 #include <asm/mach-ath79/ar71xx_regs.h>
 #include <asm/mach-ath79/ath79.h>
+
+#include <linux/of_platform.h>
 
 #include "common.h"
 #include "dev-ap9x-pci.h"
@@ -31,6 +35,7 @@
 #include "dev-spi.h"
 #include "dev-usb.h"
 #include "dev-wmac.h"
+#include "dev-i2c.h"
 #include "machtypes.h"
 #include "nand-caldata-fixup.h"
 
@@ -38,6 +43,8 @@
 #define CUS227_GPIO_S2			13
 #define CUS227_GPIO_S3			14
 #define CUS227_GPIO_S4			15
+#define CUS227_GPIO_I2C_SDA		16
+#define CUS227_GPIO_I2C_SCL		17
 
 #define CUS227_KEYS_POLL_INTERVAL	20	/* msecs */
 #define CUS227_KEYS_DEBOUNCE_INTERVAL	(3 * CUS227_KEYS_POLL_INTERVAL)
@@ -64,37 +71,19 @@ static struct ath79_caldata_fixup cus227_caldata = {
 	.mac_addr = { FIXUP_UNDEFINED, CUS227_MAC0_OFFSET },
 };
 
-static struct gpio_led cus227_leds_gpio[] __initdata = {
-	{
-		.name		= "cus227:green:s3",
-		.gpio		= CUS227_GPIO_S3,
-		.active_low	= 1,
-	},
-	{
-		.name		= "cus227:green:s4",
-		.gpio		= CUS227_GPIO_S4,
-		.active_low	= 1,
-	},
+static struct of_device_id __initdata cus227_common_ids[] = {
+	{ .type = "soc", },
+	{ .compatible = "gpio-keys", },
+	{ .compatible = "gpio-leds", },
+	{},
 };
 
-static struct gpio_keys_button cus227_gpio_keys[] __initdata = {
-	{
-		.desc		= "WPS button",
-		.type		= EV_KEY,
-		.code		= KEY_WPS_BUTTON,
-		.debounce_interval = CUS227_KEYS_DEBOUNCE_INTERVAL,
-		.gpio		= CUS227_GPIO_S1,
-		.active_low	= 1,
-	},
-	{
-		.desc		= "s2",
-		.type		= EV_KEY,
-		.code		= BTN_2,
-		.debounce_interval = CUS227_KEYS_DEBOUNCE_INTERVAL,
-		.gpio		= CUS227_GPIO_S2,
-		.active_low	= 1,
-	},
+/* There is no H/W I2C controller in ATH79 SoCs, so use GPIO based S/W I2C master */
+static struct i2c_gpio_platform_data ath79_i2c_gpio_data = {
+	.sda_pin	= CUS227_GPIO_I2C_SDA,
+	.scl_pin	= CUS227_GPIO_I2C_SCL,
 };
+
 
 /* Because CUS227 doesn't have a NOR flash on the SPI bus, we cannot
  * reuse the routines from dev-m25p80.c to instanciate it.
@@ -158,6 +147,11 @@ static void __init cus227_audio_setup(void)
 	ath79_audio_setup();
 }
 
+static void __init cus227_register_i2c_devices(
+			struct i2c_board_info const *info)
+{
+	ath79_register_i2c(&ath79_i2c_gpio_data, info, info?1:0);
+}
 
 static void __init cus227_register_spi_devices(
 			struct spi_board_info const *info)
@@ -188,15 +182,16 @@ static void __init cus227_register_spi_devices(
 
 static void __init cus227_setup(void)
 {
-	ath79_register_leds_gpio(-1, ARRAY_SIZE(cus227_leds_gpio),
-				 cus227_leds_gpio);
-	ath79_register_gpio_keys_polled(-1, CUS227_KEYS_POLL_INTERVAL,
-					ARRAY_SIZE(cus227_gpio_keys),
-					cus227_gpio_keys);
+	of_platform_bus_probe(NULL, cus227_common_ids, NULL);
+
 	ath79_register_usb();
 
 	ath79_register_nand();
 	ath79_mtd_caldata_fixup(&cus227_caldata);
+
+	/* just define GPIO based S/W I2C master device now */
+	/* later I2C slave devices can be added per platform defined */
+	cus227_register_i2c_devices(NULL);
 
 	cus227_register_spi_devices(cus227_spi_info);
 
@@ -212,6 +207,7 @@ static void __init cus227_setup(void)
 	/* Audio initialization: PCM/I2S and CODEC */
 	cus227_audio_setup();
 	ath79_audio_device_register();
+
 }
 MIPS_MACHINE(ATH79_MACH_CUS227, "CUS227", "Qualcomm Atheros CUS227",
 	     cus227_setup);

@@ -12,6 +12,17 @@
 #ifndef _ATH79_DEV_WMAC_H
 #define _ATH79_DEV_WMAC_H
 
-void ath79_register_wmac(u8 *cal_data);
+#include <linux/ath9k_platform.h>
+
+extern struct ath9k_platform_data ath79_wmac_data;
+
+void ath79_init_wmac_pdata(u8 *cal_data, u8 *mac_addr);
+void ath79_wmac_dt_fixup(void *auxdata);
+void ath79_register_wmac(u8 *cal_data, u8 *mac_addr);
+void ath79_wmac_disable_2ghz(void);
+void ath79_wmac_disable_5ghz(void);
+
+bool ar93xx_wmac_read_mac_address(u8 *dest);
+struct ath9k_platform_data *ath79_get_wmac_data(void);
 
 #endif /* _ATH79_DEV_WMAC_H */
