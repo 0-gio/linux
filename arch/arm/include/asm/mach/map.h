@@ -39,6 +39,9 @@ enum {
 };
 
 #ifdef CONFIG_MMU
+
+#define IO_ADDR(p)  ((void * __iomem)((p & 0x00FFFFFF) | (0xFC000000)))
+
 extern void iotable_init(struct map_desc *, int);
 extern void vm_reserve_area_early(unsigned long addr, unsigned long size,
 				  void *caller);

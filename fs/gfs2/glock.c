@@ -1822,7 +1822,7 @@ static void *gfs2_glock_seq_start(struct seq_file *seq, loff_t *pos)
 	struct gfs2_glock_iter *gi = seq->private;
 	loff_t n = *pos;
 
-	if (rhashtable_walk_init(&gl_hash_table, &gi->hti) != 0)
+	if (rhashtable_walk_init(&gl_hash_table, &gi->hti, GFP_KERNEL) != 0)
 		return NULL;
 	if (rhashtable_walk_start(&gi->hti) != 0)
 		return NULL;

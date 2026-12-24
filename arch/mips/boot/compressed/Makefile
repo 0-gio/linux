@@ -42,6 +42,7 @@ endif
 
 ifdef CONFIG_KERNEL_XZ
 vmlinuzobjs-y += $(obj)/../../lib/ashldi3.o
+vmlinuzobjs-y += $(obj)/../../lib/bswapsi.o
 endif
 
 targets += vmlinux.bin

@@ -261,4 +261,12 @@
 /* STM32 USART */
 #define PORT_STM32	113
 
+/* QTI EUD UART */
+#define PORT_EUD_UART	114
+
+#define PORT_IFX_ASC 115
+
+/* === QCA HiSpeed UART === */
+#define PORT_ATHEROS_HI 116
+
 #endif /* _UAPILINUX_SERIAL_CORE_H */

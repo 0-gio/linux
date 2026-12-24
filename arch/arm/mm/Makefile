@@ -2,6 +2,7 @@
 # Makefile for the linux arm-specific parts of the memory manager.
 #
 
+KASAN_SANITIZE := n
 obj-y				:= dma-mapping.o extable.o fault.o init.o \
 				   iomap.o
 
@@ -104,3 +105,6 @@ obj-$(CONFIG_CACHE_L2X0)	+= cache-l2x0.o l2c-l2x0-resume.o
 obj-$(CONFIG_CACHE_XSC3L2)	+= cache-xsc3l2.o
 obj-$(CONFIG_CACHE_TAUROS2)	+= cache-tauros2.o
 obj-$(CONFIG_CACHE_UNIPHIER)	+= cache-uniphier.o
+
+KASAN_SANITIZE_kasan_init.o	:= n
+obj-$(CONFIG_KASAN)		+= kasan_init.o

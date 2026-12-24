@@ -25,7 +25,8 @@ static bool node_has_compatible(struct device_node *pp)
 	return of_get_property(pp, "compatible", NULL);
 }
 
-static int parse_ofpart_partitions(struct mtd_info *master,
+// Nicht mehr static, weil das Teil vom avm/partparse.c mtd_parser_cb benutzt wird.
+int parse_ofpart_partitions(struct mtd_info *master,
 				   struct mtd_partition **pparts,
 				   struct mtd_part_parser_data *data)
 {
@@ -120,7 +121,7 @@ static int parse_ofpart_partitions(struct mtd_info *master,
 
 		if (of_get_property(pp, "lock", &len))
 			(*pparts)[i].mask_flags |= MTD_POWERUP_LOCK;
-
+        pr_debug("[%s]: Found partition %d; name=%s\n", __func__, i, partname);  // DEBUG AMY
 		i++;
 	}
 

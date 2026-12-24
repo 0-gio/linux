@@ -55,6 +55,7 @@ struct pci_controller {
  * Used by boards to register their PCI busses before the actual scanning.
  */
 extern void register_pci_controller(struct pci_controller *hose);
+extern void unregister_pci_controller(struct pci_controller *hose);
 
 /*
  * board supplied pci irq fixup routine
@@ -122,6 +123,14 @@ static inline int pci_proc_domain(struct pci_bus *bus)
 	return hose->need_domain_info;
 }
 #endif /* CONFIG_PCI_DOMAINS */
+
+extern void pcibios_reset_busno(void);
+
+#ifdef CONFIG_AVM_PCI_RECOVERY
+extern void ath_pci_reset(void);
+extern void ath_pci_down(void);
+extern void ath_pci_up(void);
+#endif
 
 #endif /* __KERNEL__ */
 

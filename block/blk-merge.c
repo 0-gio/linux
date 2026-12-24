@@ -477,10 +477,10 @@ int blk_rq_map_sg(struct request_queue *q, struct request *rq,
 	 * segment is bigger than number of req's physical segments
 	 */
 	WARN_ON(nsegs > rq->nr_phys_segments);
-
 	return nsegs;
 }
 EXPORT_SYMBOL(blk_rq_map_sg);
+
 
 static inline int ll_new_hw_segment(struct request_queue *q,
 				    struct request *req,

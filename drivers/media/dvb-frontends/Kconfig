@@ -526,6 +526,14 @@ config DVB_STV0297
 	help
 	  A DVB-C tuner module. Say Y when you want to support this frontend.
 
+config DVB_MXL251
+	tristate "MaxLinear 251 Tuner / Demodulator"
+	depends on DVB_CORE && I2C
+	default m if !MEDIA_SUBDRV_AUTOSELECT
+	help
+	  MaxLinear 251 DVB-C Tuner / demodulator.
+	  Say Y when you want to support this frontend.
+
 comment "ATSC (North American/Korean Terrestrial/Cable DTV) frontends"
 	depends on DVB_CORE
 

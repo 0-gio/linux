@@ -353,6 +353,8 @@ static inline void cpufreq_resume(void) {}
 /* Transition notifiers */
 #define CPUFREQ_PRECHANGE		(0)
 #define CPUFREQ_POSTCHANGE		(1)
+#define CPUFREQ_RESUMECHANGE		(8)
+#define CPUFREQ_SUSPENDCHANGE		(9)
 
 /* Policy Notifiers  */
 #define CPUFREQ_ADJUST			(0)
@@ -592,7 +594,11 @@ static inline bool policy_has_boost_freq(struct cpufreq_policy *policy)
 #endif
 /* the following funtion is for cpufreq core use only */
 struct cpufreq_frequency_table *cpufreq_frequency_get_table(unsigned int cpu);
-
+/* AVM(begin) 
+ * This functions is used out of the cprufreq.c file*/
+void cpufreq_notify_transition(struct cpufreq_policy *policy,
+				struct cpufreq_freqs *freqs, unsigned int state);
+/* AVM(end) */
 /* the following are really really optional */
 extern struct freq_attr cpufreq_freq_attr_scaling_available_freqs;
 extern struct freq_attr cpufreq_freq_attr_scaling_boost_freqs;

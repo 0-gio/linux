@@ -78,7 +78,15 @@ const void *fdt_offset_ptr(const void *fdt, int offset, unsigned int len)
 {
 	const char *p;
 
-	if (fdt_version(fdt) >= 0x11)
+	if (fdt_version(fdt) >= 0x11
+#ifdef CONFIG_OF_AVM_DT
+	/* In case the dt was build in v17 but without offset
+	 * information, we verify that the offset contains a non
+	 * zero value.
+	 */
+					&& fdt_size_dt_struct(fdt)
+#endif
+					)
 		if (((offset + len) < offset)
 		    || ((offset + len) > fdt_size_dt_struct(fdt)))
 			return NULL;

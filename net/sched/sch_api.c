@@ -308,6 +308,7 @@ struct Qdisc *qdisc_lookup(struct net_device *dev, u32 handle)
 out:
 	return q;
 }
+EXPORT_SYMBOL(qdisc_lookup);
 
 static struct Qdisc *qdisc_leaf(struct Qdisc *p, u32 classid)
 {
@@ -328,7 +329,7 @@ static struct Qdisc *qdisc_leaf(struct Qdisc *p, u32 classid)
 
 /* Find queueing discipline by name */
 
-static struct Qdisc_ops *qdisc_lookup_ops(struct nlattr *kind)
+struct Qdisc_ops *qdisc_lookup_ops(struct nlattr *kind)
 {
 	struct Qdisc_ops *q = NULL;
 
@@ -345,6 +346,7 @@ static struct Qdisc_ops *qdisc_lookup_ops(struct nlattr *kind)
 	}
 	return q;
 }
+EXPORT_SYMBOL(qdisc_lookup_ops);
 
 /* The linklayer setting were not transferred from iproute2, in older
  * versions, and the rate tables lookup systems have been dropped in
@@ -1951,7 +1953,7 @@ static int __init pktsched_init(void)
 		return err;
 	}
 
-	register_qdisc(&pfifo_fast_ops);
+	register_qdisc(&fq_codel_qdisc_ops);
 	register_qdisc(&pfifo_qdisc_ops);
 	register_qdisc(&bfifo_qdisc_ops);
 	register_qdisc(&pfifo_head_drop_qdisc_ops);

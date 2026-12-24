@@ -163,8 +163,9 @@ config RASPBERRYPI_FIRMWARE
 	  Raspberry Pi.
 
 config QCOM_SCM
-	bool
+	def_bool y
 	depends on ARM || ARM64
+	select RESET_CONTROLLER
 
 config QCOM_SCM_32
 	def_bool y
