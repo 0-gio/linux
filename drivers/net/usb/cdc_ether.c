@@ -127,7 +127,10 @@ int usbnet_generic_cdc_bind(struct usbnet *dev, struct usb_interface *intf)
 
 	memset(info, 0, sizeof *info);
 	info->control = intf;
-	while (len > 3) {
+
+	/* == 20180119 AVM/WKR cdc parse security ported from cdc_ncm driver ==*/
+	while ((len > 0) && (buf[0] > 2) && (buf[0] <= len)) {
+
 		if (buf [1] != USB_DT_CS_INTERFACE)
 			goto next_desc;
 
@@ -164,7 +167,11 @@ int usbnet_generic_cdc_bind(struct usbnet *dev, struct usb_interface *intf)
 						"ACM capabilities %02x, "
 						"not really RNDIS?\n",
 						acm->bmCapabilities);
+
+/* 20160715 AVM/WK: Fix from AVM-Kernel 2.6.32 for buggy ZTE rndis modems, ignore buggy descriptor */
+#if 0
 					goto bad_desc;
+#endif
 				}
 			}
 			break;
