@@ -20,4 +20,10 @@ bridge-$(CONFIG_BRIDGE_IGMP_SNOOPING) += br_multicast.o br_mdb.o
 
 bridge-$(CONFIG_BRIDGE_VLAN_FILTERING) += br_vlan.o
 
+ifeq ($(strip $(CONFIG_TP_HIFI_BRIDGE)),y)
+EXTRA_CFLAGS += -DCONFIG_TP_HIFI_BRIDGE
+endif
+
 obj-$(CONFIG_NETFILTER) += netfilter/
+
+bridge-$(CONFIG_BRIDGE_VLAN_TP) += br_vlan_tp.o

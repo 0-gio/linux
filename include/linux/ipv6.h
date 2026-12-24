@@ -5,6 +5,7 @@
 
 #define ipv6_optlen(p)  (((p)->hdrlen+1) << 3)
 #define ipv6_authlen(p) (((p)->hdrlen+2) << 2)
+
 /*
  * This structure contains configuration options per IPv6 link.
  */
@@ -60,6 +61,27 @@ struct ipv6_devconf {
 		struct in6_addr secret;
 	} stable_secret;
 	__s32		use_oif_addrs_only;
+#ifdef CONFIG_TP_IMAGE
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+	__s32           ndisc_mbit;
+	__s32           ndisc_obit;
+#endif
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+	u8		default_gateway[64];
+#endif
+#ifdef IPV6_EXPORT_ADDRCONF_SLAAC_ADDR
+	u8		slaac_addr[40];
+#endif
+#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
+       __s32		sendrs;
+#endif
+#ifdef IPV6_EXPORT_RDNSS1
+	u8		rdnss1[40];
+#endif
+#ifdef IPV6_EXPORT_RDNSS2
+	u8		rdnss2[40];
+#endif
+#endif /*CONFIG_TP_IMAGE*/	
 	void		*sysctl;
 };
 

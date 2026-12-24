@@ -26,6 +26,10 @@
 
 #include <net/netfilter/nf_conntrack_tuple.h>
 
+#if defined(CONFIG_NETFILTER_APP_DPI)
+#include <linux/dpi_define.h>
+#endif
+
 /* per conntrack: protocol private data */
 union nf_conntrack_proto {
 	/* insert conntrack proto private data here */
@@ -38,6 +42,13 @@ union nf_conntrack_proto {
 union nf_conntrack_expect_proto {
 	/* insert expect proto private data here */
 };
+
+#if defined(CONFIG_TP_HNAT_SKIP_SUPPORT)
+enum hnat_skip_mask {
+	HNAT_SKIP_MASK_DPI = 1,
+	HNAT_SKIP_MASK_TC = 1 << 1,
+};
+#endif
 
 #include <linux/types.h>
 #include <linux/skbuff.h>
@@ -71,6 +82,37 @@ struct nf_conn_help {
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
+
+/* added by CCy for wportal modules. When you remove hw and sw accelarator, 
+   that is when this flag is used. This flag prevent you from handle every packet of a conntract. 
+   With this flag, you can only handle the first packet of a conntract, so you won't cause  
+   throughput to decrease dramatically. */
+#if defined(CONFIG_TP_IMAGE)
+#define WPORTAL_FLAG_HANDLED	(1 << 0)
+#define WPORTAL_FLAG_CACHE_ALL	(1 << 1)
+#define WPORTAL_FLAG_NOT_ACCEL	(1 << 2)
+#endif
+
+/*added by Gkw for hw/sw-accel use*/
+#if defined(CONFIG_TP_QCA_NSS_SFE_OPT)
+/*below is for priv_mark bit*/
+#define CT_SPT_MARK_BIT (0)
+#define CT_SNIFFER_MARK_BIT (1)
+#define CT_NSS_ACCEL_BIT (2)
+#define CT_SFE_ACCEL_BIT (3)
+#define CT_NSS_2_SFE_BIT (4)
+#define CT_SFE_2_NSS_BIT (5)
+#define CT_NSS_TIMER_SEEN_BIT (6)
+#define CT_TUNNEL_EXTERNAL_HEADER_MARK_BIT (7)
+
+#define CT_CHECK_PRIV_MARK(ct, flag) ((ct)->priv_mark & (1<<(flag)))
+#define CT_SET_PRIV_MARK(ct, flag) ((ct)->priv_mark |= (1<<(flag)))
+#define CT_CLEAR_PRIV_MARK(ct, flag) ((ct)->priv_mark &= (~(1<<(flag))))
+/*below is for nss_tires*/
+#define NSS_TRIED_TO_LEARN (1<<7)
+#endif
+
+
 struct nf_conn {
 	/* Usage count in here is 1 for hash table/destruct timer, 1 per skb,
 	 * plus 1 for any connection(s) we are `master' for
@@ -84,6 +126,19 @@ struct nf_conn {
 
 	spinlock_t	lock;
 	u16		cpu;
+
+#ifdef CONFIG_TP_IMAGE
+	u_int8_t wportal_flag;
+#endif
+#ifdef CONFIG_TP_QCA_NSS_SFE_OPT 
+	u_int8_t priv_mark; /*to mark ct for private hw/sw-accel control, bit clear or set*/
+	u_int8_t nss_tries;
+	unsigned long int rec_start_time;
+	unsigned long int rec_start_count;
+	atomic64_t sfe_pkts_count;
+	atomic64_t nss_pkts_count;
+	unsigned long int accel_rec_start_time;
+#endif
 
 	/* XXX should I move this to the tail ? - Y.K */
 	/* These are my tuples; original and reply */
@@ -109,6 +164,15 @@ struct nf_conn {
 
 #ifdef CONFIG_NF_CONNTRACK_SECMARK
 	u_int32_t secmark;
+#endif
+
+#if defined(CONFIG_NETFILTER_APP_DPI)
+	struct APP_MARK dpi_check_state;
+#endif
+
+#if defined(CONFIG_TP_HNAT_SKIP_SUPPORT)
+	/* whether this packet should be skipped by hnat */
+	__u8 hnat_skip;
 #endif
 
 	/* Extensions */
@@ -296,6 +360,10 @@ struct nf_conn *nf_ct_tmpl_alloc(struct net *net,
 				 const struct nf_conntrack_zone *zone,
 				 gfp_t flags);
 void nf_ct_tmpl_free(struct nf_conn *tmpl);
+
+#if defined(CONFIG_TP_HNAT_SKIP_SUPPORT)
+void hnat_skip(struct sk_buff *skb, struct nf_conn * _ct, bool skip, __u8 mask);
+#endif
 
 #define NF_CT_STAT_INC(net, count)	  __this_cpu_inc((net)->ct.stat->count)
 #define NF_CT_STAT_INC_ATOMIC(net, count) this_cpu_inc((net)->ct.stat->count)

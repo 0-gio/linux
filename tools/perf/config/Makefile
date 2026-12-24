@@ -247,6 +247,7 @@ else
     ifeq ($(BIONIC),1)
       LIBC_SUPPORT := 1
     endif
+    LIBC_SUPPORT := 1
     ifeq ($(LIBC_SUPPORT),1)
       msg := $(warning No libelf found, disables 'probe' tool and BPF support in 'perf record', please install elfutils-libelf-devel/libelf-dev);
 

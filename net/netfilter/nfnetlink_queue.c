@@ -35,6 +35,10 @@
 #include <net/netfilter/nf_queue.h>
 #include <net/netns/generic.h>
 
+#ifdef CONFIG_NETFILTER_APP_DPI
+#include <net/netfilter/nf_conntrack.h>
+#endif
+
 #include <linux/atomic.h>
 
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
@@ -1029,6 +1033,25 @@ static struct nf_conn *nfqnl_ct_parse(struct nfnl_ct_hook *nfnl_ct,
 	return ct;
 }
 
+#ifdef CONFIG_NETFILTER_APP_DPI
+static void app_dpi_mark_ct(struct nf_conn *ct, struct APP_MARK *app_mark)
+{
+#define UNKNOWN_APP (0)
+	if (app_mark->classified_app_id != UNKNOWN_APP &&
+		app_mark->classified_app_id != ct->dpi_check_state.classified_app_id) {
+		if (ct->dpi_check_state.classified_app_id != UNKNOWN_APP) {
+			printk("WARING: Reclassified app:%d\n", ct->dpi_check_state.classified_app_id);
+		}
+		/* save classified result on ct->dpi_check_state */
+		memset(&ct->dpi_check_state, 0, sizeof(ct->dpi_check_state));
+		ct->dpi_check_state.classified_done = 1;
+		ct->dpi_check_state.classified_app_id = app_mark->classified_app_id;
+		ct->dpi_check_state.classified_categ_id = app_mark->classified_categ_id;
+	}
+	return;
+}
+#endif
+
 static int
 nfqnl_recv_verdict(struct sock *ctnl, struct sk_buff *skb,
 		   const struct nlmsghdr *nlh,
@@ -1044,6 +1067,11 @@ nfqnl_recv_verdict(struct sock *ctnl, struct sk_buff *skb,
 	enum ip_conntrack_info uninitialized_var(ctinfo);
 	struct nfnl_ct_hook *nfnl_ct;
 	struct nf_conn *ct = NULL;
+
+#ifdef CONFIG_NETFILTER_APP_DPI
+	u_int32_t m = 0;
+	struct APP_MARK *app_mark = NULL;
+#endif
 
 	struct net *net = sock_net(ctnl);
 	struct nfnl_queue_net *q = nfnl_queue_pernet(net);
@@ -1085,8 +1113,21 @@ nfqnl_recv_verdict(struct sock *ctnl, struct sk_buff *skb,
 			nfnl_ct->seq_adjust(entry->skb, ct, ctinfo, diff);
 	}
 
+#ifdef CONFIG_NETFILTER_APP_DPI
+	if (nfqa[NFQA_MARK]) {
+		m = ntohl(nla_get_be32(nfqa[NFQA_MARK]));
+		app_mark = (struct APP_MARK *)&m;
+		if (!ct) {
+			ct = nfnl_ct->get_ct(entry->skb, &ctinfo);
+		}
+		if (ct) {
+			app_dpi_mark_ct(ct, app_mark);
+		}
+	}
+#else
 	if (nfqa[NFQA_MARK])
 		entry->skb->mark = ntohl(nla_get_be32(nfqa[NFQA_MARK]));
+#endif
 
 	nf_reinject(entry, verdict);
 	return 0;

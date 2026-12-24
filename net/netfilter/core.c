@@ -27,6 +27,10 @@
 
 #include "nf_internals.h"
 
+#ifdef CONFIG_NETFILTER_APP_DPI
+#include <net/netfilter/nf_conntrack.h>
+#endif
+
 static DEFINE_MUTEX(afinfo_mutex);
 
 const struct nf_afinfo __rcu *nf_afinfo[NFPROTO_NUMPROTO] __read_mostly;
@@ -297,6 +301,10 @@ int nf_hook_slow(struct sk_buff *skb, struct nf_hook_state *state)
 	struct nf_hook_ops *elem;
 	unsigned int verdict;
 	int ret = 0;
+#ifdef CONFIG_NETFILTER_APP_DPI
+	struct nf_conn *ct = NULL;
+	enum ip_conntrack_info uninitialized_var(ctinfo);
+#endif
 
 	/* We may already have this, but read-locks nest anyway */
 	rcu_read_lock();
@@ -312,6 +320,26 @@ next_hook:
 		if (ret == 0)
 			ret = -EPERM;
 	} else if ((verdict & NF_VERDICT_MASK) == NF_QUEUE) {
+#ifdef CONFIG_NETFILTER_APP_DPI
+		int need_enqueue = 1;
+		ct = nf_ct_get(skb, &ctinfo);
+		if (ct) {
+			if (ct->dpi_check_state.blocked) {
+				need_enqueue = 0;
+				ret = (ret & ~NF_VERDICT_MASK) | NF_DROP;
+				kfree_skb(skb);
+				ret = NF_DROP_GETERR(verdict);
+				if (ret == 0) {
+					ret = -EPERM;
+				}
+			} else if (ct->dpi_check_state.classified_done) {
+				need_enqueue = 0;
+				/*ret = 1;*/
+				goto next_hook;
+			}
+		}
+
+		if (need_enqueue) {
 		int err = nf_queue(skb, elem, state,
 				   verdict >> NF_VERDICT_QBITS);
 		if (err < 0) {
@@ -320,6 +348,17 @@ next_hook:
 				goto next_hook;
 			kfree_skb(skb);
 		}
+	}
+#else
+		int err = nf_queue(skb, elem, state,
+				   verdict >> NF_VERDICT_QBITS);
+		if (err < 0) {
+			if (err == -ESRCH &&
+			   (verdict & NF_VERDICT_FLAG_QUEUE_BYPASS))
+				goto next_hook;
+			kfree_skb(skb);
+		}
+#endif
 	}
 	rcu_read_unlock();
 	return ret;
