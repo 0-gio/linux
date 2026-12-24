@@ -38,6 +38,15 @@
 #include <asm/thread_notify.h>
 #include <asm/stacktrace.h>
 #include <asm/mach/time.h>
+#ifdef CONFIG_AVM_POWERMETER
+#include <linux/avm_power.h>
+#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+#include <linux/avm_profile.h>
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
+#if defined(CONFIG_AVM_POWER) 
+#include <linux/avm_power.h>
+#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/ 
 
 #ifdef CONFIG_CC_STACKPROTECTOR
 #include <linux/stackprotector.h>
@@ -155,15 +164,24 @@ void cpu_idle_wait(void)
 	smp_call_function(do_nothing, NULL, 1);
 }
 EXPORT_SYMBOL_GPL(cpu_idle_wait);
-
 /*
  * This is our default idle handler.  We need to disable
  * interrupts here to ensure we don't miss a wakeup call.
  */
 static void default_idle(void)
 {
-	if (!need_resched())
-		arch_idle();
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+      if(avm_simple_profiling_is_enabled()) {
+          /*--- perf-cycle-counter stopps in idle ---*/
+          local_irq_enable();
+          while (!need_resched()) ; 
+      } else  
+#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
+	if (!need_resched()) 
+        arch_idle();
+#if defined(CONFIG_AVM_POWER)
+    avm_cpu_wait_end();
+#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
 	local_irq_enable();
 }
 
@@ -195,6 +213,9 @@ void cpu_idle(void)
 				local_irq_enable();
 				cpu_relax();
 			} else {
+#if defined(CONFIG_AVM_POWER)
+                avm_cpu_wait_start();
+#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
 				stop_critical_timings();
 				pm_idle();
 				start_critical_timings();
@@ -204,9 +225,15 @@ void cpu_idle(void)
 				 * enabled.
 				 */
 				WARN_ON(irqs_disabled());
+#if defined(CONFIG_AVM_POWER)
+                avm_cpu_wait_end();
+#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
 				local_irq_enable();
 			}
 		}
+#if defined(CONFIG_AVM_POWER)
+		avm_cpu_wait_info();
+#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
 		leds_event(led_idle_end);
 		tick_nohz_restart_sched_tick();
 		preempt_enable_no_resched();
