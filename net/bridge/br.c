@@ -21,6 +21,9 @@
 #include <net/stp.h>
 
 #include "br_private.h"
+#ifdef CONFIG_TP_IGMP_SNOOPING
+#include "br_igmp.h"
+#endif
 
 int (*br_should_route_hook)(struct sk_buff *skb);
 
@@ -34,6 +37,7 @@ static struct pernet_operations br_net_ops = {
 
 static int __init br_init(void)
 {
+#if !defined(CONFIG_HYBRID_BRIDGE_SUPPORT)
 	int err;
 
 	err = stp_proto_register(&br_stp_proto);
@@ -69,6 +73,10 @@ static int __init br_init(void)
 	br_fdb_test_addr_hook = br_fdb_test_addr;
 #endif
 
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	br_igmp_snooping_init();
+#endif
+
 	return 0;
 err_out4:
 	unregister_netdevice_notifier(&br_device_notifier);
@@ -81,10 +89,14 @@ err_out1:
 err_out:
 	stp_proto_unregister(&br_stp_proto);
 	return err;
+#else
+    return 0;
+#endif
 }
 
 static void __exit br_deinit(void)
 {
+#if !defined(CONFIG_HYBRID_BRIDGE_SUPPORT)
 	stp_proto_unregister(&br_stp_proto);
 
 	br_netlink_fini();
@@ -102,6 +114,7 @@ static void __exit br_deinit(void)
 
 	br_handle_frame_hook = NULL;
 	br_fdb_fini();
+#endif
 }
 
 EXPORT_SYMBOL(br_should_route_hook);

@@ -5,6 +5,7 @@
 # Select HAVE_IDE if IDE is supported
 config HAVE_IDE
 	bool
+	default n
 
 menuconfig IDE
 	tristate "ATA/ATAPI/MFM/RLL support"

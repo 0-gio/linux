@@ -96,6 +96,9 @@
 #include <net/net_namespace.h>
 #include <net/sock.h>
 #include <linux/rtnetlink.h>
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+#include <linux/imq.h>
+#endif
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/stat.h>
@@ -193,6 +196,9 @@ static struct list_head ptype_all __read_mostly;	/* Taps */
 DEFINE_RWLOCK(dev_base_lock);
 
 EXPORT_SYMBOL(dev_base_lock);
+
+/* brief 对所有来自WAN的流量均设置数据包的mark字段的第15位为1。	zl added 2012-3-17 */
+#define MASK_FOR_WAN2LAN    (0X00008000)
 
 #define NETDEV_HASHBITS	8
 #define NETDEV_HASHENTRIES (1 << NETDEV_HASHBITS)
@@ -1686,7 +1692,11 @@ int dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 	int rc;
 
 	if (likely(!skb->next)) {
-		if (!list_empty(&ptype_all))
+		if (!list_empty(&ptype_all)
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+		    && !(skb->imq_flags & IMQ_F_ENQUEUE)
+#endif
+		    )
 			dev_queue_xmit_nit(skb, dev);
 
 		if (netif_needs_gso(dev, skb)) {
@@ -1771,8 +1781,7 @@ u16 skb_tx_hash(const struct net_device *dev, const struct sk_buff *skb)
 }
 EXPORT_SYMBOL(skb_tx_hash);
 
-static struct netdev_queue *dev_pick_tx(struct net_device *dev,
-					struct sk_buff *skb)
+struct netdev_queue *dev_pick_tx(struct net_device *dev, struct sk_buff *skb)
 {
 	const struct net_device_ops *ops = dev->netdev_ops;
 	u16 queue_index = 0;
@@ -1785,6 +1794,7 @@ static struct netdev_queue *dev_pick_tx(struct net_device *dev,
 	skb_set_queue_mapping(skb, queue_index);
 	return netdev_get_tx_queue(dev, queue_index);
 }
+EXPORT_SYMBOL(dev_pick_tx);
 
 /**
  *	dev_queue_xmit - transmit a buffer
@@ -1956,6 +1966,9 @@ int netif_rx(struct sk_buff *skb)
 {
 	struct softnet_data *queue;
 	unsigned long flags;
+#ifdef	CONFIG_MAPPING
+	if (skb->dev != NULL)
+#endif
 
 	/* if netpoll wants it, pretend we never saw it */
 	if (netpoll_rx(skb))
@@ -1963,6 +1976,13 @@ int netif_rx(struct sk_buff *skb)
 
 	if (!skb->tstamp.tv64)
 		net_timestamp(skb);
+
+	/* zl added 2012-3-17 for mark downstream (traffic from wan interface)*/
+    if(skb->dev && (skb->dev->priv_flags & IFF_WAN_DEV))
+    {
+        skb->mark |= MASK_FOR_WAN2LAN;
+    }
+    /* end--added */
 
 	/*
 	 * The code is rearranged so that the path is the most
@@ -1975,6 +1995,9 @@ int netif_rx(struct sk_buff *skb)
 	if (queue->input_pkt_queue.qlen <= netdev_max_backlog) {
 		if (queue->input_pkt_queue.qlen) {
 enqueue:
+#ifdef	CONFIG_MAPPING
+			if (skb->dev != NULL)
+#endif
 			__skb_queue_tail(&queue->input_pkt_queue, skb);
 			local_irq_restore(flags);
 			return NET_RX_SUCCESS;
@@ -2225,6 +2248,10 @@ void netif_nit_deliver(struct sk_buff *skb)
 	rcu_read_unlock();
 }
 
+#ifdef CONFIG_ATHRS_FASTNAT
+int (*athrs_fast_nat_recv)(struct sk_buff *skb);
+#endif
+
 /**
  *	netif_receive_skb - process receive buffer from network
  *	@skb: buffer to process
@@ -2252,6 +2279,9 @@ int netif_receive_skb(struct sk_buff *skb)
 		return NET_RX_SUCCESS;
 
 	/* if we've gotten here through NAPI, check netpoll */
+#ifdef	CONFIG_MAPPING
+	if (skb->dev)
+#endif
 	if (netpoll_receive_skb(skb))
 		return NET_RX_DROP;
 
@@ -2260,6 +2290,21 @@ int netif_receive_skb(struct sk_buff *skb)
 
 	if (!skb->iif)
 		skb->iif = skb->dev->ifindex;
+
+    /* zl added 2012-3-17 for mark downstream (traffic from wan interface)*/
+    if(skb->dev && (skb->dev->priv_flags & IFF_WAN_DEV))
+    {
+        skb->mark |= MASK_FOR_WAN2LAN;
+    }
+    /* end--added */
+
+#ifdef CONFIG_ATHRS_FASTNAT
+	if(athrs_fast_nat_recv)
+	{
+		if(athrs_fast_nat_recv(skb))
+			return NET_RX_SUCCESS;
+	}
+#endif
 
 	null_or_orig = NULL;
 	orig_dev = skb->dev;
@@ -4065,6 +4110,18 @@ unsigned dev_get_flags(const struct net_device *dev)
 	return flags;
 }
 
+/* added by yangxv for QoS */
+unsigned dev_get_priv_flags(const struct net_device *dev)
+{
+	unsigned flags;
+
+	flags = dev->priv_flags;
+
+	return flags;
+}
+/* end added */
+
+
 /**
  *	dev_change_flags - change device settings
  *	@dev: device
@@ -4142,6 +4199,20 @@ int dev_change_flags(struct net_device *dev, unsigned flags)
 	return ret;
 }
 
+/* added by yangxv for QoS */
+int dev_change_priv_flags(struct net_device *dev, unsigned flags)
+{
+	ASSERT_RTNL();
+
+	if (flags & IFF_WAN_DEV)
+	{
+	dev->priv_flags |= IFF_WAN_DEV;
+	}
+	return 0;
+}
+/* end added */
+
+
 /**
  *	dev_set_mtu - Change maximum transfer unit
  *	@dev: device
@@ -4215,6 +4286,12 @@ static int dev_ifsioc_locked(struct net *net, struct ifreq *ifr, unsigned int cm
 			ifr->ifr_flags = (short) dev_get_flags(dev);
 			return 0;
 
+		/* added by yangxv for QoS */
+		case SIOCGIFPRIVFLAGS:	/* Get interface flags */
+			ifr->ifr_flags = (short) dev_get_priv_flags(dev);
+			return 0;
+		/* end added */
+
 		case SIOCGIFMETRIC:	/* Get the metric on the interface
 					   (currently unused) */
 			ifr->ifr_metric = 0;
@@ -4283,6 +4360,11 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 	switch (cmd) {
 		case SIOCSIFFLAGS:	/* Set interface flags */
 			return dev_change_flags(dev, ifr->ifr_flags);
+
+		/* added by yangxv for QoS */
+		case SIOCSIFPRIVFLAGS:	/* Set interface flags */
+			return dev_change_priv_flags(dev, ifr->ifr_flags);
+		/* end added */
 
 		case SIOCSIFMETRIC:	/* Set the metric on the interface
 					   (currently unused) */
@@ -4437,6 +4519,9 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 		case SIOCGIFMAP:
 		case SIOCGIFINDEX:
 		case SIOCGIFTXQLEN:
+		/* added by yangxv for QoS */
+		case SIOCGIFPRIVFLAGS:
+		/* end added */
 			dev_load(net, ifr.ifr_name);
 			read_lock(&dev_base_lock);
 			ret = dev_ifsioc_locked(net, &ifr, cmd);
@@ -4515,6 +4600,9 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 			if (!capable(CAP_NET_ADMIN))
 				return -EPERM;
 			/* fall through */
+		/* added by yangxv for QoS */
+		case SIOCSIFPRIVFLAGS:
+		/* end added */
 		case SIOCBONDSLAVEINFOQUERY:
 		case SIOCBONDINFOQUERY:
 			dev_load(net, ifr.ifr_name);
@@ -5632,7 +5720,9 @@ static int __init initialize_hashrnd(void)
 }
 
 late_initcall_sync(initialize_hashrnd);
-
+#ifdef CONFIG_ATHRS_FASTNAT
+EXPORT_SYMBOL(athrs_fast_nat_recv);
+#endif
 EXPORT_SYMBOL(__dev_get_by_index);
 EXPORT_SYMBOL(__dev_get_by_name);
 EXPORT_SYMBOL(__dev_remove_pack);

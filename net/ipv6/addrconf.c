@@ -187,6 +187,9 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 15May12 */
+	.slaac_addr		= "",
+#endif
 };
 
 static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
@@ -221,6 +224,9 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 15May12 */
+	.slaac_addr		= "",
+#endif
 };
 
 /* IPv6 Wildcard Address and Loopback Address defined by RFC2553 */
@@ -1889,6 +1895,10 @@ ok:
 				in6_dev_put(in6_dev);
 				return;
 			}
+
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 15May12 */
+			sprintf(in6_dev->cnf.slaac_addr, "%pI6 %d", &addr, pinfo->prefix_len);
+#endif
 
 			update_lft = create = 1;
 			ifp->cstamp = jiffies;
@@ -4331,6 +4341,16 @@ static struct addrconf_sysctl_table
 			.mode		=	0644,
 			.proc_handler	=	proc_dointvec,
 		},
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 15May12 */
+		{
+			.ctl_name	=	CTL_UNNUMBERED,
+			.procname	=	"slaac_addr",
+			.data		=	&ipv6_devconf.slaac_addr,
+			.maxlen		=	48,
+			.mode		=	0644,
+			.proc_handler	=	proc_dostring,
+		},
+#endif
 		{
 			.ctl_name	=	0,	/* sentinel */
 		}

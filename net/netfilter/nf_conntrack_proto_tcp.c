@@ -70,6 +70,8 @@ static const char *const tcp_conntrack_names[] = {
 static unsigned int nf_ct_tcp_timeout_max_retrans __read_mostly    =   5 MINS;
 static unsigned int nf_ct_tcp_timeout_unacknowledged __read_mostly =   5 MINS;
 
+/* changed by yangxv from WR841N, 2008.06.10 */
+#if 0
 static unsigned int tcp_timeouts[TCP_CONNTRACK_MAX] __read_mostly = {
 	[TCP_CONNTRACK_SYN_SENT]	= 2 MINS,
 	[TCP_CONNTRACK_SYN_RECV]	= 60 SECS,
@@ -81,6 +83,19 @@ static unsigned int tcp_timeouts[TCP_CONNTRACK_MAX] __read_mostly = {
 	[TCP_CONNTRACK_CLOSE]		= 10 SECS,
 	[TCP_CONNTRACK_SYN_SENT2]	= 2 MINS,
 };
+#endif
+static unsigned int tcp_timeouts[TCP_CONNTRACK_MAX] __read_mostly = {
+	[TCP_CONNTRACK_SYN_SENT]	= 30 SECS,
+	[TCP_CONNTRACK_SYN_RECV]	= 30 SECS,
+	[TCP_CONNTRACK_ESTABLISHED]	= 30 MINS,
+	[TCP_CONNTRACK_FIN_WAIT]	= 30 SECS,
+	[TCP_CONNTRACK_CLOSE_WAIT]	= 30 SECS,
+	[TCP_CONNTRACK_LAST_ACK]	= 30 SECS,
+	[TCP_CONNTRACK_TIME_WAIT]	= 30 SECS,
+	[TCP_CONNTRACK_CLOSE]		= 1 SECS,
+	[TCP_CONNTRACK_SYN_SENT2]	= 2 MINS,
+};
+
 
 #define sNO TCP_CONNTRACK_NONE
 #define sSS TCP_CONNTRACK_SYN_SENT
@@ -901,6 +916,7 @@ static int tcp_packet(struct nf_conn *ct,
 		 * If the ignored packet is invalid, the receiver will send
 		 * a RST we'll catch below.
 		 */
+#ifndef CONFIG_ATHRS17_HNAT
 		if (index == TCP_SYNACK_SET
 		    && ct->proto.tcp.last_index == TCP_SYN_SET
 		    && ct->proto.tcp.last_dir != dir
@@ -919,6 +935,7 @@ static int tcp_packet(struct nf_conn *ct,
 			nf_ct_kill(ct);
 			return NF_DROP;
 		}
+#endif
 		ct->proto.tcp.last_index = index;
 		ct->proto.tcp.last_dir = dir;
 		ct->proto.tcp.last_seq = ntohl(th->seq);
@@ -972,12 +989,15 @@ static int tcp_packet(struct nf_conn *ct,
 		/* Keep compilers happy. */
 		break;
 	}
-
+//ly modified 2013-8-13 atheros hnat patch
+#ifndef CONFIG_ATHRS17_HNAT
 	if (!tcp_in_window(ct, &ct->proto.tcp, dir, index,
 			   skb, dataoff, th, pf)) {
 		spin_unlock_bh(&ct->lock);
 		return -NF_ACCEPT;
 	}
+#endif
+
      in_window:
 	/* From now on we have got in-window packets */
 	ct->proto.tcp.last_index = index;

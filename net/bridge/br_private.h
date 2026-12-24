@@ -75,12 +75,19 @@ struct net_bridge_port
 	bridge_id			designated_bridge;
 	u32				path_cost;
 	u32				designated_cost;
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	int		 		dirty;
+#endif
 
 	struct timer_list		forward_delay_timer;
 	struct timer_list		hold_timer;
 	struct timer_list		message_age_timer;
 	struct kobject			kobj;
 	struct rcu_head			rcu;
+#ifdef CONFIG_ATH_HOTSPOT
+	u8				iswan;
+	u8				l2tif;
+#endif
 };
 
 struct net_bridge
@@ -97,6 +104,16 @@ struct net_bridge
 #endif
 	unsigned long			flags;
 #define BR_SET_MAC_ADDR		0x00000001
+
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	struct list_head		mc_list;
+	struct timer_list 		igmp_timer;
+	int 				igmp_snooping;
+	int		 		igmp_proxy;
+	spinlock_t			mcl_lock;
+	int		 		start_timer;
+#endif
+
 
 	/* STP */
 	bridge_id			designated_root;
@@ -128,6 +145,14 @@ struct net_bridge
 	struct timer_list		gc_timer;
 	struct kobject			*ifobj;
 };
+
+#ifdef CONFIG_TP_IGMP_SNOOPING
+/* these definisions are also there igmprt/hmld.h */
+#define SNOOP_IN_ADD		1
+#define SNOOP_IN_CLEAR		2
+#define SNOOP_EX_ADD		3
+#define SNOOP_EX_CLEAR		4
+#endif
 
 extern struct notifier_block br_device_notifier;
 extern const u8 br_group_address[ETH_ALEN];

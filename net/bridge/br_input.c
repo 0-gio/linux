@@ -16,6 +16,10 @@
 #include <linux/etherdevice.h>
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
+#ifdef CONFIG_TP_IGMP_SNOOPING
+#include "br_igmp.h"
+#endif
+
 
 /* Bridge group multicast address 802.1d (pg 51). */
 const u8 br_group_address[ETH_ALEN] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 };
@@ -61,9 +65,21 @@ int br_handle_frame_finish(struct sk_buff *skb)
 
 	dst = NULL;
 
+#if defined(CONFIG_ATHRS17_HNAT) && !defined(CONFIG_ATHRS17_WIFI_HNAT)
+	/* not from ethernet device */
+	if (strncmp(skb->dev->name, "eth", 3))
+	{
+		skb->athrs17_hnat_flags = 1; 
+	}
+#endif
+
 	if (is_multicast_ether_addr(dest)) {
 		br->dev->stats.multicast++;
 		skb2 = skb;
+#ifdef CONFIG_TP_IGMP_SNOOPING
+		if (br_igmp_mc_forward(br, skb, dest, 1, 1))				
+			skb = NULL;
+#endif	
 	} else if ((dst = __br_fdb_get(br, dest)) && dst->is_local) {
 		skb2 = skb;
 		/* Do not forward the packet since it's local. */

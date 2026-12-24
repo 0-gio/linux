@@ -1589,6 +1589,23 @@ extern void usb_unregister_notify(struct notifier_block *nb);
 /* debugfs stuff */
 extern struct dentry *usb_debug_root;
 
+/* Patch for USB Led, yuanshang, 2011-11-30 
+ * For Lantiq by yangxv, 2012.4
+ */
+typedef struct
+{
+	unsigned char arg;
+	void (*fpLetOn)(int led_index);
+	void (*fpLetOff)(int led_index);
+	void (*fpLetBlink)(int led_index);
+	int portStats;
+}USB_LED_HANDLE;
+
+#define TL_MAX_USB_NUM 2
+
+/* end added */
+
+
 #endif  /* __KERNEL__ */
 
 #endif

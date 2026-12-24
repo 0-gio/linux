@@ -1,4 +1,4 @@
-/* $Date: 2006/04/28 19:20:06 $ $RCSfile: vsc7326.c,v $ $Revision: 1.19 $ */
+/* $Date: 2012/08/13 $ $RCSfile: vsc7326.c,v $ $Revision: #1 $ */
 
 /* Driver for Vitesse VSC7326 (Schaumburg) MAC */
 

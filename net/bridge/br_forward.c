@@ -17,12 +17,49 @@
 #include <linux/if_vlan.h>
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
+#include "br_igmp.h"
 
 /* Don't forward packets to originating port or forwarding diasabled */
 static inline int should_deliver(const struct net_bridge_port *p,
 				 const struct sk_buff *skb)
 {
+/* 
+ * reason	or AR9344, blocking br0 switch to swich forward
+ * By	wangwenhao, 13Nov12
+ */
+ /* 因为snooping会引起UPNP问题，暂时先去掉 */
+ /* 不了解是什么问题，但要解决同一br下的端口线性转发问题而打开 */
+#if 1
+	if (!p->dev || !p->br->dev)
+	{
+		return 0;
+	}
+	
+	/* if (p->br->dev->name[2] == '0') */
+	if (p->br->dev->name[2] == '0' && strlen(p->dev->name)<7 && strlen(skb->dev->name)<7 )
+	{
+		if (memcmp(p->dev->name, "eth0", 4) == 0 && memcmp(skb->dev->name, "eth0", 4) == 0)
+			return 0;
+	}
+#else
+	if (!p->dev)
+	{
+		return 0;
+	}
+#endif
+
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	if (skb->dev == p->dev || p->state != BR_STATE_FORWARDING)
+			return 0;
+
+	/* block WAN-to-WAN bridging traffic */
+	if ((skb->dev->priv_flags & p->dev->priv_flags) & IFF_WAN_DEV)
+			return 0;
+
+	return 1;
+#else
 	return (skb->dev != p->dev && p->state == BR_STATE_FORWARDING);
+#endif
 }
 
 static inline unsigned packet_length(const struct sk_buff *skb)
@@ -94,6 +131,21 @@ void br_deliver(const struct net_bridge_port *to, struct sk_buff *skb)
 /* called with rcu_read_lock */
 void br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
 {
+#ifdef CONFIG_ATH_HOTSPOT
+	/* the src port and dest port are the same and this port has l2tif
+	 * enabled, then forward the frame to the configured wan port
+	 */
+	if (to->l2tif && skb->dev == to->dev) {
+		struct net_bridge *br = to->br;
+		struct net_bridge_port *p;
+		list_for_each_entry_rcu(p, &br->port_list, list) {
+			if (p->iswan) {
+				to = p;
+				break;
+			}
+		}
+	}
+#endif
 	if (should_deliver(to, skb)) {
 		__br_forward(to, skb);
 		return;
@@ -113,6 +165,8 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 	prev = NULL;
 
 	list_for_each_entry_rcu(p, &br->port_list, list) {
+	if (br_igmp_forward_report(p, skb))
+	{
 		if (should_deliver(p, skb)) {
 			if (prev != NULL) {
 				struct sk_buff *skb2;
@@ -128,6 +182,7 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 
 			prev = p;
 		}
+	}
 	}
 
 	if (prev != NULL) {

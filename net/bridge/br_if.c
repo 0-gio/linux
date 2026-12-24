@@ -22,7 +22,9 @@
 #include <net/sock.h>
 
 #include "br_private.h"
-
+#ifdef CONFIG_TP_IGMP_SNOOPING
+#include "br_igmp.h"
+#endif
 /*
  * Determine initial path cost based on speed.
  * using recommendations from 802.1d standard
@@ -162,6 +164,13 @@ static void del_br(struct net_bridge *br)
 		del_nbp(p);
 	}
 
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	br_igmp_mc_fdb_cleanup(br);
+
+	if (br->start_timer)
+		del_timer_sync(&br->igmp_timer);
+#endif
+
 	del_timer_sync(&br->gc_timer);
 
 	br_sysfs_delbr(br->dev);
@@ -193,6 +202,13 @@ static struct net_device *new_bridge_dev(struct net *net, const char *name)
 	memcpy(br->group_addr, br_group_address, ETH_ALEN);
 
 	br->feature_mask = dev->features;
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	spin_lock_init(&br->mcl_lock);
+	br->mcl_lock = SPIN_LOCK_UNLOCKED;
+	br->lock = SPIN_LOCK_UNLOCKED;
+	INIT_LIST_HEAD(&br->mc_list);
+	br->hash_lock = SPIN_LOCK_UNLOCKED;
+#endif
 	br->stp_enabled = BR_NO_STP;
 	br->designated_root = br->bridge_id;
 	br->root_path_cost = 0;

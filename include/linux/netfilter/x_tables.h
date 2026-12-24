@@ -98,6 +98,11 @@ struct _xt_align
 	__u64 u64;
 };
 
+/* add by wangwenhao for massurl 2011-10-25 */	
+typedef int (*IPT_HOOK_PTR)(void __user *user, unsigned int len);
+extern IPT_HOOK_PTR ipt_ctl_hook_url;
+/* add end */
+
 #define XT_ALIGN(s) (((s) + (__alignof__(struct _xt_align)-1)) 	\
 			& ~(__alignof__(struct _xt_align)-1))
 

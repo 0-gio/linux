@@ -10,6 +10,12 @@
 
 #define to_urb(d) container_of(d, struct urb, kref)
 
+/* Patch for USB Led, yuanshang, 2011-11-30
+ * For Lantiq by yangxv, 2012.4
+ */
+extern USB_LED_HANDLE g_usbLedTbl[TL_MAX_USB_NUM];
+/* end added */
+
 
 static void urb_destroy(struct kref *kref)
 {
@@ -316,7 +322,61 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 	urb->ep = ep;
 	urb->status = -EINPROGRESS;
 	urb->actual_length = 0;
+#if 1
+	/* Patch for USB Led, yuanshang, 2011-11-30 */
+	{
+		int idx = 0;
+		struct usb_device *parent = dev;
+		struct usb_device *child = NULL;
 
+		do
+		{
+			if ((0 == parent->level) || (NULL == parent->parent))
+			{
+				/* parent is root */
+				break;
+			}
+			/* go ahead to find root */
+			child = parent;
+			parent = child->parent;
+		}while(parent);
+		
+#if 1
+		/* The two usb ports are attached on two different bus on ArcherD7V1 board, call the 
+		 * functions based on bus number. Modefied by zjj, 20130913
+		 */
+		if ((NULL != child) && (NULL != parent) && (NULL != parent->bus))
+		{
+			idx = parent->bus->busnum - 1;
+			if ((0 == idx) || (1 == idx))
+			{
+				g_usbLedTbl[idx].fpLetBlink(g_usbLedTbl[idx].arg);
+			}
+		}
+
+#else
+		if (NULL != child)
+		{
+			for (idx = 0; (idx < parent->maxchild) && (idx < USB_MAXCHILDREN); idx++)
+			{
+				/*printk("%s(): parent 0x%08x, child[%d] 0x%08x\n", 
+						__FUNCTION__, parent, idx, parent->children[idx]);*/
+				if (child == parent->children[idx])
+				{
+					/* get the port */
+					if (g_usbLedTbl[idx].fpLetBlink)
+						g_usbLedTbl[idx].fpLetBlink(g_usbLedTbl[idx].arg);
+					break;
+				}
+			}
+		}
+#endif
+	}
+
+	/*printk("%s(): usb_device 0x%08x, descriptor %d, level %d, parent 0x%08x\n", 
+		__FUNCTION__, dev, dev->descriptor.bDeviceClass, dev->level, dev->parent);*/
+	/* end added */ 
+#endif
 	/* Lots of sanity checks, so HCDs can rely on clean data
 	 * and don't need to duplicate tests
 	 */

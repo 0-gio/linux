@@ -126,6 +126,10 @@
 #define SIOCSHWTSTAMP   0x89b0
 
 /* Device private ioctl calls */
+/* added by yangxv for QoS */
+#define SIOCSIFPRIVFLAGS    0x89ba  /* set device priv_flags */
+#define SIOCGIFPRIVFLAGS    0x89bb  /* get device priv_flags */
+/* end added */
 
 /*
  *	These 16 ioctls are available to devices via the do_ioctl() device

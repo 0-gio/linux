@@ -433,6 +433,36 @@ static int arp_filter(__be32 sip, __be32 tip, struct net_device *dev)
 	return flag;
 }
 
+/* Check if tip(host order) is local ip of dev. Add by xcl, 2013-09-17 */
+static int arp_not_local_ip(__be32 tip, struct net_device *dev)
+{
+	struct in_device *in_dev;
+
+	if (dev == NULL)
+	{
+		return 1;
+	}
+
+	in_dev = dev->ip_ptr;
+	
+	if (in_dev != NULL)
+	{
+		struct in_ifaddr **ifap = &in_dev->ifa_list;
+
+		while (*ifap != NULL) 
+		{
+			if (tip == (*ifap)->ifa_local) 
+			{
+				return 0;
+			}
+			ifap = &(*ifap)->ifa_next;
+		}
+	}
+
+	return 1;
+}				
+/* End add */
+
 /* OBSOLETE FUNCTIONS */
 
 /*
@@ -824,6 +854,12 @@ static int arp_process(struct sk_buff *skb)
 				dont_send |= arp_ignore(in_dev,sip,tip);
 			if (!dont_send && IN_DEV_ARPFILTER(in_dev))
 				dont_send |= arp_filter(sip,tip,dev);
+		
+			/* 修复单PVC多连接情况下，wan端请求arp时DUT响应多个arp reply问题. Add by xcl, 2013-09-17 */
+			if (!dont_send)
+				dont_send |= arp_not_local_ip(ntohl(tip), dev);
+			/* End add by xcl */
+
 			if (!dont_send) {
 				n = neigh_event_ns(&arp_tbl, sha, &sip, dev);
 				if (n) {
@@ -1220,6 +1256,14 @@ void arp_ifdown(struct net_device *dev)
 	neigh_ifdown(&arp_tbl, dev);
 }
 
+/* 
+ * Flush dev's arp entry, this interface is for hardware nat module to flush arp entry
+ */
+void arp_flush_dev(struct net_device *dev)
+{
+	neigh_flush_with_dev(&arp_tbl, dev);
+	rt_cache_flush(dev_net(dev), 0);
+}
 
 /*
  *	Called once on startup.
@@ -1415,6 +1459,7 @@ EXPORT_SYMBOL(arp_create);
 EXPORT_SYMBOL(arp_xmit);
 EXPORT_SYMBOL(arp_send);
 EXPORT_SYMBOL(arp_tbl);
+EXPORT_SYMBOL(arp_flush_dev);
 
 #if defined(CONFIG_ATM_CLIP) || defined(CONFIG_ATM_CLIP_MODULE)
 EXPORT_SYMBOL(clip_tbl_hook);
