@@ -472,18 +472,27 @@ fault:
 	if (fixup_exception(regs))
 		return 1;
 
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	die_if_kernel ("Unhandled kernel unaligned access", regs);
 	send_sig(SIGSEGV, current, 1);
 
 	return 0;
 
 sigbus:
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	die_if_kernel("Unhandled kernel unaligned access", regs);
 	send_sig(SIGBUS, current, 1);
 
 	return 0;
 
 sigill:
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	die_if_kernel("Unhandled kernel unaligned access or invalid instruction", regs);
 	send_sig(SIGILL, current, 1);
 
@@ -496,6 +505,10 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	extern int do_dsemulret(struct pt_regs *);
 	mm_segment_t seg;
 	unsigned long pc;
+
+	/*Print information about origin of unaligned access ==20060623 SK==*/	
+	/*__print_symbol("[do_ade] %s ", regs->cp0_epc);
+	printk("(%s)\n", current->comm);*/
 
 	/*
 	 * Address errors may be deliberately induced by the FPU emulator to
@@ -541,6 +554,9 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	return;
 
 sigbus:
+    if (!user_mode(regs)) {
+        restore_printk();   /*--- standard-printk ---*/
+    }
 	die_if_kernel("Kernel unaligned instruction access", regs);
 	force_sig(SIGBUS, current);
 

@@ -392,6 +392,15 @@ config MTD_OCELOT
 	  NVRAM on the Momenco Ocelot board. If you have one of these boards
 	  and would like access to either of these, say 'Y'.
 
+config MTD_OHIO
+	tristate "AVM Ohio/Ar7 boot flash device"
+	depends on (MIPS && (MIPS_OHIO || MIPS_AR7 || MIPS_UR8)) || ARCH_DAVINCI
+	select MTD_CFI_I1
+	help
+	  This enables access routines for the boot flash device and for the
+	  NVRAM on the Momenco Ocelot board. If you have one of these boards
+	  and would like access to either of these, say 'Y'.
+
 config MTD_SOLUTIONENGINE
 	tristate "CFI Flash device mapped on Hitachi SolutionEngine"
 	depends on SUPERH && MTD_CFI && MTD_REDBOOT_PARTS

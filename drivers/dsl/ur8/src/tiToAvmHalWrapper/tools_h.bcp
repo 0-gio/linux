@@ -1,0 +1,6 @@
+#ifndef TOOLS_H
+#define TOOLS_H
+
+static void ur8_delay(int millisec);
+
+#endif

@@ -145,13 +145,16 @@ static int ____call_usermodehelper(void *data)
 	spin_unlock_irq(&current->sighand->siglock);
 
 	key_put(old_session);
-
+    
 	/* We can run anywhere, unlike our parent keventd(). */
 	set_cpus_allowed(current, CPU_MASK_ALL);
 
 	retval = -EPERM;
-	if (current->fs->root)
+	if (current->fs->root) {
+        /* WK 20070312: Workaround, avoiding audio breaks with usb plugging */
+        sys_nice (10);
 		retval = execve(sub_info->path, sub_info->argv,sub_info->envp);
+    }
 
 	/* Exec failed? */
 	sub_info->retval = retval;
