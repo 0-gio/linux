@@ -81,6 +81,8 @@ int pageblock_order __read_mostly;
 
 static void __free_pages_ok(struct page *page, unsigned int order);
 
+extern void drop_slab(void);
+
 /*
  * results with 256, 32 in the lowmem_reserve sysctl:
  *	1G machine -> (16M dma, 800M-16M normal, 1G-800M high)
@@ -1692,6 +1694,8 @@ __alloc_pages_direct_reclaim(gfp_t gfp_mask, unsigned int order,
 	lockdep_set_current_reclaim_state(gfp_mask);
 	reclaim_state.reclaimed_slab = 0;
 	p->reclaim_state = &reclaim_state;
+
+	drop_slab (); /* same as echo 3 > /proc/sys/vm/drop_caches */
 
 	*did_some_progress = try_to_free_pages(zonelist, order, gfp_mask, nodemask);
 

@@ -819,3 +819,5 @@ source "crypto/ocf/Kconfig"
 source "drivers/crypto/Kconfig"
 
 endif	# if CRYPTO
+
+source "crypto/Kconfig.ifx"
