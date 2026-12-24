@@ -90,6 +90,10 @@
 #include <asm/fpu_emulator.h>
 #include <asm/inst.h>
 #include <asm/uaccess.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+#include <avm/profile/profile.h>
 
 #define STR(x)	__STR(x)
 #define __STR(x)  #x
@@ -892,6 +896,9 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 #ifdef	CONFIG_EVA
 	mm_segment_t seg;
 #endif
+#if defined(CONFIG_AVM_ENHANCED)
+	siginfo_t info;
+#endif
 	union fpureg *fpr;
 	enum msa_2b_fmt df;
 	unsigned int wd;
@@ -939,12 +946,37 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		 * The remaining opcodes are the ones that are really of
 		 * interest.
 		 */
-#ifdef CONFIG_EVA
 	case spec3_op:
+		if (insn.dsp_format.func == lx_op) {
+			switch (insn.dsp_format.op) {
+			case lwx_op:
+				if (!access_ok(VERIFY_READ, addr, 4))
+					goto sigbus;
+				LoadW(addr, value, res);
+				if (res)
+					goto fault;
+				compute_return_epc(regs);
+				regs->regs[insn.dsp_format.rd] = value;
+				break;
+			case lhx_op:
+				if (!access_ok(VERIFY_READ, addr, 2))
+					goto sigbus;
+				LoadHW(addr, value, res);
+				if (res)
+					goto fault;
+				compute_return_epc(regs);
+				regs->regs[insn.dsp_format.rd] = value;
+				break;
+			default:
+				goto sigill;
+			}
+		}
+#ifdef CONFIG_EVA
+		else {
 		/*
-		 * we can land here only from kernel accessing user memory,
-		 * so we need to "switch" the address limit to user space, so
-		 * address check can work properly.
+		 * we can land here only from kernel accessing user
+		 * memory, so we need to "switch" the address limit to
+		 * user space, so that address check can work properly.
 		 */
 		seg = get_fs();
 		set_fs(USER_DS);
@@ -1019,8 +1051,9 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 			goto sigill;
 		}
 		set_fs(seg);
-		break;
+		}
 #endif
+		break;
 	case lh_op:
 		if (!access_ok(VERIFY_READ, addr, 2))
 			goto sigbus;
@@ -1331,20 +1364,42 @@ fault:
 		return;
 
 	die_if_kernel("Unhandled kernel unaligned access", regs);
+#if defined(CONFIG_AVM_ENHANCED)
+	info.si_code = SEGV_ACCERR;
+	info.si_signo = SIGSEGV;
+	info.si_errno = 0;
+	info.si_addr = (void __user *) regs->cp0_badvaddr;
+	force_sig_info(SIGSEGV, &info, current);
+#else
 	force_sig(SIGSEGV, current);
-
+#endif
 	return;
 
 sigbus:
 	die_if_kernel("Unhandled kernel unaligned access", regs);
+#if defined(CONFIG_AVM_ENHANCED)
+	info.si_code = BUS_ADRERR;
+	info.si_signo = SIGBUS;
+	info.si_errno = 0;
+	info.si_addr = (void __user *) regs->cp0_badvaddr;
+	force_sig_info(SIGBUS, &info, current);
+#else
 	force_sig(SIGBUS, current);
-
+#endif
 	return;
 
 sigill:
 	die_if_kernel
 	    ("Unhandled kernel unaligned access or invalid instruction", regs);
+#if defined(CONFIG_AVM_ENHANCED)
+	info.si_code = ILL_ILLOPC;
+	info.si_signo = SIGILL;
+	info.si_errno = 0;
+	info.si_addr = (void __user *) regs->cp0_badvaddr;
+	force_sig_info(SIGILL, &info, current);
+#else
 	force_sig(SIGILL, current);
+#endif
 }
 
 /* Recode table from 16-bit register notation to 32-bit GPR. */
@@ -1368,6 +1423,9 @@ static void emulate_load_store_microMIPS(struct pt_regs *regs,
 	union mips_instruction insn;
 	struct mm_decoded_insn mminsn;
 	void __user *fault_addr = NULL;
+#if defined(CONFIG_AVM_ENHANCED)
+	siginfo_t info;
+#endif
 
 	origpc = regs->cp0_epc;
 	orig31 = regs->regs[31];
@@ -1958,20 +2016,42 @@ fault:
 		return;
 
 	die_if_kernel("Unhandled kernel unaligned access", regs);
+#if defined(CONFIG_AVM_ENHANCED)
+	info.si_code = SEGV_ACCERR;
+	info.si_signo = SIGSEGV;
+	info.si_errno = 0;
+	info.si_addr = (void __user *) regs->cp0_badvaddr;
+	force_sig_info(SIGSEGV, &info, current);
+#else
 	force_sig(SIGSEGV, current);
-
+#endif
 	return;
 
 sigbus:
 	die_if_kernel("Unhandled kernel unaligned access", regs);
+#if defined(CONFIG_AVM_ENHANCED)
+	info.si_code = BUS_ADRERR;
+	info.si_signo = SIGBUS;
+	info.si_errno = 0;
+	info.si_addr = (void __user *) regs->cp0_badvaddr;
+	force_sig_info(SIGBUS, &info, current);
+#else
 	force_sig(SIGBUS, current);
-
+#endif
 	return;
 
 sigill:
 	die_if_kernel
 	    ("Unhandled kernel unaligned access or invalid instruction", regs);
+#if defined(CONFIG_AVM_ENHANCED)
+	info.si_code = ILL_ILLOPC;
+	info.si_signo = SIGILL;
+	info.si_errno = 0;
+	info.si_addr = (void __user *) regs->cp0_badvaddr;
+	force_sig_info(SIGILL, &info, current);
+#else
 	force_sig(SIGILL, current);
+#endif
 }
 
 static void emulate_load_store_MIPS16e(struct pt_regs *regs, void __user * addr)
@@ -1983,6 +2063,9 @@ static void emulate_load_store_MIPS16e(struct pt_regs *regs, void __user * addr)
 	u16 __user *pc16;
 	unsigned long origpc;
 	union mips16e_instruction mips16inst, oldinst;
+#if defined(CONFIG_AVM_ENHANCED)
+	siginfo_t info;
+#endif
 
 	origpc = regs->cp0_epc;
 	orig31 = regs->regs[31];
@@ -2203,20 +2286,42 @@ fault:
 		return;
 
 	die_if_kernel("Unhandled kernel unaligned access", regs);
+#if defined(CONFIG_AVM_ENHANCED)
+	info.si_code = SEGV_ACCERR;
+	info.si_signo = SIGSEGV;
+	info.si_errno = 0;
+	info.si_addr = (void __user *) regs->cp0_badvaddr;
+	force_sig_info(SIGSEGV, &info, current);
+#else
 	force_sig(SIGSEGV, current);
-
+#endif
 	return;
 
 sigbus:
 	die_if_kernel("Unhandled kernel unaligned access", regs);
+#if defined(CONFIG_AVM_ENHANCED)
+	info.si_code = BUS_ADRERR;
+	info.si_signo = SIGBUS;
+	info.si_errno = 0;
+	info.si_addr = (void __user *) regs->cp0_badvaddr;
+	force_sig_info(SIGBUS, &info, current);
+#else
 	force_sig(SIGBUS, current);
-
+#endif
 	return;
 
 sigill:
 	die_if_kernel
 	    ("Unhandled kernel unaligned access or invalid instruction", regs);
+#if defined(CONFIG_AVM_ENHANCED)
+	info.si_code = ILL_ILLOPC;
+	info.si_signo = SIGILL;
+	info.si_errno = 0;
+	info.si_addr = (void __user *) regs->cp0_badvaddr;
+	force_sig_info(SIGILL, &info, current);
+#else
 	force_sig(SIGILL, current);
+#endif
 }
 
 asmlinkage void do_ade(struct pt_regs *regs)
@@ -2224,6 +2329,12 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	enum ctx_state prev_state;
 	unsigned int __user *pc;
 	mm_segment_t seg;
+#if defined(CONFIG_AVM_ENHANCED)
+	siginfo_t info;
+#endif
+
+	avm_simple_profiling_log(avm_profile_data_type_exception_begin, regs->cp0_epc,
+		(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
 
 	prev_state = exception_enter();
 	perf_sw_event(PERF_COUNT_SW_ALIGNMENT_FAULTS,
@@ -2233,7 +2344,11 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	 */
 	if (regs->cp0_badvaddr == regs->cp0_epc)
 		goto sigbus;
-
+#if defined(CONFIG_AVM_ENHANCED)
+	if(show_unaligned_position(regs)) {
+		goto sigbus;
+	}
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	if (user_mode(regs) && !test_thread_flag(TIF_FIXADE))
 		goto sigbus;
 	if (unaligned_action == UNALIGNED_ACTION_SIGNAL)
@@ -2275,6 +2390,8 @@ asmlinkage void do_ade(struct pt_regs *regs)
 			emulate_load_store_MIPS16e(regs,
 				(void __user *)regs->cp0_badvaddr);
 			set_fs(seg);
+			avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
+				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
 
 			return;
 	}
@@ -2292,12 +2409,23 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	emulate_load_store_insn(regs, (void __user *)regs->cp0_badvaddr, pc);
 	set_fs(seg);
 
+	avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
+				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
 	return;
 
 sigbus:
 	die_if_kernel("Kernel unaligned instruction access", regs);
+	avm_simple_profiling_log(avm_profile_data_type_exception_end, regs->cp0_epc,
+				(regs->cp0_cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE);
+#if defined(CONFIG_AVM_ENHANCED)
+	info.si_code = BUS_ADRERR;
+	info.si_signo = SIGBUS;
+	info.si_errno = 0;
+	info.si_addr = (void __user *) regs->cp0_badvaddr;
+	force_sig_info(SIGBUS, &info, current);
+#else
 	force_sig(SIGBUS, current);
-
+#endif
 	/*
 	 * XXX On return from the signal handler we should advance the epc
 	 */
