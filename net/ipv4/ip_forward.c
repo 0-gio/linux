@@ -47,6 +47,14 @@ static int ip_forward_finish(struct sk_buff *skb)
 	if (unlikely(opt->optlen))
 		ip_forward_options(skb);
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	skb->pp_packet_info.ti_pp_flags |= TI_PPM_SESSION_ROUTED;
+#endif
+
+#ifdef CONFIG_AVM_PA
+    avm_pa_mark_routed(skb);
+#endif
+
 	return dst_output(skb);
 }
 

@@ -85,6 +85,8 @@ extern void nand_wait_ready(struct mtd_info *mtd);
 #define NAND_CMD_RNDOUTSTART	0xE0
 #define NAND_CMD_CACHEDPROG	0x15
 
+#define NAND_ADR_ID         0
+
 /* Extended commands for AG-AND device */
 /*
  * Note: the command for NAND_CMD_DEPLETE1 is really 0x00 but
@@ -103,6 +105,8 @@ extern void nand_wait_ready(struct mtd_info *mtd);
 #define NAND_CMD_STATUS_ERROR3	0x76
 #define NAND_CMD_STATUS_RESET	0x7f
 #define NAND_CMD_STATUS_CLEAR	0xff
+#define NAND_CMD_CACHEREAD_SEQ_CONTINUE     0x31
+#define NAND_CMD_CACHEREAD_SEQ_STOP         0x3F
 
 #define NAND_CMD_NONE		-1
 

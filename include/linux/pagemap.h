@@ -56,9 +56,9 @@ static inline int mapping_unevictable(struct address_space *mapping)
 	return !!mapping;
 }
 #else
-static inline void mapping_set_unevictable(struct address_space *mapping) { }
-static inline void mapping_clear_unevictable(struct address_space *mapping) { }
-static inline int mapping_unevictable(struct address_space *mapping)
+static inline void mapping_set_unevictable(struct address_space *mapping __attribute__((unused))) { }
+static inline void mapping_clear_unevictable(struct address_space *mapping __attribute__((unused))) { }
+static inline int mapping_unevictable(struct address_space *mapping __attribute__((unused)))
 {
 	return 0;
 }
