@@ -5,7 +5,7 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
-
+/* Modifications were made by Linksys on or before Thu Oct  3 08:15:04 PDT 2013 */
 #include <linux/types.h>
 #include <linux/timer.h>
 #include <linux/module.h>
@@ -25,7 +25,7 @@
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
-static unsigned int nf_ct_udp_timeout __read_mostly = 30*HZ;
+static unsigned int nf_ct_udp_timeout __read_mostly = 61*HZ;
 static unsigned int nf_ct_udp_timeout_stream __read_mostly = 180*HZ;
 
 static bool udp_pkt_to_tuple(const struct sk_buff *skb,

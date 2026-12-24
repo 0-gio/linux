@@ -1,0 +1,1 @@
+cmd_drivers/scsi/scsi_wait_scan.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/austin/output/production/ipcentral/publication/src/linux/extracted/linux-2.6.36/scripts/module-common.lds --build-id  -o drivers/scsi/scsi_wait_scan.ko drivers/scsi/scsi_wait_scan.o drivers/scsi/scsi_wait_scan.mod.o

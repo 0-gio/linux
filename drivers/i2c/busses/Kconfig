@@ -627,6 +627,7 @@ config I2C_XILINX
 	  This driver can also be built as a module.  If so, the module
 	  will be called xilinx_i2c.
 
+
 comment "External I2C/SMBus adapter drivers"
 
 config I2C_PARPORT
@@ -806,5 +807,10 @@ config SCx200_ACB
 
 	  This support is also available as a module.  If so, the module
 	  will be called scx200_acb.
+	  
+config I2C_MTK
+	tristate "MTK I2C Controller"
+	depends on I2C
+	default n
 
 endmenu

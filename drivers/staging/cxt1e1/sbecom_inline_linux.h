@@ -1,5 +1,5 @@
 /*
- * $Id: sbecom_inline_linux.h,v 1.2 2007/08/15 22:51:35 rickd PMCC4_3_1B $
+ * $Id: //WIFI_SOC/MP/SDK_5_0_0_0/RT288x_SDK/source/linux-2.6.36.x/drivers/staging/cxt1e1/sbecom_inline_linux.h#1 $
  */
 
 #ifndef _INC_SBECOM_INLNX_H_
@@ -25,9 +25,9 @@
  * One Stop Systems, Inc.  Escondido, California  U.S.A.
  *-----------------------------------------------------------------------------
  * RCS info:
- * RCS revision: $Revision: 1.2 $
- * Last changed on $Date: 2007/08/15 22:51:35 $
- * Changed by $Author: rickd $
+ * RCS revision: $Revision: #1 $
+ * Last changed on $Date: 2015/03/04 $
+ * Changed by $Author: jianghua.qin $
  *-----------------------------------------------------------------------------
  * $Log: sbecom_inline_linux.h,v $
  * Revision 1.2  2007/08/15 22:51:35  rickd

@@ -1,3 +1,4 @@
+/* Modifications were made by Cisco Systems, Inc. on or before Wed Nov 20 13:28:05 PST 2013 */
 /* SIP extension for NAT alteration.
  *
  * (C) 2005 by Christian Hentschel <chentschel@arnet.com.ar>
@@ -115,6 +116,38 @@ static int map_sip_addr(struct sk_buff *skb, unsigned int dataoff,
 			&addr, port);
 }
 
+static int map_addr_1(struct sk_buff *skb, unsigned int dataoff,
+		    const char **dptr, unsigned int *datalen,
+		    unsigned int matchoff, unsigned int matchlen,
+		    union nf_inet_addr *addr, __be16 port)
+{
+	enum ip_conntrack_info ctinfo;
+	struct nf_conn *ct = nf_ct_get(skb, &ctinfo);
+	enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
+	char buffer[sizeof("nnn.nnn.nnn.nnn:nnnnn")];
+	unsigned int buflen;
+	__be32 newaddr;
+	__be16 newport;
+
+	if (ct->tuplehash[dir].tuple.src.u3.ip == addr->ip) {
+		newaddr = ct->tuplehash[!dir].tuple.dst.u3.ip;
+		//newport = port;
+		newport = ct->tuplehash[!dir].tuple.dst.u.udp.port;
+	} else if (ct->tuplehash[dir].tuple.dst.u3.ip == addr->ip) {
+		newaddr = ct->tuplehash[!dir].tuple.src.u3.ip;
+		newport = port;
+	} else
+		return 1;
+
+	if (newaddr == addr->ip && newport == port)
+		return 1;
+
+	buflen = sprintf(buffer, "%pI4:%u", &newaddr, ntohs(newport));
+
+	return mangle_packet(skb, dataoff, dptr, datalen, matchoff, matchlen,
+			     buffer, buflen);
+}
+
 static unsigned int ip_nat_sip(struct sk_buff *skb, unsigned int dataoff,
 			       const char **dptr, unsigned int *datalen)
 {
@@ -126,6 +159,10 @@ static unsigned int ip_nat_sip(struct sk_buff *skb, unsigned int dataoff,
 	union nf_inet_addr addr;
 	__be16 port;
 	int request, in_header;
+	static int via_trans = 0;
+	static __be32 via_ip;
+	static __be32 wan_ip;
+	static __be16 via_port;
 
 	/* Basic rules: requests and responses. */
 	if (strnicmp(*dptr, "SIP/2.0", strlen("SIP/2.0")) != 0) {
@@ -154,16 +191,43 @@ static unsigned int ip_nat_sip(struct sk_buff *skb, unsigned int dataoff,
 		/* We're only interested in headers related to this
 		 * connection */
 		if (request) {
-			if (addr.ip != ct->tuplehash[dir].tuple.src.u3.ip ||
-			    port != ct->tuplehash[dir].tuple.src.u.udp.port)
-				goto next;
+			if (addr.ip != ct->tuplehash[dir].tuple.src.u3.ip)
+				goto next;				
 		} else {
 			if (addr.ip != ct->tuplehash[dir].tuple.dst.u3.ip ||
 			    port != ct->tuplehash[dir].tuple.dst.u.udp.port)
 				goto next;
 		}
+		if(request && port != ct->tuplehash[dir].tuple.src.u.udp.port)
+		{
+			if (!map_addr_1(skb, dataoff, dptr, datalen, matchoff, matchlen,
+			      &addr, port))
+				return NF_DROP;
+			//remember the via port for the response
+			via_trans = 1;
+			via_port = port;
+			via_ip = addr.ip;
+			wan_ip = ct->tuplehash[!dir].tuple.dst.u3.ip;
+		}
+		else if(!request && via_trans && (via_ip == ct->tuplehash[!dir].tuple.src.u3.ip) && (wan_ip == addr.ip))
+		{
+			struct udphdr *udph;
+			unsigned int udphoff;
+			//this is the reponse
+			printk("SIP-ALG:%s,formulate the SIP response VIA and UDP port\n",__FUNCTION__);
+			if (!map_addr_1(skb, dataoff, dptr, datalen, matchoff, matchlen,
+			      &addr, via_port))
+				return NF_DROP;
 
-		if (!map_addr(skb, dataoff, dptr, datalen, matchoff, matchlen,
+			udphoff = ip_hdrlen(skb);
+			if (skb_make_writable(skb, udphoff+sizeof(*udph)))
+			{
+				udph = (void *)skb_network_header(skb) + udphoff;
+				printk("SIP-ALG:%s,Change dest port from [%u] to [%u]\n",__FUNCTION__,ntohs(udph->dest),ntohs(via_port));
+				udph->dest = via_port;	
+			}
+		}
+		else if (!map_addr(skb, dataoff, dptr, datalen, matchoff, matchlen,
 			      &addr, port))
 			return NF_DROP;
 
@@ -220,7 +284,14 @@ next:
 				       SIP_HDR_CONTACT, &in_header,
 				       &matchoff, &matchlen,
 				       &addr, &port) > 0) {
-		if (!map_addr(skb, dataoff, dptr, datalen, matchoff, matchlen,
+		if(!request && via_trans && (via_ip == ct->tuplehash[!dir].tuple.src.u3.ip) && (wan_ip == addr.ip))
+		{
+			//this is the reponse
+			if (!map_addr_1(skb, dataoff, dptr, datalen, matchoff, matchlen,
+			      &addr, port))
+				return NF_DROP;
+		}
+		else if (!map_addr(skb, dataoff, dptr, datalen, matchoff, matchlen,
 			      &addr, port))
 			return NF_DROP;
 	}
@@ -228,7 +299,8 @@ next:
 	if (!map_sip_addr(skb, dataoff, dptr, datalen, SIP_HDR_FROM) ||
 	    !map_sip_addr(skb, dataoff, dptr, datalen, SIP_HDR_TO))
 		return NF_DROP;
-
+	if(!request)
+		via_trans = 0;
 	return NF_ACCEPT;
 }
 
@@ -477,9 +549,13 @@ static unsigned int ip_nat_sdp_media(struct sk_buff *skb, unsigned int dataoff,
 	rtcp_exp->dir = !dir;
 	rtcp_exp->expectfn = ip_nat_sip_expected;
 
+	port = ntohs(rtp_exp->tuple.dst.u.udp.port);
+	if(port == 65534)
+		port = 10000;
 	/* Try to get same pair of ports: if not, try to change them. */
-	for (port = ntohs(rtp_exp->tuple.dst.u.udp.port);
-	     port != 0; port += 2) {
+	for (;port != 0; port += 2) {
+		int ret;
+
 		rtp_exp->tuple.dst.u.udp.port = htons(port);
 		if (nf_ct_expect_related(rtp_exp) != 0)
 			continue;

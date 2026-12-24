@@ -10,6 +10,14 @@
  *      2 of the License, or (at your option) any later version.
  */
 
+/* modified by Cisco Systems, Inc. on 11/30/2012 */ 
+/*
+ * IPv6 fragment identification generation was not secure, because using a very predictable system-wide generator,
+ * allows various attacks.
+ * This patch is based on code in http://www.spinics.net/lists/netdev/msg170374.html
+ */
+
+
 #ifndef _NET_IPV6_H
 #define _NET_IPV6_H
 
@@ -449,17 +457,7 @@ static inline int ipv6_addr_diff(const struct in6_addr *a1, const struct in6_add
 	return __ipv6_addr_diff(a1, a2, sizeof(struct in6_addr));
 }
 
-static __inline__ void ipv6_select_ident(struct frag_hdr *fhdr)
-{
-	static u32 ipv6_fragmentation_id = 1;
-	static DEFINE_SPINLOCK(ip6_id_lock);
-
-	spin_lock_bh(&ip6_id_lock);
-	fhdr->identification = htonl(ipv6_fragmentation_id);
-	if (++ipv6_fragmentation_id == 0)
-		ipv6_fragmentation_id = 1;
-	spin_unlock_bh(&ip6_id_lock);
-}
+extern void ipv6_select_ident(struct frag_hdr *fhdr, struct rt6_info *rt);
 
 /*
  *	Prototypes exported by ipv6

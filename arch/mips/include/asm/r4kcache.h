@@ -432,11 +432,21 @@ static inline void prot##blast_##pfx##cache##_range(unsigned long start, \
 	__##pfx##flush_epilogue						\
 }
 
+#if defined (CONFIG_RALINK_MT7621)
+__BUILD_BLAST_CACHE_RANGE(d, dcache, Hit_Writeback_D, protected_)
+__BUILD_BLAST_CACHE_RANGE(s, scache, Hit_Writeback_SD, protected_)
+#else
 __BUILD_BLAST_CACHE_RANGE(d, dcache, Hit_Writeback_Inv_D, protected_)
 __BUILD_BLAST_CACHE_RANGE(s, scache, Hit_Writeback_Inv_SD, protected_)
+#endif
 __BUILD_BLAST_CACHE_RANGE(i, icache, Hit_Invalidate_I, protected_)
+#if defined (CONFIG_RALINK_MT7621)
+__BUILD_BLAST_CACHE_RANGE(d, dcache, Hit_Writeback_D, )
+__BUILD_BLAST_CACHE_RANGE(s, scache, Hit_Writeback_SD, )
+#else
 __BUILD_BLAST_CACHE_RANGE(d, dcache, Hit_Writeback_Inv_D, )
 __BUILD_BLAST_CACHE_RANGE(s, scache, Hit_Writeback_Inv_SD, )
+#endif
 /* blast_inv_dcache_range */
 __BUILD_BLAST_CACHE_RANGE(inv_d, dcache, Hit_Invalidate_D, )
 __BUILD_BLAST_CACHE_RANGE(inv_s, scache, Hit_Invalidate_SD, )

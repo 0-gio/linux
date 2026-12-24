@@ -1,0 +1,1 @@
+cmd_net/netfilter/nf_conntrack_ftp.ko := mipsel-linux-ld -r  -m elf32ltsmip -T /hudson/build/austin/output/production/ipcentral/publication/src/linux/extracted/linux-2.6.36/scripts/module-common.lds --build-id  -o net/netfilter/nf_conntrack_ftp.ko net/netfilter/nf_conntrack_ftp.o net/netfilter/nf_conntrack_ftp.mod.o
