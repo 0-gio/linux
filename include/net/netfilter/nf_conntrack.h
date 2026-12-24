@@ -27,6 +27,7 @@
 #include <net/netfilter/ipv6/nf_conntrack_icmpv6.h>
 
 #include <net/netfilter/nf_conntrack_tuple.h>
+#include <linux/netfilter/nf_conntrack_proto_esp.h>
 
 /* per conntrack: protocol private data */
 union nf_conntrack_proto {
@@ -37,6 +38,7 @@ union nf_conntrack_proto {
 	struct ip_ct_icmp icmp;
 	struct nf_ct_icmpv6 icmpv6;
 	struct nf_ct_gre gre;
+	struct nf_ct_esp esp;
 };
 
 union nf_conntrack_expect_proto {
@@ -212,6 +214,11 @@ extern void __nf_ct_refresh_acct(struct nf_conn *ct,
 				 const struct sk_buff *skb,
 				 unsigned long extra_jiffies,
 				 int do_acct);
+
+/* Refresh conntrack for this many jiffies */
+extern void nf_ct_entry_refresh_no_acct(struct nf_conn *ct,
+					const struct sk_buff *skb,
+					unsigned long extra_jiffies);
 
 /* Refresh conntrack for this many jiffies and do accounting */
 static inline void nf_ct_refresh_acct(struct nf_conn *ct,

@@ -71,7 +71,7 @@ static const char *const tcp_conntrack_names[] = {
 static unsigned int nf_ct_tcp_timeout_max_retrans __read_mostly    =   5 MINS;
 static unsigned int nf_ct_tcp_timeout_unacknowledged __read_mostly =   5 MINS;
 
-static unsigned int tcp_timeouts[TCP_CONNTRACK_MAX] __read_mostly = {
+unsigned int tcp_timeouts[TCP_CONNTRACK_MAX] __read_mostly = {
 	[TCP_CONNTRACK_SYN_SENT]	= 2 MINS,
 	[TCP_CONNTRACK_SYN_RECV]	= 60 SECS,
 	[TCP_CONNTRACK_ESTABLISHED]	= 5 DAYS,
@@ -307,10 +307,10 @@ static int tcp_print_conntrack(struct seq_file *s, const struct nf_conn *ct)
 
 static unsigned int get_conntrack_index(const struct tcphdr *tcph)
 {
-	if (tcph->rst) return TCP_RST_SET;
-	else if (tcph->syn) return (tcph->ack ? TCP_SYNACK_SET : TCP_SYN_SET);
-	else if (tcph->fin) return TCP_FIN_SET;
-	else if (tcph->ack) return TCP_ACK_SET;
+	if (TCP_RST(tcph)) return TCP_RST_SET;
+	else if (TCP_SYN(tcph)) return (TCP_ACK(tcph) ? TCP_SYNACK_SET : TCP_SYN_SET);
+	else if (TCP_FIN(tcph)) return TCP_FIN_SET;
+	else if (TCP_ACK(tcph)) return TCP_ACK_SET;
 	else return TCP_NONE_SET;
 }
 
@@ -770,7 +770,7 @@ static int tcp_error(struct net *net,
 	}
 
 	/* Not whole TCP header or malformed packet */
-	if (th->doff*4 < sizeof(struct tcphdr) || tcplen < th->doff*4) {
+	if (TCP_DOFF(th)*4 < sizeof(struct tcphdr) || tcplen < TCP_DOFF(th)*4) {
 		if (LOG_INVALID(net, IPPROTO_TCP))
 			nf_log_packet(pf, 0, skb, NULL, NULL, NULL,
 				"nf_ct_tcp: truncated/malformed packet ");
@@ -938,12 +938,13 @@ static int tcp_packet(struct nf_conn *ct,
 		/* Keep compilers happy. */
 		break;
 	}
-
+#if !defined(CONFIG_FUSIV_KERNEL_AP_2_AP) && !defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
 	if (!tcp_in_window(ct, &ct->proto.tcp, dir, index,
 			   skb, dataoff, th, pf)) {
 		write_unlock_bh(&tcp_lock);
 		return -NF_ACCEPT;
 	}
+#endif
      in_window:
 	/* From now on we have got in-window packets */
 	ct->proto.tcp.last_index = index;
@@ -1439,3 +1440,4 @@ struct nf_conntrack_l4proto nf_conntrack_l4proto_tcp6 __read_mostly =
 #endif
 };
 EXPORT_SYMBOL_GPL(nf_conntrack_l4proto_tcp6);
+EXPORT_SYMBOL(tcp_timeouts);

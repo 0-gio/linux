@@ -116,10 +116,18 @@ static struct sock *__udp6_lib_lookup_skb(struct sk_buff *skb,
 
 	if (unlikely(sk = skb_steal_sock(skb)))
 		return sk;
-	else
-		return __udp6_lib_lookup(dev_net(skb->dst->dev), &iph->saddr, sport,
-					 &iph->daddr, dport, inet6_iif(skb),
-					 udptable);
+#ifdef CONFIG_AVM_PA
+    sk = __udp6_lib_lookup(dev_net(skb->dst->dev), &iph->saddr, sport,
+					       &iph->daddr, dport, inet6_iif(skb),
+					       udptable);
+    if (sk)
+       avm_pa_add_local_session(skb, sk);
+    return sk;
+#else
+    return __udp6_lib_lookup(dev_net(skb->dst->dev), &iph->saddr, sport,
+					         &iph->daddr, dport, inet6_iif(skb),
+					         udptable);
+#endif
 }
 
 /*
@@ -789,6 +797,7 @@ do_udp_sendmsg:
 	opt = ipv6_fixup_options(&opt_space, opt);
 
 	fl.proto = sk->sk_protocol;
+	fl.mark = sk->sk_mark;
 	if (!ipv6_addr_any(daddr))
 		ipv6_addr_copy(&fl.fl6_dst, daddr);
 	else

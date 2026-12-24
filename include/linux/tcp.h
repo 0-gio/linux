@@ -21,6 +21,8 @@
 #include <asm/byteorder.h>
 #include <linux/socket.h>
 
+#include <fusiv_align.h>
+
 struct tcphdr {
 	__be16	source;
 	__be16	dest;
@@ -66,7 +68,11 @@ union tcp_word_hdr {
 	__be32 		  words[5];
 }; 
 
-#define tcp_flag_word(tp) ( ((union tcp_word_hdr *)(tp))->words [3]) 
+#if defined(CONFIG_FUSIV_VX185) && defined(CONFIG_FUSIV_ALIGNMENT_FIXUPS)
+#define tcp_flag_word(tp) (TCP_FLAGS_WORD(tp))
+#else
+#define tcp_flag_word(tp) ( ((union tcp_word_hdr *)(tp))->words [3])
+#endif
 
 enum { 
 	TCP_FLAG_CWR = __constant_htonl(0x00800000), 
@@ -185,12 +191,12 @@ static inline struct tcphdr *tcp_hdr(const struct sk_buff *skb)
 
 static inline unsigned int tcp_hdrlen(const struct sk_buff *skb)
 {
-	return tcp_hdr(skb)->doff * 4;
+	return TCP_DOFF(tcp_hdr(skb)) * 4;
 }
 
 static inline unsigned int tcp_optlen(const struct sk_buff *skb)
 {
-	return (tcp_hdr(skb)->doff - 5) * 4;
+	return (TCP_DOFF(tcp_hdr(skb)) - 5) * 4;
 }
 
 /* This defines a selective acknowledgement block. */

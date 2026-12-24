@@ -36,5 +36,11 @@ obj-$(CONFIG_MTD_NAND_FSL_ELBC)		+= fsl_elbc_nand.o
 obj-$(CONFIG_MTD_NAND_FSL_UPM)		+= fsl_upm.o
 obj-$(CONFIG_MTD_NAND_SH_FLCTL)		+= sh_flctl.o
 obj-$(CONFIG_MTD_NAND_MXC)		+= mxc_nand.o
+obj-$(CONFIG_MTD_NAND_FUSIV)		+= fusiv_nand.o
+obj-$(CONFIG_MTD_NAND_DIRECT_AVM)   += direct_avm.o
+obj-$(CONFIG_MTD_NAND_COMPLETE_AVM) += avm_nand/
+
+CFLAGS_direct_avm.o                 += -Wextra -Werror
 
 nand-objs := nand_base.o nand_bbt.o
+include $(TOPDIR)//drivers/mtd/nand/Makefile.ifx

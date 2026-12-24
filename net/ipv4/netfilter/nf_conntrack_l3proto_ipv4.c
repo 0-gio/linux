@@ -42,8 +42,8 @@ static bool ipv4_pkt_to_tuple(const struct sk_buff *skb, unsigned int nhoff,
 	if (ap == NULL)
 		return false;
 
-	tuple->src.u3.ip = ap[0];
-	tuple->dst.u3.ip = ap[1];
+	tuple->src.u3.ip = RD16(ap[0]);
+	tuple->dst.u3.ip = RD16(ap[1]);
 
 	return true;
 }

@@ -994,6 +994,10 @@ static inline int xfrm_policy_check(struct sock *sk, int dir, struct sk_buff *sk
 
 static inline int xfrm4_policy_check(struct sock *sk, int dir, struct sk_buff *skb)
 {
+#ifdef CONFIG_IPSEC_AP_SUPPORT
+            if((skb->apFlowData.flags1 & (1 << AP_FLAG1_IS_IPSEC_DECRYPTED_BIT )))
+                return 1;
+#endif
 	return xfrm_policy_check(sk, dir, skb, AF_INET);
 }
 

@@ -409,6 +409,13 @@ static int ip6_forward_proxy_check(struct sk_buff *skb)
 
 static inline int ip6_forward_finish(struct sk_buff *skb)
 {
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    skb->pp_packet_info.ti_pp_flags |= TI_PPM_SESSION_ROUTED;
+#endif
+#ifdef CONFIG_AVM_PA
+	avm_pa_mark_routed(skb);
+#endif
+
 	return dst_output(skb);
 }
 
@@ -571,6 +578,10 @@ static void ip6_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 
 #ifdef CONFIG_NET_SCHED
 	to->tc_index = from->tc_index;
+#endif
+#ifdef CONFIG_AVM_PA
+	memcpy(&to->avm_pa.pktinfo, &from->avm_pa.pktinfo,
+								sizeof(from->avm_pa.pktinfo));
 #endif
 	nf_copy(to, from);
 #if defined(CONFIG_NETFILTER_XT_TARGET_TRACE) || \

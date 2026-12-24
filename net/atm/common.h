@@ -9,6 +9,12 @@
 #include <linux/net.h>
 #include <linux/poll.h> /* for poll_table */
 
+#if defined(CONFIG_MACH_FUSIV)
+# define ADI_IPOA_MODULE 1
+# define ADI_BR2684_MODULE 2
+# define ADI_PPPOE_MODULE 3
+# define ADI_PPPOA_MODULE 4
+#endif
 
 int vcc_create(struct net *net, struct socket *sock, int protocol, int family);
 int vcc_release(struct socket *sock);
@@ -50,5 +56,9 @@ static inline void atm_proc_exit(void)
 int svc_change_qos(struct atm_vcc *vcc,struct atm_qos *qos);
 
 void atm_dev_release_vccs(struct atm_dev *dev);
+
+#ifdef CONFIG_IFX_OAM
+int ifx_push_oam(struct atm_vcc *atmvcc, void *cell);
+#endif
 
 #endif

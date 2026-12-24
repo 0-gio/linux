@@ -168,7 +168,7 @@ __sum16 nf_ip_checksum(struct sk_buff *skb, unsigned int hook,
 		if (hook != NF_INET_PRE_ROUTING && hook != NF_INET_LOCAL_IN)
 			break;
 		if ((protocol == 0 && !csum_fold(skb->csum)) ||
-		    !csum_tcpudp_magic(iph->saddr, iph->daddr,
+		    !csum_tcpudp_magic(RD16(iph->saddr), RD16(iph->daddr),
 				       skb->len - dataoff, protocol,
 				       skb->csum)) {
 			skb->ip_summed = CHECKSUM_UNNECESSARY;
@@ -179,7 +179,7 @@ __sum16 nf_ip_checksum(struct sk_buff *skb, unsigned int hook,
 		if (protocol == 0)
 			skb->csum = 0;
 		else
-			skb->csum = csum_tcpudp_nofold(iph->saddr, iph->daddr,
+			skb->csum = csum_tcpudp_nofold(RD16(iph->saddr), RD16(iph->daddr),
 						       skb->len - dataoff,
 						       protocol, 0);
 		csum = __skb_checksum_complete(skb);

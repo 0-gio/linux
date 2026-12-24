@@ -81,6 +81,13 @@ static void ohci_dump (struct ohci_hcd *ohci, int verbose);
 static int ohci_init (struct ohci_hcd *ohci);
 static void ohci_stop (struct usb_hcd *hcd);
 
+/* ADI's VOX160 USB host controller & Ikanos's iIKF68XX USB host controller 
+ * do not interface with PCI bus 
+ */
+#ifdef CONFIG_MACH_FUSIV
+#undef  CONFIG_PCI
+#endif
+
 #if defined(CONFIG_PM) || defined(CONFIG_PCI)
 static int ohci_restart (struct ohci_hcd *ohci);
 #endif
@@ -799,6 +806,17 @@ static irqreturn_t ohci_irq (struct usb_hcd *hcd)
 		ohci_writel(ohci, OHCI_INTR_RD | OHCI_INTR_RHSC,
 				&regs->intrstatus);
 
+#ifdef CONFIG_FUSIV_VX185
+		/* Workaround-2: Even if we have one 1.1 device connected,
+		 * set the CF bit to 0 so that port routing logic default
+		 * routes each port to OHCI controller.
+		 */
+		if (!(*(volatile unsigned long *)0xb90000ec & (0x01000000))) {
+			if ((*(volatile unsigned long *)0xb9110054 & 0x00000001) ||
+		    	    *(volatile unsigned long *)0xb9110058 & 0x00000001)
+				*(volatile unsigned long *)0xb9120050 &= 0xfffffffe;
+		}
+#endif		
 		/* NOTE: Vendors didn't always make the same implementation
 		 * choices for RHSC.  Many followed the spec; RHSC triggers
 		 * on an edge, like setting and maybe clearing a port status
@@ -1054,6 +1072,20 @@ MODULE_LICENSE ("GPL");
 #define PLATFORM_DRIVER		ohci_hcd_sh_driver
 #endif
 
+#ifdef CONFIG_FUSIV_VX160
+#include "ohci-vox160.c"
+#define PLATFORM_DRIVER		ohci_hcd_vox160_driver
+#endif
+
+#ifdef CONFIG_FUSIV_VX180
+#include "ohci-ikf68xx.c"
+#define PLATFORM_DRIVER		ohci_hcd_ikf68xx_driver
+#endif
+
+#ifdef CONFIG_FUSIV_VX185
+#include "ohci-ikf71xx.c"
+#define PLATFORM_DRIVER         ohci_hcd_ikf71xx_driver
+#endif
 
 #ifdef CONFIG_USB_OHCI_HCD_PPC_OF
 #include "ohci-ppc-of.c"

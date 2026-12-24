@@ -24,6 +24,10 @@
 /* leave room for NETLINK_DM (DM Events) */
 #define NETLINK_SCSITRANSPORT	18	/* SCSI Transports */
 #define NETLINK_ECRYPTFS	19
+#define NETLINK_TI_MPEG_ENCAP 20
+#ifdef CONFIG_MACH_FUSIV
+#define NETLINK_WLAN_SRM	20
+#endif
 
 #define MAX_LINKS 32		
 

@@ -174,6 +174,9 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 #endif
 	.max_addresses		= IPV6_MAX_ADDRESSES,
 	.accept_ra_defrtr	= 1,
+#ifdef CONFIG_IPV6_MULTIPLE_TABLES
+	.ra_defrtr_table    = RT6_TABLE_UNSPEC,
+#endif
 	.accept_ra_pinfo	= 1,
 #ifdef CONFIG_IPV6_ROUTER_PREF
 	.accept_ra_rtr_pref	= 1,
@@ -208,6 +211,9 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 #endif
 	.max_addresses		= IPV6_MAX_ADDRESSES,
 	.accept_ra_defrtr	= 1,
+#ifdef CONFIG_IPV6_MULTIPLE_TABLES
+	.ra_defrtr_table    = RT6_TABLE_UNSPEC,
+#endif
 	.accept_ra_pinfo	= 1,
 #ifdef CONFIG_IPV6_ROUTER_PREF
 	.accept_ra_rtr_pref	= 1,
@@ -1757,6 +1763,9 @@ static struct inet6_dev *addrconf_add_dev(struct net_device *dev)
 	if ((idev = ipv6_find_idev(dev)) == NULL)
 		return NULL;
 
+	if (idev->cnf.disable_ipv6)
+		return idev;
+
 	/* Add default multicast route */
 	addrconf_add_mroute(dev);
 
@@ -2355,6 +2364,9 @@ static void addrconf_dev_config(struct net_device *dev)
 	if (idev == NULL)
 		return;
 
+	if (idev->cnf.disable_ipv6)
+		return;
+
 	memset(&addr, 0, sizeof(struct in6_addr));
 	addr.s6_addr32[0] = htonl(0xFE800000);
 
@@ -2485,6 +2497,7 @@ static int addrconf_notify(struct notifier_block *this, unsigned long event,
 
 			if (idev) {
 				idev->if_flags |= IF_READY;
+				if (!idev->cnf.disable_ipv6)
 				run_pending = 1;
 			}
 		} else {
@@ -2506,7 +2519,8 @@ static int addrconf_notify(struct notifier_block *this, unsigned long event,
 					"link becomes ready\n",
 					dev->name);
 
-			run_pending = 1;
+			if (idev && !idev->cnf.disable_ipv6)
+				run_pending = 1;
 		}
 
 		switch(dev->type) {
@@ -2760,6 +2774,13 @@ static void addrconf_dad_kick(struct inet6_ifaddr *ifp)
 	else
 		rand_num = net_random() % (idev->cnf.rtr_solicit_delay ? : 1);
 
+	/* Adding delay since the messages seem to get missed by peer otherwise (as seen while tesing using
+	 * TAHI scripts for IPv6 Ready logo certification)
+	 */
+	//rand_num += 1 * HZ;
+	//TCK: Changed the wait time to 5 seconds to allow interface to come up completely before DADs
+	rand_num += (5*HZ);
+
 	ifp->probes = idev->cnf.dad_transmits;
 	addrconf_mod_timer(ifp, AC_DAD, rand_num);
 }
@@ -2873,10 +2894,18 @@ static void addrconf_dad_completed(struct inet6_ifaddr *ifp)
 	   start sending router solicitations.
 	 */
 
+#ifdef CONFIG_IPV6_CPE_RFC_6204
+	if ((ifp->idev->cnf.forwarding == 0 ||
+	     ifp->idev->cnf.forwarding == 2) &&
+	    ifp->idev->cnf.rtr_solicits > 0 &&
+	    (dev->flags&IFF_LOOPBACK) == 0 &&
+	    (ipv6_addr_type(&ifp->addr) & IPV6_ADDR_LINKLOCAL)) {
+#else
 	if (ifp->idev->cnf.forwarding == 0 &&
 	    ifp->idev->cnf.rtr_solicits > 0 &&
 	    (dev->flags&IFF_LOOPBACK) == 0 &&
 	    (ipv6_addr_type(&ifp->addr) & IPV6_ADDR_LINKLOCAL)) {
+#endif
 		/*
 		 *	If a host as already performed a random delay
 		 *	[...] as part of DAD [...] there is no need
@@ -3068,6 +3097,30 @@ int ipv6_chk_home_addr(struct net *net, struct in6_addr *addr)
 	read_unlock_bh(&addrconf_hash_lock);
 	return ret;
 }
+#endif
+
+#if defined(CONFIG_MACH_FUSIV)
+/* 
+ *    Get net device if v6 address is configured on any interface 
+ */
+struct net_device  *ipv6_dev_find(struct net *net, struct in6_addr *addr)
+{
+        struct net_device       *dev = NULL;
+        struct inet6_ifaddr * ifp;
+        u8 hash = ipv6_addr_hash(addr);
+        read_lock_bh(&addrconf_hash_lock);
+        for (ifp = inet6_addr_lst[hash]; ifp; ifp = ifp->lst_next) {
+                if (!net_eq(dev_net(ifp->idev->dev), net))
+                        continue;
+                if (ipv6_addr_equal(&ifp->addr, addr)) {
+                        dev = ifp->idev->dev; 
+                        break;
+                }
+        }
+        read_unlock_bh(&addrconf_hash_lock);
+        return dev;
+}
+EXPORT_SYMBOL(ipv6_dev_find);
 #endif
 
 /*
@@ -4176,6 +4229,16 @@ static struct addrconf_sysctl_table
 			.mode		=	0644,
 			.proc_handler	=	&proc_dointvec,
 		},
+#ifdef CONFIG_IPV6_MULTIPLE_TABLES
+		{
+			.ctl_name	=	NET_IPV6_RA_DEFRTR_TABLE,
+			.procname	=	"ra_defrtr_table",
+			.data		=	&ipv6_devconf.ra_defrtr_table,
+			.maxlen		=	sizeof(int),
+			.mode		=	0644,
+			.proc_handler	=	&proc_dointvec,
+	    },
+#endif
 		{
 			.ctl_name	=	NET_IPV6_ACCEPT_RA_PINFO,
 			.procname	=	"accept_ra_pinfo",

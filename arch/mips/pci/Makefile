@@ -52,3 +52,13 @@ obj-$(CONFIG_VICTOR_MPC30X)	+= fixup-mpc30x.o
 obj-$(CONFIG_ZAO_CAPCELLA)	+= fixup-capcella.o
 obj-$(CONFIG_WR_PPMC)		+= fixup-wrppmc.o
 obj-$(CONFIG_MIKROTIK_RB532)	+= pci-rc32434.o ops-rc32434.o fixup-rc32434.o
+obj-$(CONFIG_MACH_AR7240)	+= fixup-ar7240.o ops-ar7240.o pci-ar7240.o
+obj-$(CONFIG_AMAZON_S_PCI)	+= amazon_s_ops.o amazon_s_pci.o
+
+ifndef CONFIG_FUSIV_VX185
+	obj-$(CONFIG_MACH_FUSIV)	+= pci-fusiv.o
+else
+	obj-$(CONFIG_FUSIV_VX185)	+= pci-fusiv185.o
+endif
+
+include $(TOPDIR)//arch/mips/pci/Makefile.ifx

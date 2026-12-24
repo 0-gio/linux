@@ -104,6 +104,9 @@ config NF_CT_PROTO_DCCP
 
 	  If unsure, say 'N'.
 
+config NF_CT_PROTO_ESP
+	tristate 'IPSEC pass-through support'
+
 config NF_CT_PROTO_GRE
 	tristate
 
@@ -157,6 +160,49 @@ config NF_CONNTRACK_FTP
 	  which generalize ip_conntrack to support other layer 3 protocols.
 
 	  To compile it as a module, choose M here.  If unsure, say N.
+
+config IFX_NF_FIXES
+      tristate "IFX Fixes in FTP ALG"
+	  depends on NF_CONNTRACK_FTP && IFX_ADDON && IFX 
+	  default y
+	  help
+	    This is a fix to assign the mask for the port in the expectation structure .
+
+
+config NF_CONNTRACK_RTSP
+        tristate "RTSP protocol support"
+        depends on NF_CONNTRACK && IFX_ADDON && IFX 
+		help
+		  This option supports RTSP connection tracking and NAT .
+		  RTSP , Real time streaming protocol , is a protocol
+		  for use in streaming media systems which allows a client to
+		  remotely control a streaming media server .The default
+		  port for rtsp protocol is 554 on both UDP and TCP.
+		  
+		  To compile it as a module, choose M here.  If unsure, say N.
+
+config NF_CONNTRACK_TALK
+        tristate "TALK protocol support (EXPERIMENTAL) "
+        depends on NF_CONNTRACK && IFX_ADDON && IFX
+		help
+		  This option supports TALK protocol connection tracking and NAT .
+		  Talk was a program originally used for live text communication
+		  between different users of a single multi-user computer .
+		  
+		  To compile it as a module, choose M here.  If unsure, say N.
+		  
+config NF_CONNTRACK_MMS
+        tristate "MMS protocol support (EXPERIMENTAL) "
+        depends on NF_CONNTRACK && IFX_ADDON && IFX
+		help
+		  This option supports MMS protocol connection tracking and NAT .	
+		  Microsoft Media Server (MMS) protocol is used to transfer unicast
+		  data. MMS can be transported via UDP or TCP. If the Windows Media Player
+		  client cannot negotiate a reliable connection with MMS over UDP, 
+		  it will attempt connection over TCP. The MMS default port is UDP/TCP 1755.
+
+		  
+		  To compile it as a module, choose M here.  If unsure, say N.
 
 config NF_CONNTRACK_H323
 	tristate "H.323 protocol support"
@@ -596,6 +642,8 @@ config NETFILTER_XT_MATCH_HASHLIMIT
 	  destination address' or `500pps from any given source address'
 	  with a single rule.
 
+
+
 config NETFILTER_XT_MATCH_HELPER
 	tristate '"helper" match support'
 	depends on NF_CONNTRACK
@@ -855,6 +903,11 @@ config NETFILTER_XT_MATCH_U32
 	  Details and examples are in the kernel module source.
 
 endif # NETFILTER_XTABLES
+
+if LANTIQ
+#IFX plaform specific
+source "net/netfilter/Kconfig.ifx"
+endif
 
 endmenu
 

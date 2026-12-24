@@ -815,6 +815,12 @@ static int set_expected_rtp_rtcp(struct sk_buff *skb,
 	rtp_exp = nf_ct_expect_alloc(ct);
 	if (rtp_exp == NULL)
 		goto err1;
+
+	/* When there is SIP Proxy server, the expected RTP connection should be from 
+	 * the WAN user & not from Proxy server.Hence, changing the expectation to 
+	   be on 'any source IP'*/
+	saddr = NULL; 
+
 	nf_ct_expect_init(rtp_exp, class, nf_ct_l3num(ct), saddr, daddr,
 			  IPPROTO_UDP, NULL, &rtp_port);
 
