@@ -492,11 +492,11 @@ static __always_inline unsigned dquot_state_types(unsigned flags, unsigned flag)
 }
 
 #ifdef CONFIG_QUOTA_NETLINK_INTERFACE
-extern void quota_send_warning(struct kqid qid, dev_t dev,
-			       const char warntype);
+extern void quota_send_warning(struct kqid qid __maybe_unused, dev_t dev __maybe_unused,
+			       const char warntype __maybe_unused);
 #else
-static inline void quota_send_warning(struct kqid qid, dev_t dev,
-				      const char warntype)
+static inline void quota_send_warning(struct kqid qid __maybe_unused, dev_t dev __maybe_unused,
+				      const char warntype __maybe_unused)
 {
 	return;
 }

@@ -122,7 +122,11 @@ enum kprobe_slot_state {
 
 static void *alloc_insn_page(void)
 {
-	return module_alloc(PAGE_SIZE);
+	return module_alloc(PAGE_SIZE
+#if defined(CONFIG_AVM_ENHANCED)
+	, "kprobes" , module_alloc_type_page
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+		);
 }
 
 static void free_insn_page(void *page)

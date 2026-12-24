@@ -23,7 +23,7 @@ endif
 
 include scripts/Kbuild.include
 
-installdir    := $(INSTALL_HDR_PATH)/$(subst uapi/,,$(_dst))
+installdir    := $(INSTALL_HDR_PATH)/$(subst /uapi,,$(_dst))
 
 header-y      := $(sort $(header-y))
 subdirs       := $(patsubst %/,%,$(filter %/, $(header-y)))
@@ -107,7 +107,7 @@ __headersinst: $(subdirs) $(install-file)
 
 targets += $(install-file)
 $(install-file): scripts/headers_install.sh $(input-files1) $(input-files2) $(input-files3) FORCE
-	$(if $(unwanted),$(call cmd,remove),)
+	$(if $(subst include/uapi,,$(_dst)),$(if $(unwanted),$(call cmd,remove),))
 	$(if $(wildcard $(dir $@)),,$(shell mkdir -p $(dir $@)))
 	$(call if_changed,install)
 

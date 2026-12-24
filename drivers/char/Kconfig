@@ -590,6 +590,23 @@ config DEVPORT
 
 source "drivers/s390/char/Kconfig"
 
+source "drivers/char/avm_power/Kconfig"
+
+# AVM NET_TRACE Beginn
+source "drivers/char/avm_net_trace/Kconfig"
+# AVM NET_TRACE Ende
+
+# AVM SAMMEL Beginn
+source "drivers/char/avm_new/Kconfig"
+# AVM SAMMEL Ende
+
+# AVM TFFS Beginn
+source "drivers/char/tffs/Kconfig"
+# AVM TFFS Ende
+source "drivers/char/ubik2/Kconfig"
+source "drivers/char/dect_io/Kconfig"
+
+
 config MSM_SMD_PKT
 	bool "Enable device interface for some SMD packet ports"
 	default n

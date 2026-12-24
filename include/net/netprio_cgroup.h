@@ -39,7 +39,7 @@ static inline u32 task_netprioidx(struct task_struct *p)
 	return idx;
 }
 #else /* !CONFIG_CGROUP_NET_PRIO */
-static inline u32 task_netprioidx(struct task_struct *p)
+static inline u32 task_netprioidx(struct task_struct *p __maybe_unused)
 {
 	return 0;
 }

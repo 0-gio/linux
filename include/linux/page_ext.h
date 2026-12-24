@@ -64,11 +64,11 @@ struct page_ext *lookup_page_ext(struct page *page);
 #else /* !CONFIG_PAGE_EXTENSION */
 struct page_ext;
 
-static inline void pgdat_page_ext_init(struct pglist_data *pgdat)
+static inline void pgdat_page_ext_init(struct pglist_data *pgdat __maybe_unused)
 {
 }
 
-static inline struct page_ext *lookup_page_ext(struct page *page)
+static inline struct page_ext *lookup_page_ext(struct page *page __maybe_unused)
 {
 	return NULL;
 }

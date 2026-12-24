@@ -1,6 +1,9 @@
 # UAPI Header export list
 header-y += ipset/
+
+header-y += nf_conntrack_pt.h
 header-y += nf_conntrack_common.h
+header-y += nf_conntrack_pt.h
 header-y += nf_conntrack_ftp.h
 header-y += nf_conntrack_sctp.h
 header-y += nf_conntrack_tcp.h

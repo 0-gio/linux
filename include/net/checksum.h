@@ -94,7 +94,7 @@ csum_block_add(__wsum csum, __wsum csum2, int offset)
 }
 
 static inline __wsum
-csum_block_add_ext(__wsum csum, __wsum csum2, int offset, int len)
+csum_block_add_ext(__wsum csum, __wsum csum2, int offset, int len __maybe_unused)
 {
 	return csum_block_add(csum, csum2, offset);
 }

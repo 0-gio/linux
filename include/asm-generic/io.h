@@ -825,7 +825,7 @@ static inline void *xlate_dev_mem_ptr(phys_addr_t addr)
 
 #ifndef unxlate_dev_mem_ptr
 #define unxlate_dev_mem_ptr unxlate_dev_mem_ptr
-static inline void unxlate_dev_mem_ptr(phys_addr_t phys, void *addr)
+static inline void unxlate_dev_mem_ptr(phys_addr_t phys __maybe_unused, void *addr __maybe_unused)
 {
 }
 #endif

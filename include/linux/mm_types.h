@@ -196,6 +196,9 @@ struct page {
 #ifdef LAST_CPUPID_NOT_IN_PAGE_FLAGS
 	int _last_cpupid;
 #endif
+#if defined(CONFIG_AVM_PAGE_TRACE)
+	unsigned long current_pc;
+#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 }
 /*
  * The struct page can be forced to be double word aligned so that atomic ops
@@ -459,7 +462,7 @@ struct mm_struct {
 #endif
 };
 
-static inline void mm_init_cpumask(struct mm_struct *mm)
+static inline void mm_init_cpumask(struct mm_struct *mm __maybe_unused)
 {
 #ifdef CONFIG_CPUMASK_OFFSTACK
 	mm->cpu_vm_mask_var = &mm->cpumask_allocation;
@@ -502,14 +505,14 @@ static inline void clear_tlb_flush_pending(struct mm_struct *mm)
 	mm->tlb_flush_pending = false;
 }
 #else
-static inline bool mm_tlb_flush_pending(struct mm_struct *mm)
+static inline bool mm_tlb_flush_pending(struct mm_struct *mm __maybe_unused)
 {
 	return false;
 }
-static inline void set_tlb_flush_pending(struct mm_struct *mm)
+static inline void set_tlb_flush_pending(struct mm_struct *mm __maybe_unused)
 {
 }
-static inline void clear_tlb_flush_pending(struct mm_struct *mm)
+static inline void clear_tlb_flush_pending(struct mm_struct *mm __maybe_unused)
 {
 }
 #endif

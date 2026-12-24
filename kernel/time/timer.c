@@ -42,6 +42,9 @@
 #include <linux/sched/sysctl.h>
 #include <linux/slab.h>
 #include <linux/compat.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#include <linux/avm_profile.h>
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #include <asm/uaccess.h>
 #include <asm/unistd.h>
@@ -1218,11 +1221,23 @@ static inline void __run_timers(struct tvec_base *base)
 
 			if (irqsafe) {
 				spin_unlock(&base->lock);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+				avm_simple_profiling_log(avm_profile_data_type_timer_begin, (unsigned int)fn, (unsigned int)data);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				call_timer_fn(timer, fn, data);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+				avm_simple_profiling_log(avm_profile_data_type_timer_end, (unsigned int)fn, (unsigned int)data);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				spin_lock(&base->lock);
 			} else {
 				spin_unlock_irq(&base->lock);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+				avm_simple_profiling_log(avm_profile_data_type_timer_begin, (unsigned int)fn, (unsigned int)data);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				call_timer_fn(timer, fn, data);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+				avm_simple_profiling_log(avm_profile_data_type_timer_end, (unsigned int)fn, (unsigned int)data);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				spin_lock_irq(&base->lock);
 			}
 		}

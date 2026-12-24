@@ -78,6 +78,11 @@
 
 	__HEAD
 ENTRY(stext)
+	b real_entry
+	.long	__atags
+	.long	__avm_kernel_config_start
+
+real_entry:
  ARM_BE8(setend	be )			@ ensure we are in BE8 mode
 
  THUMB(	adr	r9, BSYM(1f)	)	@ Kernel is always entered in ARM.
@@ -273,6 +278,7 @@ __create_page_tables:
 	sub	r4, r4, #4			@ Fixup page table pointer
 						@ for 64-bit descriptors
 #endif
+
 
 #ifdef CONFIG_DEBUG_LL
 #if !defined(CONFIG_DEBUG_ICEDCC) && !defined(CONFIG_DEBUG_SEMIHOSTING)
@@ -708,5 +714,10 @@ __pv_offset:
 	.quad	0
 	.size	__pv_offset, . -__pv_offset
 #endif
+
+	.data
+	.globl	__atags
+__atags:
+	.space	0x4000
 
 #include "head-common.S"

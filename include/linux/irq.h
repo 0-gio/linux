@@ -427,8 +427,8 @@ extern int irq_set_affinity_locked(struct irq_data *data,
 void irq_move_irq(struct irq_data *data);
 void irq_move_masked_irq(struct irq_data *data);
 #else
-static inline void irq_move_irq(struct irq_data *data) { }
-static inline void irq_move_masked_irq(struct irq_data *data) { }
+static inline void irq_move_irq(struct irq_data *data __maybe_unused) { }
+static inline void irq_move_masked_irq(struct irq_data *data __maybe_unused) { }
 #endif
 
 extern int no_irq_affinity;
@@ -848,8 +848,8 @@ static inline void irq_gc_unlock(struct irq_chip_generic *gc)
 	raw_spin_unlock(&gc->lock);
 }
 #else
-static inline void irq_gc_lock(struct irq_chip_generic *gc) { }
-static inline void irq_gc_unlock(struct irq_chip_generic *gc) { }
+static inline void irq_gc_lock(struct irq_chip_generic *gc __attribute__((unused))) { }
+static inline void irq_gc_unlock(struct irq_chip_generic *gc __attribute__((unused))) { }
 #endif
 
 /*

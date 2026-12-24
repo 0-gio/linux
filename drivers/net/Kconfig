@@ -381,4 +381,7 @@ config VMXNET3
 
 source "drivers/net/hyperv/Kconfig"
 
+source "drivers/net/nlaudio/Kconfig"
+
+source "drivers/net/eth_oam/Kconfig"
 endif # NETDEVICES

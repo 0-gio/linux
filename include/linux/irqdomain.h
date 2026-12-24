@@ -320,9 +320,9 @@ static inline bool irq_domain_is_hierarchy(struct irq_domain *domain)
 #endif	/* CONFIG_IRQ_DOMAIN_HIERARCHY */
 
 #else /* CONFIG_IRQ_DOMAIN */
-static inline void irq_dispose_mapping(unsigned int virq) { }
-static inline void irq_domain_activate_irq(struct irq_data *data) { }
-static inline void irq_domain_deactivate_irq(struct irq_data *data) { }
+static inline void irq_dispose_mapping(unsigned int virq __attribute__((unused))) { }
+static inline void irq_domain_activate_irq(struct irq_data *data __attribute__((unused))) { }
+static inline void irq_domain_deactivate_irq(struct irq_data *data __attribute__((unused))) { }
 #endif /* !CONFIG_IRQ_DOMAIN */
 
 #endif /* _LINUX_IRQDOMAIN_H */

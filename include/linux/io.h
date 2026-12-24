@@ -100,13 +100,13 @@ void devm_ioremap_release(struct device *dev, void *res);
  * to have no effect.
  */
 #ifndef arch_phys_wc_add
-static inline int __must_check arch_phys_wc_add(unsigned long base,
-						unsigned long size)
+static inline int __must_check arch_phys_wc_add(unsigned long base __maybe_unused,
+						unsigned long size __maybe_unused)
 {
 	return 0;  /* It worked (i.e. did nothing). */
 }
 
-static inline void arch_phys_wc_del(int handle)
+static inline void arch_phys_wc_del(int handle __maybe_unused)
 {
 }
 

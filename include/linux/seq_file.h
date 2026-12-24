@@ -138,7 +138,7 @@ int seq_put_decimal_ull(struct seq_file *m, char delimiter,
 int seq_put_decimal_ll(struct seq_file *m, char delimiter,
 			long long num);
 
-static inline struct user_namespace *seq_user_ns(struct seq_file *seq)
+static inline struct user_namespace *seq_user_ns(struct seq_file *seq __maybe_unused)
 {
 #ifdef CONFIG_USER_NS
 	return seq->user_ns;

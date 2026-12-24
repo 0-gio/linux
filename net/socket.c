@@ -892,6 +892,9 @@ static long sock_ioctl(struct file *file, unsigned cmd, unsigned long arg)
 	void __user *argp = (void __user *)arg;
 	int pid, err;
 	struct net *net;
+#ifdef CONFIG_AVM_SK_TC_INDEX
+	unsigned long tc_index;
+#endif
 
 	sock = file->private_data;
 	sk = sock->sk;
@@ -953,6 +956,21 @@ static long sock_ioctl(struct file *file, unsigned cmd, unsigned long arg)
 				err = dlci_ioctl_hook(cmd, argp);
 			mutex_unlock(&dlci_ioctl_mutex);
 			break;
+
+#ifdef CONFIG_AVM_SK_TC_INDEX
+		case SIOCSET_TC_INDEX:
+			err = -EFAULT;
+			if (get_user(tc_index, (unsigned long __user *)argp))
+				break;
+			sock->sk->sk_tc_index = tc_index;
+			err = 0;
+			break;
+
+		case SIOCGET_TC_INDEX:
+			err = put_user(sock->sk->sk_tc_index, (unsigned long __user *)argp);
+			break;
+#endif
+
 		default:
 			err = sock_do_ioctl(net, sock, cmd, arg);
 			break;
@@ -2901,6 +2919,10 @@ static int dev_ifsioc(struct net *net, struct socket *sock,
 		case SIOCGIFTXQLEN:
 		case SIOCGMIIPHY:
 		case SIOCGMIIREG:
+#if defined(CONFIG_BCM_KF_WANDEV)
+		case SIOCGIFTRANSSTART:
+		case SIOCDEVISWANDEV:
+#endif
 			if (copy_in_user(uifr32, uifr, sizeof(*uifr32)))
 				err = -EFAULT;
 			break;
@@ -3138,6 +3160,13 @@ static int compat_sock_ioctl_trans(struct file *file, struct socket *sock,
 	case SIOCGMIIPHY:
 	case SIOCGMIIREG:
 	case SIOCSMIIREG:
+#if defined(CONFIG_BCM_KF_MISC_IOCTLS)
+	case SIOCGIFTRANSSTART:
+	case SIOCCIFSTATS:
+#endif
+#if defined(CONFIG_BCM_KF_WANDEV)
+	case SIOCDEVISWANDEV:
+#endif
 		return dev_ifsioc(net, sock, cmd, argp);
 
 	case SIOCSARP:

@@ -329,7 +329,7 @@ struct neigh_parms *neigh_parms_alloc(struct net_device *dev,
 void neigh_parms_release(struct neigh_table *tbl, struct neigh_parms *parms);
 
 static inline
-struct net *neigh_parms_net(const struct neigh_parms *parms)
+struct net *neigh_parms_net(const struct neigh_parms *parms __maybe_unused)
 {
 	return read_pnet(&parms->net);
 }
@@ -346,7 +346,7 @@ struct pneigh_entry *__pneigh_lookup(struct neigh_table *tbl, struct net *net,
 int pneigh_delete(struct neigh_table *tbl, struct net *net, const void *key,
 		  struct net_device *dev);
 
-static inline struct net *pneigh_net(const struct pneigh_entry *pneigh)
+static inline struct net *pneigh_net(const struct pneigh_entry *pneigh __maybe_unused)
 {
 	return read_pnet(&pneigh->net);
 }

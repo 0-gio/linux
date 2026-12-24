@@ -466,7 +466,7 @@ do {								\
 #ifdef CONFIG_TRACE_IRQFLAGS
 extern void print_irqtrace_events(struct task_struct *curr);
 #else
-static inline void print_irqtrace_events(struct task_struct *curr)
+static inline void print_irqtrace_events(struct task_struct *curr __attribute__((unused)))
 {
 }
 #endif
@@ -535,7 +535,7 @@ do {									\
 void lockdep_rcu_suspicious(const char *file, const int line, const char *s);
 #else
 static inline void
-lockdep_rcu_suspicious(const char *file, const int line, const char *s)
+lockdep_rcu_suspicious(const char *file __maybe_unused, const int line __maybe_unused, const char *s __maybe_unused)
 {
 }
 #endif
