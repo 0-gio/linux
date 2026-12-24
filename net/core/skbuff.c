@@ -72,9 +72,16 @@
 #include <linux/uaccess.h>
 #include <trace/events/skb.h>
 #include <linux/highmem.h>
+#include "ecnt_net_core.h"
 #include <linux/capability.h>
 #include <linux/user_namespace.h>
 #include <linux/indirect_call_wrapper.h>
+#include <avm/pa/avm_pa.h>
+
+#include <linux/oom.h>
+#include <linux/ctype.h>
+#include <avm/sammel/debug.h>
+#include <avm/enh/semi_seq.h>
 
 #include "datagram.h"
 #include "sock_destructor.h"
@@ -188,6 +195,10 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	u8 *data;
 	bool pfmemalloc;
 
+#if defined(CONFIG_ARCH_ECONET) && defined(CONFIG_ZONE_DMA)
+	gfp_mask |= GFP_DMA;
+#endif
+
 	cache = (flags & SKB_ALLOC_FCLONE)
 		? skbuff_fclone_cache : skbuff_head_cache;
 
@@ -198,6 +209,14 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	skb = kmem_cache_alloc_node(cache, gfp_mask & ~__GFP_DMA, node);
 	if (!skb)
 		goto out;
+/*(hook) code in IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR) should merge when kernel upgrade*/
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	/*if number of skb reach the max number,go to nodata*/
+	if (atomic_read(&g_used_skb_num) > g_max_skb_num) {
+		goto nodata;
+	}
+#endif
+
 	prefetchw(skb);
 
 	/* We do our best to align skb_shared_info on a separate cache
@@ -216,6 +235,13 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	 */
 	size = SKB_WITH_OVERHEAD(ksize(data));
 	prefetchw(data + size);
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	/*alloc successfully*/
+	atomic_inc(&g_used_skb_num);
+	if (peak_skb_num < atomic_read(&g_used_skb_num)) {
+		peak_skb_num = atomic_read(&g_used_skb_num);
+	}
+#endif
 
 	/*
 	 * Only clear those fields we need to clear, not those that we will
@@ -282,6 +308,14 @@ static struct sk_buff *__build_skb_around(struct sk_buff *skb,
 	memset(shinfo, 0, offsetof(struct skb_shared_info, dataref));
 	atomic_set(&shinfo->dataref, 1);
 
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	/*alloc successfully*/
+	atomic_inc(&g_used_skb_num);
+	if (peak_skb_num < atomic_read(&g_used_skb_num)) {
+		peak_skb_num = atomic_read(&g_used_skb_num);
+	}
+#endif
+
 	return skb;
 }
 
@@ -307,6 +341,13 @@ static struct sk_buff *__build_skb_around(struct sk_buff *skb,
 struct sk_buff *__build_skb(void *data, unsigned int frag_size)
 {
 	struct sk_buff *skb;
+
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	/*if number of skb reach the max number,go to nodata*/
+	if (atomic_read(&g_used_skb_num) > g_max_skb_num) {
+		return NULL;
+	}
+#endif
 
 	skb = kmem_cache_alloc(skbuff_head_cache, GFP_ATOMIC);
 	if (unlikely(!skb))
@@ -599,9 +640,13 @@ static void skb_free_head(struct sk_buff *skb)
 		skb_free_frag(head);
 	else
 		kfree(head);
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	/*sub used skb number*/
+	atomic_dec(&g_used_skb_num);
+#endif
 }
 
-static void skb_release_data(struct sk_buff *skb)
+void skb_release_data(struct sk_buff *skb)
 {
 	struct skb_shared_info *shinfo = skb_shinfo(skb);
 	int i;
@@ -620,11 +665,10 @@ static void skb_release_data(struct sk_buff *skb)
 	skb_zcopy_clear(skb, true);
 	skb_free_head(skb);
 }
-
 /*
  *	Free an skbuff by memory without cleaning the state.
  */
-static void kfree_skbmem(struct sk_buff *skb)
+void kfree_skbmem(struct sk_buff *skb)
 {
 	struct sk_buff_fclones *fclones;
 
@@ -665,6 +709,24 @@ void skb_release_head_state(struct sk_buff *skb)
 	nf_conntrack_put(skb_nfct(skb));
 #endif
 	skb_ext_put(skb);
+#if defined(CONFIG_AVM_PA_GENERIC_CT)
+	generic_ct_put(SKB_GENERIC_CT(skb));
+#endif
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	if (skb->skb_recycling_ind == SKBMGR_INDICATION) {
+		atomic_dec(&skbmgr_alloc_no);
+		skb->skb_recycling_ind = 0;
+	} else if (skb->skb_recycling_ind == SKBMGR_4K_INDICATION) {
+		atomic_dec(&skbmgr_4k_alloc_no);
+		skb->skb_recycling_ind = 0;
+	}
+#if IS_ENABLED(CONFIG_TCSUPPORT_LRO_ENABLE)
+	else if (skb->skb_recycling_ind == SKBMGR_LRO_INDICATION) {
+		atomic_dec(&skbmgr_lro_alloc_no);
+		skb->skb_recycling_ind = 0;
+	}
+#endif
+#endif
 }
 
 /* Free everything but the sk_buff shell. */
@@ -686,7 +748,20 @@ static void skb_release_all(struct sk_buff *skb)
 
 void __kfree_skb(struct sk_buff *skb)
 {
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	skb_release_head_state(skb);
+
+	if (skb->skb_recycling_callback) {
+		if ((*skb->skb_recycling_callback)(skb)) {
+			return;
+		}
+	}
+	skb->skb_recycling_callback = NULL;
+	if (likely(skb->head))
+		skb_release_data(skb);
+#else
 	skb_release_all(skb);
+#endif
 	kfree_skbmem(skb);
 }
 EXPORT_SYMBOL(__kfree_skb);
@@ -859,7 +934,25 @@ EXPORT_SYMBOL(consume_skb);
 void __consume_stateless_skb(struct sk_buff *skb)
 {
 	trace_consume_skb(skb);
+
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	if (skb->skb_recycling_ind == SKBMGR_INDICATION) {
+		atomic_dec(&skbmgr_alloc_no);
+		skb->skb_recycling_ind = 0;
+	} else if (skb->skb_recycling_ind == SKBMGR_4K_INDICATION) {
+		atomic_dec(&skbmgr_4k_alloc_no);
+		skb->skb_recycling_ind = 0;
+	}
+#if IS_ENABLED(CONFIG_TCSUPPORT_LRO_ENABLE)
+	else if (skb->skb_recycling_ind == SKBMGR_LRO_INDICATION) {
+		atomic_dec(&skbmgr_lro_alloc_no);
+		skb->skb_recycling_ind = 0;
+	}
+#endif
+#endif
+
 	skb_release_data(skb);
+
 	kfree_skbmem(skb);
 }
 
@@ -969,6 +1062,9 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	CHECK_SKB_FIELD(inner_network_header);
 	CHECK_SKB_FIELD(inner_mac_header);
 	CHECK_SKB_FIELD(mark);
+#if IS_ENABLED(CONFIG_AVM_SKB_MARK)
+	CHECK_SKB_FIELD(fritz_os_mark);
+#endif
 #ifdef CONFIG_NETWORK_SECMARK
 	CHECK_SKB_FIELD(secmark);
 #endif
@@ -982,6 +1078,20 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	CHECK_SKB_FIELD(tc_index);
 #endif
 
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	if (new->skb_recycling_ind == SKBMGR_INDICATION) {
+		atomic_dec(&skbmgr_alloc_no);
+	} else if (new->skb_recycling_ind == SKBMGR_4K_INDICATION) {
+		atomic_dec(&skbmgr_4k_alloc_no);
+	}
+#if IS_ENABLED(CONFIG_TCSUPPORT_LRO_ENABLE)
+	else if (new->skb_recycling_ind == SKBMGR_LRO_INDICATION) {
+		atomic_dec(&skbmgr_lro_alloc_no);
+	}
+#endif
+	new->skb_recycling_ind = 0;
+	new->skb_recycling_callback = NULL;
+#endif
 }
 
 /*
@@ -995,6 +1105,12 @@ static struct sk_buff *__skb_clone(struct sk_buff *n, struct sk_buff *skb)
 	n->next = n->prev = NULL;
 	n->sk = NULL;
 	__copy_skb_header(n, skb);
+	/* Not to be copied by __copy_skb_header(). __copy_skb_header() is used
+	 * during segmentation. Copies created by that function may not inherit
+	 * the same pkt_info because avm_pa cannot tell them apart.
+	 */
+	if (IS_ENABLED(CONFIG_AVM_PA))
+		memcpy(AVM_PKT_INFO(n), AVM_PKT_INFO(skb), sizeof(struct avm_pa_pkt_info));
 
 	C(len);
 	C(data_len);
@@ -1005,6 +1121,11 @@ static struct sk_buff *__skb_clone(struct sk_buff *n, struct sk_buff *skb)
 	n->peeked = 0;
 	C(pfmemalloc);
 	n->destructor = NULL;
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	n->skb_recycling_callback = NULL;
+	n->skb_recycling_ind = 0;
+	skb->skb_recycling_callback = NULL;
+#endif
 	C(tail);
 	C(end);
 	C(head);
@@ -1485,6 +1606,12 @@ EXPORT_SYMBOL(skb_headers_offset_update);
 void skb_copy_header(struct sk_buff *new, const struct sk_buff *old)
 {
 	__copy_skb_header(new, old);
+	/* Not to be copied by __copy_skb_header(). __copy_skb_header() is used
+	 * during segmentation. Copies created by that function may not inherit
+	 * the same pkt_info because avm_pa cannot tell them apart.
+	 */
+	if (IS_ENABLED(CONFIG_AVM_PA))
+		memcpy(AVM_PKT_INFO(new), AVM_PKT_INFO(old), sizeof(struct avm_pa_pkt_info));
 
 	skb_shinfo(new)->gso_size = skb_shinfo(old)->gso_size;
 	skb_shinfo(new)->gso_segs = skb_shinfo(old)->gso_segs;
@@ -1631,6 +1758,12 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 
 	BUG_ON(skb_shared(skb));
 
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	/*the skb num reach the max number,go to nodata*/
+	if (atomic_read(&g_used_skb_num) > g_max_skb_num)
+		goto nodata;
+#endif
+
 	size = SKB_DATA_ALIGN(size);
 
 	if (skb_pfmemalloc(skb))
@@ -1639,6 +1772,10 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 			       gfp_mask, NUMA_NO_NODE, NULL);
 	if (!data)
 		goto nodata;
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	/*add skb num*/
+	atomic_inc(&g_used_skb_num);
+#endif
 	size = SKB_WITH_OVERHEAD(ksize(data));
 
 	/* Copy only real data... and, alas, header. This should be
@@ -1665,6 +1802,9 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 
 		if (skb_has_frag_list(skb))
 			skb_clone_fraglist(skb);
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+		skb->skb_recycling_callback = NULL;
+#endif
 
 		skb_release_data(skb);
 	} else {
@@ -3918,6 +4058,7 @@ normal:
 		tail = nskb;
 
 		__copy_skb_header(nskb, head_skb);
+		avm_pa_copy_gso(nskb, head_skb);
 
 		skb_headers_offset_update(nskb, skb_headroom(nskb) - headroom);
 		skb_reset_mac_len(nskb);
@@ -4237,6 +4378,7 @@ static void skb_extensions_init(void) {}
 
 void __init skb_init(void)
 {
+	ecnt_skb_init();
 	skbuff_head_cache = kmem_cache_create_usercopy("skbuff_head_cache",
 					      sizeof(struct sk_buff),
 					      0,
@@ -4250,6 +4392,9 @@ void __init skb_init(void)
 						SLAB_HWCACHE_ALIGN|SLAB_PANIC,
 						NULL);
 	skb_extensions_init();
+#if defined(CONFIG_AVM_PA_GENERIC_CT)
+	generic_ct_init();
+#endif
 }
 
 static int
@@ -5219,7 +5364,10 @@ void skb_scrub_packet(struct sk_buff *skb, bool xnet)
 	skb->ignore_df = 0;
 	skb_dst_drop(skb);
 	skb_ext_reset(skb);
-	nf_reset_ct(skb);
+	/* TMA/MQU 20170411: Is this the right thing for namespace
+	 * changes? We think so. See JZ-30001.
+	 */
+	nf_reset_no_generic_ct(skb);
 	nf_reset_trace(skb);
 
 #ifdef CONFIG_NET_SWITCHDEV
@@ -5377,7 +5525,7 @@ bool skb_gso_validate_mac_len(const struct sk_buff *skb, unsigned int len)
 }
 EXPORT_SYMBOL_GPL(skb_gso_validate_mac_len);
 
-static struct sk_buff *skb_reorder_vlan_header(struct sk_buff *skb)
+struct sk_buff *skb_reorder_vlan_header(struct sk_buff *skb)
 {
 	int mac_len, meta_len;
 	void *meta;
@@ -5422,6 +5570,7 @@ struct sk_buff *skb_vlan_untag(struct sk_buff *skb)
 
 	vhdr = (struct vlan_hdr *)skb->data;
 	vlan_tci = ntohs(vhdr->h_vlan_TCI);
+	ecnt_vlan_untag_inline_hook(skb, vlan_tci);
 	__vlan_hwaccel_put_tag(skb, skb->protocol, vlan_tci);
 
 	skb_pull_rcsum(skb, VLAN_HLEN);
@@ -6220,3 +6369,433 @@ free_now:
 }
 EXPORT_SYMBOL(__skb_ext_put);
 #endif /* CONFIG_SKB_EXTENSIONS */
+
+#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
+enum track_type {
+	PROTOCOL,
+	VLAN,
+	NET_DEVICE,
+	SOCKET,
+	IIF,
+	LEN,
+	DESTRUCTOR,
+#ifdef CONFIG_AVM_PA
+	INGRESS_PID,
+	EGRESS_PID,
+#endif
+	__MAX_TRACK_TYPE__
+};
+
+enum format_type { PROTO, SYMBOL, SKBLEN, NETDEV, SLAB };
+
+struct track_list {
+	unsigned long id;
+	unsigned long count;
+};
+
+#define TRACK_LIST_ENTRIES 32
+
+struct track {
+	enum format_type format;
+	struct track_list list[TRACK_LIST_ENTRIES];
+};
+
+#define TRACK(t, f)	\
+	[t] = { .format = f }
+
+static struct track skb_tracks[__MAX_TRACK_TYPE__] = {
+	TRACK(PROTOCOL, PROTO),
+	TRACK(VLAN, PROTO),
+	TRACK(NET_DEVICE, NETDEV),
+	TRACK(SOCKET, SLAB),
+	TRACK(IIF, PROTO),
+	TRACK(LEN, SKBLEN),
+	TRACK(DESTRUCTOR, SYMBOL),
+#ifdef CONFIG_AVM_PA
+	TRACK(INGRESS_PID, PROTO),
+	TRACK(EGRESS_PID, PROTO),
+#endif
+};
+
+static char devname[TRACK_LIST_ENTRIES][IFNAMSIZ];
+
+/* Carefully copy the name of dev to devname. Copy only, if the address is valid
+ * and the name is not longer than IFNAMSIZ. The id of the name is
+ * (index into devname) + 1.
+ */
+static int devname_to_id(struct net_device *dev)
+{
+	char devname_tmp[IFNAMSIZ];
+	const char *p = dev->name;
+	size_t i;
+
+	if (!virt_addr_valid(p))
+		return dev ? -EINVAL : 0;
+
+	if (!virt_addr_valid(p + IFNAMSIZ - 1))
+		return -EINVAL;
+
+	if (!PageSlab(virt_to_head_page(p)))
+		/* support only kmalloc-alloced devices */
+		return -EINVAL;
+
+	for (i = 0; i < IFNAMSIZ && isascii(*p); i++, p++) {
+		devname_tmp[i] = *p;
+		if (!*p)
+			break;
+	}
+
+	if (*p)
+		return -EINVAL;
+
+	for (i = 0; i < ARRAY_SIZE(devname); i++) {
+		if (!devname[i][0])
+			break;
+
+		if (strncmp(devname[i], devname_tmp, IFNAMSIZ) == 0)
+			/* entry found */
+			return i + 1;
+	}
+
+	if (i < ARRAY_SIZE(devname)) {
+		/* append */
+		strncpy(devname[i], devname_tmp, IFNAMSIZ);
+		return i + 1;
+	}
+
+	return -ENOMEM;
+}
+
+/* clean data and put refs for netdevices */
+static void clean_skb_tracks(void)
+{
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(skb_tracks); i++)
+		memset(&skb_tracks[i].list, 0,
+		       sizeof(skb_tracks[i].list));
+
+	memset(&devname, 0, sizeof(devname));
+}
+
+static int count_skb_id(unsigned long id, struct track *track)
+{
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(track->list); i++) {
+		if (track->list[i].id == id ||
+		    track->list[i].count == 0) {
+			track->list[i].id = id;
+			track->list[i].count++;
+			return 0;
+		}
+	}
+
+	return -ENOMEM;
+}
+
+/* Count all skbs with valid sk or sk == null. Careful try to get
+ * slab-cachepool-name-pointer as id if sk == slab
+ */
+static void track_socket(struct sk_buff *skb, struct track *track)
+{
+	void *sk = READ_ONCE(skb->sk);
+	struct page *page;
+
+	if (!sk) {
+		count_skb_id(0, track);
+		return;
+	}
+
+	if (!virt_addr_valid(sk)) {
+		count_skb_id(-EINVAL, track);
+		return;
+	}
+
+	page = virt_to_head_page(sk);
+	if (virt_addr_valid(page) && PageSlab(page)) {
+		struct kmem_cache *s = page->slab_cache;
+
+		if (virt_addr_valid(s) && virt_addr_valid(kmem_cache_name(s))) {
+			count_skb_id((unsigned long)kmem_cache_name(s), track);
+			return;
+		}
+	}
+
+	count_skb_id(-EINVAL, track);
+}
+
+#define PACKET_LEN_AREA  (ETH_FRAME_LEN + ETH_FCS_LEN)
+#define PACKET_LEN_OFFSET SKB_DATA_ALIGN(sizeof(struct skb_shared_info))
+
+/* count all skb len (areas) */
+static void track_len(struct sk_buff *skb, struct track *track)
+{
+	unsigned int len = skb->len;
+
+	if (len >= PACKET_LEN_OFFSET) {
+		len -= PACKET_LEN_OFFSET;
+		count_skb_id((len / PACKET_LEN_AREA) + 1, track);
+		return;
+	}
+
+	count_skb_id(0, track);
+}
+
+/* callback for all pending skb's */
+static int on_skb(void *ref, void *p)
+{
+	unsigned long *total_skbs = (unsigned long *)ref;
+	struct sk_buff *skb = (struct sk_buff *)p;
+
+	/* count all skb with same protocol */
+	count_skb_id(skb->protocol, &skb_tracks[PROTOCOL]);
+
+	/* count all skb with same vlan_proto */
+	count_skb_id(skb->vlan_proto, &skb_tracks[VLAN]);
+
+	/* count all skb with same netdev
+	 * set reference for netdevice because we have to access
+	 * to the name later
+	 */
+	count_skb_id(devname_to_id(skb->dev), &skb_tracks[NET_DEVICE]);
+
+	track_socket(skb, &skb_tracks[SOCKET]);
+
+	/* count all skb with skb_iif */
+	count_skb_id(skb->skb_iif, &skb_tracks[IIF]);
+
+	track_len(skb, &skb_tracks[LEN]);
+
+	/* count all skb's with same destructor */
+	count_skb_id((unsigned long)skb->destructor, &skb_tracks[DESTRUCTOR]);
+
+#ifdef CONFIG_AVM_PA
+	/* count all skb with pktinfo.ingress_pid_handle */
+	count_skb_id(AVM_PKT_INFO(skb)->ingress_pid_handle,
+		     &skb_tracks[INGRESS_PID]);
+
+	/* count all skb with pktinfo.egress_pid_handle */
+	count_skb_id(AVM_PKT_INFO(skb)->egress_pid_handle,
+		     &skb_tracks[EGRESS_PID]);
+#endif
+
+	*total_skbs += 1;
+#if 0
+	if (skb->protocol)
+		pr_err("%s: (ref=%p) %p: ts=%llu netdev:%s destructor=%pS protocol=%x vlan_proto=%x mac=%pM avm_pa: pid=%x hsession=%x\n",
+		       __func__,
+		       ref,
+		       skb,
+		       skb_get_ktime(skb).tv64,
+		       skb->dev ? netdev_name(skb->dev) : "?",
+		       skb->destructor,
+		       skb->protocol,
+		       skb->vlan_proto,
+		       skb_mac_header(skb),
+		       AVM_PKT_INFO(skb)->ingress_pid_handle,
+		       AVM_PKT_INFO(skb)->session_handle);
+#endif
+	return 0;
+}
+
+static const char *track_type_str[__MAX_TRACK_TYPE__] = {
+	[PROTOCOL] = "protocol",
+	[VLAN] = "vlan",
+	[NET_DEVICE] = "netdev",
+	[SOCKET] = "socket",
+	[IIF] = "skb_iif",
+	[LEN] = "len",
+	[DESTRUCTOR] = "destructor",
+#ifdef CONFIG_AVM_PA
+	[INGRESS_PID] = "avm_pa_ingress_pid",
+	[EGRESS_PID] = "avm_pa_egress_pid",
+#endif
+};
+
+static inline const char *track_type_to_str(enum track_type t)
+{
+	if (t < 0 || t >= __MAX_TRACK_TYPE__)
+		return "unknown track type";
+
+	return track_type_str[t];
+}
+
+static const char *netdev_id_to_str(unsigned long id)
+{
+	if (!id)
+		return "no-dev";
+
+	if (id == (unsigned long)-ENOMEM)
+		return "devlist-full";
+
+	if (id == (unsigned long)-EINVAL)
+		return "dev-freed";
+
+	if (id <= ARRAY_SIZE(devname))
+		return devname[id - 1];
+
+	return "dev-?";
+}
+
+static const char *slab_id_to_str(unsigned long id)
+{
+	if (!id)
+		return "(null)";
+
+	if (virt_addr_valid(id))
+		return (const char *)id;
+
+	return "unknown";
+}
+
+/* show pending skbs-statistic on oom or /proc/avm/skb_pending */
+static void skb_track_counts_show(struct seq_file *m,
+				  unsigned long sum_skbs,
+				  struct kmem_cache *s,
+				  unsigned int threshold)
+{
+	unsigned long start, end;
+	size_t i, j;
+
+	seq_printf(m, "%s: pending sk_buffs: %lu (%5lu KiB)",
+		   kmem_cache_name(s), sum_skbs,
+		   (sum_skbs * kmem_cache_size(s)) >> 10);
+
+	if (threshold)
+		seq_printf(m, " - show all counters more/equal %u", threshold);
+
+	sseq_puts(m, "\n");
+
+	for (i = 0; i < ARRAY_SIZE(skb_tracks); i++) {
+		const char *name = track_type_to_str(i);
+		struct track *track = &skb_tracks[i];
+
+		for (j = 0; j < ARRAY_SIZE(track->list); j++) {
+			if (!track->list[j].count)
+				break;
+
+			if (track->list[j].count < threshold)
+				continue;
+
+			switch (track->format) {
+			case NETDEV:
+				sseq_printf(m, "%s: %-18s: %6lu\n", name,
+					    netdev_id_to_str(track->list[j].id),
+					    track->list[j].count);
+				break;
+			case SLAB:
+				sseq_printf(m, "%s: %-18s: %6lu\n", name,
+					    slab_id_to_str(track->list[j].id),
+					    track->list[j].count);
+				break;
+			case SYMBOL:
+				sseq_printf(m, "%s: %-48pS: %6lu\n",
+					    name, (void *)track->list[j].id,
+					    track->list[j].count);
+				break;
+			case PROTO:
+				sseq_printf(m, "%s: 0x%04lx: %6lu\n",
+					    name, track->list[j].id,
+					    track->list[j].count);
+				break;
+			case SKBLEN:
+				start = track->list[j].id;
+				if (start) {
+					start = PACKET_LEN_OFFSET +
+						(start - 1) * PACKET_LEN_AREA;
+					end = start + PACKET_LEN_AREA - 1;
+				} else {
+					end = PACKET_LEN_OFFSET - 1;
+				}
+
+				sseq_printf(m, "%s: %6lu -%6lu bytes: %6lu\n",
+					    name, start, end,
+					    track->list[j].count);
+				break;
+			}
+		}
+
+		if (track->list[TRACK_LIST_ENTRIES - 1].count)
+			sseq_printf(m, "... (not all %s counted)\n",
+				    track->format == NETDEV ? "netdevs" :
+				    track->format == SYMBOL ? "symbols" :
+				    track->format == SLAB ?   "sockets" :
+				    track->format == PROTO  ? "protocols" :
+				    "id");
+	}
+}
+
+static void kmem_cache_skb_pending(struct kmem_cache *s, struct seq_file *m,
+				   unsigned int threshold)
+{
+	unsigned long total_skbs = 0;
+
+	kmem_cache_list_all_objects(s, &total_skbs, on_skb);
+	if (total_skbs)
+		skb_track_counts_show(m, total_skbs, s, threshold);
+
+	clean_skb_tracks();
+}
+
+atomic_t busy_skb_pending_statistic;
+
+static int skb_pending_show(struct seq_file *m, void *v)
+{
+	unsigned int threshold = m->private ? *(unsigned int *)m->private : 0;
+
+	if (atomic_add_return(1, &busy_skb_pending_statistic) != 1)
+		return -EBUSY;
+
+	kmem_cache_skb_pending(skbuff_head_cache, m, threshold);
+	kmem_cache_skb_pending(skbuff_fclone_cache, m, threshold);
+
+	atomic_set(&busy_skb_pending_statistic, 0);
+	return 0;
+}
+
+#define SK_BUFF_THRESH_COUNT 50000
+
+static int skb_oom_notify(struct notifier_block *block,
+			  unsigned long action, void *data)
+{
+	unsigned int threshold = SK_BUFF_THRESH_COUNT / TRACK_LIST_ENTRIES;
+	struct seq_file *m = data;
+
+	m->private = &threshold;
+	skb_pending_show(m, NULL);
+
+	return NOTIFY_OK;
+}
+
+static struct notifier_block skb_oom_nb = {
+	.notifier_call = skb_oom_notify,
+	.priority = 1,
+};
+
+static int skb_pending_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, skb_pending_show, NULL);
+}
+
+static const struct file_operations proc_skb_pending_op = {
+	.open		= skb_pending_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= single_release,
+};
+
+static __init int init_skb_oom(void)
+{
+	struct proc_dir_entry *proc;
+
+	proc = proc_create("avm/skb_pending", 0400, NULL,
+			   &proc_skb_pending_op);
+	if (!proc)
+		return -ENOMEM;
+
+	avm_oom_info_chain_register(&skb_oom_nb);
+	return 0;
+}
+late_initcall(init_skb_oom);
+#endif

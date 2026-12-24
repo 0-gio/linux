@@ -23,6 +23,9 @@
 #include <net/switchdev.h>
 #include <trace/events/bridge.h>
 #include "br_private.h"
+#include "ecnt_br.h"
+
+#include <avm/pa/avm_pa.h>
 
 static const struct rhashtable_params br_fdb_rht_params = {
 	.head_offset = offsetof(struct net_bridge_fdb_entry, rhnode),
@@ -45,6 +48,8 @@ int __init br_fdb_init(void)
 					 SLAB_HWCACHE_ALIGN, NULL);
 	if (!br_fdb_cache)
 		return -ENOMEM;
+
+	ecnt_br_fdb_init_inline_hook();
 
 	return 0;
 }
@@ -102,9 +107,9 @@ static struct net_bridge_fdb_entry *fdb_find_rcu(struct rhashtable *tbl,
 }
 
 /* requires bridge hash_lock */
-static struct net_bridge_fdb_entry *br_fdb_find(struct net_bridge *br,
-						const unsigned char *addr,
-						__u16 vid)
+struct net_bridge_fdb_entry *br_fdb_find(struct net_bridge *br,
+					 const unsigned char *addr,
+					 __u16 vid)
 {
 	struct net_bridge_fdb_entry *fdb;
 
@@ -116,6 +121,7 @@ static struct net_bridge_fdb_entry *br_fdb_find(struct net_bridge *br,
 
 	return fdb;
 }
+EXPORT_SYMBOL(br_fdb_find);
 
 struct net_device *br_fdb_find_port(const struct net_device *br_dev,
 				    const unsigned char *addr,
@@ -200,6 +206,13 @@ static void fdb_delete(struct net_bridge *br, struct net_bridge_fdb_entry *f,
 
 	if (test_bit(BR_FDB_STATIC, &f->flags))
 		fdb_del_hw_addr(br, f->key.addr.addr);
+
+	struct net_data_s net_data;
+	net_data.br_fdb_data.fdb = f;
+	net_data.br_fdb_data.addr = f->key.addr.addr;
+	net_data.source = NULL;
+	net_data.pskb = NULL;
+	ECNT_BR_FDB_HOOK(ECNT_BR_FDB_DELETE, &net_data);
 
 	hlist_del_init_rcu(&f->fdb_node);
 	rhashtable_remove_fast(&br->fdb_hash_tbl, &f->rhnode,
@@ -413,7 +426,27 @@ void br_fdb_delete_by_port(struct net_bridge *br,
 			fdb_delete(br, f, true);
 	}
 	spin_unlock_bh(&br->hash_lock);
+
+	ecnt_dp_br_fdb_delete_by_port_inline_hook(p); /* ecnt_dp_hook */
 }
+
+struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
+					  const unsigned char *addr,
+					  __u16 vid)
+{
+	struct net_bridge_fdb_entry *f = NULL;
+
+	spin_lock_bh(&br->hash_lock);
+	f = br_fdb_find(br, addr, vid);
+	spin_unlock_bh(&br->hash_lock);
+
+	if (f && has_expired(br, f))
+		return NULL;
+
+	return f;
+}
+
+EXPORT_SYMBOL(__br_fdb_get);
 
 #if IS_ENABLED(CONFIG_ATM_LANE)
 /* Interface used by ATM LANE hook to test
@@ -567,6 +600,8 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 	struct net_bridge_fdb_entry *fdb;
 	bool fdb_modified = false;
 
+	struct net_data_s net_data;
+
 	/* some users want to always flood. */
 	if (hold_time(br) == 0)
 		return;
@@ -584,6 +619,13 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 				br_warn(br, "received packet on %s with own address as source address (addr:%pM, vlan:%u)\n",
 					source->dev->name, addr, vid);
 		} else {
+			/* fastpath: update of existing entry */
+			net_data.br_fdb_data.fdb = fdb;
+			net_data.br_fdb_data.addr = addr;
+			net_data.source = source;
+			net_data.pskb = NULL;
+			ECNT_BR_FDB_HOOK(ECNT_BR_FDB_UPDATE, &net_data);
+
 			unsigned long now = jiffies;
 
 			/* fastpath: update of existing entry */
@@ -610,6 +652,13 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		if (fdb) {
 			if (unlikely(added_by_user))
 				set_bit(BR_FDB_ADDED_BY_USER, &fdb->flags);
+			else {
+				net_data.br_fdb_data.fdb = fdb;
+				net_data.br_fdb_data.addr = addr;
+				net_data.source = NULL;
+				net_data.pskb = NULL;
+				ECNT_BR_FDB_HOOK(ECNT_BR_FDB_CREATE, &net_data);
+			}
 			trace_br_fdb_update(br, source, addr, vid,
 					    added_by_user);
 			fdb_notify(br, fdb, RTM_NEWNEIGH, true);
@@ -705,6 +754,9 @@ static void fdb_notify(struct net_bridge *br,
 
 	if (swdev_notify)
 		br_switchdev_fdb_notify(fdb, type);
+
+	/* fdb changed port or was deleted, must cancel any existing bypass. */
+	avm_pa_flush_sessions_for_mac(fdb->key.addr.addr);
 
 	skb = nlmsg_new(fdb_nlmsg_size(), GFP_ATOMIC);
 	if (skb == NULL)
@@ -976,6 +1028,19 @@ int br_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
 
 out:
 	return err;
+}
+
+static int fdb_delete_by_addr(struct net_bridge *br, const u8 *addr,
+			      u16 vid)
+{
+	struct net_bridge_fdb_entry *fdb;
+
+	fdb = br_fdb_find(br, addr, vid);
+	if (!fdb)
+		return -ENOENT;
+
+	fdb_delete(br, fdb, true);
+	return 0;
 }
 
 static int fdb_delete_by_addr_and_port(struct net_bridge *br,

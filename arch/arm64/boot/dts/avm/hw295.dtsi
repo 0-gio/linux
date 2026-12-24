@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#include <avm/dt-bindings/mac_address.h>
+#include <avm/dt-bindings/mac_address_helper.h>
+
+#define BOOTARGS_COMMON \
+country_code=ff \
+onu_type=72 \
+console=ttyS0,115200n8 \
+bootflag=0 \
+serdes_pon=00 \
+serdes_ethernet=011 \
+serdes_wifi1=01 \
+serdes_wifi2=01 \
+serdes_usb1=00 \
+serdes_usb2=02 \
+board_args=ffffffff:0000000c \
+no_hash_pointers \
+sdei_allow_non_vhe_hyp_mode \
+slub_debug=fl
+
+#ifndef BOOTARGS_QDMA_INIT
+# define BOOTARGS_QDMA_INIT qdma_init=20ba
+#endif
+
+#define _stringify(...) #__VA_ARGS__
+#define stringify(...) _stringify(__VA_ARGS__)
+
+/ {
+	model = "FRITZ!Box 5690 XGS";
+
+	chosen {
+		bootargs = stringify(BOOTARGS_COMMON BOOTARGS_QDMA_INIT);
+	};
+
+	firmware {
+		sdei {
+			compatible	= "arm,sdei-1.0";
+			method		= "smc";
+		};
+	};
+
+	/delete-node/ partitions;
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* filled by u-boot */
+	};
+
+	reserved-memory {
+		/* DO NOT MOVE. This is used and reserved by the bootloader as well. */
+		reboot-string@80088000 {
+			compatible = "avm,reboot_string";
+			reg = <0x0 0x80088000 0x0 0x200>;
+		};
+
+		/* The area [0x8810_0000, 0x8a00_0000) is reserved as reboot persistent memory
+		 * by the bootloader. The entries that require reboot persistent memory should
+		 * not be moved or resized to be outside this area.
+		 */
+		ramoops@88100000 {
+			compatible = "ramoops";
+			/* 4kB aligned after reboot-string */
+			reg = <0x0 0x88100000 0x0 0x100000>; /* 1024kB */
+			record-size = <0x80000>;             /*  512kB */
+			pmsg-size = <0x40000>;               /*  256kB */
+			no-dump-oops;
+		};
+
+		/* Our booloader / ATF does not include optee, so this memory is free to be used. */
+		/delete-node/ optee_os@8a800000;
+	};
+
+	mac-address {
+		AVM_MAC_ADDR_NODE(LAN, maca);
+		AVM_MAC_ADDR_NODE(LAN, macb);
+
+		AVM_MAC_ADDR_NODE(LAN, maceth_0);
+		AVM_MAC_ADDR_NODE(LAN, maceth_1);
+		AVM_MAC_ADDR_NODE(LAN, maceth_2);
+		AVM_MAC_ADDR_NODE(LAN, maceth_3);
+		AVM_MAC_ADDR_NODE(LAN, maceth_4);
+
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_0);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_1);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_2);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_3);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_4);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_5);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_6);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_7);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_8);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_9);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_10);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_11);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_12);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_13);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_14);
+		AVM_MAC_ADDR_NODE(WIFI, macwifi_15);
+
+		AVM_MAC_ADDR_NODE(WAN, macrouter_0);
+		AVM_MAC_ADDR_NODE(WAN, macrouter_1);
+		AVM_MAC_ADDR_NODE(WAN, macrouter_2);
+		AVM_MAC_ADDR_NODE(WAN, macvoip_0);
+	};
+
+	avm_portinfo: avm-portinfo {
+		lan1 {
+			ifname = "eth0.1";
+			case_label = "LAN1";
+			description = "eth_lan1";
+			wan-capable;
+		};
+		lan2 {
+			ifname = "eth0.2";
+			case_label = "LAN2";
+			description = "eth_lan2";
+			wan-capable;
+		};
+		lan3 {
+			ifname = "eth0.3";
+			case_label = "LAN3";
+			description = "eth_lan3";
+			wan-capable;
+		};
+		lan4 {
+			ifname = "eth0.4";
+			case_label = "LAN4";
+			description = "eth_lan4";
+			guestport;
+			wan-capable;
+		};
+		wan {
+			ifname = "eth4";
+			case_label = "WAN/LAN";
+			description = "hsgmii_lan";
+			wanport;
+			wan-capable;
+		};
+	};
+};
