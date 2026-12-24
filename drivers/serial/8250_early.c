@@ -211,7 +211,9 @@ static int __init early_uart_console_init(void)
 	}
 	return 0;
 }
+#if !defined(CONFIG_MIPS_OHIO)
 console_initcall(early_uart_console_init);
+#endif /*--- #if !defined(CONFIG_MIPS_OHIO) ---*/
 
 int __init early_serial_console_init(char *cmdline)
 {

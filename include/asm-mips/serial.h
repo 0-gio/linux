@@ -330,6 +330,21 @@
 #define DDB5477_SERIAL_PORT_DEFNS
 #endif
 
+#ifdef CONFIG_MIPS_OHIO
+#include <asm/mips-boards/ohio.h>
+#include <asm/mips-boards/ohioint.h>
+#define MIPS_OHIO_SERIAL_PORT_DEFNS \
+        {   .baud_base = OHIO_BASE_BAUD, \
+            .irq = OHIOINT_UART0, \
+            .iomem_base =  (u8*)OHIO_UART0_BASE, \
+            .iomem_reg_shift = 2, \
+            .flags = ASYNC_BOOT_AUTOCONF | ASYNC_SKIP_TEST, \
+            .io_type = UPIO_MEM \
+        },
+#else
+#define MIPS_OHIO_SERIAL_PORT_DEFNS
+#endif
+
 #ifdef CONFIG_SGI_IP32
 /*
  * The IP32 (SGI O2) has standard serial ports (UART 16550A) mapped in memory
@@ -345,16 +360,17 @@
 	COBALT_SERIAL_PORT_DEFNS			\
 	DDB5477_SERIAL_PORT_DEFNS			\
 	EV96100_SERIAL_PORT_DEFNS			\
-	IP32_SERIAL_PORT_DEFNS                          \
-	ITE_SERIAL_PORT_DEFNS           		\
-	IVR_SERIAL_PORT_DEFNS           		\
+	IP32_SERIAL_PORT_DEFNS              \
+	ITE_SERIAL_PORT_DEFNS          		\
+	IVR_SERIAL_PORT_DEFNS          		\
 	JAZZ_SERIAL_PORT_DEFNS				\
 	STD_SERIAL_PORT_DEFNS				\
 	MOMENCO_OCELOT_G_SERIAL_PORT_DEFNS		\
 	MOMENCO_OCELOT_C_SERIAL_PORT_DEFNS		\
 	MOMENCO_OCELOT_SERIAL_PORT_DEFNS		\
 	MOMENCO_OCELOT_3_SERIAL_PORT_DEFNS		\
-	TXX927_SERIAL_PORT_DEFNS                        \
-	AU1000_SERIAL_PORT_DEFNS
+	TXX927_SERIAL_PORT_DEFNS    \
+	AU1000_SERIAL_PORT_DEFNS    \
+    MIPS_OHIO_SERIAL_PORT_DEFNS
 
 #endif /* _ASM_SERIAL_H */

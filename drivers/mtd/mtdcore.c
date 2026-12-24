@@ -201,15 +201,18 @@ struct mtd_info *get_mtd_device(struct mtd_info *mtd, int num)
 				ret = mtd_table[i];
 	} else if (num < MAX_MTD_DEVICES) {
 		ret = mtd_table[num];
-		if (mtd && mtd != ret)
+		if (mtd && mtd != ret) {
 			ret = NULL;
+        }
 	}
 
-	if (ret && !try_module_get(ret->owner))
+	if (ret && !try_module_get(ret->owner)) {
 		ret = NULL;
+    }
 
-	if (ret)
+	if (ret) {
 		ret->usecount++;
+    }
 
 	up(&mtd_table_mutex);
 	return ret;
@@ -410,7 +413,11 @@ static void __exit cleanup_mtd(void)
 #endif
 }
 
+#if defined(CONFIG_MIPS_OHIO)
+subsys_initcall(init_mtd);
+#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 module_init(init_mtd);
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 module_exit(cleanup_mtd);
 
 

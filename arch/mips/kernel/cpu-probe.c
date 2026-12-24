@@ -22,7 +22,19 @@
 #include <asm/fpu.h>
 #include <asm/mipsregs.h>
 #include <asm/system.h>
+#include <asm/mach_avm.h>
 
+#include <asm/mips-boards/prom.h>
+unsigned int r4k_wait_count, r4k_run_count, r4k_sum_count;
+static int ohio_idle_mode;
+static int ohio_idle_mode_enable = 0;
+static int ohio_idle_mode_speedup;
+
+/*--- FPGA-Frequenzumsetzung wird über GPIO-MISC-Register im FPGA gemappt ---*/
+#define FPGA_BASE                     0xBE000000
+#define GLOBAL_MISC                         0x2C
+#define GLOBAL_MISC_ADDR              (volatile unsigned int *)(FPGA_BASE + GLOBAL_MISC)
+#define GLOBAL_MISC_CLOCKSWITCH             0x2
 /*
  * Not all of the MIPS CPUs have the "wait" instruction available. Moreover,
  * the implementation of the "wait" feature differs between CPU families. This
@@ -43,6 +55,118 @@ static void r39xx_wait(void)
 	unsigned long cfg = read_c0_conf();
 	write_c0_conf(cfg | TX39_CONF_HALT);
 }
+
+static void r4k_wait_idle(void) {
+    static unsigned int last_value = 0;
+    unsigned int count, tmp;
+    count = get_cycles();
+    if(last_value) {
+        if(last_value < count)
+            tmp = count - last_value ;
+        else
+            tmp = last_value - count;
+        r4k_run_count += tmp;
+        r4k_sum_count += tmp;
+    }
+    last_value = count;
+    __asm__(".set\tmips3\n\t"
+    	"wait\n\t"
+    	".set\tmips0");
+    count = get_cycles();
+    if(last_value < count)
+        tmp = count - last_value ;
+    else
+        tmp = last_value - count;
+    r4k_wait_count += tmp;
+    r4k_sum_count  += tmp;
+    last_value = count;
+    /*--- if(r4k_sum_count  > (1 << 30)) { ---*/
+    if(r4k_sum_count  > (1 << 28)) {
+        int p_idle = ((r4k_wait_count >> 8) * 100) / (r4k_sum_count >> 8);
+        int p_run  = ((r4k_run_count >> 8) * 100) / (r4k_sum_count >> 8);
+        switch(ohio_idle_mode) {
+            case 1:
+            case 3:
+            case 5:
+            case 7:
+        /*--- printk("r4k_wait: sum %u wait %u run %u\n", r4k_sum_count, r4k_wait_count, r4k_run_count); ---*/
+                printk("[idle]: %u%% (run %u%%)\n", p_idle, p_run);
+                break;
+        }
+        if(ohio_idle_mode_enable) {
+            switch(ohio_idle_mode) {
+                case 3:
+                case 5:
+                case 7:
+                    if(p_idle < 10) {
+                        if(ohio_idle_mode_speedup == 0) {
+                            printk("[speedup] -> 150 MHz\n");
+                            avm_set_clock(avm_clock_id_system, 150000000);
+                            *GLOBAL_MISC_ADDR |= GLOBAL_MISC_CLOCKSWITCH;
+                            ohio_idle_mode_speedup = 1;
+                        }
+                    } else if(p_idle > 25) {
+                        if(ohio_idle_mode_speedup == 1) {
+                            printk("[speedup] -> 125 MHz\n");
+                            avm_set_clock(avm_clock_id_system, 125000000);
+                            *GLOBAL_MISC_ADDR &= ~GLOBAL_MISC_CLOCKSWITCH;
+                            ohio_idle_mode_speedup = 0;
+                        }
+                    }
+                    break;
+                case 2:
+                case 4:
+                case 6:
+                    if(p_idle < 10) {
+                        if(ohio_idle_mode_speedup == 0) {
+                            avm_set_clock(avm_clock_id_system, 150000000);
+                            *GLOBAL_MISC_ADDR |= GLOBAL_MISC_CLOCKSWITCH;
+                            ohio_idle_mode_speedup = 1;
+                        }
+                    } else if(p_idle > 25) {
+                        if(ohio_idle_mode_speedup == 1) {
+                            avm_set_clock(avm_clock_id_system, 125000000);
+                            *GLOBAL_MISC_ADDR &= ~GLOBAL_MISC_CLOCKSWITCH;
+                            ohio_idle_mode_speedup = 0;
+                        }
+                    }
+                    break;
+            }
+        }
+        /*--- r4k_sum_count >>= 1; ---*/
+        /*--- r4k_wait_count >>= 1; ---*/
+        /*--- r4k_run_count >>= 1; ---*/
+        r4k_sum_count >>= 3;
+        r4k_wait_count >>= 3;
+        r4k_run_count >>= 3;
+    }
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int speedup_CallBackPowerManagmentControl (int state) {
+    ohio_idle_mode_enable = state;
+    if((state == 0) && (ohio_idle_mode_speedup == 1)) {
+        avm_set_clock(avm_clock_id_system, 125000000);
+        *GLOBAL_MISC_ADDR &= ~GLOBAL_MISC_CLOCKSWITCH;
+        ohio_idle_mode_speedup = 0;
+        printk("[speedup] stepdown disable\n");
+    } else {
+        printk("[speedup] disable\n");
+    }
+    return 0;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int __init speedup_init(void) {
+    PowerManagmentRegister("speedup", speedup_CallBackPowerManagmentControl);
+    return 0;
+}
+
+late_initcall(speedup_init);
+
+
 
 static void r4k_wait(void)
 {
@@ -109,8 +233,29 @@ static inline void check_wait(void)
 /*	case CPU_20KC:*/
 	case CPU_24K:
 	case CPU_25KF:
-		cpu_wait = r4k_wait;
-		printk(" available.\n");
+        {
+            if(strstr(prom_getcmdline(), "idle")) {
+                char *p;
+                ohio_idle_mode = 1;
+                p = strstr(prom_getcmdline(), "idle=");
+                if(p) {
+                    extern int ohio_vlync_double_speed;
+                    ohio_idle_mode = simple_strtol(p + sizeof("idle=") - 1, NULL, 0);
+                    printk("[speedup] idle_mode = %u\n", ohio_idle_mode);
+                    switch(ohio_idle_mode) {
+                        case 6:
+                        case 7:
+                            ohio_vlync_double_speed = 1;
+                            break;
+                    }
+                }
+                cpu_wait = r4k_wait_idle;
+                printk(" with idle values available.\n");
+            } else {
+                cpu_wait = r4k_wait;
+                printk(" available.\n");
+            }
+        }
 		break;
 #ifdef CONFIG_PM
 	case CPU_AU1000:

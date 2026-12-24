@@ -497,6 +497,10 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	mm_segment_t seg;
 	unsigned long pc;
 
+	/*Print information about origin of unaligned access ==20060623 SK==*/	
+	/*__print_symbol("[do_ade] %s ", regs->cp0_epc);
+	printk("(%s)\n", current->comm);*/
+
 	/*
 	 * Address errors may be deliberately induced by the FPU emulator to
 	 * retake control of the CPU after executing the instruction in the

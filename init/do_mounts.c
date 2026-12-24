@@ -206,7 +206,10 @@ fail:
 	goto done;
 }
 
-static int __init root_dev_setup(char *line)
+#if !defined(CONFIG_MIPS_OHIO)
+static 
+#endif /*--- #if !defined(CONFIG_MIPS_OHIO) ---*/
+int __init root_dev_setup(char *line)
 {
 	strlcpy(saved_root_name, line, sizeof(saved_root_name));
 	return 1;
@@ -402,6 +405,8 @@ void __init prepare_namespace(void)
 	}
 
 	md_run_setup();
+
+    printk("[prepare_namespace] new mount root %s\n", saved_root_name ? saved_root_name : "<null>");
 
 	if (saved_root_name[0]) {
 		root_device_name = saved_root_name;

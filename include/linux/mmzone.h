@@ -581,7 +581,17 @@ void sparse_init(void);
 #endif
 
 #ifndef early_pfn_valid
+#ifdef CONFIG_MIPS_OHIO
+#define early_pfn_valid(pfn)	((pfn) >= (CONFIG_MIPS_OHIO_PHY_MEMSTART >> 12))
+/* static __inline int early_pfn_valid(unsigned long pfn) {   */ 
+    /*--- static unsigned int count = 0; ---*/
+    /*--- if((count++ & 0xFF) == 0) ---*/
+    /*--- printk("[pfn=0x%lx]", pfn); ---*/ 
+/*      return pfn >= (CONFIG_MIPS_OHIO_PHY_MEMSTART >> 12);  */ 
+/*  } */ 
+#else /*--- #ifdef CONFIG_MIPS_OHIO ---*/
 #define early_pfn_valid(pfn)	(1)
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_MIPS_OHIO ---*/
 #endif
 
 void memory_present(int nid, unsigned long start, unsigned long end);

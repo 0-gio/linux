@@ -171,6 +171,14 @@ cflags-$(CONFIG_CPU_MIPS32)	+= \
 			$(call set_gccflags,mips32,mips32,r4600,mips3,mips2) \
 			-Wa,--trap
 
+cflags-$(CONFIG_CPU_AR7)	+= \
+			$(call set_gccflags,mips32,mips32,r4600,mips3,mips2) \
+			-Wa,--trap
+
+cflags-$(CONFIG_CPU_OHIO)	+= \
+			$(call set_gccflags,mips32,mips32,r4600,mips3,mips2) \
+			-Wa,--trap
+
 cflags-$(CONFIG_CPU_MIPS64)	+= \
 			$(call set_gccflags,mips64,mips64,r4600,mips3,mips2) \
 			-Wa,--trap
@@ -387,6 +395,14 @@ load-$(CONFIG_MIPS_MALTA)	+= 0xffffffff80100000
 #
 core-$(CONFIG_MIPS_SEAD)	+= arch/mips/mips-boards/sead/
 load-$(CONFIG_MIPS_SEAD)	+= 0xffffffff80100000
+
+#
+# MIPS OHIO board
+#
+core-$(CONFIG_MIPS_OHIO)	+= arch/mips/mips-boards/ohio/
+cflags-$(CONFIG_MIPS_OHIO)	+= -Iinclude/asm-mips/mach-ohio
+cflags-$(CONFIG_MIPS_OHIO)	+= -Iinclude/asm-mips/mach-mips
+load-$(CONFIG_MIPS_OHIO)	+= 0xffffffff94000000
 
 #
 # Momentum Ocelot board

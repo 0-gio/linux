@@ -13,3 +13,5 @@ obj-$(CONFIG_ISDN_DRV_SC)		+= sc/
 obj-$(CONFIG_ISDN_DRV_LOOP)		+= isdnloop/
 obj-$(CONFIG_ISDN_DRV_ACT2000)		+= act2000/
 obj-$(CONFIG_HYSDN)			+= hysdn/
+obj-$(CONFIG_ISDN_CAPI_ISDN_NT_MICRO)	+= isdn_fon4/
+obj-$(CONFIG_ISDN_CAPI_ISDN_PROFI)	+= isdn_fon6/

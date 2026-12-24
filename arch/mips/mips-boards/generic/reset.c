@@ -30,6 +30,10 @@
 #if defined(CONFIG_MIPS_ATLAS)
 #include <asm/mips-boards/atlas.h>
 #endif
+#if defined(CONFIG_MIPS_OHIO)
+#include <asm/mips-boards/ohio.h>
+#include <asm/mach-ohio/hw_reset.h>
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 
 static void mips_machine_restart(char *command);
 static void mips_machine_halt(void);
@@ -37,23 +41,40 @@ static void mips_machine_halt(void);
 static void atlas_machine_power_off(void);
 #endif
 
-static void mips_machine_restart(char *command)
-{
-        volatile unsigned int *softres_reg = (unsigned int *)ioremap (SOFTRES_REG, sizeof(unsigned int));
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void mips_machine_restart(char *command) {
+#if defined(CONFIG_MIPS_OHIO)
+    struct _hw_reset *reset = (struct _hw_reset *)OHIO_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+    volatile unsigned int *softres_reg = (unsigned int *)ioremap (SOFTRES_REG, sizeof(unsigned int));
 
 	*softres_reg = GORESET;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 }
 
-static void mips_machine_halt(void)
-{
-        volatile unsigned int *softres_reg = (unsigned int *)ioremap (SOFTRES_REG, sizeof(unsigned int));
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void mips_machine_halt(void) {
+#if defined(CONFIG_MIPS_OHIO)
+    struct _hw_reset *reset = (struct _hw_reset *)OHIO_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#else /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+    volatile unsigned int *softres_reg = (unsigned int *)ioremap (SOFTRES_REG, sizeof(unsigned int));
 
 	*softres_reg = GORESET;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 #if defined(CONFIG_MIPS_ATLAS)
-static void atlas_machine_power_off(void)
-{
+static void atlas_machine_power_off(void) {
         volatile unsigned int *psustby_reg = (unsigned int *)ioremap(ATLAS_PSUSTBY_REG, sizeof(unsigned int));
 
 	*psustby_reg = ATLAS_GOSTBY;

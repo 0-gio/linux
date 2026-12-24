@@ -1,0 +1,29 @@
+/*------------------------------------------------------------------------------------------*\
+ *   
+ *   Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation version 2 of the License.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
+\*------------------------------------------------------------------------------------------*/
+#ifndef _CPPHY_MDIO_H_
+#define _CPPHY_MDIO_H_
+
+unsigned int cpphy_mdio_user_access_read (cpphy_mdio_t *mdio, unsigned int regadr, unsigned int phyadr);
+void cpphy_mdio_user_access_write (cpphy_mdio_t *mdio, unsigned int regadr, unsigned int phyadr, unsigned int data);
+void cpphy_mdio_update (cpphy_mdio_t *mdio, struct cpmac_event_struct *event_struct);
+void cpphy_mdio_update_detail (cpphy_mdio_t *mdio, struct cpmac_event_struct_verbose *event_struct) ;
+void cpphy_mdio_update_hw_status (cpphy_mdio_t *mdio, struct net_device_stats *stats);
+void cpphy_mdio_tick (cpphy_mdio_t *mdio);
+void cpphy_mdio_init (cpphy_global_t *cpphy_global);
+
+#endif

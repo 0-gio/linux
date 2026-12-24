@@ -281,6 +281,10 @@ struct sk_buff {
 
 #endif
 
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
+    void *destructor_info;
+    unsigned long uniq_id;
 
 	/* These elements must be at the end, see alloc_skb() for details.  */
 	unsigned int		truesize;
@@ -349,6 +353,27 @@ extern unsigned int   skb_find_text(struct sk_buff *skb, unsigned int from,
 				    unsigned int to, struct ts_config *config,
 				    struct ts_state *state);
 
+#if defined(CONFIG_MIPS_OHIO_SIMPLE_PROFILING) && (CONFIG_MIPS_OHIO_SIMPLE_PROFILING > 0) && !defined(KERNEL_SKBTRACE_DISABLE)
+#include "linux/avm_profile.h"
+
+#if 0
+static inline int skb_cloned(const struct sk_buff *skb);
+
+static inline void skb_trace(struct sk_buff *skb, int where)
+{
+	where = (where & 0x1f) << 1;
+	if (skb_cloned(skb)) where |= 0x1;
+    ohio_simple_profiling_log((unsigned int)skb,
+				KERNEL_PERFOMANCE_TRACE_SKB_ID(where));
+}
+#else
+#define skb_trace(skb, where)	do { } while (0)
+#endif
+
+#else
+#define skb_trace(skb, where)	do { } while (0)
+#endif
+
 /* Internal */
 #define skb_shinfo(SKB)		((struct skb_shared_info *)((SKB)->end))
 
@@ -390,6 +415,7 @@ static inline struct sk_buff *skb_get(struct sk_buff *skb)
  */
 static inline void kfree_skb(struct sk_buff *skb)
 {
+	skb_trace(skb, 30);
 	if (likely(atomic_read(&skb->users) == 1))
 		smp_rmb();
 	else if (likely(!atomic_dec_and_test(&skb->users)))

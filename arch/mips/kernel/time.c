@@ -604,8 +604,10 @@ static unsigned int __init calibrate_hpt(void)
 
 void __init time_init(void)
 {
+
 	if (board_time_init)
 		board_time_init();
+
 
 	if (!rtc_set_mmss)
 		rtc_set_mmss = rtc_set_time;
@@ -631,18 +633,19 @@ void __init time_init(void)
 
 		if ((current_cpu_data.isa_level == MIPS_CPU_ISA_M32) ||
 			 (current_cpu_data.isa_level == MIPS_CPU_ISA_I) ||
-			 (current_cpu_data.isa_level == MIPS_CPU_ISA_II))
+			 (current_cpu_data.isa_level == MIPS_CPU_ISA_II)) {
 			/*
 			 * We need to calibrate the counter but we don't have
 			 * 64-bit division.
 			 */
 			do_gettimeoffset = calibrate_div32_gettimeoffset;
-		else
+        } else {
 			/*
 			 * We need to calibrate the counter but we *do* have
 			 * 64-bit division.
 			 */
 			do_gettimeoffset = calibrate_div64_gettimeoffset;
+        }
 	} else {
 		/* We know counter frequency.  Or we can get it.  */
 		if (!mips_hpt_read) {

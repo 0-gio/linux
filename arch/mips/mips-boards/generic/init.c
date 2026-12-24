@@ -21,6 +21,7 @@
 #include <linux/init.h>
 #include <linux/string.h>
 #include <linux/kernel.h>
+#include <linux/module.h>
 
 #include <asm/io.h>
 #include <asm/bootinfo.h>
@@ -47,6 +48,7 @@ extern char saa9730_getDebugChar(void);
 int prom_argc;
 int *_prom_argv, *_prom_envp;
 
+/*--- #define prom_printf printk ---*/
 /*
  * YAMON (32-bit PROM) pass arguments and environment as 32-bit pointer.
  * This macro take care of sign extension, if running in 64-bit mode.
@@ -81,7 +83,7 @@ char *prom_getenv(char *envname)
 
 	while (prom_envp(index)) {
 		if(strncmp(envname, prom_envp(index), i) == 0) {
-			return(prom_envp(index+1));
+			return (prom_envp(index+1));
 		}
 		index += 2;
 	}
@@ -115,27 +117,27 @@ static inline void str2eaddr(unsigned char *ea, unsigned char *str)
 
 int get_ethernet_addr(char *ethernet_addr)
 {
-        char *ethaddr_str;
+    char *ethaddr_str;
 
-        ethaddr_str = prom_getenv("ethaddr");
+    ethaddr_str = prom_getenv("ethaddr");
 	if (!ethaddr_str) {
-	        printk("ethaddr not set in boot prom\n");
+        printk("ethaddr not set in boot prom\n");
 		return -1;
 	}
 	str2eaddr(ethernet_addr, ethaddr_str);
 
 	if (init_debug > 1) {
-	        int i;
+        int i;
 		printk("get_ethernet_addr: ");
-	        for (i=0; i<5; i++)
-		        printk("%02x:", (unsigned char)*(ethernet_addr+i));
+        for (i=0; i<5; i++)
+            printk("%02x:", (unsigned char)*(ethernet_addr+i));
 		printk("%02x\n", *(ethernet_addr+i));
 	}
 
 	return 0;
 }
 
-#ifdef CONFIG_SERIAL_8250_CONSOLE
+#if defined(CONFIG_SERIAL_8250_CONSOLE) 
 static void __init console_config(void)
 {
 	char console_string[40];
@@ -165,7 +167,6 @@ static void __init console_config(void)
 			flow = 'r';
 		sprintf (console_string, " console=ttyS0,%d%c%c%c", baud, parity, bits, flow);
 		strcat (prom_getcmdline(), console_string);
-		prom_printf("Config serial console:%s\n", console_string);
 	}
 }
 #endif
@@ -223,21 +224,70 @@ void __init kgdb_config (void)
 }
 #endif
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static char env_buffer[2048];
+static char *_local_envp[64 * 2];
+
 void __init prom_init(void)
 {
+    unsigned int i;
+    char *p;
+    static unsigned int once = 0;
+    if(once)
+        return;
+    once = 1;
 	prom_argc = fw_arg0;
 	_prom_argv = (int *) fw_arg1;
 	_prom_envp = (int *) fw_arg2;
 
+    prom_printf("[prom_init] 0\n");
+#if defined(CONFIG_MIPS_OHIO)
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
+    env_buffer[0] = '\0';
+    p = env_buffer;
+    for(i = 0 ; i < prom_argc ; i++) {
+        prom_printf("[prom_init] argv[%u]=%s\n", i, _prom_argv[i]);
+    }
+
+    /*--------------------------------------------------------------------------------------*\
+     * copy envp values from urlader memory to (non init) kernel memory
+    \*--------------------------------------------------------------------------------------*/
+    for(i = 0 ; _prom_envp && _prom_envp[i] && _prom_envp[i + 1] ; i += 2) {
+        prom_printf("[prom_init] envp[%u]= \"%s\"=\"%s\" \n", i, _prom_envp[i], _prom_envp[i + 1]);
+        _local_envp[i] = p;
+        strcat(p, (char *)_prom_envp[i]);
+        p += strlen((char *)_prom_envp[i]) + 1;
+        while((unsigned int)p & 0x3)  /*--- align auf nächstes wort ---*/
+            *p++ = '\0';
+
+        _local_envp[i + 1] = p;
+        strcat(p, (char *)_prom_envp[i + 1]);
+        p += strlen((char *)_prom_envp[i + 1]) + 1;
+        while((unsigned int)p & 0x3)  /*--- align auf nächstes wort ---*/
+            *p++ = '\0';
+    }
+    _local_envp[i] = NULL;
+    _local_envp[i + 1] = NULL;
+    _prom_envp = (int *)_local_envp;
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
 	mips_display_message("LINUX");
 
-#ifdef CONFIG_MIPS_SEAD
+
+#if defined(CONFIG_MIPS_SEAD)
 	set_io_port_base(KSEG1);
+#elif defined(CONFIG_MIPS_OHIO)  /* TODO */
+	set_io_port_base(KSEG1); 
 #else
 	/*
 	 * early setup of _pcictrl_bonito so that we can determine
 	 * the system controller on a CORE_EMUL board
 	 */
+#if !defined(CONFIG_MIPS_OHIO)
 	_pcictrl_bonito = (unsigned long)ioremap(BONITO_REG_BASE, BONITO_REG_SIZE);
 
 	mips_revision_corid = MIPS_REVISION_CORID;
@@ -334,10 +384,13 @@ void __init prom_init(void)
 		while(1);   /* We die here... */
 	}
 #endif
+#endif /*--- #if !defined(CONFIG_MIPS_OHIO) ---*/
 	prom_printf("\nLINUX started...\n");
 	prom_init_cmdline();
 	prom_meminit();
-#ifdef CONFIG_SERIAL_8250_CONSOLE
+#if defined(CONFIG_SERIAL_8250_CONSOLE) 
 	console_config();
 #endif
 }
+
+EXPORT_SYMBOL(prom_getenv);

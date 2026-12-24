@@ -441,14 +441,14 @@ static void call_console_drivers(unsigned long start, unsigned long end)
 
 static void emit_log_char(char c)
 {
-	LOG_BUF(log_end) = c;
-	log_end++;
-	if (log_end - log_start > log_buf_len)
-		log_start = log_end - log_buf_len;
-	if (log_end - con_start > log_buf_len)
-		con_start = log_end - log_buf_len;
-	if (logged_chars < log_buf_len)
-		logged_chars++;
+    LOG_BUF(log_end) = c;
+    log_end++;
+    if (log_end - log_start > log_buf_len)
+        log_start = log_end - log_buf_len;
+    if (log_end - con_start > log_buf_len)
+        con_start = log_end - log_buf_len;
+    if (logged_chars < log_buf_len)
+        logged_chars++;
 }
 
 /*
@@ -502,6 +502,7 @@ __setup("time", printk_time_setup);
  * is inspected when the actual printing occurs.
  */
 
+#undef printk
 asmlinkage int printk(const char *fmt, ...)
 {
 	va_list args;
@@ -513,6 +514,8 @@ asmlinkage int printk(const char *fmt, ...)
 
 	return r;
 }
+asmlinkage int (*__printk)(const char * fmt, ...) __attribute__ ((format (printf, 1, 2))) = printk;
+EXPORT_SYMBOL(__printk);
 
 asmlinkage int vprintk(const char *fmt, va_list args)
 {
@@ -815,6 +818,7 @@ struct tty_driver *console_device(int *index)
  */
 void console_stop(struct console *console)
 {
+    printk("[console_stop] disable\n");
 	acquire_console_sem();
 	console->flags &= ~CON_ENABLED;
 	release_console_sem();
@@ -823,6 +827,7 @@ EXPORT_SYMBOL(console_stop);
 
 void console_start(struct console *console)
 {
+    printk("[console_start] enable\n");
 	acquire_console_sem();
 	console->flags |= CON_ENABLED;
 	release_console_sem();
@@ -853,6 +858,7 @@ void register_console(struct console * console)
 			console->index = 0;
 		if (console->setup == NULL ||
 		    console->setup(console, NULL) == 0) {
+            printk("[register_console] enable\n");
 			console->flags |= CON_ENABLED | CON_CONSDEV;
 			preferred_console = 0;
 		}
@@ -873,6 +879,7 @@ void register_console(struct console * console)
 		if (console->setup &&
 		    console->setup(console, console_cmdline[i].options) != 0)
 			break;
+        printk("[register_console] enable commandline console %u\n", i);
 		console->flags |= CON_ENABLED;
 		console->index = console_cmdline[i].index;
 		if (i == selected_console) {

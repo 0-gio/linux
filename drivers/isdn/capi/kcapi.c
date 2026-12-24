@@ -33,6 +33,13 @@
 #include <linux/b1lli.h>
 #endif
 
+#ifdef CONFIG_NO_PRINTK
+#define printk  __printk
+#endif
+
+#undef printk
+#define printk(...)
+
 static char *revision = "$Revision: 1.1.2.8 $";
 
 /* ------------------------------------------------------------- */

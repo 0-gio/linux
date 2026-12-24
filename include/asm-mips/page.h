@@ -130,7 +130,11 @@ static __inline__ int get_order(unsigned long size)
 #ifndef CONFIG_NEED_MULTIPLE_NODES
 #define pfn_to_page(pfn)	(mem_map + (pfn))
 #define page_to_pfn(page)	((unsigned long)((page) - mem_map))
-#define pfn_valid(pfn)		((pfn) < max_mapnr)
+#ifdef CONFIG_MIPS_OHIO
+#define pfn_valid(pfn)		(((pfn) < max_mapnr) && ((pfn) >= (CONFIG_MIPS_OHIO_PHY_MEMSTART >> PAGE_SHIFT)))
+#else /*--- #ifdef CONFIG_MIPS_OHIO ---*/
+#define pfn_valid(pfn)		(pfn) < max_mapnr)
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_MIPS_OHIO ---*/
 #endif
 
 #define virt_to_page(kaddr)	pfn_to_page(__pa(kaddr) >> PAGE_SHIFT)

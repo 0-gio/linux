@@ -75,7 +75,10 @@ struct serial_struct {
 #define PORT_16654	11
 #define PORT_16850	12
 #define PORT_RSA	13	/* RSA-DV II/S card */
-#define PORT_MAX	13
+#define PORT_NS16550A	14
+#define PORT_XSCALE	15
+#define PORT_OHIO   16	/*--- mosty like 16550A ---*/
+#define PORT_MAX	16
 
 #define SERIAL_IO_PORT	0
 #define SERIAL_IO_HUB6	1

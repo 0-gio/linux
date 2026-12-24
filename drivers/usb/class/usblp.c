@@ -662,13 +662,17 @@ static ssize_t usblp_write(struct file *file, const char __user *buffer, size_t 
 			return -ENODEV;
 		}
 
+		/*Disable check status for all printers in case of blacklist 
+		 * is not up to data. =SK= 20060606*/
 		if (usblp->writeurb->status != 0) {
+#if 0
 			if (usblp->quirks & USBLP_QUIRK_BIDIR) {
 				if (!usblp->wcomplete)
 					err("usblp%d: error %d writing to printer",
 						usblp->minor, usblp->writeurb->status);
 				err = usblp->writeurb->status;
 			} else
+#endif
 				err = usblp_check_status(usblp, err);
 			up (&usblp->sem);
 

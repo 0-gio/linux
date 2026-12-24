@@ -172,8 +172,6 @@ config MII
 	  or internal device.  It is safe to say Y or M here even if your
 	  ethernet card lack MII.
 
-source "drivers/net/arm/Kconfig"
-
 config MACE
 	tristate "MACE (Power Mac ethernet) support"
 	depends on NET_ETHERNET && PPC_PMAC && PPC32
@@ -790,6 +788,17 @@ config ULTRA32
 	  <file:Documentation/networking/net-modules.txt>. The module
 	  will be called smc-ultra32.
 
+config TI_DAVINCI_EMAC
+	tristate "TI DAVINCI EMAC Support"
+	depends on NETDEVICES
+	help
+	  This driver supports TI's DAVINCI Ethernet .
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called ti_davinci_emac.  This is recommended.
+
+
+
 config SMC91X
 	tristate "SMC 91C9x/91C1xxx support"
 	select CRC32
@@ -887,6 +896,7 @@ config NI65
 	  will be called ni65.
 
 source "drivers/net/tulip/Kconfig"
+
 
 config AT1700
 	tristate "AT1700/1720 support (EXPERIMENTAL)"
@@ -1371,9 +1381,9 @@ config E100
 	select MII
 	---help---
 	  This driver supports Intel(R) PRO/100 family of adapters.
-	  To verify that your adapter is supported, find the board ID number 
-	  on the adapter. Look for a label that has a barcode and a number 
-	  in the format 123456-001 (six digits hyphen three digits). 
+	  To verify that your adapter is supported, find the board ID number
+	  on the adapter. Look for a label that has a barcode and a number
+	  in the format 123456-001 (six digits hyphen three digits).
 
 	  Use the above information and the Adapter & Driver ID Guide at:
 
@@ -1385,12 +1395,74 @@ config E100
 
 	  <http://appsr.intel.com/scripts-df/support_intel.asp>
 
-	  More specific information on configuring the driver is in 
+	  More specific information on configuring the driver is in
 	  <file:Documentation/networking/e100.txt>.
 
 	  To compile this driver as a module, choose M here and read
 	  <file:Documentation/networking/net-modules.txt>.  The module
 	  will be called e100.
+
+
+config AVM_CPMAC
+	tristate "AVM CPMAC support"
+	depends on NET_ETHERNET
+	help
+	  This driver is developed for the FRITZ!Box network hardware.
+	  To compile this driver as a module, choose M here.
+	  The module will be called avm_cpmac.
+
+config AVM_CPMAC_NUM_RX_BUFFERS
+    int "Number of Rx-Buffers"
+    depends on AVM_CPMAC
+    default 256
+
+config AVM_CPMAC_PORTS
+    int "Number of ports"
+    depends on AVM_CPMAC
+    help
+      Number of ports at the cpmac device
+
+config AVM_CPMAC_ADM6996
+    bool "Support for ADM6996L and ADM6996LC switch"
+    depends on AVM_CPMAC
+    help
+      Code for support of the ADMtek switches ADM6996L and ADM6996LC
+
+config AVM_CPPHY_LOW
+	tristate "AVM CPPHY internal phy on low cpmac support"
+	depends on AVM_CPMAC
+    default m
+	help
+	  This driver is developed for the FRITZ!Box network hardware using internal phy on low cpmac.
+	  To compile this driver as a module, choose M here.
+	  The module will be called avm_cpphy_low.
+
+config AVM_CPPHY_LOW_SWITCH
+	tristate "AVM CPPHY ohio with switch support"
+	depends on AVM_CPMAC
+    default m
+	help
+	  This driver is developed for the FRITZ!Box ohio network hardware with ADM6996L switch.
+	  To compile this driver as a module, choose M here.
+	  The module will be called avm_cpphy_low_switch.
+
+config AVM_CPPHY_HIGH
+	tristate "AVM CPPHY internal phy on high cpmac support"
+	depends on AVM_CPMAC
+    default m
+	help
+	  This driver is developed for the FRITZ!Box network hardware using internal phy on high cpmac.
+	  To compile this driver as a module, choose M here.
+	  The module will be called avm_cpphy_high.
+
+config AVM_CPPHY_HIGH_SWITCH
+	tristate "AVM CPPHY switch on high cpmac support"
+	depends on AVM_CPMAC
+    default m
+	help
+	  This driver is developed for the FRITZ!Box network hardware with ADM6996L switch on high cpmac.
+	  To compile this driver as a module, choose M here.
+	  The module will be called avm_cpphy_high_switch.
 
 config LNE390
 	tristate "Mylex EISA LNE390A/B support (EXPERIMENTAL)"
@@ -1805,7 +1877,7 @@ config E1000
 	depends on PCI
 	---help---
 	  This driver supports Intel(R) PRO/1000 gigabit ethernet family of
-	  adapters.  For more information on how to identify your adapter, go 
+	  adapters.  For more information on how to identify your adapter, go
 	  to the Adapter & Driver ID Guide at:
 
 	  <http://support.intel.com/support/network/adapter/pro100/21397.htm>
@@ -1815,7 +1887,7 @@ config E1000
 
 	  <http://support.intel.com>
 
-	  More specific information on configuring the driver is in 
+	  More specific information on configuring the driver is in
 	  <file:Documentation/networking/e1000.txt>.
 
 	  To compile this driver as a module, choose M here and read
@@ -1918,7 +1990,7 @@ config R8169_VLAN
 	---help---
 	  Say Y here for the r8169 driver to support the functions required
 	  by the kernel 802.1Q code.
-	  
+
 	  If in doubt, say Y.
 
 config SKGE
@@ -1930,9 +2002,9 @@ config SKGE
 	  and related Gigabit Ethernet adapters. It is a new smaller driver
 	  driver with better performance and more complete ethtool support.
 
-	  It does not support the link failover and network management 
+	  It does not support the link failover and network management
 	  features that "portable" vendor supplied sk98lin driver does.
-	
+
 config SK98LIN
 	tristate "Marvell Yukon Chipset / SysKonnect SK-98xx Support"
 	depends on PCI
@@ -1997,16 +2069,16 @@ config SK98LIN
 	    - SK-9871 V2.0 Gigabit Ethernet 1000Base-ZX Adapter
 	    - SK-9872 Gigabit Ethernet Server Adapter (SK-NET GE-ZX dual link)
 	    - SMC EZ Card 1000 (SMC9452TXV.2)
-	  
+
 	  The adapters support Jumbo Frames.
 	  The dual link adapters support link-failover and dual port features.
-	  Both Marvell Yukon and SysKonnect SK-98xx/SK-95xx adapters support 
-	  the scatter-gather functionality with sendfile(). Please refer to 
+	  Both Marvell Yukon and SysKonnect SK-98xx/SK-95xx adapters support
+	  the scatter-gather functionality with sendfile(). Please refer to
 	  <file:Documentation/networking/sk98lin.txt> for more information about
 	  optional driver parameters.
 	  Questions concerning this driver may be addressed to:
 	      <linux@syskonnect.de>
-	  
+
 	  If you want to compile this driver as a module ( = code which can be
 	  inserted in and removed from the running kernel whenever you want),
 	  say M here and read <file:Documentation/kbuild/modules.txt>. The module will
@@ -2046,7 +2118,7 @@ config GIANFAR
 	tristate "Gianfar Ethernet"
 	depends on 85xx || 83xx
 	help
-	  This driver supports the Gigabit TSEC on the MPC85xx 
+	  This driver supports the Gigabit TSEC on the MPC85xx
 	  family of chips, and the FEC on the 8540
 
 config GFAR_NAPI
@@ -2106,7 +2178,7 @@ config IXGB
 
 	  <http://support.intel.com>
 
-	  More specific information on configuring the driver is in 
+	  More specific information on configuring the driver is in
 	  <file:Documentation/networking/ixgb.txt>.
 
 	  To compile this driver as a module, choose M here and read
@@ -2134,8 +2206,8 @@ config S2IO
 	tristate "S2IO 10Gbe XFrame NIC"
 	depends on PCI
 	---help---
-	  This driver supports the 10Gbe XFrame NIC of S2IO. 
-	  For help regarding driver compilation, installation and 
+	  This driver supports the 10Gbe XFrame NIC of S2IO.
+	  For help regarding driver compilation, installation and
 	  tuning please look into ~/drivers/net/s2io/README.txt.
 
 config S2IO_NAPI
@@ -2161,8 +2233,8 @@ config 2BUFF_MODE
 	---help---
 	On enabling the 2 buffer mode, the received frame will be
 	split into 2 parts before being DMA'ed to the hosts memory.
-	The parts are the ethernet header and ethernet payload. 
-	This is useful on systems where DMA'ing to to unaligned 
+	The parts are the ethernet header and ethernet payload.
+	This is useful on systems where DMA'ing to to unaligned
 	physical memory loactions comes with a heavy price.
 	If not sure please say N.
 
@@ -2179,6 +2251,8 @@ endif
 source "drivers/net/wan/Kconfig"
 
 source "drivers/atm/Kconfig"
+
+source "drivers/vinax/Kconfig"
 
 source "drivers/s390/net/Kconfig"
 
@@ -2424,9 +2498,9 @@ config PPPOE
 	  Support for PPP over Ethernet.
 
 	  This driver requires the latest version of pppd from the CVS
-	  repository at cvs.samba.org.  Alternatively, see the 
+	  repository at cvs.samba.org.  Alternatively, see the
 	  RoaringPenguin package (<http://www.roaringpenguin.com/pppoe>)
-	  which contains instruction on how to use this driver (under 
+	  which contains instruction on how to use this driver (under
 	  the heading "Kernel mode PPPoE").
 
 config PPPOATM
@@ -2562,5 +2636,8 @@ config NETPOLL_TRAP
 
 config NET_POLL_CONTROLLER
 	def_bool NETPOLL
+
+config REMOTE_FRITZ_CONTROL
+        tristate "Remote Fritz!Control"
 
 endmenu

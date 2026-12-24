@@ -46,6 +46,8 @@
 
 #include "8250.h"
 
+#define PRINTK  printk
+/*--- #define PRINTK  prom_printf ---*/
 /*
  * Configuration:
  *   share_irqs - whether we pass SA_SHIRQ to request_irq().  This option
@@ -172,6 +174,13 @@ static const struct serial8250_config uart_config[] = {
 		.fifo_size	= 16,
 		.tx_loadsz	= 16,
 		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
+		.flags		= UART_CAP_FIFO,
+	},
+	[PORT_OHIO] = {
+		.name		= "OHIO_UART",
+		.fifo_size	= 16,
+		.tx_loadsz	= 16,
+		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_00,
 		.flags		= UART_CAP_FIFO,
 	},
 	[PORT_CIRRUS] = {
@@ -332,8 +341,8 @@ static unsigned int serial_icr_read(struct uart_8250_port *up, int offset)
 static inline void serial8250_clear_fifos(struct uart_8250_port *p)
 {
 	if (p->capabilities & UART_CAP_FIFO) {
-		serial_outp(p, UART_FCR, UART_FCR_ENABLE_FIFO);
-		serial_outp(p, UART_FCR, UART_FCR_ENABLE_FIFO |
+		serial_outp(p, UART_FCR, uart_config[p->port.type].fcr);
+		serial_outp(p, UART_FCR, uart_config[p->port.type].fcr |
 			       UART_FCR_CLEAR_RCVR | UART_FCR_CLEAR_XMIT);
 		serial_outp(p, UART_FCR, 0);
 	}
@@ -1210,6 +1219,7 @@ serial8250_handle_port(struct uart_8250_port *up, struct pt_regs *regs)
 {
 	unsigned int status = serial_inp(up, UART_LSR);
 
+	/*--- printk("status = %x...", status); ---*/
 	DEBUG_INTR("status = %x...", status);
 
 	if (status & UART_LSR_DR)
@@ -1240,6 +1250,7 @@ static irqreturn_t serial8250_interrupt(int irq, void *dev_id, struct pt_regs *r
 	int pass_counter = 0, handled = 0;
 
 	DEBUG_INTR("serial8250_interrupt(%d)...", irq);
+	/*--- printk("serial8250_interrupt(%d)...", irq); ---*/
 
 	spin_lock(&i->lock);
 
@@ -1249,6 +1260,7 @@ static irqreturn_t serial8250_interrupt(int irq, void *dev_id, struct pt_regs *r
 		unsigned int iir;
 
 		up = list_entry(l, struct uart_8250_port, list);
+        /*--- printk("serial8250: base = 0x%x\n", up->port.membase); ---*/
 
 		iir = serial_in(up, UART_IIR);
 		if (!(iir & UART_IIR_NO_INT)) {
@@ -1274,9 +1286,11 @@ static irqreturn_t serial8250_interrupt(int irq, void *dev_id, struct pt_regs *r
 
 	spin_unlock(&i->lock);
 
+	/*--- printk("end.\n"); ---*/
 	DEBUG_INTR("end.\n");
 
 	return IRQ_RETVAL(handled);
+	/*--- return IRQ_RETVAL(1); ---*/
 }
 
 /*
@@ -1309,13 +1323,17 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 
 	spin_lock_irq(&i->lock);
 
+    /*--- printk("[serial_link_irq_chain] start\n"); ---*/
+
 	if (i->head) {
+        /*--- printk("[serial_link_irq_chain] we are not head of irq list \n"); ---*/
 		list_add(&up->list, i->head);
 		spin_unlock_irq(&i->lock);
 
 		ret = 0;
 	} else {
 		INIT_LIST_HEAD(&up->list);
+        /*--- printk("[serial_link_irq_chain] we are the head of irq list, request irq\n"); ---*/
 		i->head = &up->list;
 		spin_unlock_irq(&i->lock);
 
@@ -1325,6 +1343,7 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 			serial_do_unlink(i, up);
 	}
 
+    /*--- printk("[serial_link_irq_chain] done ret=%d\n", ret); ---*/
 	return ret;
 }
 
@@ -1510,6 +1529,7 @@ static int serial8250_startup(struct uart_port *port)
 	 * hardware interrupt, we use a timer-based system.  The original
 	 * driver used to do this with IRQ0.
 	 */
+    /*--- printk("[serial8250_startup] new setup irq\n"); ---*/
 	if (!is_real_interrupt(up->port.irq)) {
 		unsigned int timeout = up->port.timeout;
 
@@ -1517,10 +1537,13 @@ static int serial8250_startup(struct uart_port *port)
 
 		up->timer.data = (unsigned long)up;
 		mod_timer(&up->timer, jiffies + timeout);
+        /*--- printk("[serial8250_startup] virtual irq by timer\n"); ---*/
 	} else {
+        /*--- printk("[serial8250_startup] real irq %u\n", up->port.irq); ---*/
 		retval = serial_link_irq_chain(up);
-		if (retval)
+		if (retval) {
 			return retval;
+        }
 	}
 
 	/*
@@ -1685,10 +1708,11 @@ serial8250_set_termios(struct uart_port *port, struct termios *termios,
 
 	if (termios->c_cflag & CSTOPB)
 		cval |= UART_LCR_STOP;
-	if (termios->c_cflag & PARENB)
+	if (termios->c_cflag & PARENB) {
 		cval |= UART_LCR_PARITY;
-	if (!(termios->c_cflag & PARODD))
-		cval |= UART_LCR_EPAR;
+        if (!(termios->c_cflag & PARODD))
+            cval |= UART_LCR_EPAR;
+    }
 #ifdef CMSPAR
 	if (termios->c_cflag & CMSPAR)
 		cval |= UART_LCR_SPAR;
@@ -1808,12 +1832,14 @@ serial8250_set_termios(struct uart_port *port, struct termios *termios,
 	if (up->port.type == PORT_16750)
 		serial_outp(up, UART_FCR, fcr);
 
+
 	serial_outp(up, UART_LCR, cval);		/* reset DLAB */
 	up->lcr = cval;					/* Save LCR */
 	if (up->port.type != PORT_16750) {
 		if (fcr & UART_FCR_ENABLE_FIFO) {
 			/* emulated UARTs (Lucent Venus 167x) need two steps */
-			serial_outp(up, UART_FCR, UART_FCR_ENABLE_FIFO);
+            /*--- NOTE: Always clear FIFOs when enabling! ---*/
+			serial_outp(up, UART_FCR, UART_FCR_ENABLE_FIFO | UART_FCR_CLEAR_RCVR | UART_FCR_CLEAR_XMIT);
 		}
 		serial_outp(up, UART_FCR, fcr);		/* set fcr */
 	}
@@ -2033,14 +2059,24 @@ static struct uart_ops serial8250_pops = {
 
 static struct uart_8250_port serial8250_ports[UART_NR];
 
+/*------------------------------------------------------------------------------------------*\
+ * call-tree bei ohio:
+ *
+ *  static void __init ohio_serial_init(void);
+ *      int __init early_serial_setup(struct uart_port *port);
+ *          static void __init serial8250_isa_init_ports(void);
+ *
+\*------------------------------------------------------------------------------------------*/
 static void __init serial8250_isa_init_ports(void)
 {
 	struct uart_8250_port *up;
 	static int first = 1;
 	int i;
 
-	if (!first)
+
+	if (!first) {
 		return;
+    }
 	first = 0;
 
 	for (i = 0; i < UART_NR; i++) {
@@ -2081,6 +2117,7 @@ static void __init
 serial8250_register_ports(struct uart_driver *drv, struct device *dev)
 {
 	int i;
+
 
 	serial8250_isa_init_ports();
 
@@ -2191,8 +2228,10 @@ static int serial8250_console_setup(struct console *co, char *options)
 	if (!port->iobase && !port->membase)
 		return -ENODEV;
 
-	if (options)
+	if (options) {
 		uart_parse_options(options, &baud, &parity, &bits, &flow);
+    }
+
 
 	return uart_set_options(port, co, baud, parity, bits, flow);
 }
@@ -2210,8 +2249,8 @@ static struct console serial8250_console = {
 
 static int __init serial8250_console_init(void)
 {
-	serial8250_isa_init_ports();
-	register_console(&serial8250_console);
+    serial8250_isa_init_ports();
+    register_console(&serial8250_console);
 	return 0;
 }
 console_initcall(serial8250_console_init);
@@ -2236,8 +2275,9 @@ int __init serial8250_start_console(struct uart_port *port, char *options)
 	int line;
 
 	line = find_port(port);
-	if (line < 0)
+	if (line < 0) {
 		return -ENODEV;
+    }
 
 	add_preferred_console("ttyS", line, options);
 	printk("Adding console on ttyS%d at %s 0x%lx (options '%s')\n",
@@ -2263,18 +2303,23 @@ static struct uart_driver serial8250_reg = {
 	.dev_name		= "ttyS",
 	.major			= TTY_MAJOR,
 	.minor			= 64,
-	.nr			= UART_NR,
+	.nr			    = UART_NR,
 	.cons			= SERIAL8250_CONSOLE,
 };
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 int __init early_serial_setup(struct uart_port *port)
 {
-	if (port->line >= ARRAY_SIZE(serial8250_ports))
+	if (port->line >= ARRAY_SIZE(serial8250_ports)) {
 		return -ENODEV;
+    }
 
 	serial8250_isa_init_ports();
+
 	serial8250_ports[port->line].port	= *port;
 	serial8250_ports[port->line].port.ops	= &serial8250_pops;
+
 	return 0;
 }
 
@@ -2460,8 +2505,10 @@ int serial8250_register_port(struct uart_port *port)
 	struct uart_8250_port *uart;
 	int ret = -ENOSPC;
 
-	if (port->uartclk == 0)
+
+	if (port->uartclk == 0) {
 		return -EINVAL;
+    }
 
 	down(&serial_sem);
 
@@ -2486,6 +2533,7 @@ int serial8250_register_port(struct uart_port *port)
 			ret = uart->port.line;
 	}
 	up(&serial_sem);
+
 
 	return ret;
 }
@@ -2516,13 +2564,15 @@ void serial8250_unregister_port(int line)
 }
 EXPORT_SYMBOL(serial8250_unregister_port);
 
-static int __init serial8250_init(void)
+#if !defined(CONFIG_MIPS_OHIO)
+static 
+#endif /*--- #if !defined(CONFIG_MIPS_OHIO) ---*/
+int __init serial8250_init(void)
 {
 	int ret, i;
 
-	printk(KERN_INFO "Serial: 8250/16550 driver $Revision: 1.90 $ "
-		"%d ports, IRQ sharing %sabled\n", (int) UART_NR,
-		share_irqs ? "en" : "dis");
+	PRINTK(KERN_INFO "Serial: 8250/16550 driver $Revision: 1.90 $ " "%d ports, IRQ sharing %sabled\n", 
+            (int) UART_NR, share_irqs ? "en" : "dis");
 
 	for (i = 0; i < NR_IRQS; i++)
 		spin_lock_init(&irq_lists[i].lock);
@@ -2531,8 +2581,7 @@ static int __init serial8250_init(void)
 	if (ret)
 		goto out;
 
-	serial8250_isa_devs = platform_device_register_simple("serial8250",
-							      -1, NULL, 0);
+	serial8250_isa_devs = platform_device_register_simple("serial8250", -1, NULL, 0);
 	if (IS_ERR(serial8250_isa_devs)) {
 		ret = PTR_ERR(serial8250_isa_devs);
 		goto unreg;
@@ -2541,8 +2590,9 @@ static int __init serial8250_init(void)
 	serial8250_register_ports(&serial8250_reg, &serial8250_isa_devs->dev);
 
 	ret = driver_register(&serial8250_isa_driver);
-	if (ret == 0)
+	if (ret == 0) {
 		goto out;
+    }
 
 	platform_device_unregister(serial8250_isa_devs);
  unreg:
