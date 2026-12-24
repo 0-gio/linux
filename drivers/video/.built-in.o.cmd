@@ -1,0 +1,1 @@
+cmd_drivers/video/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7390/archiv/tmp-Fritz_Box_7390-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/video/built-in.o drivers/video/fb_notify.o drivers/video/backlight/built-in.o drivers/video/display/built-in.o 
