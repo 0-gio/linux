@@ -129,7 +129,7 @@ static u32 xhci_port_state_to_neutral(u32 state)
 	return (state & XHCI_PORT_RO) | (state & XHCI_PORT_RWS);
 }
 
-int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
+int F_REN(hub_control)(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 		u16 wIndex, char *buf, u16 wLength)
 {
 	struct xhci_hcd	*xhci = hcd_to_xhci(hcd);
@@ -240,6 +240,11 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			status = PORT_OCC;
 			port_change_bit = "over-current";
 			break;
+		case USB_PORT_FEAT_ENABLE:
+			status = 0;
+			temp &= ~((u32)PORT_PE);
+			port_change_bit = "enable";
+			break;
 		default:
 			goto error;
 		}
@@ -268,7 +273,7 @@ error:
  * Note that the status change bits will be cleared as soon as a port status
  * change event is generated, so we use the saved status from that event.
  */
-int xhci_hub_status_data(struct usb_hcd *hcd, char *buf)
+int F_REN(hub_status_data)(struct usb_hcd *hcd, char *buf)
 {
 	unsigned long flags;
 	u32 temp, status;

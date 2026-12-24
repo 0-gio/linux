@@ -26,7 +26,7 @@
 
 /* Add verbose debugging later, just print everything for now */
 
-void xhci_dbg_regs(struct xhci_hcd *xhci)
+void F_REN(dbg_regs)(struct xhci_hcd *xhci)
 {
 	u32 temp;
 
@@ -169,7 +169,7 @@ static void xhci_print_ports(struct xhci_hcd *xhci)
 	}
 }
 
-void xhci_print_ir_set(struct xhci_hcd *xhci, struct xhci_intr_reg *ir_set, int set_num)
+void F_REN(print_ir_set)(struct xhci_hcd *xhci, struct xhci_intr_reg *ir_set, int set_num)
 {
 	void *addr;
 	u32 temp;
@@ -212,7 +212,7 @@ void xhci_print_ir_set(struct xhci_hcd *xhci, struct xhci_intr_reg *ir_set, int 
 			addr, temp_64);
 }
 
-void xhci_print_run_regs(struct xhci_hcd *xhci)
+void F_REN(print_run_regs)(struct xhci_hcd *xhci)
 {
 	u32 temp;
 	int i;
@@ -231,65 +231,89 @@ void xhci_print_run_regs(struct xhci_hcd *xhci)
 	}
 }
 
-void xhci_print_registers(struct xhci_hcd *xhci)
+void F_REN(print_registers)(struct xhci_hcd *xhci)
 {
 	xhci_print_cap_regs(xhci);
 	xhci_print_op_regs(xhci);
 	xhci_print_ports(xhci);
 }
 
-void xhci_print_trb_offsets(struct xhci_hcd *xhci, union xhci_trb *trb)
+void F_REN(print_trb_offsets)(struct xhci_hcd *xhci, union xhci_trb *trb)
 {
 	int i;
 	for (i = 0; i < 4; ++i)
-		xhci_dbg(xhci, "Offset 0x%x = 0x%x\n",
-				i*4, trb->generic.field[i]);
+		xhci_dbg(xhci, "Offset 0x%x = 0x%08x[U:0x%08x]\n",
+				i*4, DescAdj32(trb->generic.field[i]),trb->generic.field[i]);
 }
 
 /**
  * Debug a transfer request block (TRB).
  */
-void xhci_debug_trb(struct xhci_hcd *xhci, union xhci_trb *trb)
+void F_REN(debug_trb)(struct xhci_hcd *xhci, union xhci_trb *trb)
 {
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+	u32	address;
+	#else
 	u64	address;
-	u32	type = xhci_readl(xhci, &trb->link.control) & TRB_TYPE_BITMASK;
+	#endif
+	u32	type = DescAdj32(trb->link.control) & TRB_TYPE_BITMASK;
 
 	switch (type) {
 	case TRB_TYPE(TRB_LINK):
 		xhci_dbg(xhci, "Link TRB:\n");
-		xhci_print_trb_offsets(xhci, trb);
+		F_REN(print_trb_offsets)(xhci, trb);
 
+		#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		address = DescAdj32(trb->link.segment_ptr);
+		xhci_dbg(xhci, "Next ring segment DMA address = 0x%08x\n", address);
+		#else
 		address = trb->link.segment_ptr;
 		xhci_dbg(xhci, "Next ring segment DMA address = 0x%llx\n", address);
+		#endif
 
 		xhci_dbg(xhci, "Interrupter target = 0x%x\n",
-				GET_INTR_TARGET(trb->link.intr_target));
+				GET_INTR_TARGET(DescAdj32(trb->link.intr_target)));
 		xhci_dbg(xhci, "Cycle bit = %u\n",
-				(unsigned int) (trb->link.control & TRB_CYCLE));
+				(unsigned int) (DescAdj32(trb->link.control) & TRB_CYCLE));
 		xhci_dbg(xhci, "Toggle cycle bit = %u\n",
-				(unsigned int) (trb->link.control & LINK_TOGGLE));
+				(unsigned int) (DescAdj32(trb->link.control) & LINK_TOGGLE));
 		xhci_dbg(xhci, "No Snoop bit = %u\n",
-				(unsigned int) (trb->link.control & TRB_NO_SNOOP));
+				(unsigned int) (DescAdj32(trb->link.control) & TRB_NO_SNOOP));
 		break;
 	case TRB_TYPE(TRB_TRANSFER):
+		#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		address = DescAdj32(trb->trans_event.buffer);
+		/*
+		 * FIXME: look at flags to figure out if it's an address or if
+		 * the data is directly in the buffer field.
+		 */
+		xhci_dbg(xhci, "DMA address or buffer contents= %08u\n", address);
+		#else
 		address = trb->trans_event.buffer;
 		/*
 		 * FIXME: look at flags to figure out if it's an address or if
 		 * the data is directly in the buffer field.
 		 */
 		xhci_dbg(xhci, "DMA address or buffer contents= %llu\n", address);
+		#endif
+
 		break;
 	case TRB_TYPE(TRB_COMPLETION):
+		#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		address = DescAdj32(trb->event_cmd.cmd_trb);
+		xhci_dbg(xhci, "Command TRB pointer = %08u\n", address);
+		#else
 		address = trb->event_cmd.cmd_trb;
 		xhci_dbg(xhci, "Command TRB pointer = %llu\n", address);
+		#endif
 		xhci_dbg(xhci, "Completion status = %u\n",
-				(unsigned int) GET_COMP_CODE(trb->event_cmd.status));
-		xhci_dbg(xhci, "Flags = 0x%x\n", (unsigned int) trb->event_cmd.flags);
+				(unsigned int) GET_COMP_CODE(DescAdj32(trb->event_cmd.status)));
+		xhci_dbg(xhci, "Flags = 0x%x\n", (unsigned int) DescAdj32(trb->event_cmd.flags));
 		break;
 	default:
 		xhci_dbg(xhci, "Unknown TRB with TRB type ID %u\n",
 				(unsigned int) type>>10);
-		xhci_print_trb_offsets(xhci, trb);
+		F_REN(print_trb_offsets)(xhci, trb);
 		break;
 	}
 }
@@ -307,7 +331,7 @@ void xhci_debug_trb(struct xhci_hcd *xhci, union xhci_trb *trb)
  * by the TRB is valid at all.  Do we care about ones the HC owns?  Probably,
  * for HC debugging.
  */
-void xhci_debug_segment(struct xhci_hcd *xhci, struct xhci_segment *seg)
+void F_REN(debug_segment)(struct xhci_hcd *xhci, struct xhci_segment *seg)
 {
 	int i;
 	u32 addr = (u32) seg->dma;
@@ -315,26 +339,107 @@ void xhci_debug_segment(struct xhci_hcd *xhci, struct xhci_segment *seg)
 
 	for (i = 0; i < TRBS_PER_SEGMENT; ++i) {
 		trb = &seg->trbs[i];
+		#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		xhci_dbg(xhci, "@%08x   %08x %08x %08x\n", addr,
+				DescAdj32(trb->link.segment_ptr),
+				(unsigned int) DescAdj32(trb->link.intr_target),
+				(unsigned int) DescAdj32(trb->link.control)
+				);
+		#else
 		xhci_dbg(xhci, "@%08x %08x %08x %08x %08x\n", addr,
 				lower_32_bits(trb->link.segment_ptr),
 				upper_32_bits(trb->link.segment_ptr),
 				(unsigned int) trb->link.intr_target,
 				(unsigned int) trb->link.control);
+		#endif
 		addr += sizeof(*trb);
 	}
 }
 
-void xhci_dbg_ring_ptrs(struct xhci_hcd *xhci, struct xhci_ring *ring)
+
+void F_REN(decode_trb)(u32 addr,union xhci_trb *trb){
+	if(!trb->link.segment_ptr && !trb->link.intr_target && !trb->link.control)
+		return;
+	switch((DescAdj32(trb->link.control) & 0x0000FC00) >>10)
+	{
+		case 32:
+			printk(KERN_INFO "      @%08x TransferEvent %08x", addr, DescAdj32(trb->link.segment_ptr));
+			printk(KERN_INFO " CompletionCode:%02x Length:%06x",
+					(DescAdj32(trb->link.intr_target) & 0xFF000000) >>24,
+					(DescAdj32(trb->link.intr_target) & 0x00FFFFFF));
+			printk(KERN_INFO " Slot:%02x EPId:%02x ED:%d C:%d\n",
+					(DescAdj32(trb->link.control) & 0xFF000000) >>24,
+					(DescAdj32(trb->link.control) & 0x001F0000) >>16,
+					(DescAdj32(trb->link.control) & 0x00000004) >>2 ,
+					(DescAdj32(trb->link.control) & 0x00000001) >>0 );
+			break;
+		case 33:
+			printk(KERN_INFO "      @%08x CommandCompleteEvent %08x", addr, DescAdj32(trb->link.segment_ptr));
+			printk(KERN_INFO " CompletionCode:%02x",
+					(DescAdj32(trb->link.intr_target) & 0xFF000000) >>24);
+			printk(KERN_INFO " Slot:%02x VFId:%02x C:%d\n",
+					(DescAdj32(trb->link.control) & 0xFF000000) >>24,
+					(DescAdj32(trb->link.control) & 0x00FF0000) >>16,
+					(DescAdj32(trb->link.control) & 0x00000001) >>0 );
+			break;
+		case 34:
+			printk(KERN_INFO "      @%08x PortStatusChgEvent %08x", addr, DescAdj32(trb->link.segment_ptr));
+			printk(KERN_INFO " CompletionCode:%02x",
+					(DescAdj32(trb->link.intr_target) & 0xFF000000) >>24);
+			printk(KERN_INFO " C:%d\n",
+					(DescAdj32(trb->link.control) & 0x00000001) >>0 );
+			break;
+		case 35:
+			printk(KERN_INFO "      @%08x BandwidthReqEvent %08x %08x %08x\n", addr,
+				DescAdj32(trb->link.segment_ptr),
+				(unsigned int) DescAdj32(trb->link.intr_target),
+				(unsigned int) DescAdj32(trb->link.control)
+				);
+			break;
+		case 36:
+			printk(KERN_INFO "      @%08x DoorBellEvent %08x %08x %08x\n", addr,
+				DescAdj32(trb->link.segment_ptr),
+				(unsigned int) DescAdj32(trb->link.intr_target),
+				(unsigned int) DescAdj32(trb->link.control)
+				);
+		case 37:
+			printk(KERN_INFO "      @%08x HostControllerEvent %08x %08x %08x\n", addr,
+				DescAdj32(trb->link.segment_ptr),
+				(unsigned int) DescAdj32(trb->link.intr_target),
+				(unsigned int) DescAdj32(trb->link.control)
+				);
+		case 38:
+			printk(KERN_INFO "      @%08x DeviceNotifyEvent %08x %08x %08x\n", addr,
+				DescAdj32(trb->link.segment_ptr),
+				(unsigned int) DescAdj32(trb->link.intr_target),
+				(unsigned int) DescAdj32(trb->link.control)
+				);
+		case 39:
+			printk(KERN_INFO "      @%08x MFIndexEvent %08x %08x %08x\n", addr,
+				DescAdj32(trb->link.segment_ptr),
+				(unsigned int) DescAdj32(trb->link.intr_target),
+				(unsigned int) DescAdj32(trb->link.control)
+				);
+		default:
+			printk(KERN_INFO "      @%08x UNKNOWN %08x %08x %08x\n", addr,
+				DescAdj32(trb->link.segment_ptr),
+				(unsigned int) DescAdj32(trb->link.intr_target),
+				(unsigned int) DescAdj32(trb->link.control)
+				);
+	}
+}
+
+void F_REN(dbg_ring_ptrs)(struct xhci_hcd *xhci, struct xhci_ring *ring)
 {
 	xhci_dbg(xhci, "Ring deq = %p (virt), 0x%llx (dma)\n",
 			ring->dequeue,
-			(unsigned long long)xhci_trb_virt_to_dma(ring->deq_seg,
+			(unsigned long long)F_REN(trb_virt_to_dma)(ring->deq_seg,
 							    ring->dequeue));
 	xhci_dbg(xhci, "Ring deq updated %u times\n",
 			ring->deq_updates);
 	xhci_dbg(xhci, "Ring enq = %p (virt), 0x%llx (dma)\n",
 			ring->enqueue,
-			(unsigned long long)xhci_trb_virt_to_dma(ring->enq_seg,
+			(unsigned long long)F_REN(trb_virt_to_dma)(ring->enq_seg,
 							    ring->enqueue));
 	xhci_dbg(xhci, "Ring enq updated %u times\n",
 			ring->enq_updates);
@@ -349,22 +454,22 @@ void xhci_dbg_ring_ptrs(struct xhci_hcd *xhci, struct xhci_ring *ring)
  * Check that the dequeue and enqueue pointers point to real data in this ring
  * (not some other ring).
  */
-void xhci_debug_ring(struct xhci_hcd *xhci, struct xhci_ring *ring)
+void F_REN(debug_ring)(struct xhci_hcd *xhci, struct xhci_ring *ring)
 {
 	/* FIXME: Throw an error if any segment doesn't have a Link TRB */
 	struct xhci_segment *seg;
 	struct xhci_segment *first_seg = ring->first_seg;
-	xhci_debug_segment(xhci, first_seg);
+	F_REN(debug_segment)(xhci, first_seg);
 
 	if (!ring->enq_updates && !ring->deq_updates) {
 		xhci_dbg(xhci, "  Ring has not been updated\n");
 		return;
 	}
 	for (seg = first_seg->next; seg != first_seg; seg = seg->next)
-		xhci_debug_segment(xhci, seg);
+		F_REN(debug_segment)(xhci, seg);
 }
 
-void xhci_dbg_erst(struct xhci_hcd *xhci, struct xhci_erst *erst)
+void F_REN(dbg_erst)(struct xhci_hcd *xhci, struct xhci_erst *erst)
 {
 	u32 addr = (u32) erst->erst_dma_addr;
 	int i;
@@ -372,17 +477,26 @@ void xhci_dbg_erst(struct xhci_hcd *xhci, struct xhci_erst *erst)
 
 	for (i = 0; i < erst->num_entries; ++i) {
 		entry = &erst->entries[i];
+		#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		xhci_dbg(xhci, "@%08x %08x %08x %08x %08x\n",
+				(unsigned int) addr,
+				(unsigned int) DescAdj32(entry->seg_addr),
+				(unsigned int) DescAdj32(entry->seg_addr_reserved),
+				(unsigned int) DescAdj32(entry->seg_size),
+				(unsigned int) DescAdj32(entry->rsvd));
+		#else
 		xhci_dbg(xhci, "@%08x %08x %08x %08x %08x\n",
 				(unsigned int) addr,
 				lower_32_bits(entry->seg_addr),
 				upper_32_bits(entry->seg_addr),
 				(unsigned int) entry->seg_size,
 				(unsigned int) entry->rsvd);
+		#endif
 		addr += sizeof(*entry);
 	}
 }
 
-void xhci_dbg_cmd_ptrs(struct xhci_hcd *xhci)
+void F_REN(dbg_cmd_ptrs)(struct xhci_hcd *xhci)
 {
 	u64 val;
 
@@ -399,100 +513,146 @@ static void dbg_rsvd64(struct xhci_hcd *xhci, u64 *ctx, dma_addr_t dma)
 	int i;
 	for (i = 0; i < 4; ++i) {
 		xhci_dbg(xhci, "@%p (virt) @%08llx "
-			 "(dma) %#08llx - rsvd64[%d]\n",
+			 "(dma) %#08x[U:%#08x] - rsvd64[%d]\n",
 			 &ctx[4 + i], (unsigned long long)dma,
-			 ctx[4 + i], i);
+			 DescAdj32((u32)(ctx[4 + i])),(u32)ctx[4 + i], i);
 		dma += 8;
 	}
 }
 
-void xhci_dbg_slot_ctx(struct xhci_hcd *xhci, struct xhci_container_ctx *ctx)
+void F_REN(dbg_slot_ctx)(struct xhci_hcd *xhci, struct xhci_container_ctx *ctx)
 {
 	/* Fields are 32 bits wide, DMA addresses are in bytes */
-	int field_size = 32 / 8;
-	int i;
-
-	struct xhci_slot_ctx *slot_ctx = xhci_get_slot_ctx(xhci, ctx);
+//	int field_size = 32 / 8;
+//	int i;
+	struct xhci_slot_ctx *slot_ctx = F_REN(get_slot_ctx)(xhci, ctx);
 	dma_addr_t dma = ctx->dma +
 		((unsigned long)slot_ctx - (unsigned long)ctx->bytes);
 	int csz = HCC_64BYTE_CONTEXT(xhci->hcc_params);
+	xhci_dbg(xhci, "Slot Context @%p (virt) @%08llx (dma)\n",
+			&slot_ctx->dev_info,(unsigned long long)dma
+		);
+	xhci_dbg(xhci, "   [%08x %08x %08x %08x %08x %08x %08x %08x]\n"
+		,(slot_ctx->dev_info)
+		,(slot_ctx->dev_info2)
+		,(slot_ctx->tt_info)
+		,(slot_ctx->dev_state)
+		,(slot_ctx->reserved[0])
+		,(slot_ctx->reserved[1])
+		,(slot_ctx->reserved[2])
+		,(slot_ctx->reserved[3])
+	);
+	xhci_dbg(xhci, "   Route String:%05X\n",(DescAdj32(slot_ctx->dev_info)&0x000FFFFF)>>0);
+	xhci_dbg(xhci, "   Speed ID:%d\n",(DescAdj32(slot_ctx->dev_info)&0x00F00000)>>20);
+	xhci_dbg(xhci, "   Multi TT:%d\n",(DescAdj32(slot_ctx->dev_info)&0x02000000)>>25);
+	xhci_dbg(xhci, "   Hub:%d\n",(DescAdj32(slot_ctx->dev_info)&0x04000000)>>26);
+	xhci_dbg(xhci, "   Context Entries:%d\n",(DescAdj32(slot_ctx->dev_info)&0xF8000000)>>27);
 
-	xhci_dbg(xhci, "Slot Context:\n");
-	xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08x - dev_info\n",
-			&slot_ctx->dev_info,
-			(unsigned long long)dma, slot_ctx->dev_info);
-	dma += field_size;
-	xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08x - dev_info2\n",
-			&slot_ctx->dev_info2,
-			(unsigned long long)dma, slot_ctx->dev_info2);
-	dma += field_size;
-	xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08x - tt_info\n",
-			&slot_ctx->tt_info,
-			(unsigned long long)dma, slot_ctx->tt_info);
-	dma += field_size;
-	xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08x - dev_state\n",
-			&slot_ctx->dev_state,
-			(unsigned long long)dma, slot_ctx->dev_state);
-	dma += field_size;
-	for (i = 0; i < 4; ++i) {
-		xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08x - rsvd[%d]\n",
-				&slot_ctx->reserved[i], (unsigned long long)dma,
-				slot_ctx->reserved[i], i);
-		dma += field_size;
+	xhci_dbg(xhci, "   Max Exit Latency:%04X\n",(DescAdj32(slot_ctx->dev_info2)&0x0000FFFF)>>0);
+	xhci_dbg(xhci, "   RootHub Port Number:%02X\n",(DescAdj32(slot_ctx->dev_info2)&0x00FF0000)>>16);
+	xhci_dbg(xhci, "   Number of Ports:%02X\n",(DescAdj32(slot_ctx->dev_info2)&0xFF000000)>>24);
+
+	xhci_dbg(xhci, "   TT Hub Slot ID:%02X\n",(DescAdj32(slot_ctx->tt_info)&0x000000FF)>>0);
+	xhci_dbg(xhci, "   TT Port Number:%0X\n",(DescAdj32(slot_ctx->tt_info)&0x0000FF00)>>8);
+	xhci_dbg(xhci, "   TT Think Time:%d\n",(DescAdj32(slot_ctx->tt_info)&0x00030000)>>16);
+	xhci_dbg(xhci, "   Interrupt Target:%03X\n",(DescAdj32(slot_ctx->tt_info)&0xFFC00000)>>22);
+
+	xhci_dbg(xhci, "   Device Addr:%02X\n",(DescAdj32(slot_ctx->dev_state)&0x000000FF)>>0);
+	switch((DescAdj32(slot_ctx->dev_state)&0xF8000000)>>27)
+	{
+		case 0: xhci_dbg(xhci, "   Slot State:  Disable/Enabled\n"); break;
+		case 1: xhci_dbg(xhci, "   Slot State:  Default\n"); break;
+		case 2: xhci_dbg(xhci, "   Slot State:  Addressed\n"); break;
+		case 3: xhci_dbg(xhci, "   Slot State:  Configured\n"); break;
+		default: xhci_dbg(xhci, "   Slot State:  Rsv %d\n",(DescAdj32(slot_ctx->dev_state)&0xF8000000)>>27); break;
 	}
 
 	if (csz)
 		dbg_rsvd64(xhci, (u64 *)slot_ctx, dma);
 }
 
-void xhci_dbg_ep_ctx(struct xhci_hcd *xhci,
+void F_REN(dbg_ep_ctx)(struct xhci_hcd *xhci,
 		     struct xhci_container_ctx *ctx,
 		     unsigned int last_ep)
 {
-	int i, j;
+	int i;
+//	int j;
 	int last_ep_ctx = 31;
 	/* Fields are 32 bits wide, DMA addresses are in bytes */
-	int field_size = 32 / 8;
+	//int field_size = 32 / 8;
 	int csz = HCC_64BYTE_CONTEXT(xhci->hcc_params);
+
+	xhci_dbg(xhci, "EP Context\n");
 
 	if (last_ep < 31)
 		last_ep_ctx = last_ep + 1;
-	for (i = 0; i < last_ep_ctx; ++i) {
-		struct xhci_ep_ctx *ep_ctx = xhci_get_ep_ctx(xhci, ctx, i);
+	for (i = 0; i <=last_ep_ctx; ++i) {
+		struct xhci_ep_ctx *ep_ctx = F_REN(get_ep_ctx)(xhci, ctx, i);
 		dma_addr_t dma = ctx->dma +
 			((unsigned long)ep_ctx - (unsigned long)ctx->bytes);
 
-		xhci_dbg(xhci, "Endpoint %02d Context:\n", i);
-		xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08x - ep_info\n",
-				&ep_ctx->ep_info,
-				(unsigned long long)dma, ep_ctx->ep_info);
-		dma += field_size;
-		xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08x - ep_info2\n",
-				&ep_ctx->ep_info2,
-				(unsigned long long)dma, ep_ctx->ep_info2);
-		dma += field_size;
-		xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08llx - deq\n",
-				&ep_ctx->deq,
-				(unsigned long long)dma, ep_ctx->deq);
-		dma += 2*field_size;
-		xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08x - tx_info\n",
-				&ep_ctx->tx_info,
-				(unsigned long long)dma, ep_ctx->tx_info);
-		dma += field_size;
-		for (j = 0; j < 3; ++j) {
-			xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08x - rsvd[%d]\n",
-					&ep_ctx->reserved[j],
-					(unsigned long long)dma,
-					ep_ctx->reserved[j], j);
-			dma += field_size;
+		xhci_dbg(xhci, "Endpoint %02d Context: @%p (virt) @%08llx (dma)\n", i,
+			&ep_ctx->ep_info,(unsigned long long)dma
+		);
+		xhci_dbg(xhci, "   [%08x %08x %08x %08x %08x %08x %08x]\n"
+			,(ep_ctx->ep_info)
+			,(ep_ctx->ep_info2)
+			,(ep_ctx->deq)
+			,(ep_ctx->tx_info)
+			,(ep_ctx->reserved[0])
+			,(ep_ctx->reserved[1])
+			,(ep_ctx->reserved[2])
+		);
+		switch(DescAdj32(ep_ctx->ep_info)&0x00000007)
+		{
+			case 0: xhci_dbg(xhci, "   EP State:  Disable\n"); break;
+			case 1: xhci_dbg(xhci, "   EP State:  Running\n"); break;
+			case 2: xhci_dbg(xhci, "   EP State:  Halt\n"); break;
+			case 3: xhci_dbg(xhci, "   EP State:  Error\n"); break;
+			case 4: xhci_dbg(xhci, "   EP State:  Rsv 4\n"); break;
+			case 5: xhci_dbg(xhci, "   EP State:  Rsv 5\n"); break;
+			case 6: xhci_dbg(xhci, "   EP State:  Rsv 6\n"); break;
+			case 7: xhci_dbg(xhci, "   EP State:  Rsv 7\n"); break;
 		}
+		switch((DescAdj32(ep_ctx->ep_info)&0x00000300)>>8)
+		{
+			case 0:
+			case 1:
+			case 2:
+				xhci_dbg(xhci, "   Multi (Burst) :%d\n",(DescAdj32(ep_ctx->ep_info)&0x00000300)>>8); break;
+			case 3:
+				xhci_dbg(xhci, "   Multi (Burst) :%d (Unsupported)\n",(DescAdj32(ep_ctx->ep_info)&0x00000300)>>8); break;
+		}
+		xhci_dbg(xhci, "   MaxPStream :%d\n",(DescAdj32(ep_ctx->ep_info)&0x00007C00)>>10);
+		xhci_dbg(xhci, "   LinearStreamArray :%d\n",(DescAdj32(ep_ctx->ep_info)&0x00008000)>>15);
+		xhci_dbg(xhci, "   Interval :%d\n",(DescAdj32(ep_ctx->ep_info)&0x00FF0000)>>16);
+
+		xhci_dbg(xhci, "   ErrorCount :%d\n",(DescAdj32(ep_ctx->ep_info2)&0x00000006)>>1);
+		switch((DescAdj32(ep_ctx->ep_info2)&0x00000038)>>3)
+		{
+			case 0: xhci_dbg(xhci, "   EP Type:  Invalid\n"); break;
+			case 1: xhci_dbg(xhci, "   EP Type:  IsocOut\n"); break;
+			case 2: xhci_dbg(xhci, "   EP Type:  BulkOut\n"); break;
+			case 3: xhci_dbg(xhci, "   EP Type:  IntrOut\n"); break;
+			case 4: xhci_dbg(xhci, "   EP Type:  Ctrl\n"); break;
+			case 5: xhci_dbg(xhci, "   EP Type:  IsocIn\n"); break;
+			case 6: xhci_dbg(xhci, "   EP Type:  BulkIn\n"); break;
+			case 7: xhci_dbg(xhci, "   EP Type:  IntrIn\n"); break;
+		}
+		xhci_dbg(xhci, "   Host Init Disable:%d\n",(DescAdj32(ep_ctx->ep_info2)&0x00000080)>>7);
+		xhci_dbg(xhci, "   Max Burst Size:%d\n",(DescAdj32(ep_ctx->ep_info2)&0x0000FF00)>>8);
+		xhci_dbg(xhci, "   Max Packet Sizer:%d\n",(DescAdj32(ep_ctx->ep_info2)&0xFFFF0000)>>16);
+
+		xhci_dbg(xhci, "   Deq Func Pointer:%08x\n",DescAdj32(ep_ctx->deq));
+		xhci_dbg(xhci, "   Averate TRB Length:%08x\n",(DescAdj32(ep_ctx->tx_info)&0x0000FFFF));
+		xhci_dbg(xhci, "   Max ESIT Payload:%08x\n",(DescAdj32(ep_ctx->tx_info)&0xFFFF0000)>>16);
 
 		if (csz)
 			dbg_rsvd64(xhci, (u64 *)ep_ctx, dma);
 	}
 }
 
-void xhci_dbg_ctx(struct xhci_hcd *xhci,
+void F_REN(dbg_ctx)(struct xhci_hcd *xhci,
 		  struct xhci_container_ctx *ctx,
 		  unsigned int last_ep)
 {
@@ -505,19 +665,19 @@ void xhci_dbg_ctx(struct xhci_hcd *xhci,
 
 	if (ctx->type == XHCI_CTX_TYPE_INPUT) {
 		struct xhci_input_control_ctx *ctrl_ctx =
-			xhci_get_input_control_ctx(xhci, ctx);
-		xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08x - drop flags\n",
+			F_REN(get_input_control_ctx)(xhci, ctx);
+		xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %08x - drop flags\n",
 			 &ctrl_ctx->drop_flags, (unsigned long long)dma,
-			 ctrl_ctx->drop_flags);
+			 DescAdj32(ctrl_ctx->drop_flags));
 		dma += field_size;
-		xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08x - add flags\n",
+		xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %08x - add flags\n",
 			 &ctrl_ctx->add_flags, (unsigned long long)dma,
-			 ctrl_ctx->add_flags);
+			 DescAdj32(ctrl_ctx->add_flags));
 		dma += field_size;
 		for (i = 0; i < 6; ++i) {
-			xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %#08x - rsvd2[%d]\n",
+			xhci_dbg(xhci, "@%p (virt) @%08llx (dma) %08x - rsvd2[%d]\n",
 				 &ctrl_ctx->rsvd2[i], (unsigned long long)dma,
-				 ctrl_ctx->rsvd2[i], i);
+				 DescAdj32(ctrl_ctx->rsvd2[i]), i);
 			dma += field_size;
 		}
 
@@ -525,7 +685,8 @@ void xhci_dbg_ctx(struct xhci_hcd *xhci,
 			dbg_rsvd64(xhci, (u64 *)ctrl_ctx, dma);
 	}
 
-	slot_ctx = xhci_get_slot_ctx(xhci, ctx);
-	xhci_dbg_slot_ctx(xhci, ctx);
-	xhci_dbg_ep_ctx(xhci, ctx, last_ep);
+	slot_ctx = F_REN(get_slot_ctx)(xhci, ctx);
+	F_REN(dbg_slot_ctx)(xhci, ctx);
+	F_REN(dbg_ep_ctx)(xhci, ctx, last_ep);
 }
+

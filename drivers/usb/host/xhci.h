@@ -23,21 +23,68 @@
 #ifndef __LINUX_XHCI_HCD_H
 #define __LINUX_XHCI_HCD_H
 
+#include <linux/version.h>
 #include <linux/usb.h>
 #include <linux/timer.h>
 #include <linux/kernel.h>
 
 #include "../core/hcd.h"
+
+#ifdef __XHCI_DESC_SWAP__
+	static inline __u16 DescAdj16(__u16 val)
+	{
+		return (
+			    (((val)&0xFF00)>>8 ) |
+			    (((val)&0x00FF)<<8 ) );
+	}
+	static inline __u32 DescAdj32(__u32 val)
+	{
+		return (
+			    (((val)&0xFF000000)>>24) |
+			    (((val)&0x00FF0000)>>8 ) |
+			    (((val)&0x0000FF00)<<8 ) |
+			    (((val)&0x000000FF)<<24 ));
+	}
+	#define ConstAdj16(val) ((((val)&0xFF00)>>8 ) |(((val)&0x00FF)<<8 ))
+	#define ConstAdj32(val) ((((val)&0xFF000000)>>24) |(((val)&0x00FF0000)>>8 ) |(((val)&0x0000FF00)<<8 ) |(((val)&0x000000FF)<<24 ))
+#else
+	#define DescAdj16(val) (val)
+	#define DescAdj32(val) (val)
+	#define ConstAdj16(val) (val)
+	#define ConstAdj32(val) (val)
+#endif
+
+#ifdef __XHCI_SWAP_DATA__
+#else
+	#define DataAdj32(val) (val)
+#endif
+
+#ifdef __IS_AXI__
+#define F_REN(FuncName) xhciaxi_##FuncName
+#else
+#define F_REN(FuncName) xhci_##FuncName
+#endif
+
 /* Code sharing between pci-quirks and xhci hcd */
 #include	"xhci-ext-caps.h"
 
 /* xHCI PCI Configuration Registers */
-#define XHCI_SBRN_OFFSET	(0x60)
 
-/* Max number of USB devices for any host controller - limit in section 6.1 */
-#define MAX_HC_SLOTS		256
-/* Section 5.3.3 - MaxPorts */
-#define MAX_HC_PORTS		127
+#ifndef __IS_AXI__
+	#define XHCI_SBRN_OFFSET	(0x60)
+#endif
+
+#ifdef __LTQUSB3__
+	/* Max number of USB devices for any host controller - limit in section 6.1 */
+	#define MAX_HC_SLOTS		256
+	/* Section 5.3.3 - MaxPorts */
+	#define MAX_HC_PORTS		127
+#else
+	/* Max number of USB devices for any host controller - limit in section 6.1 */
+	#define MAX_HC_SLOTS		256
+	/* Section 5.3.3 - MaxPorts */
+	#define MAX_HC_PORTS		127
+#endif
 
 /*
  * xHCI register interface.
@@ -446,6 +493,162 @@ struct xhci_doorbell_array {
 #define EPI_TO_DB(p)		(((p) + 1) & 0xff)
 
 
+
+
+
+
+#ifdef __LTQUSB3__
+	struct ltqxhci_global_regs {
+		u32			gsbuscfg0;       //0xc100
+				#define	LTQXHCI_BUS_END_DATA          0x00000800
+				#define	LTQXHCI_BUS_BURST_INCR256     0x00000080
+				#define	LTQXHCI_BUS_BURST_INCR128     0x00000040
+				#define	LTQXHCI_BUS_BURST_INCR64      0x00000020
+				#define	LTQXHCI_BUS_BURST_INCR32      0x00000010
+				#define	LTQXHCI_BUS_BURST_INCR16      0x00000008
+				#define	LTQXHCI_BUS_BURST_INCR8       0x00000004
+				#define	LTQXHCI_BUS_BURST_INCR4       0x00000002
+				#define	LTQXHCI_BUS_BURST_INCRU       0x00000001
+		u32			gsbuscfg1;       //0xc104
+				#define	LTQXHCI_1K_BOUNDRY            0x00001000
+				#define	LTQXHCI_AXI_BURST_LIMIT_MSK   0x000000F0
+				#define	LTQXHCI_AXI_BURST_LIMIT_OFF   4
+		u32			gtxthrcfg;       //0xc108
+				#define	LTQXHCI_TX_PKT_COUNT_EN       0x20000000
+				#define	LTQXHCI_TX_PKT_COUNT_MSK      0x0F000000
+				#define	LTQXHCI_TX_PKT_COUNT_OFF      24
+				#define	LTQXHCI_TX_PKT_BURST_MAX_MSK  0x00FF0000
+				#define	LTQXHCI_TX_PKT_BURST_MAX_OFF  16
+				#define	LTQXHCI_TX_PKT_BURST_MAX_MSK  0x00FF0000
+				#define	LTQXHCI_TX_PKT_BURST_MAX_OFF  16
+		u32			grxthrcfg;       //0xc10c
+				#define	LTQXHCI_RX_PKT_COUNT_EN       0x20000000
+				#define	LTQXHCI_RX_PKT_COUNT_MSK      0x0F000000
+				#define	LTQXHCI_RX_PKT_COUNT_OFF      24
+				#define	LTQXHCI_RX_PKT_BURST_MAX_MSK  0x00F80000
+				#define	LTQXHCI_RX_PKT_BURST_MAX_OFF  19
+				#define	LTQXHCI_RX_PKT_BURST_MAX_MSK  0x00FF0000
+				#define	LTQXHCI_RX_PKT_BURST_MAX_OFF  16
+		u32			gctl;            //0xc110
+				#define	LTQXHCI_PWRDOWNSCALE_MSK      0xFFF80000
+				#define	LTQXHCI_PWRDOWNSCALE_OFF      19
+				#define	LTQXHCI_U2RSTECN              0x00010000
+				#define	LTQXHCI_FRMSCLDWN_MSK         0x0000C000
+				#define	LTQXHCI_FRMSCLDWN_OFF         14
+				#define	LTQXHCI_PRTCAPDIR_HOST        0x00001000
+				#define	LTQXHCI_PRTCAPDIR_DEVICE      0x00002000
+				#define	LTQXHCI_CORE_SOFT_RESET       0x00000800
+				#define	LTQXHCI_LOCALLPBKEN           0x00000400
+				#define	LTQXHCI_LPBKEN                0x00000200
+				#define	LTQXHCI_DEBUGATTACH           0x00000100
+				#define	LTQXHCI_RAMCLKSEL_MSK         0x000000C0
+				#define	LTQXHCI_RAMCLKSEL_OFF         6
+				#define	LTQXHCI_SCALEDOWN_DISABLE     0x00000000
+				#define	LTQXHCI_SCALEDOWN_01          0x00000010
+				#define	LTQXHCI_SCALEDOWN_10          0x00000020
+				#define	LTQXHCI_SCALEDOWN_11          0x00000030
+				#define	LTQXHCI_DISSCRAMBLE           0x00000008
+				#define	LTQXHCI_SSPWRCLMP             0x00000004
+				#define	LTQXHCI_HSFSLSPWRCLMP         0x00000002
+				#define	LTQXHCI_DSBLCLKGTNG           0x00000001
+		u32			gevten;          //0xc114
+				#define	LTQXHCI_I2CEVTEN              0x00000002
+				#define	LTQXHCI_ULPICKEVTEN           0x00000001
+		u32			gsts;            //0xc118
+				#define	LTQXHCI_CBELT_MSK             0xFFF00000
+				#define	LTQXHCI_CBELT_OFF             20
+				#define	LTQXHCI_OTG_IP                0x00000400
+				#define	LTQXHCI_BC_IP                 0x00000200
+				#define	LTQXHCI_ADP_IP                0x00000100
+								#define	LTQXHCI_HOST_IP               0x00000080
+				#define	LTQXHCI_DEVICE_IP             0x00000040
+				#define	LTQXHCI_CSRTIMEOUT            0x00000020
+				#define	LTQXHCI_BUSERRADDRVLD         0x00000010
+				#define	LTQXHCI_CURMOD_MSK            0x00000003
+				#define	LTQXHCI_CURMOD_OFF            0
+				#define	LTQXHCI_CURMOD_DEVICE         0
+				#define	LTQXHCI_CURMOD_HOST           1
+				#define	LTQXHCI_CURMOD_DRD            2
+		u32			resev11c;        //0xc11c
+		u32			gsnpsid;         //0xc120
+		u32			ggpio;           //0xc124
+				#define	LTQXHCI_GPO_MSK               0xFFFF0000
+				#define	LTQXHCI_GPO_OFF               16
+				#define	LTQXHCI_GPI_MSK               0x0000FFFF
+				#define	LTQXHCI_GPI_OFF               0
+		u32			guid;            //0xc128
+		u32			guctl;           //0xc12c
+				#define	LTQXHCI_SPRSCTRLTRANSEN       0x00020000
+				#define	LTQXHCI_RESBWHSEPS            0x00010000
+				#define	LTQXHCI_CMDEVADDR             0x00008000
+				#define	LTQXHCI_USBHSTINAUTORETRYEN   0x00004000
+				#define	LTQXHCI_USBHSTINMAXBURST_NO   0x00000000
+				#define	LTQXHCI_USBHSTINMAXBURST_01   0x00000800
+				#define	LTQXHCI_USBHSTINMAXBURST_04   0x00001000
+				#define	LTQXHCI_USBHSTINMAXBURST_08   0x00001800
+				#define	LTQXHCI_USBHSTINMAXBURST_16   0x00002000
+				#define	LTQXHCI_DTCT_DTFT             0x00000000
+				#define	LTQXHCI_DTCT_500U             0x00000200
+				#define	LTQXHCI_DTCT_1500U            0x00000400
+				#define	LTQXHCI_DTCT_6500U            0x00000600
+				#define	LTQXHCI_DTFT_MSK              0x000001FF
+				#define	LTQXHCI_DTFT_OFF              0
+		u32			gbuserraddrl;    //0xc130
+		u32			gbuserraddrh;    //0xc134
+		u32			gprtbimapl;      //0xc138
+		u32			gprtbimaph;      //0xc13c
+		u32			ghwparams[8];    //0xc140
+		u32			gdbgfifospace;   //0xc160
+		u32			gdbgltssm;       //0xc164
+		u32			gdbglnmcc;       //0xc168
+		u32			gdbgbmu;         //0xc16c
+		u32			gdbglspmux;      //0xc170
+		u32			gdbglsp;         //0xc174
+		u32			gdbgepinfo0;     //0xc178
+		u32			gdbgepinfo1;     //0xc17c
+		u32			gprtbimap_hsl;   //0xc180
+		u32			gprtbimap_hsh;   //0xc184
+		u32			gprtbimap_fsl;   //0xc188
+		u32			gprtbimap_fsh;   //0xc18c
+		u32			gusb2phycfg[16]; //0xc200
+		u32			gusb2i2cctl[16]; //0xc240
+		u32			gusb2phyacc[16]; //0xc280
+		u32			gusb3pipectl[16];//0xc2c0
+		u32			gtxfifosiz[32];  //0xc300
+		u32			grxfifosiz[32];  //0xc380
+		struct{
+			u32			gevntadrl;   //0xcxx0
+			u32			gevntadrh;   //0xcxx4
+			u32			gevntsiz;    //0xcxx8
+			u32			gevntcount;  //0xcxxc
+		}event_buf[32];
+		u32			ghwparams8;      //0xc600
+	};
+
+
+	struct ltqxhci_device_regs {
+		u32			dcfg;            //0xc700
+		u32			dctl;            //0xc704
+		u32			devten;          //0xc708
+		u32			dsts;            //0xc70c
+		u32			dgcmdpar;        //0xc710
+		u32			dgcmd;           //0xc714
+		u32			resev71871c[2];  //0xc718
+		u32			dalepena;        //0xc720
+		u32			resev7247fc[55]; //0xc718
+		struct{
+			u32			depcmdpar2;  //0xcxx0
+			u32			depcmdpar0;  //0xcxx8
+			u32			depcmd;      //0xcxxc
+		}endpoint[32];
+	};
+
+#endif
+
+
+
+
+
 /**
  * struct xhci_container_ctx
  * @type: Type of context.  Used to calculated offsets to contained contexts.
@@ -556,7 +759,12 @@ struct xhci_slot_ctx {
 struct xhci_ep_ctx {
 	u32	ep_info;
 	u32	ep_info2;
-	u64	deq;
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		u32	deq;
+		u32	deq_reserved;
+	#else
+		u64	deq;
+	#endif
 	u32	tx_info;
 	/* offset 0x14 - 0x1f reserved for HC internal use */
 	u32	reserved[3];
@@ -691,7 +899,15 @@ struct xhci_virt_device {
  */
 struct xhci_device_context_array {
 	/* 64-bit device addresses; we only write 32-bit addresses */
-	u64			dev_context_ptrs[MAX_HC_SLOTS];
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		struct
+		{
+			u32	addr;
+			u32	addr_reserved;
+		}dev_context_ptrs[MAX_HC_SLOTS];
+	#else
+		u64			dev_context_ptrs[MAX_HC_SLOTS];
+	#endif
 	/* private xHCD pointers */
 	dma_addr_t	dma;
 };
@@ -704,7 +920,12 @@ struct xhci_device_context_array {
 
 struct xhci_stream_ctx {
 	/* 64-bit stream ring address, cycle state, and stream type */
-	u64	stream_ring;
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		u32	stream_ring;
+		u32	stream_ring_reserved;
+	#else
+		u64	stream_ring;
+	#endif
 	/* offset 0x14 - 0x1f reserved for HC internal use */
 	u32	reserved[2];
 };
@@ -712,7 +933,12 @@ struct xhci_stream_ctx {
 
 struct xhci_transfer_event {
 	/* 64-bit buffer address, or immediate data */
-	u64	buffer;
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		u32	buffer;
+		u32	buffer_reserved;
+	#else
+		u64	buffer;
+	#endif
 	u32	transfer_len;
 	/* This field is interpreted differently based on the type of TRB */
 	u32	flags;
@@ -794,7 +1020,12 @@ struct xhci_transfer_event {
 
 struct xhci_link_trb {
 	/* 64-bit segment pointer*/
-	u64 segment_ptr;
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		u32	segment_ptr;
+		u32	segment_ptr_reserved;
+	#else
+		u64	segment_ptr;
+	#endif
 	u32 intr_target;
 	u32 control;
 };
@@ -805,7 +1036,12 @@ struct xhci_link_trb {
 /* Command completion event TRB */
 struct xhci_event_cmd {
 	/* Pointer to command TRB, or the value passed by the event data trb */
-	u64 cmd_trb;
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		u32	cmd_trb;
+		u32	cmd_trb_reserved;
+	#else
+		u64	cmd_trb;
+	#endif
 	u32 status;
 	u32 flags;
 };
@@ -992,7 +1228,12 @@ struct xhci_ring {
 
 struct xhci_erst_entry {
 	/* 64-bit event ring segment address */
-	u64	seg_addr;
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		u32	seg_addr;
+		u32	seg_addr_reserved;
+	#else
+		u64	seg_addr;
+	#endif
 	u32	seg_size;
 	/* Set to zero */
 	u32	rsvd;
@@ -1039,6 +1280,19 @@ struct xhci_hcd {
 	/* Our HCD's current interrupter register set */
 	struct	xhci_intr_reg __iomem *ir_set;
 
+	#ifdef __LTQUSB3__
+		struct ltqxhci_global_regs __iomem *global_regs;
+			#define LTQXHCI_GLOBAL_REGS_OFF 0x0000C100
+//		struct ltqxhci_device_regs __iomem *device_regs;
+//			#define LTQXHCI_DEVICE_REGS_OFF
+		__u32 __iomem *debug_regs_0;
+			#define LTQXHCI_DEBUG_REGS_0_OFF 0x00040000
+		__u32 __iomem *debug_regs_1;
+			#define LTQXHCI_DEBUG_REGS_1_OFF 0x00080000
+		__u32 __iomem *debug_regs_2;
+			#define LTQXHCI_DEBUG_REGS_2_OFF 0x000C0000
+	#endif
+
 	/* Cached register copies of read-only HC data */
 	__u32		hcs_params1;
 	__u32		hcs_params2;
@@ -1046,6 +1300,10 @@ struct xhci_hcd {
 	__u32		hcc_params;
 
 	spinlock_t	lock;
+
+	#ifdef __IS_AXI__
+	struct platform_device *pdev;
+	#endif
 
 	/* packed release number */
 	u8		sbrn;
@@ -1130,15 +1388,37 @@ static inline struct usb_hcd *xhci_to_hcd(struct xhci_hcd *xhci)
 static inline unsigned int xhci_readl(const struct xhci_hcd *xhci,
 		__u32 __iomem *regs)
 {
-	return readl(regs);
+	#ifdef __XHCI_REG_SWAP__
+		__u32 ret=readl(regs);
+		ret =
+		((ret&0xFF000000)>>24) |
+		((ret&0x00FF0000)>>8 ) |
+		((ret&0x0000FF00)<<8 ) |
+		((ret&0x000000FF)<<24) ;
+		return ret;
+	#else
+		return readl(regs);
+	#endif
 }
 static inline void xhci_writel(struct xhci_hcd *xhci,
 		const unsigned int val, __u32 __iomem *regs)
 {
+	#ifdef __XHCI_REG_SWAP__
+	__u32 val2;
+	#endif
 	xhci_dbg(xhci,
 			"`MEM_WRITE_DWORD(3'b000, 32'h%p, 32'h%0x, 4'hf);\n",
 			regs, val);
-	writel(val, regs);
+	#ifdef __XHCI_REG_SWAP__
+		val2 =
+			((val&0xFF000000)>>24) |
+			((val&0x00FF0000)>>8 ) |
+			((val&0x0000FF00)<<8 ) |
+			((val&0x000000FF)<<24) ;
+		writel(val2, regs);
+	#else
+		writel(val, regs);
+	#endif
 }
 
 /*
@@ -1154,8 +1434,8 @@ static inline u64 xhci_read_64(const struct xhci_hcd *xhci,
 		__u64 __iomem *regs)
 {
 	__u32 __iomem *ptr = (__u32 __iomem *) regs;
-	u64 val_lo = readl(ptr);
-	u64 val_hi = readl(ptr + 1);
+	u64 val_lo = xhci_readl(xhci,(ptr+0));
+	u64 val_hi = xhci_readl(xhci,(ptr+1));
 	return val_lo + (val_hi << 32);
 }
 static inline void xhci_write_64(struct xhci_hcd *xhci,
@@ -1168,8 +1448,8 @@ static inline void xhci_write_64(struct xhci_hcd *xhci,
 	xhci_dbg(xhci,
 			"`MEM_WRITE_DWORD(3'b000, 64'h%p, 64'h%0lx, 4'hf);\n",
 			regs, (long unsigned int) val);
-	writel(val_lo, ptr);
-	writel(val_hi, ptr + 1);
+	xhci_writel(xhci,val_lo, (ptr+0));
+	xhci_writel(xhci,val_hi, (ptr+1));
 }
 
 static inline int xhci_link_trb_quirk(struct xhci_hcd *xhci)
@@ -1180,117 +1460,127 @@ static inline int xhci_link_trb_quirk(struct xhci_hcd *xhci)
 }
 
 /* xHCI debugging */
-void xhci_print_ir_set(struct xhci_hcd *xhci, struct xhci_intr_reg *ir_set, int set_num);
-void xhci_print_registers(struct xhci_hcd *xhci);
-void xhci_dbg_regs(struct xhci_hcd *xhci);
-void xhci_print_run_regs(struct xhci_hcd *xhci);
-void xhci_print_trb_offsets(struct xhci_hcd *xhci, union xhci_trb *trb);
-void xhci_debug_trb(struct xhci_hcd *xhci, union xhci_trb *trb);
-void xhci_debug_segment(struct xhci_hcd *xhci, struct xhci_segment *seg);
-void xhci_debug_ring(struct xhci_hcd *xhci, struct xhci_ring *ring);
-void xhci_dbg_erst(struct xhci_hcd *xhci, struct xhci_erst *erst);
-void xhci_dbg_cmd_ptrs(struct xhci_hcd *xhci);
-void xhci_dbg_ring_ptrs(struct xhci_hcd *xhci, struct xhci_ring *ring);
-void xhci_dbg_ctx(struct xhci_hcd *xhci, struct xhci_container_ctx *ctx, unsigned int last_ep);
+void F_REN(print_ir_set)(struct xhci_hcd *xhci, struct xhci_intr_reg *ir_set, int set_num);
+void F_REN(print_registers)(struct xhci_hcd *xhci);
+void F_REN(dbg_regs)(struct xhci_hcd *xhci);
+void F_REN(print_run_regs)(struct xhci_hcd *xhci);
+void F_REN(print_trb_offsets)(struct xhci_hcd *xhci, union xhci_trb *trb);
+void F_REN(debug_trb)(struct xhci_hcd *xhci, union xhci_trb *trb);
+void F_REN(debug_segment)(struct xhci_hcd *xhci, struct xhci_segment *seg);
+void F_REN(debug_ring)(struct xhci_hcd *xhci, struct xhci_ring *ring);
+void F_REN(dbg_erst)(struct xhci_hcd *xhci, struct xhci_erst *erst);
+void F_REN(dbg_cmd_ptrs)(struct xhci_hcd *xhci);
+void F_REN(dbg_ring_ptrs)(struct xhci_hcd *xhci, struct xhci_ring *ring);
+void F_REN(dbg_ctx)(struct xhci_hcd *xhci, struct xhci_container_ctx *ctx, unsigned int last_ep);
 
 /* xHCI memory management */
-void xhci_mem_cleanup(struct xhci_hcd *xhci);
-int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags);
-void xhci_free_virt_device(struct xhci_hcd *xhci, int slot_id);
-int xhci_alloc_virt_device(struct xhci_hcd *xhci, int slot_id, struct usb_device *udev, gfp_t flags);
-int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *udev);
-unsigned int xhci_get_endpoint_index(struct usb_endpoint_descriptor *desc);
-unsigned int xhci_get_endpoint_flag(struct usb_endpoint_descriptor *desc);
-unsigned int xhci_get_endpoint_flag_from_index(unsigned int ep_index);
-unsigned int xhci_last_valid_endpoint(u32 added_ctxs);
-void xhci_endpoint_zero(struct xhci_hcd *xhci, struct xhci_virt_device *virt_dev, struct usb_host_endpoint *ep);
-void xhci_endpoint_copy(struct xhci_hcd *xhci,
+void F_REN(mem_cleanup)(struct xhci_hcd *xhci);
+int F_REN(mem_init)(struct xhci_hcd *xhci, gfp_t flags);
+void F_REN(free_virt_device)(struct xhci_hcd *xhci, int slot_id);
+int F_REN(alloc_virt_device)(struct xhci_hcd *xhci, int slot_id, struct usb_device *udev, gfp_t flags);
+int F_REN(setup_addressable_virt_dev)(struct xhci_hcd *xhci, struct usb_device *udev);
+unsigned int F_REN(get_endpoint_index)(struct usb_endpoint_descriptor *desc);
+unsigned int F_REN(get_endpoint_flag)(struct usb_endpoint_descriptor *desc);
+unsigned int F_REN(get_endpoint_flag_from_index)(unsigned int ep_index);
+unsigned int F_REN(last_valid_endpoint)(u32 added_ctxs);
+void F_REN(endpoint_zero)(struct xhci_hcd *xhci, struct xhci_virt_device *virt_dev, struct usb_host_endpoint *ep);
+void F_REN(endpoint_copy)(struct xhci_hcd *xhci,
 		struct xhci_container_ctx *in_ctx,
 		struct xhci_container_ctx *out_ctx,
 		unsigned int ep_index);
-void xhci_slot_copy(struct xhci_hcd *xhci,
+void F_REN(slot_copy)(struct xhci_hcd *xhci,
 		struct xhci_container_ctx *in_ctx,
 		struct xhci_container_ctx *out_ctx);
-int xhci_endpoint_init(struct xhci_hcd *xhci, struct xhci_virt_device *virt_dev,
+int F_REN(endpoint_init)(struct xhci_hcd *xhci, struct xhci_virt_device *virt_dev,
 		struct usb_device *udev, struct usb_host_endpoint *ep,
 		gfp_t mem_flags);
-void xhci_ring_free(struct xhci_hcd *xhci, struct xhci_ring *ring);
-struct xhci_command *xhci_alloc_command(struct xhci_hcd *xhci,
+void F_REN(ring_free)(struct xhci_hcd *xhci, struct xhci_ring *ring);
+struct xhci_command *F_REN(alloc_command)(struct xhci_hcd *xhci,
 		bool allocate_completion, gfp_t mem_flags);
-void xhci_free_command(struct xhci_hcd *xhci,
+void F_REN(free_command)(struct xhci_hcd *xhci,
 		struct xhci_command *command);
 
+#ifdef __IS_AXI__
+int xhciaxi_register_axi(void);
+void xhciaxi_unregister_axi(void);
+#else
 #ifdef CONFIG_PCI
 /* xHCI PCI glue */
 int xhci_register_pci(void);
 void xhci_unregister_pci(void);
 #endif
+#endif
 
 /* xHCI host controller glue */
-int xhci_halt(struct xhci_hcd *xhci);
-int xhci_reset(struct xhci_hcd *xhci);
-int xhci_init(struct usb_hcd *hcd);
-int xhci_run(struct usb_hcd *hcd);
-void xhci_stop(struct usb_hcd *hcd);
-void xhci_shutdown(struct usb_hcd *hcd);
-int xhci_get_frame(struct usb_hcd *hcd);
-irqreturn_t xhci_irq(struct usb_hcd *hcd);
-int xhci_alloc_dev(struct usb_hcd *hcd, struct usb_device *udev);
-void xhci_free_dev(struct usb_hcd *hcd, struct usb_device *udev);
-int xhci_address_device(struct usb_hcd *hcd, struct usb_device *udev);
-int xhci_update_hub_device(struct usb_hcd *hcd, struct usb_device *hdev,
+int F_REN(halt)(struct xhci_hcd *xhci);
+int F_REN(reset)(struct xhci_hcd *xhci);
+int F_REN(init)(struct usb_hcd *hcd);
+int F_REN(run)(struct usb_hcd *hcd);
+void F_REN(stop)(struct usb_hcd *hcd);
+void F_REN(shutdown)(struct usb_hcd *hcd);
+int F_REN(get_frame)(struct usb_hcd *hcd);
+irqreturn_t F_REN(irq)(struct usb_hcd *hcd);
+int F_REN(alloc_dev)(struct usb_hcd *hcd, struct usb_device *udev);
+void F_REN(free_dev)(struct usb_hcd *hcd, struct usb_device *udev);
+int F_REN(address_device)(struct usb_hcd *hcd, struct usb_device *udev);
+int F_REN(update_hub_device)(struct usb_hcd *hcd, struct usb_device *hdev,
 			struct usb_tt *tt, gfp_t mem_flags);
-int xhci_urb_enqueue(struct usb_hcd *hcd, struct urb *urb, gfp_t mem_flags);
-int xhci_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status);
-int xhci_add_endpoint(struct usb_hcd *hcd, struct usb_device *udev, struct usb_host_endpoint *ep);
-int xhci_drop_endpoint(struct usb_hcd *hcd, struct usb_device *udev, struct usb_host_endpoint *ep);
-void xhci_endpoint_reset(struct usb_hcd *hcd, struct usb_host_endpoint *ep);
-int xhci_check_bandwidth(struct usb_hcd *hcd, struct usb_device *udev);
-void xhci_reset_bandwidth(struct usb_hcd *hcd, struct usb_device *udev);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+	int F_REN(urb_enqueue)(struct usb_hcd *hcd, struct usb_host_endpoint *ep, struct urb *urb, gfp_t mem_flags);
+	int F_REN(urb_dequeue)(struct usb_hcd *hcd, struct urb *urb);
+#else
+	int F_REN(urb_enqueue)(struct usb_hcd *hcd, struct urb *urb, gfp_t mem_flags);
+	int F_REN(urb_dequeue)(struct usb_hcd *hcd, struct urb *urb, int status);
+#endif
+int F_REN(add_endpoint)(struct usb_hcd *hcd, struct usb_device *udev, struct usb_host_endpoint *ep);
+int F_REN(drop_endpoint)(struct usb_hcd *hcd, struct usb_device *udev, struct usb_host_endpoint *ep);
+void F_REN(endpoint_reset)(struct usb_hcd *hcd, struct usb_host_endpoint *ep);
+int F_REN(check_bandwidth)(struct usb_hcd *hcd, struct usb_device *udev);
+void F_REN(reset_bandwidth)(struct usb_hcd *hcd, struct usb_device *udev);
 
 /* xHCI ring, segment, TRB, and TD functions */
-dma_addr_t xhci_trb_virt_to_dma(struct xhci_segment *seg, union xhci_trb *trb);
-void xhci_ring_cmd_db(struct xhci_hcd *xhci);
-void *xhci_setup_one_noop(struct xhci_hcd *xhci);
-void xhci_handle_event(struct xhci_hcd *xhci);
-void xhci_set_hc_event_deq(struct xhci_hcd *xhci);
-int xhci_queue_slot_control(struct xhci_hcd *xhci, u32 trb_type, u32 slot_id);
-int xhci_queue_address_device(struct xhci_hcd *xhci, dma_addr_t in_ctx_ptr,
+dma_addr_t F_REN(trb_virt_to_dma)(struct xhci_segment *seg, union xhci_trb *trb);
+void F_REN(ring_cmd_db)(struct xhci_hcd *xhci);
+void *F_REN(setup_one_noop)(struct xhci_hcd *xhci);
+void F_REN(handle_event)(struct xhci_hcd *xhci);
+void F_REN(set_hc_event_deq)(struct xhci_hcd *xhci);
+int F_REN(queue_slot_control)(struct xhci_hcd *xhci, u32 trb_type, u32 slot_id);
+int F_REN(queue_address_device)(struct xhci_hcd *xhci, dma_addr_t in_ctx_ptr,
 		u32 slot_id);
-int xhci_queue_stop_endpoint(struct xhci_hcd *xhci, int slot_id,
+int F_REN(queue_stop_endpoint)(struct xhci_hcd *xhci, int slot_id,
 		unsigned int ep_index);
-int xhci_queue_ctrl_tx(struct xhci_hcd *xhci, gfp_t mem_flags, struct urb *urb,
+int F_REN(queue_ctrl_tx)(struct xhci_hcd *xhci, gfp_t mem_flags, struct urb *urb,
 		int slot_id, unsigned int ep_index);
-int xhci_queue_bulk_tx(struct xhci_hcd *xhci, gfp_t mem_flags, struct urb *urb,
+int F_REN(queue_bulk_tx)(struct xhci_hcd *xhci, gfp_t mem_flags, struct urb *urb,
 		int slot_id, unsigned int ep_index);
-int xhci_queue_intr_tx(struct xhci_hcd *xhci, gfp_t mem_flags, struct urb *urb,
+int F_REN(queue_intr_tx)(struct xhci_hcd *xhci, gfp_t mem_flags, struct urb *urb,
 		int slot_id, unsigned int ep_index);
-int xhci_queue_configure_endpoint(struct xhci_hcd *xhci, dma_addr_t in_ctx_ptr,
+int F_REN(queue_configure_endpoint)(struct xhci_hcd *xhci, dma_addr_t in_ctx_ptr,
 		u32 slot_id, bool command_must_succeed);
-int xhci_queue_evaluate_context(struct xhci_hcd *xhci, dma_addr_t in_ctx_ptr,
+int F_REN(queue_evaluate_context)(struct xhci_hcd *xhci, dma_addr_t in_ctx_ptr,
 		u32 slot_id);
-int xhci_queue_reset_ep(struct xhci_hcd *xhci, int slot_id,
+int F_REN(queue_reset_ep)(struct xhci_hcd *xhci, int slot_id,
 		unsigned int ep_index);
-void xhci_find_new_dequeue_state(struct xhci_hcd *xhci,
+void F_REN(find_new_dequeue_state)(struct xhci_hcd *xhci,
 		unsigned int slot_id, unsigned int ep_index,
 		struct xhci_td *cur_td, struct xhci_dequeue_state *state);
-void xhci_queue_new_dequeue_state(struct xhci_hcd *xhci,
+void F_REN(queue_new_dequeue_state)(struct xhci_hcd *xhci,
 		unsigned int slot_id, unsigned int ep_index,
 		struct xhci_dequeue_state *deq_state);
-void xhci_cleanup_stalled_ring(struct xhci_hcd *xhci,
+void F_REN(cleanup_stalled_ring)(struct xhci_hcd *xhci,
 		struct usb_device *udev, unsigned int ep_index);
-void xhci_queue_config_ep_quirk(struct xhci_hcd *xhci,
+void F_REN(queue_config_ep_quirk)(struct xhci_hcd *xhci,
 		unsigned int slot_id, unsigned int ep_index,
 		struct xhci_dequeue_state *deq_state);
 
 /* xHCI roothub code */
-int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue, u16 wIndex,
+int F_REN(hub_control)(struct usb_hcd *hcd, u16 typeReq, u16 wValue, u16 wIndex,
 		char *buf, u16 wLength);
-int xhci_hub_status_data(struct usb_hcd *hcd, char *buf);
+int F_REN(hub_status_data)(struct usb_hcd *hcd, char *buf);
 
 /* xHCI contexts */
-struct xhci_input_control_ctx *xhci_get_input_control_ctx(struct xhci_hcd *xhci, struct xhci_container_ctx *ctx);
-struct xhci_slot_ctx *xhci_get_slot_ctx(struct xhci_hcd *xhci, struct xhci_container_ctx *ctx);
-struct xhci_ep_ctx *xhci_get_ep_ctx(struct xhci_hcd *xhci, struct xhci_container_ctx *ctx, unsigned int ep_index);
+struct xhci_input_control_ctx *F_REN(get_input_control_ctx)(struct xhci_hcd *xhci, struct xhci_container_ctx *ctx);
+struct xhci_slot_ctx *F_REN(get_slot_ctx)(struct xhci_hcd *xhci, struct xhci_container_ctx *ctx);
+struct xhci_ep_ctx *F_REN(get_ep_ctx)(struct xhci_hcd *xhci, struct xhci_container_ctx *ctx, unsigned int ep_index);
 
 #endif /* __LINUX_XHCI_HCD_H */

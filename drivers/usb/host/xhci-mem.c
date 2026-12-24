@@ -88,16 +88,20 @@ static void xhci_link_segments(struct xhci_hcd *xhci, struct xhci_segment *prev,
 		return;
 	prev->next = next;
 	if (link_trbs) {
+		#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		prev->trbs[TRBS_PER_SEGMENT-1].link.segment_ptr = DescAdj32(next->dma);
+		#else
 		prev->trbs[TRBS_PER_SEGMENT-1].link.segment_ptr = next->dma;
+		#endif
 
 		/* Set the last TRB in the segment to have a TRB type ID of Link TRB */
-		val = prev->trbs[TRBS_PER_SEGMENT-1].link.control;
+		val = DescAdj32(prev->trbs[TRBS_PER_SEGMENT-1].link.control);
 		val &= ~TRB_TYPE_BITMASK;
 		val |= TRB_TYPE(TRB_LINK);
 		/* Always set the chain bit with 0.95 hardware */
 		if (xhci_link_trb_quirk(xhci))
 			val |= TRB_CHAIN;
-		prev->trbs[TRBS_PER_SEGMENT-1].link.control = val;
+		prev->trbs[TRBS_PER_SEGMENT-1].link.control = DescAdj32(val);
 	}
 	xhci_dbg(xhci, "Linking segment 0x%llx to segment 0x%llx (DMA)\n",
 			(unsigned long long)prev->dma,
@@ -105,7 +109,7 @@ static void xhci_link_segments(struct xhci_hcd *xhci, struct xhci_segment *prev,
 }
 
 /* XXX: Do we need the hcd structure in all these functions? */
-void xhci_ring_free(struct xhci_hcd *xhci, struct xhci_ring *ring)
+void F_REN(ring_free)(struct xhci_hcd *xhci, struct xhci_ring *ring)
 {
 	struct xhci_segment *seg;
 	struct xhci_segment *first_seg;
@@ -168,7 +172,7 @@ static struct xhci_ring *xhci_ring_alloc(struct xhci_hcd *xhci,
 
 	if (link_trbs) {
 		/* See section 4.9.2.1 and 6.4.4.1 */
-		prev->trbs[TRBS_PER_SEGMENT-1].link.control |= (LINK_TOGGLE);
+		prev->trbs[TRBS_PER_SEGMENT-1].link.control |= ConstAdj32((LINK_TOGGLE));
 		xhci_dbg(xhci, "Wrote link toggle flag to"
 				" segment %p (virtual), 0x%llx (DMA)\n",
 				prev, (unsigned long long)prev->dma);
@@ -187,13 +191,13 @@ static struct xhci_ring *xhci_ring_alloc(struct xhci_hcd *xhci,
 	return ring;
 
 fail:
-	xhci_ring_free(xhci, ring);
+	F_REN(ring_free)(xhci, ring);
 	return 0;
 }
 
 #define CTX_SIZE(_hcc) (HCC_64BYTE_CONTEXT(_hcc) ? 64 : 32)
 
-struct xhci_container_ctx *xhci_alloc_container_ctx(struct xhci_hcd *xhci,
+struct xhci_container_ctx *F_REN(alloc_container_ctx)(struct xhci_hcd *xhci,
 						    int type, gfp_t flags)
 {
 	struct xhci_container_ctx *ctx = kzalloc(sizeof(*ctx), flags);
@@ -211,21 +215,21 @@ struct xhci_container_ctx *xhci_alloc_container_ctx(struct xhci_hcd *xhci,
 	return ctx;
 }
 
-void xhci_free_container_ctx(struct xhci_hcd *xhci,
+void F_REN(free_container_ctx)(struct xhci_hcd *xhci,
 			     struct xhci_container_ctx *ctx)
 {
 	dma_pool_free(xhci->device_pool, ctx->bytes, ctx->dma);
 	kfree(ctx);
 }
 
-struct xhci_input_control_ctx *xhci_get_input_control_ctx(struct xhci_hcd *xhci,
+struct xhci_input_control_ctx *F_REN(get_input_control_ctx)(struct xhci_hcd *xhci,
 					      struct xhci_container_ctx *ctx)
 {
 	BUG_ON(ctx->type != XHCI_CTX_TYPE_INPUT);
 	return (struct xhci_input_control_ctx *)ctx->bytes;
 }
 
-struct xhci_slot_ctx *xhci_get_slot_ctx(struct xhci_hcd *xhci,
+struct xhci_slot_ctx *F_REN(get_slot_ctx)(struct xhci_hcd *xhci,
 					struct xhci_container_ctx *ctx)
 {
 	if (ctx->type == XHCI_CTX_TYPE_DEVICE)
@@ -235,7 +239,7 @@ struct xhci_slot_ctx *xhci_get_slot_ctx(struct xhci_hcd *xhci,
 		(ctx->bytes + CTX_SIZE(xhci->hcc_params));
 }
 
-struct xhci_ep_ctx *xhci_get_ep_ctx(struct xhci_hcd *xhci,
+struct xhci_ep_ctx *F_REN(get_ep_ctx)(struct xhci_hcd *xhci,
 				    struct xhci_container_ctx *ctx,
 				    unsigned int ep_index)
 {
@@ -249,7 +253,7 @@ struct xhci_ep_ctx *xhci_get_ep_ctx(struct xhci_hcd *xhci,
 }
 
 /* All the xhci_tds in the ring's TD list should be freed at this point */
-void xhci_free_virt_device(struct xhci_hcd *xhci, int slot_id)
+void F_REN(free_virt_device)(struct xhci_hcd *xhci, int slot_id)
 {
 	struct xhci_virt_device *dev;
 	int i;
@@ -259,24 +263,28 @@ void xhci_free_virt_device(struct xhci_hcd *xhci, int slot_id)
 		return;
 
 	dev = xhci->devs[slot_id];
-	xhci->dcbaa->dev_context_ptrs[slot_id] = 0;
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		xhci->dcbaa->dev_context_ptrs[slot_id].addr = 0;
+	#else
+		xhci->dcbaa->dev_context_ptrs[slot_id] = 0;
+	#endif
 	if (!dev)
 		return;
 
 	for (i = 0; i < 31; ++i)
 		if (dev->eps[i].ring)
-			xhci_ring_free(xhci, dev->eps[i].ring);
+			F_REN(ring_free)(xhci, dev->eps[i].ring);
 
 	if (dev->in_ctx)
-		xhci_free_container_ctx(xhci, dev->in_ctx);
+		F_REN(free_container_ctx)(xhci, dev->in_ctx);
 	if (dev->out_ctx)
-		xhci_free_container_ctx(xhci, dev->out_ctx);
+		F_REN(free_container_ctx)(xhci, dev->out_ctx);
 
 	kfree(xhci->devs[slot_id]);
 	xhci->devs[slot_id] = 0;
 }
 
-int xhci_alloc_virt_device(struct xhci_hcd *xhci, int slot_id,
+int F_REN(alloc_virt_device)(struct xhci_hcd *xhci, int slot_id,
 		struct usb_device *udev, gfp_t flags)
 {
 	struct xhci_virt_device *dev;
@@ -294,7 +302,7 @@ int xhci_alloc_virt_device(struct xhci_hcd *xhci, int slot_id,
 	dev = xhci->devs[slot_id];
 
 	/* Allocate the (output) device context that will be used in the HC. */
-	dev->out_ctx = xhci_alloc_container_ctx(xhci, XHCI_CTX_TYPE_DEVICE, flags);
+	dev->out_ctx = F_REN(alloc_container_ctx)(xhci, XHCI_CTX_TYPE_DEVICE, flags);
 	if (!dev->out_ctx)
 		goto fail;
 
@@ -302,7 +310,7 @@ int xhci_alloc_virt_device(struct xhci_hcd *xhci, int slot_id,
 			(unsigned long long)dev->out_ctx->dma);
 
 	/* Allocate the (input) device context for address device command */
-	dev->in_ctx = xhci_alloc_container_ctx(xhci, XHCI_CTX_TYPE_INPUT, flags);
+	dev->in_ctx = F_REN(alloc_container_ctx)(xhci, XHCI_CTX_TYPE_INPUT, flags);
 	if (!dev->in_ctx)
 		goto fail;
 
@@ -322,20 +330,31 @@ int xhci_alloc_virt_device(struct xhci_hcd *xhci, int slot_id,
 	INIT_LIST_HEAD(&dev->cmd_list);
 
 	/* Point to output device context in dcbaa. */
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+	xhci->dcbaa->dev_context_ptrs[slot_id].addr = DescAdj32(dev->out_ctx->dma);
+	#else
 	xhci->dcbaa->dev_context_ptrs[slot_id] = dev->out_ctx->dma;
+	#endif
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+	xhci_dbg(xhci, "Set slot id %d dcbaa entry %p to 0x%8x\n",
+			slot_id,
+			&xhci->dcbaa->dev_context_ptrs[slot_id],
+			DescAdj32(xhci->dcbaa->dev_context_ptrs[slot_id].addr));
+	#else
 	xhci_dbg(xhci, "Set slot id %d dcbaa entry %p to 0x%llx\n",
 			slot_id,
 			&xhci->dcbaa->dev_context_ptrs[slot_id],
 			(unsigned long long) xhci->dcbaa->dev_context_ptrs[slot_id]);
+	#endif
 
 	return 1;
 fail:
-	xhci_free_virt_device(xhci, slot_id);
+	F_REN(free_virt_device)(xhci, slot_id);
 	return 0;
 }
 
 /* Setup an xHCI virtual device for a Set Address command */
-int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *udev)
+int F_REN(setup_addressable_virt_dev)(struct xhci_hcd *xhci, struct usb_device *udev)
 {
 	struct xhci_virt_device *dev;
 	struct xhci_ep_ctx	*ep0_ctx;
@@ -350,29 +369,29 @@ int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *ud
 				udev->slot_id);
 		return -EINVAL;
 	}
-	ep0_ctx = xhci_get_ep_ctx(xhci, dev->in_ctx, 0);
-	ctrl_ctx = xhci_get_input_control_ctx(xhci, dev->in_ctx);
-	slot_ctx = xhci_get_slot_ctx(xhci, dev->in_ctx);
+	ep0_ctx = F_REN(get_ep_ctx)(xhci, dev->in_ctx, 0);
+	ctrl_ctx = F_REN(get_input_control_ctx)(xhci, dev->in_ctx);
+	slot_ctx = F_REN(get_slot_ctx)(xhci, dev->in_ctx);
 
 	/* 2) New slot context and endpoint 0 context are valid*/
-	ctrl_ctx->add_flags = SLOT_FLAG | EP0_FLAG;
+	ctrl_ctx->add_flags = ConstAdj32(SLOT_FLAG | EP0_FLAG);
 
 	/* 3) Only the control endpoint is valid - one endpoint context */
-	slot_ctx->dev_info |= LAST_CTX(1);
+	slot_ctx->dev_info |= ConstAdj32(LAST_CTX(1));
 
-	slot_ctx->dev_info |= (u32) udev->route;
+	slot_ctx->dev_info |= DescAdj32((u32) udev->route);
 	switch (udev->speed) {
 	case USB_SPEED_SUPER:
-		slot_ctx->dev_info |= (u32) SLOT_SPEED_SS;
+		slot_ctx->dev_info |= ConstAdj32((u32) SLOT_SPEED_SS);
 		break;
 	case USB_SPEED_HIGH:
-		slot_ctx->dev_info |= (u32) SLOT_SPEED_HS;
+		slot_ctx->dev_info |= ConstAdj32((u32) SLOT_SPEED_HS);
 		break;
 	case USB_SPEED_FULL:
-		slot_ctx->dev_info |= (u32) SLOT_SPEED_FS;
+		slot_ctx->dev_info |= ConstAdj32((u32) SLOT_SPEED_FS);
 		break;
 	case USB_SPEED_LOW:
-		slot_ctx->dev_info |= (u32) SLOT_SPEED_LS;
+		slot_ctx->dev_info |= ConstAdj32((u32) SLOT_SPEED_LS);
 		break;
 	case USB_SPEED_VARIABLE:
 		xhci_dbg(xhci, "FIXME xHCI doesn't support wireless speeds\n");
@@ -386,37 +405,37 @@ int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *ud
 	for (top_dev = udev; top_dev->parent && top_dev->parent->parent;
 			top_dev = top_dev->parent)
 		/* Found device below root hub */;
-	slot_ctx->dev_info2 |= (u32) ROOT_HUB_PORT(top_dev->portnum);
+	slot_ctx->dev_info2 |= DescAdj32((u32) ROOT_HUB_PORT(top_dev->portnum));
 	xhci_dbg(xhci, "Set root hub portnum to %d\n", top_dev->portnum);
 
 	/* Is this a LS/FS device under a HS hub? */
 	if ((udev->speed == USB_SPEED_LOW || udev->speed == USB_SPEED_FULL) &&
 			udev->tt) {
-		slot_ctx->tt_info = udev->tt->hub->slot_id;
-		slot_ctx->tt_info |= udev->ttport << 8;
+		slot_ctx->tt_info  = DescAdj32(udev->tt->hub->slot_id);
+		slot_ctx->tt_info |= DescAdj32(udev->ttport << 8);
 		if (udev->tt->multi)
-			slot_ctx->dev_info |= DEV_MTT;
+			slot_ctx->dev_info |= ConstAdj32(DEV_MTT);
 	}
 	xhci_dbg(xhci, "udev->tt = %p\n", udev->tt);
 	xhci_dbg(xhci, "udev->ttport = 0x%x\n", udev->ttport);
 
 	/* Step 4 - ring already allocated */
 	/* Step 5 */
-	ep0_ctx->ep_info2 = EP_TYPE(CTRL_EP);
+	ep0_ctx->ep_info2 = ConstAdj32(EP_TYPE(CTRL_EP));
 	/*
 	 * XXX: Not sure about wireless USB devices.
 	 */
 	switch (udev->speed) {
 	case USB_SPEED_SUPER:
-		ep0_ctx->ep_info2 |= MAX_PACKET(512);
+		ep0_ctx->ep_info2 |= ConstAdj32(MAX_PACKET(512));
 		break;
 	case USB_SPEED_HIGH:
 	/* USB core guesses at a 64-byte max packet first for FS devices */
 	case USB_SPEED_FULL:
-		ep0_ctx->ep_info2 |= MAX_PACKET(64);
+		ep0_ctx->ep_info2 |= ConstAdj32(MAX_PACKET(64));
 		break;
 	case USB_SPEED_LOW:
-		ep0_ctx->ep_info2 |= MAX_PACKET(8);
+		ep0_ctx->ep_info2 |= ConstAdj32(MAX_PACKET(8));
 		break;
 	case USB_SPEED_VARIABLE:
 		xhci_dbg(xhci, "FIXME xHCI doesn't support wireless speeds\n");
@@ -427,14 +446,20 @@ int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *ud
 		BUG();
 	}
 	/* EP 0 can handle "burst" sizes of 1, so Max Burst Size field is 0 */
-	ep0_ctx->ep_info2 |= MAX_BURST(0);
-	ep0_ctx->ep_info2 |= ERROR_COUNT(3);
+	ep0_ctx->ep_info2 |= ConstAdj32(MAX_BURST(0));
+	ep0_ctx->ep_info2 |= ConstAdj32(ERROR_COUNT(3));
 
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+	ep0_ctx->deq =
+		DescAdj32(dev->eps[0].ring->first_seg->dma);
+	ep0_ctx->deq |= DescAdj32(dev->eps[0].ring->cycle_state);
+	#else
 	ep0_ctx->deq =
 		dev->eps[0].ring->first_seg->dma;
 	ep0_ctx->deq |= dev->eps[0].ring->cycle_state;
+	#endif
 
-	/* Steps 7 and 8 were done in xhci_alloc_virt_device() */
+	/* Steps 7 and 8 were done in F_REN(alloc_virt_device)() */
 
 	return 0;
 }
@@ -513,7 +538,7 @@ static inline u32 xhci_get_endpoint_type(struct usb_device *udev,
 		struct usb_host_endpoint *ep)
 {
 	int in;
-	u32 type;
+	u32 type=0;
 
 	in = usb_endpoint_dir_in(&ep->desc);
 	if (usb_endpoint_xfer_control(&ep->desc)) {
@@ -569,7 +594,7 @@ static inline u32 xhci_get_max_esit_payload(struct xhci_hcd *xhci,
 	return max_packet * (max_burst + 1);
 }
 
-int xhci_endpoint_init(struct xhci_hcd *xhci,
+int F_REN(endpoint_init)(struct xhci_hcd *xhci,
 		struct xhci_virt_device *virt_dev,
 		struct usb_device *udev,
 		struct usb_host_endpoint *ep,
@@ -582,8 +607,8 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	unsigned int max_burst;
 	u32 max_esit_payload;
 
-	ep_index = xhci_get_endpoint_index(&ep->desc);
-	ep_ctx = xhci_get_ep_ctx(xhci, virt_dev->in_ctx, ep_index);
+	ep_index = F_REN(get_endpoint_index)(&ep->desc);
+	ep_ctx = F_REN(get_ep_ctx)(xhci, virt_dev->in_ctx, ep_index);
 
 	/* Set up the endpoint ring */
 	virt_dev->eps[ep_index].new_ring =
@@ -591,28 +616,34 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	if (!virt_dev->eps[ep_index].new_ring)
 		return -ENOMEM;
 	ep_ring = virt_dev->eps[ep_index].new_ring;
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+	ep_ctx->deq = DescAdj32(ep_ring->first_seg->dma | ep_ring->cycle_state);
+
+	ep_ctx->ep_info = DescAdj32(xhci_get_endpoint_interval(udev, ep));
+	ep_ctx->ep_info |= DescAdj32(EP_MULT(xhci_get_endpoint_mult(udev, ep)));
+	#else
 	ep_ctx->deq = ep_ring->first_seg->dma | ep_ring->cycle_state;
 
 	ep_ctx->ep_info = xhci_get_endpoint_interval(udev, ep);
 	ep_ctx->ep_info |= EP_MULT(xhci_get_endpoint_mult(udev, ep));
-
+	#endif
 	/* FIXME dig Mult and streams info out of ep companion desc */
 
 	/* Allow 3 retries for everything but isoc;
 	 * error count = 0 means infinite retries.
 	 */
 	if (!usb_endpoint_xfer_isoc(&ep->desc))
-		ep_ctx->ep_info2 = ERROR_COUNT(3);
+		ep_ctx->ep_info2 = DescAdj32(ERROR_COUNT(3));
 	else
-		ep_ctx->ep_info2 = ERROR_COUNT(1);
+		ep_ctx->ep_info2 = DescAdj32(ERROR_COUNT(1));
 
-	ep_ctx->ep_info2 |= xhci_get_endpoint_type(udev, ep);
+	ep_ctx->ep_info2 |= DescAdj32(xhci_get_endpoint_type(udev, ep));
 
 	/* Set the max packet size and max burst */
 	switch (udev->speed) {
 	case USB_SPEED_SUPER:
-		max_packet = ep->desc.wMaxPacketSize;
-		ep_ctx->ep_info2 |= MAX_PACKET(max_packet);
+		max_packet = le16_to_cpu(ep->desc.wMaxPacketSize);
+		ep_ctx->ep_info2 |= ConstAdj32(MAX_PACKET(max_packet));
 		/* dig out max burst from ep companion desc */
 		if (!ep->ss_ep_comp) {
 			xhci_warn(xhci, "WARN no SS endpoint companion descriptor.\n");
@@ -620,7 +651,7 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 		} else {
 			max_packet = ep->ss_ep_comp->desc.bMaxBurst;
 		}
-		ep_ctx->ep_info2 |= MAX_BURST(max_packet);
+		ep_ctx->ep_info2 |= DescAdj32(MAX_BURST(max_packet));
 		break;
 	case USB_SPEED_HIGH:
 		/* bits 11:12 specify the number of additional transaction
@@ -628,20 +659,20 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 		 */
 		if (usb_endpoint_xfer_isoc(&ep->desc) ||
 				usb_endpoint_xfer_int(&ep->desc)) {
-			max_burst = (ep->desc.wMaxPacketSize & 0x1800) >> 11;
-			ep_ctx->ep_info2 |= MAX_BURST(max_burst);
+			max_burst = (le16_to_cpu(ep->desc.wMaxPacketSize) & 0x1800) >> 11;
+			ep_ctx->ep_info2 |= DescAdj32(MAX_BURST(max_burst));
 		}
 		/* Fall through */
 	case USB_SPEED_FULL:
 	case USB_SPEED_LOW:
-		max_packet = ep->desc.wMaxPacketSize & 0x3ff;
-		ep_ctx->ep_info2 |= MAX_PACKET(max_packet);
+		max_packet = le16_to_cpu(ep->desc.wMaxPacketSize) & 0x3ff;
+		ep_ctx->ep_info2 |= DescAdj32(MAX_PACKET(max_packet));
 		break;
 	default:
 		BUG();
 	}
 	max_esit_payload = xhci_get_max_esit_payload(xhci, udev, ep);
-	ep_ctx->tx_info = MAX_ESIT_PAYLOAD_FOR_EP(max_esit_payload);
+	ep_ctx->tx_info = DescAdj32(MAX_ESIT_PAYLOAD_FOR_EP(max_esit_payload));
 
 	/*
 	 * XXX no idea how to calculate the average TRB buffer length for bulk
@@ -658,21 +689,21 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	 * use Event Data TRBs, and we don't chain in a link TRB on short
 	 * transfers, we're basically dividing by 1.
 	 */
-	ep_ctx->tx_info |= AVG_TRB_LENGTH_FOR_EP(max_esit_payload);
+	ep_ctx->tx_info |= DescAdj32(AVG_TRB_LENGTH_FOR_EP(max_esit_payload));
 
 	/* FIXME Debug endpoint context */
 	return 0;
 }
 
-void xhci_endpoint_zero(struct xhci_hcd *xhci,
+void F_REN(endpoint_zero)(struct xhci_hcd *xhci,
 		struct xhci_virt_device *virt_dev,
 		struct usb_host_endpoint *ep)
 {
 	unsigned int ep_index;
 	struct xhci_ep_ctx *ep_ctx;
 
-	ep_index = xhci_get_endpoint_index(&ep->desc);
-	ep_ctx = xhci_get_ep_ctx(xhci, virt_dev->in_ctx, ep_index);
+	ep_index = F_REN(get_endpoint_index)(&ep->desc);
+	ep_ctx = F_REN(get_ep_ctx)(xhci, virt_dev->in_ctx, ep_index);
 
 	ep_ctx->ep_info = 0;
 	ep_ctx->ep_info2 = 0;
@@ -687,7 +718,7 @@ void xhci_endpoint_zero(struct xhci_hcd *xhci,
  * Useful when you want to change one particular aspect of the endpoint and then
  * issue a configure endpoint command.
  */
-void xhci_endpoint_copy(struct xhci_hcd *xhci,
+void F_REN(endpoint_copy)(struct xhci_hcd *xhci,
 		struct xhci_container_ctx *in_ctx,
 		struct xhci_container_ctx *out_ctx,
 		unsigned int ep_index)
@@ -695,8 +726,8 @@ void xhci_endpoint_copy(struct xhci_hcd *xhci,
 	struct xhci_ep_ctx *out_ep_ctx;
 	struct xhci_ep_ctx *in_ep_ctx;
 
-	out_ep_ctx = xhci_get_ep_ctx(xhci, out_ctx, ep_index);
-	in_ep_ctx = xhci_get_ep_ctx(xhci, in_ctx, ep_index);
+	out_ep_ctx = F_REN(get_ep_ctx)(xhci, out_ctx, ep_index);
+	in_ep_ctx = F_REN(get_ep_ctx)(xhci, in_ctx, ep_index);
 
 	in_ep_ctx->ep_info = out_ep_ctx->ep_info;
 	in_ep_ctx->ep_info2 = out_ep_ctx->ep_info2;
@@ -709,15 +740,15 @@ void xhci_endpoint_copy(struct xhci_hcd *xhci,
  * issue a configure endpoint command.  Only the context entries field matters,
  * but we'll copy the whole thing anyway.
  */
-void xhci_slot_copy(struct xhci_hcd *xhci,
+void F_REN(slot_copy)(struct xhci_hcd *xhci,
 		struct xhci_container_ctx *in_ctx,
 		struct xhci_container_ctx *out_ctx)
 {
 	struct xhci_slot_ctx *in_slot_ctx;
 	struct xhci_slot_ctx *out_slot_ctx;
 
-	in_slot_ctx = xhci_get_slot_ctx(xhci, in_ctx);
-	out_slot_ctx = xhci_get_slot_ctx(xhci, out_ctx);
+	in_slot_ctx = F_REN(get_slot_ctx)(xhci, in_ctx);
+	out_slot_ctx = F_REN(get_slot_ctx)(xhci, out_ctx);
 
 	in_slot_ctx->dev_info = out_slot_ctx->dev_info;
 	in_slot_ctx->dev_info2 = out_slot_ctx->dev_info2;
@@ -740,7 +771,6 @@ static int scratchpad_alloc(struct xhci_hcd *xhci, gfp_t flags)
 	xhci->scratchpad = kzalloc(sizeof(*xhci->scratchpad), flags);
 	if (!xhci->scratchpad)
 		goto fail_sp;
-
 	xhci->scratchpad->sp_array =
 		pci_alloc_consistent(to_pci_dev(dev),
 				     num_sp * sizeof(u64),
@@ -758,7 +788,11 @@ static int scratchpad_alloc(struct xhci_hcd *xhci, gfp_t flags)
 	if (!xhci->scratchpad->sp_dma_buffers)
 		goto fail_sp4;
 
+	#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+	xhci->dcbaa->dev_context_ptrs[0].addr = DescAdj32(xhci->scratchpad->sp_dma);
+	#else
 	xhci->dcbaa->dev_context_ptrs[0] = xhci->scratchpad->sp_dma;
+	#endif
 	for (i = 0; i < num_sp; i++) {
 		dma_addr_t dma;
 		void *buf = pci_alloc_consistent(to_pci_dev(dev),
@@ -766,7 +800,11 @@ static int scratchpad_alloc(struct xhci_hcd *xhci, gfp_t flags)
 		if (!buf)
 			goto fail_sp5;
 
+		#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		xhci->scratchpad->sp_array[i] = ((u64)(DescAdj32(dma)))<<32;
+		#else
 		xhci->scratchpad->sp_array[i] = dma;
+		#endif
 		xhci->scratchpad->sp_buffers[i] = buf;
 		xhci->scratchpad->sp_dma_buffers[i] = dma;
 	}
@@ -822,7 +860,7 @@ static void scratchpad_free(struct xhci_hcd *xhci)
 	xhci->scratchpad = NULL;
 }
 
-struct xhci_command *xhci_alloc_command(struct xhci_hcd *xhci,
+struct xhci_command *F_REN(alloc_command)(struct xhci_hcd *xhci,
 		bool allocate_completion, gfp_t mem_flags)
 {
 	struct xhci_command *command;
@@ -832,7 +870,7 @@ struct xhci_command *xhci_alloc_command(struct xhci_hcd *xhci,
 		return NULL;
 
 	command->in_ctx =
-		xhci_alloc_container_ctx(xhci, XHCI_CTX_TYPE_INPUT, mem_flags);
+		F_REN(alloc_container_ctx)(xhci, XHCI_CTX_TYPE_INPUT, mem_flags);
 	if (!command->in_ctx)
 		return NULL;
 
@@ -840,7 +878,7 @@ struct xhci_command *xhci_alloc_command(struct xhci_hcd *xhci,
 		command->completion =
 			kzalloc(sizeof(struct completion), mem_flags);
 		if (!command->completion) {
-			xhci_free_container_ctx(xhci, command->in_ctx);
+			F_REN(free_container_ctx)(xhci, command->in_ctx);
 			return NULL;
 		}
 		init_completion(command->completion);
@@ -851,16 +889,16 @@ struct xhci_command *xhci_alloc_command(struct xhci_hcd *xhci,
 	return command;
 }
 
-void xhci_free_command(struct xhci_hcd *xhci,
+void F_REN(free_command)(struct xhci_hcd *xhci,
 		struct xhci_command *command)
 {
-	xhci_free_container_ctx(xhci,
+	F_REN(free_container_ctx)(xhci,
 			command->in_ctx);
 	kfree(command->completion);
 	kfree(command);
 }
 
-void xhci_mem_cleanup(struct xhci_hcd *xhci)
+void F_REN(mem_cleanup)(struct xhci_hcd *xhci)
 {
 	struct pci_dev	*pdev = to_pci_dev(xhci_to_hcd(xhci)->self.controller);
 	int size;
@@ -879,18 +917,18 @@ void xhci_mem_cleanup(struct xhci_hcd *xhci)
 	xhci->erst.entries = NULL;
 	xhci_dbg(xhci, "Freed ERST\n");
 	if (xhci->event_ring)
-		xhci_ring_free(xhci, xhci->event_ring);
+		F_REN(ring_free)(xhci, xhci->event_ring);
 	xhci->event_ring = NULL;
 	xhci_dbg(xhci, "Freed event ring\n");
 
 	xhci_write_64(xhci, 0, &xhci->op_regs->cmd_ring);
 	if (xhci->cmd_ring)
-		xhci_ring_free(xhci, xhci->cmd_ring);
+		F_REN(ring_free)(xhci, xhci->cmd_ring);
 	xhci->cmd_ring = NULL;
 	xhci_dbg(xhci, "Freed command ring\n");
 
 	for (i = 1; i < MAX_HC_SLOTS; ++i)
-		xhci_free_virt_device(xhci, i);
+		F_REN(free_virt_device)(xhci, i);
 
 	if (xhci->segment_pool)
 		dma_pool_destroy(xhci->segment_pool);
@@ -913,7 +951,7 @@ void xhci_mem_cleanup(struct xhci_hcd *xhci)
 	xhci->page_shift = 0;
 }
 
-int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
+int F_REN(mem_init)(struct xhci_hcd *xhci, gfp_t flags)
 {
 	dma_addr_t	dma;
 	struct device	*dev = xhci_to_hcd(xhci)->self.controller;
@@ -996,15 +1034,15 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 		xhci->cmd_ring->cycle_state;
 	xhci_dbg(xhci, "// Setting command ring address to 0x%x\n", val);
 	xhci_write_64(xhci, val_64, &xhci->op_regs->cmd_ring);
-	xhci_dbg_cmd_ptrs(xhci);
+	F_REN(dbg_cmd_ptrs)(xhci);
 
 	val = xhci_readl(xhci, &xhci->cap_regs->db_off);
 	val &= DBOFF_MASK;
 	xhci_dbg(xhci, "// Doorbell array is located at offset 0x%x"
 			" from cap regs base addr\n", val);
 	xhci->dba = (void *) xhci->cap_regs + val;
-	xhci_dbg_regs(xhci);
-	xhci_print_run_regs(xhci);
+	F_REN(dbg_regs)(xhci);
+	F_REN(print_run_regs)(xhci);
 	/* Set ir_set to interrupt register set 0 */
 	xhci->ir_set = (void *) xhci->run_regs->ir_set;
 
@@ -1035,8 +1073,12 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 	/* set ring base address and size for each segment table entry */
 	for (val = 0, seg = xhci->event_ring->first_seg; val < ERST_NUM_SEGS; val++) {
 		struct xhci_erst_entry *entry = &xhci->erst.entries[val];
+		#if defined(__XHCI_DESC_SWAP__) || defined(__XHCI_DESC_SWAP64__)
+		entry->seg_addr = DescAdj32(seg->dma);
+		#else
 		entry->seg_addr = seg->dma;
-		entry->seg_size = TRBS_PER_SEGMENT;
+		#endif
+		entry->seg_size = DescAdj32(TRBS_PER_SEGMENT);
 		entry->rsvd = 0;
 		seg = seg->next;
 	}
@@ -1059,9 +1101,9 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 	xhci_write_64(xhci, val_64, &xhci->ir_set->erst_base);
 
 	/* Set the event ring dequeue address */
-	xhci_set_hc_event_deq(xhci);
+	F_REN(set_hc_event_deq)(xhci);
 	xhci_dbg(xhci, "Wrote ERST address to ir_set 0.\n");
-	xhci_print_ir_set(xhci, xhci->ir_set, 0);
+	F_REN(print_ir_set)(xhci, xhci->ir_set, 0);
 
 	/*
 	 * XXX: Might need to set the Interrupter Moderation Register to
@@ -1079,6 +1121,6 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 
 fail:
 	xhci_warn(xhci, "Couldn't initialize memory\n");
-	xhci_mem_cleanup(xhci);
+	F_REN(mem_cleanup)(xhci);
 	return -ENOMEM;
 }

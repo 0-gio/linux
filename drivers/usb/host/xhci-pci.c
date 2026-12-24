@@ -30,6 +30,7 @@
 
 static const char hcd_name[] = "xhci_hcd";
 
+
 /* called after powerup, by probe or system-pm "wakeup" */
 static int xhci_pci_reinit(struct xhci_hcd *xhci, struct pci_dev *pdev)
 {
@@ -59,6 +60,12 @@ static int xhci_pci_setup(struct usb_hcd *hcd)
 		HC_LENGTH(xhci_readl(xhci, &xhci->cap_regs->hc_capbase));
 	xhci->run_regs = hcd->regs +
 		(xhci_readl(xhci, &xhci->cap_regs->run_regs_off) & RTSOFF_MASK);
+	#ifdef __LTQUSB3__
+		xhci->global_regs  = hcd->regs + LTQXHCI_GLOBAL_REGS_OFF;
+		xhci->debug_regs_0 = hcd->regs + LTQXHCI_DEBUG_REGS_0_OFF;
+		xhci->debug_regs_1 = hcd->regs + LTQXHCI_DEBUG_REGS_1_OFF;
+		xhci->debug_regs_2 = hcd->regs + LTQXHCI_DEBUG_REGS_2_OFF;
+	#endif
 	/* Cache read-only capability registers */
 	xhci->hcs_params1 = xhci_readl(xhci, &xhci->cap_regs->hcs_params1);
 	xhci->hcs_params2 = xhci_readl(xhci, &xhci->cap_regs->hcs_params2);
@@ -68,6 +75,7 @@ static int xhci_pci_setup(struct usb_hcd *hcd)
 	xhci->hcc_params = xhci_readl(xhci, &xhci->cap_regs->hcc_params);
 	xhci_print_registers(xhci);
 
+	#if 0
 	/* Look for vendor-specific quirks */
 	if (pdev->vendor == PCI_VENDOR_ID_FRESCO_LOGIC &&
 			pdev->device == PCI_DEVICE_ID_FRESCO_LOGIC_PDK &&
@@ -76,6 +84,7 @@ static int xhci_pci_setup(struct usb_hcd *hcd)
 			xhci_dbg(xhci, "QUIRK: Fresco Logic xHC needs configure"
 					" endpoint cmd after reset endpoint\n");
 	}
+	#endif
 
 	/* Make sure the HC is halted. */
 	retval = xhci_halt(xhci);
