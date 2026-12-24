@@ -19,6 +19,7 @@
 
 #undef DEBUG
 
+#include <linux/config.h>
 #include <linux/moduleloader.h>
 #include <linux/elf.h>
 #include <linux/vmalloc.h>

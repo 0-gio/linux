@@ -74,7 +74,7 @@ config NET_SCH_CLK_GETTIMEOFDAY
 
 config NET_SCH_CLK_CPU
 	bool "CPU cycle counter"
-	depends on X86_TSC || X86_64 || ALPHA || SPARC64 || PPC64 || IA64
+	depends on X86_TSC || X86_64 || ALPHA || SPARC64 || PPC64 || IA64 || MIPS
 	help
 	  Say Y here if you want to use the CPU's cycle counter as clock source.
 	  This is a cheap and high resolution clock source, but on some
@@ -253,6 +253,18 @@ config NET_SCH_NETEM
 	  will be called sch_netem.
 
 	  If unsure, say N.
+
+config NET_SCH_LLQ
+	tristate "LLQ Queue (CBWFQ with strict priorities)"
+	depends on NET_SCHED 
+	help
+	  If you say Y here, you will be able to schedule packets
+	  with strict priorities and weight.
+	  (Class-Bases Weighted Fair Queuing with strict priorities)
+	  If unsure, say Y.
+
+	  To compile this code as a module, choose M here: the
+	  module will be called sch_llq.
 
 config NET_SCH_INGRESS
 	tristate "Ingress Qdisc"

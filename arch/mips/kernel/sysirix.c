@@ -5,6 +5,7 @@
  * Copyright (C) 1997 Miguel de Icaza
  * Copyright (C) 1997, 1998, 1999, 2000 Ralf Baechle
  */
+#include <linux/Config>
 #include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/binfmts.h>
