@@ -78,8 +78,10 @@ int ip_forward(struct sk_buff *skb)
 	if (ip_hdr(skb)->ttl <= 1)
 		goto too_many_hops;
 
+#ifndef	CONFIG_MAPPING
 	if (!xfrm4_route_forward(skb))
 		goto drop;
+#endif
 
 	rt = skb_rtable(skb);
 

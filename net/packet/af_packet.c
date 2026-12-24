@@ -2375,7 +2375,7 @@ static struct notifier_block packet_netdev_notifier = {
 	.notifier_call =packet_notifier,
 };
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 static inline struct sock *packet_seq_idx(struct net *net, loff_t off)
 {
 	struct sock *s;
@@ -2464,15 +2464,18 @@ static int packet_net_init(struct net *net)
 	rwlock_init(&net->packet.sklist_lock);
 	INIT_HLIST_HEAD(&net->packet.sklist);
 
+#ifndef CONFIG_ATH_2X8
 	if (!proc_net_fops_create(net, "packet", 0, &packet_seq_fops))
 		return -ENOMEM;
-
+#endif
 	return 0;
 }
 
 static void packet_net_exit(struct net *net)
 {
+#ifndef CONFIG_ATH_2X8
 	proc_net_remove(net, "packet");
+#endif
 }
 
 static struct pernet_operations packet_net_ops = {

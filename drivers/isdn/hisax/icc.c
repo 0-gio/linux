@@ -1,4 +1,4 @@
-/* $Id: icc.c,v 1.8.2.3 2004/01/13 14:31:25 keil Exp $
+/* $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/isdn/hisax/icc.c#1 $
  *
  * ICC specific routines
  *

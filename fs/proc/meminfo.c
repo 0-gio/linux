@@ -15,9 +15,11 @@
 #include <asm/pgtable.h>
 #include "internal.h"
 
+#ifndef CONFIG_ATH_2X8
 void __attribute__((weak)) arch_report_meminfo(struct seq_file *m)
 {
 }
+#endif
 
 static int meminfo_proc_show(struct seq_file *m, void *v)
 {
@@ -34,17 +36,21 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
  */
 #define K(x) ((x) << (PAGE_SHIFT - 10))
 	si_meminfo(&i);
+#ifndef CONFIG_ATH_2X8
 	si_swapinfo(&i);
 	committed = percpu_counter_read_positive(&vm_committed_as);
 	allowed = ((totalram_pages - hugetlb_total_pages())
 		* sysctl_overcommit_ratio / 100) + total_swap_pages;
+#endif
 
 	cached = global_page_state(NR_FILE_PAGES) -
 			total_swapcache_pages - i.bufferram;
 	if (cached < 0)
 		cached = 0;
 
+#ifndef CONFIG_ATH_2X8
 	get_vmalloc_info(&vmi);
+#endif
 
 	for (lru = LRU_BASE; lru < NR_LRU_LISTS; lru++)
 		pages[lru] = global_page_state(NR_LRU_BASE + lru);
@@ -57,6 +63,9 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
 		"MemFree:        %8lu kB\n"
 		"Buffers:        %8lu kB\n"
 		"Cached:         %8lu kB\n"
+#ifdef CONFIG_ATH_2X8
+		,
+#else
 		"SwapCached:     %8lu kB\n"
 		"Active:         %8lu kB\n"
 		"Inactive:       %8lu kB\n"
@@ -96,10 +105,13 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
 		"VmallocTotal:   %8lu kB\n"
 		"VmallocUsed:    %8lu kB\n"
 		"VmallocChunk:   %8lu kB\n",
+#endif
 		K(i.totalram),
 		K(i.freeram),
 		K(i.bufferram),
-		K(cached),
+		K(cached)
+#ifndef CONFIG_ATH_2X8
+		,
 		K(total_swapcache_pages),
 		K(pages[LRU_ACTIVE_ANON]   + pages[LRU_ACTIVE_FILE]),
 		K(pages[LRU_INACTIVE_ANON] + pages[LRU_INACTIVE_FILE]),
@@ -140,11 +152,14 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
 		(unsigned long)VMALLOC_TOTAL >> 10,
 		vmi.used >> 10,
 		vmi.largest_chunk >> 10
+#endif
 		);
 
+#ifndef CONFIG_ATH_2X8
 	hugetlb_report_meminfo(m);
 
 	arch_report_meminfo(m);
+#endif
 
 	return 0;
 #undef K

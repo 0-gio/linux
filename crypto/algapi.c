@@ -780,13 +780,17 @@ EXPORT_SYMBOL_GPL(crypto_xor);
 
 static int __init crypto_algapi_init(void)
 {
+#ifndef CONFIG_ATH_2X8
 	crypto_init_proc();
+#endif
 	return 0;
 }
 
 static void __exit crypto_algapi_exit(void)
 {
+#ifndef CONFIG_ATH_2X8
 	crypto_exit_proc();
+#endif
 }
 
 module_init(crypto_algapi_init);

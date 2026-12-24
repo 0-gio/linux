@@ -52,9 +52,9 @@
 
                 $RCSfile: demo_main.c,v $
 
-                $Author: D.Krueger $
+                $Author: cholden $
 
-                $Revision: 1.10 $  $Date: 2008/11/19 18:11:43 $
+                $Revision: #1 $  $Date: 2010/07/04 $
 
                 $State: Exp $
 

@@ -644,6 +644,10 @@ asmlinkage void do_fpe(struct pt_regs *regs, unsigned long fcr31)
 		return;
 	die_if_kernel("FP exception in kernel code", regs);
 
+#ifdef CONFIG_ATH_2X8
+		printk("ATH-2X8: %s(%d): FP Error\n", __func__, __LINE__);
+		info.si_code = FPE_FLTINV;
+#else
 	if (fcr31 & FPU_CSR_UNI_X) {
 		int sig;
 
@@ -689,6 +693,7 @@ asmlinkage void do_fpe(struct pt_regs *regs, unsigned long fcr31)
 		info.si_code = FPE_FLTRES;
 	else
 		info.si_code = __SI_FAULT;
+#endif
 	info.si_signo = SIGFPE;
 	info.si_errno = 0;
 	info.si_addr = (void __user *) regs->cp0_epc;
@@ -737,8 +742,12 @@ static void do_trap_or_bp(struct pt_regs *regs, unsigned int code,
 		 * Terminate if exception was recognized as a delay slot return
 		 * otherwise handle as normal.
 		 */
+#ifdef CONFIG_ATH_2X8
+		printk("ATH-2X8: %s(%d): FP Error\n", __func__, __LINE__);
+#else
 		if (do_dsemulret(regs))
 			return;
+#endif
 
 		die_if_kernel("Math emu break/trap", regs);
 		force_sig(SIGTRAP, current);
@@ -829,6 +838,7 @@ asmlinkage void do_ri(struct pt_regs *regs)
 	}
 }
 
+#if !defined(CONFIG_ATH_2X8)
 /*
  * MIPS MT processors may have fewer FPU contexts than CPU threads. If we've
  * emulated more than some threshold number of instructions, force migration to
@@ -857,6 +867,7 @@ static void mt_ase_fp_affinity(void)
 	}
 #endif /* CONFIG_MIPS_MT_FPAFF */
 }
+#endif
 
 asmlinkage void do_cpu(struct pt_regs *regs)
 {
@@ -901,6 +912,10 @@ asmlinkage void do_cpu(struct pt_regs *regs)
 		return;
 
 	case 1:
+#ifdef CONFIG_ATH_2X8
+		printk("ATH-2X8: %s(%d): FP Error\n", __func__, __LINE__);
+		force_sig(SIGFPE, current);
+#else
 		if (used_math())	/* Using the FPU again.  */
 			own_fpu(1);
 		else {			/* First time FPU user.  */
@@ -917,6 +932,7 @@ asmlinkage void do_cpu(struct pt_regs *regs)
 			else
 				mt_ase_fp_affinity();
 		}
+#endif
 
 		return;
 
@@ -1377,8 +1393,10 @@ asmlinkage int (*restore_fp_context)(struct sigcontext __user *sc);
 extern asmlinkage int _save_fp_context(struct sigcontext __user *sc);
 extern asmlinkage int _restore_fp_context(struct sigcontext __user *sc);
 
+#if !defined(CONFIG_ATH_2x8)
 extern asmlinkage int fpu_emulator_save_context(struct sigcontext __user *sc);
 extern asmlinkage int fpu_emulator_restore_context(struct sigcontext __user *sc);
+#endif
 
 #ifdef CONFIG_SMP
 static int smp_save_fp_context(struct sigcontext __user *sc)
@@ -1394,6 +1412,11 @@ static int smp_restore_fp_context(struct sigcontext __user *sc)
 	       ? _restore_fp_context(sc)
 	       : fpu_emulator_restore_context(sc);
 }
+#endif
+
+#ifdef CONFIG_ATH_2X8
+int fpu_emulator_save_context(struct sigcontext __user *sc) { return 0; }
+int fpu_emulator_restore_context(struct sigcontext __user *sc) { return 0; }
 #endif
 
 static inline void signal_init(void)

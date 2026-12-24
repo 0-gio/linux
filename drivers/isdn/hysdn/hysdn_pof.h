@@ -1,4 +1,4 @@
-/* $Id: hysdn_pof.h,v 1.2.6.1 2001/09/23 22:24:54 kai Exp $
+/* $Id: //depot/sw/releases/Aquila_9.2.0/linux/kernels/mips-linux-2.6.31/drivers/isdn/hysdn/hysdn_pof.h#1 $
  *
  * Linux driver for HYSDN cards, definitions used for handling pof-files.
  *

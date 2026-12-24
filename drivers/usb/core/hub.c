@@ -26,6 +26,10 @@
 #include <asm/uaccess.h>
 #include <asm/byteorder.h>
 
+#ifdef CONFIG_MACH_AR7240
+#include <ar7240.h>
+#endif
+
 #include "usb.h"
 #include "hcd.h"
 #include "hub.h"
@@ -1446,6 +1450,9 @@ void usb_disconnect(struct usb_device **pdev)
 
 	usb_lock_device(udev);
 
+#ifdef AP_USB_LED_GPIO
+	ap_usb_led_off();
+#endif
 	/* Free up all the children before we remove this device */
 	for (i = 0; i < USB_MAXCHILDREN; i++) {
 		if (udev->children[i])
@@ -2633,6 +2640,9 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 			retval = hub_port_reset(hub, port1, udev, delay);
 			if (retval < 0)		/* error or disconnect */
 				goto fail;
+#ifdef AP_USB_LED_GPIO
+			ap_usb_led_on();
+#endif
 			if (oldspeed != udev->speed) {
 				dev_dbg(&udev->dev,
 					"device reset changed speed!\n");

@@ -79,7 +79,11 @@ static inline void pcibios_penalize_isa_irq(int irq, int active)
 	/* We don't do dynamic PCI IRQ allocation */
 }
 
+#ifdef CONFIG_ATH_2X8
+#undef HAVE_PCI_MMAP
+#else
 #define HAVE_PCI_MMAP
+#endif
 
 extern int pci_mmap_page_range(struct pci_dev *dev, struct vm_area_struct *vma,
 	enum pci_mmap_state mmap_state, int write_combine);

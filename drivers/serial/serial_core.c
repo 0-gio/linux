@@ -1682,7 +1682,7 @@ static const char *uart_type(struct uart_port *port)
 	return str;
 }
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 
 static void uart_line_info(struct seq_file *m, struct uart_driver *drv, int i)
 {
@@ -2294,7 +2294,7 @@ static const struct tty_operations uart_ops = {
 	.hangup		= uart_hangup,
 	.break_ctl	= uart_break_ctl,
 	.wait_until_sent= uart_wait_until_sent,
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 	.proc_fops	= &uart_proc_fops,
 #endif
 	.tiocmget	= uart_tiocmget,

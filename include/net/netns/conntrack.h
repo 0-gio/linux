@@ -12,6 +12,9 @@ struct netns_ct {
 	atomic_t		count;
 	unsigned int		expect_count;
 	struct hlist_nulls_head	*hash;
+#ifdef CONFIG_ATHRS_HW_NAT
+	struct hlist_nulls_head	*hwnat_mod_hash;
+#endif
 	struct hlist_head	*expect_hash;
 	struct hlist_nulls_head	unconfirmed;
 	struct hlist_nulls_head	dying;
@@ -27,6 +30,9 @@ struct netns_ct {
 	struct ctl_table_header	*event_sysctl_header;
 #endif
 	int			hash_vmalloc;
+#ifdef CONFIG_ATHRS_HW_NAT
+	int			hwnat_mod_hash_vmalloc;
+#endif
 	int			expect_vmalloc;
 };
 #endif

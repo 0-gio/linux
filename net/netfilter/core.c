@@ -24,10 +24,16 @@
 
 #include "nf_internals.h"
 
+#ifdef CONFIG_ATHRS_HW_NAT
+#include <net/netfilter/nf_conntrack.h>
+#define NAT_DEL_ENTRY   0x2
+extern void athr_nat_add_or_del_tuple(struct nf_conn *, int);
+#endif /* CONFIG_ATHRS_HW_NAT */
 static DEFINE_MUTEX(afinfo_mutex);
 
 const struct nf_afinfo *nf_afinfo[NFPROTO_NUMPROTO] __read_mostly;
 EXPORT_SYMBOL(nf_afinfo);
+
 
 int nf_register_afinfo(const struct nf_afinfo *afinfo)
 {
@@ -236,11 +242,16 @@ EXPORT_SYMBOL(nf_ct_destroy);
 void nf_conntrack_destroy(struct nf_conntrack *nfct)
 {
 	void (*destroy)(struct nf_conntrack *);
-
+#ifdef CONFIG_ATHRS_HW_NAT
+	struct nf_conn *ct = (struct nf_conn *)nfct;
+#endif
 	rcu_read_lock();
 	destroy = rcu_dereference(nf_ct_destroy);
 	BUG_ON(destroy == NULL);
 	destroy(nfct);
+#ifdef CONFIG_ATHRS_HW_NAT
+        athr_nat_add_or_del_tuple(ct, NAT_DEL_ENTRY);
+#endif /* CONFIG_ATHRS_HW_NAT */
 	rcu_read_unlock();
 }
 EXPORT_SYMBOL(nf_conntrack_destroy);

@@ -121,7 +121,11 @@ static inline void init_fpu(void)
 		__own_fpu();
 		_init_fpu();
 	} else {
+#ifdef CONFIG_ATH_2X8
+		printk("ATH-2X8: No FP init\n");
+#else
 		fpu_emulator_init_fpu();
+#endif
 	}
 	preempt_enable();
 }

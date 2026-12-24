@@ -118,6 +118,7 @@ void __init proc_root_init(void)
 
 	proc_symlink("mounts", NULL, "self/mounts");
 
+#ifndef CONFIG_ATH_2X8
 	proc_net_init();
 
 #ifdef CONFIG_SYSVIPC
@@ -136,6 +137,7 @@ void __init proc_root_init(void)
 #endif
 	proc_mkdir("bus", NULL);
 	proc_sys_init();
+#endif	/* CONFIG_ATH_2X8 */
 }
 
 static int proc_root_getattr(struct vfsmount *mnt, struct dentry *dentry, struct kstat *stat

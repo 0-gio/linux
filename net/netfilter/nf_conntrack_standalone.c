@@ -30,6 +30,10 @@
 MODULE_LICENSE("GPL");
 
 #ifdef CONFIG_PROC_FS
+
+extern unsigned long ath_hw_nat_egress;
+extern unsigned long ath_hw_nat_ingress;
+
 int
 print_tuple(struct seq_file *s, const struct nf_conntrack_tuple *tuple,
             const struct nf_conntrack_l3proto *l3proto,
@@ -106,6 +110,43 @@ static void ct_seq_stop(struct seq_file *s, void *v)
 	rcu_read_unlock();
 }
 
+
+#ifdef CONFIG_ATHRS_HW_NAT
+static int check_hw_entry(const struct nf_conntrack_tuple *tuple) {
+
+	uint32_t ipaddr = 0;
+	uint16_t port = 0;
+	int ret;
+        typeof(athrs_hw_nat_lkup_entry_hook) athrs_hw_nat_lkup_entry;
+        athrs_hw_nat_lkup_entry =
+                    rcu_dereference(athrs_hw_nat_lkup_entry_hook);
+	ret = athrs_hw_nat_lkup_entry( tuple->src.u3.ip, tuple->src.u.all, 
+					     tuple->dst.dir, tuple->dst.protonum,
+					     &ipaddr, &port);
+	if(!ret) {
+
+	//	if((port == tuple->dst.u.all) && (ipaddr == tuple->dst.u3.ip))
+			return 1;
+/*		else {
+			printk("INFO::: port = %u; ip = %x Actual: port = %u ip = %x\n\n",\
+				 port, ipaddr, tuple->dst.u.all, tuple->dst.u3.ip);
+			return 0;
+		}
+*/
+	} else {
+		return ret;
+	}
+}
+static int hw_print_tuple(struct seq_file *s,
+			    const struct nf_conntrack_tuple *tuple)
+{
+	return seq_printf(s, " src=%pI4 sport=%u dst=%pI4 dport=%u proto = %u hwflag = %d", \
+			  &tuple->src.u3.ip, tuple->src.u.all, &tuple->dst.u3.ip, \
+			  tuple->dst.u.all, tuple->dst.protonum, check_hw_entry(tuple));
+}
+#endif
+
+
 /* return 0 on success, 1 in case of error */
 static int ct_seq_show(struct seq_file *s, void *v)
 {
@@ -173,6 +214,35 @@ static int ct_seq_show(struct seq_file *s, void *v)
 
 	if (seq_printf(s, "use=%u\n", atomic_read(&ct->ct_general.use)))
 		goto release;
+#ifdef CONFIG_ATHRS_HW_NAT
+        if (test_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status)) {
+
+                typeof(athrs_hw_nat_get_ingress_pkt_count_hook) athrs_hw_nat_get_ingress_pkt_count;
+                typeof(athrs_hw_nat_get_egress_pkt_count_hook) athrs_hw_nat_get_egress_pkt_count;
+
+                athrs_hw_nat_get_ingress_pkt_count =
+                    rcu_dereference(athrs_hw_nat_get_ingress_pkt_count_hook);
+                athrs_hw_nat_get_egress_pkt_count =
+                    rcu_dereference(athrs_hw_nat_get_egress_pkt_count_hook);
+
+                if (seq_printf(s, "[HWNAT START]\n"))
+                        goto release;
+                if (seq_printf(s, "[EGRESS] "))
+                        goto release;
+		if (hw_print_tuple(s, &ct->tuple[0]))
+			goto release;
+        	if (seq_printf(s, "\n[INGRESS] "))
+        	        goto release;
+		if (hw_print_tuple(s, &ct->tuple[1]))
+			goto release;
+        	if (seq_printf(s, "HW Nat'd Tx Pkt cnt = %lu, Rx Pkt cnt = %lu ",
+                               athrs_hw_nat_get_egress_pkt_count(),
+                               athrs_hw_nat_get_ingress_pkt_count()))
+        	        goto release;
+        	if (seq_printf(s, "[HWNAT END]\n"))
+        	        goto release;
+        }
+#endif /* CONFIG_ATHRS_HW_NAT */
 
 	ret = 0;
 release:
@@ -480,7 +550,11 @@ static int nf_conntrack_net_init(struct net *net)
 	ret = nf_conntrack_standalone_init_proc(net);
 	if (ret < 0)
 		goto out_proc;
+#ifdef CONFIG_ATHRS_HW_NAT
+	net->ct.sysctl_checksum = 0;
+#else
 	net->ct.sysctl_checksum = 1;
+#endif
 	net->ct.sysctl_log_invalid = 0;
 	ret = nf_conntrack_standalone_init_sysctl(net);
 	if (ret < 0)

@@ -177,6 +177,7 @@ static int get_nr_threads(struct task_struct *tsk)
 	return count;
 }
 
+#ifndef CONFIG_ATH_2X8
 static int proc_cwd_link(struct inode *inode, struct path *path)
 {
 	struct task_struct *task = get_proc_task(inode);
@@ -200,6 +201,7 @@ static int proc_root_link(struct inode *inode, struct path *path)
 	}
 	return result;
 }
+#endif /* CONFIG_ATH_2X8 */
 
 /*
  * Return zero if current may access user memory in @task, -error if not.
@@ -239,6 +241,9 @@ struct mm_struct *mm_for_maps(struct task_struct *task)
 	if (mutex_lock_killable(&task->cred_guard_mutex))
 		return NULL;
 
+#ifdef CONFIG_ATH_2X8
+#define	ptrace_may_access(...)	0
+#endif /* CONFIG_ATH_2X8 */
 	mm = get_task_mm(task);
 	if (mm && mm != current->mm &&
 			!ptrace_may_access(task, PTRACE_MODE_READ)) {
@@ -250,6 +255,7 @@ struct mm_struct *mm_for_maps(struct task_struct *task)
 	return mm;
 }
 
+#ifndef CONFIG_ATH_2X8
 static int proc_pid_cmdline(struct task_struct *task, char * buffer)
 {
 	int res = 0;
@@ -327,6 +333,7 @@ static int proc_pid_wchan(struct task_struct *task, char *buffer)
 		return sprintf(buffer, "%s", symname);
 }
 #endif /* CONFIG_KALLSYMS */
+#endif /* CONFIG_ATH_2X8 */
 
 #ifdef CONFIG_STACKTRACE
 
@@ -440,6 +447,7 @@ static const struct file_operations proc_lstats_operations = {
 
 /* The badness from the OOM killer */
 unsigned long badness(struct task_struct *p, unsigned long uptime);
+#ifndef CONFIG_ATH_2X8
 static int proc_oom_score(struct task_struct *task, char *buffer)
 {
 	unsigned long points;
@@ -520,6 +528,7 @@ static int proc_pid_limits(struct task_struct *task, char *buffer)
 
 	return count;
 }
+#endif /* CONFIG_ATH_2X8 */
 
 #ifdef CONFIG_HAVE_ARCH_TRACEHOOK
 static int proc_pid_syscall(struct task_struct *task, char *buffer)
@@ -1299,6 +1308,7 @@ void dup_mm_exe_file(struct mm_struct *oldmm, struct mm_struct *newmm)
 	newmm->exe_file = get_mm_exe_file(oldmm);
 }
 
+#ifndef CONFIG_ATH_2X8
 static int proc_exe_link(struct inode *inode, struct path *exe_path)
 {
 	struct task_struct *task;
@@ -1322,6 +1332,7 @@ static int proc_exe_link(struct inode *inode, struct path *exe_path)
 	} else
 		return -ENOENT;
 }
+#endif /* CONFIG_ATH_2X8 */
 
 static void *proc_pid_follow_link(struct dentry *dentry, struct nameidata *nd)
 {
@@ -2459,12 +2470,14 @@ static int proc_tgid_io_accounting(struct task_struct *task, char *buffer)
 }
 #endif /* CONFIG_TASK_IO_ACCOUNTING */
 
+#ifndef CONFIG_ATH_2X8
 static int proc_pid_personality(struct seq_file *m, struct pid_namespace *ns,
 				struct pid *pid, struct task_struct *task)
 {
 	seq_printf(m, "%08x\n", task->personality);
 	return 0;
 }
+#endif /* CONFIG_ATH_2X8 */
 
 /*
  * Thread groups
@@ -2473,6 +2486,7 @@ static const struct file_operations proc_task_operations;
 static const struct inode_operations proc_task_inode_operations;
 
 static const struct pid_entry tgid_base_stuff[] = {
+#if !defined(CONFIG_ATH_2X8)
 	DIR("task",       S_IRUGO|S_IXUGO, proc_task_inode_operations, proc_task_operations),
 	DIR("fd",         S_IRUSR|S_IXUSR, proc_fd_inode_operations, proc_fd_operations),
 	DIR("fdinfo",     S_IRUSR|S_IXUSR, proc_fdinfo_inode_operations, proc_fdinfo_operations),
@@ -2545,6 +2559,7 @@ static const struct pid_entry tgid_base_stuff[] = {
 #ifdef CONFIG_TASK_IO_ACCOUNTING
 	INF("io",	S_IRUGO, proc_tgid_io_accounting),
 #endif
+#endif /* CONFIG_ATH_2X8 */
 };
 
 static int proc_tgid_base_readdir(struct file * filp,
@@ -2816,6 +2831,7 @@ out_no_task:
  * Tasks
  */
 static const struct pid_entry tid_base_stuff[] = {
+#ifndef CONFIG_ATH_2X8
 	DIR("fd",        S_IRUSR|S_IXUSR, proc_fd_inode_operations, proc_fd_operations),
 	DIR("fdinfo",    S_IRUSR|S_IXUSR, proc_fdinfo_inode_operations, proc_fd_operations),
 	REG("environ",   S_IRUSR, proc_environ_operations),
@@ -2880,6 +2896,7 @@ static const struct pid_entry tid_base_stuff[] = {
 #ifdef CONFIG_TASK_IO_ACCOUNTING
 	INF("io",	S_IRUGO, proc_tid_io_accounting),
 #endif
+#endif /* CONFIG_ATH_2X8 */
 };
 
 static int proc_tid_base_readdir(struct file * filp,

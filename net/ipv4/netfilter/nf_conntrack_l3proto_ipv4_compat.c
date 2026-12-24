@@ -87,6 +87,42 @@ static void ct_seq_stop(struct seq_file *s, void *v)
 	rcu_read_unlock();
 }
 
+#ifdef CONFIG_ATHRS_HW_NAT
+static int check_hw_entry(const struct nf_conntrack_tuple *tuple) {
+
+	uint32_t ipaddr;
+	uint16_t port;
+        int ret = -1;
+        typeof(athrs_hw_nat_lkup_entry_hook) athrs_hw_nat_lkup_entry;
+        athrs_hw_nat_lkup_entry =
+                    rcu_dereference(athrs_hw_nat_lkup_entry_hook);
+
+        if (athrs_hw_nat_lkup_entry != NULL) {
+                ret = athrs_hw_nat_lkup_entry(tuple->src.u3.ip, tuple->src.u.all,
+                                              tuple->dst.dir, tuple->dst.protonum,
+                                              &ipaddr, &port);
+        }
+#if 0
+	if ((ipaddr == tuple->dst.u3.ip) && (port == tuple->dst.u.all))
+	{
+		return 1;
+	} else
+	{
+		return 0;
+	}
+#endif
+
+        return ret;
+}
+static int hw_print_tuple(struct seq_file *s,
+			    const struct nf_conntrack_tuple *tuple)
+{
+	return seq_printf(s, " src=%pI4 sport=%hu dst=%pI4 dport=%hu proto=%hhu hwflag = %d",
+			  &tuple->src.u3.ip, ntohs(tuple->src.u.all), &tuple->dst.u3.ip, \
+			  ntohs(tuple->dst.u.all), tuple->dst.protonum, check_hw_entry(tuple));
+}
+#endif
+
 static int ct_seq_show(struct seq_file *s, void *v)
 {
 	struct nf_conntrack_tuple_hash *hash = v;
@@ -152,9 +188,27 @@ static int ct_seq_show(struct seq_file *s, void *v)
 	if (seq_printf(s, "secmark=%u ", ct->secmark))
 		goto release;
 #endif
-
-	if (seq_printf(s, "use=%u\n", atomic_read(&ct->ct_general.use)))
+	if (seq_printf(s, "use=%u", atomic_read(&ct->ct_general.use)))
 		goto release;
+
+#ifdef CONFIG_ATHRS_HW_NAT
+        if (test_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status)) {
+                if (seq_printf(s, "\n**** [HWNAT EGRESS] "))
+                        goto release;
+        }
+
+	if (hw_print_tuple(s, &ct->tuple[0]))
+		goto release;
+        if (seq_printf(s, "\n**** [HWNAT INGRESS] "))
+                goto release;
+	if (hw_print_tuple(s, &ct->tuple[1]))
+		goto release;
+#endif /* CONFIG_ATHRS_HW_NAT */
+
+        if (seq_printf(s, "\n"))
+                goto release;
+
+
 	ret = 0;
 release:
 	nf_ct_put(ct);

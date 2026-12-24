@@ -51,9 +51,9 @@
 
                 $RCSfile: Epl.h,v $
 
-                $Author: D.Krueger $
+                $Author: cholden $
 
-                $Revision: 1.8 $  $Date: 2008/11/17 16:40:39 $
+                $Revision: #1 $  $Date: 2010/07/04 $
 
                 $State: Exp $
 

@@ -2854,7 +2854,9 @@ static void destruct_tty_driver(struct kref *kref)
 				tty_unregister_device(driver, i);
 		}
 		p = driver->ttys;
+#ifndef CONFIG_ATH_2X8
 		proc_tty_unregister_driver(driver);
+#endif
 		driver->ttys = NULL;
 		driver->termios = NULL;
 		kfree(p);
@@ -2941,7 +2943,9 @@ int tty_register_driver(struct tty_driver *driver)
 		for (i = 0; i < driver->num; i++)
 		    tty_register_device(driver, i, NULL);
 	}
+#ifndef CONFIG_ATH_2X8
 	proc_tty_register_driver(driver);
+#endif
 	driver->flags |= TTY_DRIVER_INSTALLED;
 	return 0;
 }

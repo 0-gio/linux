@@ -965,11 +965,15 @@ unsigned long do_mmap_pgoff(struct file *file, unsigned long addr,
 	vm_flags = calc_vm_prot_bits(prot) | calc_vm_flag_bits(flags) |
 			mm->def_flags | VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
 
+#ifdef CONFIG_HAVE_MLOCK
 	if (flags & MAP_LOCKED) {
 		if (!can_do_mlock())
 			return -EPERM;
 		vm_flags |= VM_LOCKED;
 	}
+#else
+	return -EPERM;
+#endif
 
 	/* mlock MCL_FUTURE? */
 	if (vm_flags & VM_LOCKED) {
@@ -1225,6 +1229,7 @@ out:
 	mm->total_vm += len >> PAGE_SHIFT;
 	vm_stat_account(mm, vm_flags, file, len >> PAGE_SHIFT);
 	if (vm_flags & VM_LOCKED) {
+#ifdef CONFIG_HAVE_MLOCK
 		/*
 		 * makes pages present; downgrades, drops, reacquires mmap_sem
 		 */
@@ -1232,6 +1237,7 @@ out:
 		if (nr_pages < 0)
 			return nr_pages;	/* vma gone! */
 		mm->locked_vm += (len >> PAGE_SHIFT) - nr_pages;
+#endif
 	} else if ((flags & MAP_POPULATE) && !(flags & MAP_NONBLOCK))
 		make_pages_present(addr, addr + len);
 	return addr;
@@ -1706,8 +1712,10 @@ find_extend_vma(struct mm_struct *mm, unsigned long addr)
 	if (!prev || expand_stack(prev, addr))
 		return NULL;
 	if (prev->vm_flags & VM_LOCKED) {
+#ifdef CONFIG_HAVE_MLOCK
 		if (mlock_vma_pages_range(prev, addr, prev->vm_end) < 0)
 			return NULL;	/* vma gone! */
+#endif
 	}
 	return prev;
 }
@@ -1734,10 +1742,12 @@ find_extend_vma(struct mm_struct * mm, unsigned long addr)
 	start = vma->vm_start;
 	if (expand_stack(vma, addr))
 		return NULL;
+#ifdef CONFIG_HAVE_MLOCK
 	if (vma->vm_flags & VM_LOCKED) {
 		if (mlock_vma_pages_range(vma, addr, start) < 0)
 			return NULL;	/* vma gone! */
 	}
+#endif
 	return vma;
 }
 #endif
@@ -1926,10 +1936,12 @@ int do_munmap(struct mm_struct *mm, unsigned long start, size_t len)
 	if (mm->locked_vm) {
 		struct vm_area_struct *tmp = vma;
 		while (tmp && tmp->vm_start < end) {
+#ifdef CONFIG_HAVE_MLOCK
 			if (tmp->vm_flags & VM_LOCKED) {
 				mm->locked_vm -= vma_pages(tmp);
 				munlock_vma_pages_all(tmp);
 			}
+#endif
 			tmp = tmp->vm_next;
 		}
 	}
@@ -2069,10 +2081,12 @@ unsigned long do_brk(unsigned long addr, unsigned long len)
 	vma_link(mm, vma, prev, rb_link, rb_parent);
 out:
 	mm->total_vm += len >> PAGE_SHIFT;
+#ifdef CONFIG_HAVE_MLOCK
 	if (flags & VM_LOCKED) {
 		if (!mlock_vma_pages_range(vma, addr, addr + len))
 			mm->locked_vm += (len >> PAGE_SHIFT);
 	}
+#endif
 	return addr;
 }
 
@@ -2092,8 +2106,10 @@ void exit_mmap(struct mm_struct *mm)
 	if (mm->locked_vm) {
 		vma = mm->mmap;
 		while (vma) {
+#ifdef CONFIG_HAVE_MLOCK
 			if (vma->vm_flags & VM_LOCKED)
 				munlock_vma_pages_all(vma);
+#endif
 			vma = vma->vm_next;
 		}
 	}

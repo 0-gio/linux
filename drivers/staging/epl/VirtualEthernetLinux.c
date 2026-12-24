@@ -51,9 +51,9 @@
 
                 $RCSfile: VirtualEthernetLinux.c,v $
 
-                $Author: D.Krueger $
+                $Author: cholden $
 
-                $Revision: 1.8 $  $Date: 2008/11/20 17:06:51 $
+                $Revision: #1 $  $Date: 2010/07/04 $
 
                 $State: Exp $
 

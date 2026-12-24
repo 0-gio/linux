@@ -529,6 +529,12 @@ static int rtm_to_fib_config(struct net *net, struct sk_buff *skb,
 	cfg->fc_flags = rtm->rtm_flags;
 	cfg->fc_nlflags = nlh->nlmsg_flags;
 
+#ifdef CONFIG_MAPPING
+	cfg->fib_config_rtm_mapping = rtm->rtm_mapping;
+	cfg->fib_config_rtm_dst_prefix = rtm->rtm_dst_prefix;
+	cfg->fib_config_rtm_src_prefix = rtm->rtm_src_prefix;
+#endif
+
 	cfg->fc_nlinfo.pid = NETLINK_CB(skb).pid;
 	cfg->fc_nlinfo.nlh = nlh;
 	cfg->fc_nlinfo.nl_net = net;
@@ -1026,9 +1032,11 @@ static int __net_init fib_net_init(struct net *net)
 	error = nl_fib_lookup_init(net);
 	if (error < 0)
 		goto out_nlfl;
+#ifndef CONFIG_ATH_2X8
 	error = fib_proc_init(net);
 	if (error < 0)
 		goto out_proc;
+#endif /* CONFIG_ATH_2X8 */
 out:
 	return error;
 
@@ -1041,7 +1049,9 @@ out_nlfl:
 
 static void __net_exit fib_net_exit(struct net *net)
 {
+#ifndef CONFIG_ATH_2X8
 	fib_proc_exit(net);
+#endif
 	nl_fib_lookup_exit(net);
 	ip_fib_net_exit(net);
 }

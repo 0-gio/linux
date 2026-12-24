@@ -1809,7 +1809,7 @@ int nlmsg_notify(struct sock *sk, struct sk_buff *skb, u32 pid,
 }
 EXPORT_SYMBOL(nlmsg_notify);
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 struct nl_seq_iter {
 	struct seq_net_private p;
 	int link;
@@ -1988,6 +1988,7 @@ static struct net_proto_family netlink_family_ops = {
 	.owner	= THIS_MODULE,	/* for consistency 8) */
 };
 
+#ifndef CONFIG_ATH_2X8
 static int __net_init netlink_net_init(struct net *net)
 {
 #ifdef CONFIG_PROC_FS
@@ -2008,6 +2009,7 @@ static struct pernet_operations __net_initdata netlink_net_ops = {
 	.init = netlink_net_init,
 	.exit = netlink_net_exit,
 };
+#endif /* CONFIG_ATH_2X8 */
 
 static int __init netlink_proto_init(void)
 {
@@ -2053,7 +2055,9 @@ static int __init netlink_proto_init(void)
 	}
 
 	sock_register(&netlink_family_ops);
+#ifndef CONFIG_ATH_2X8
 	register_pernet_subsys(&netlink_net_ops);
+#endif
 	/* The netlink device handler may be needed early. */
 	rtnetlink_init();
 out:

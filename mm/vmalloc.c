@@ -1819,7 +1819,7 @@ void free_vm_area(struct vm_struct *area)
 EXPORT_SYMBOL_GPL(free_vm_area);
 
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 static void *s_start(struct seq_file *m, loff_t *pos)
 {
 	loff_t n = *pos;

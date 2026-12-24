@@ -714,9 +714,11 @@ __setup_irq(unsigned int irq, struct irq_desc *desc, struct irqaction *new)
 	if (new->thread)
 		wake_up_process(new->thread);
 
+#ifndef CONFIG_ATH_2X8
 	register_irq_proc(irq, desc);
 	new->dir = NULL;
 	register_handler_proc(irq, new);
+#endif	/* CONFIG_ATH_2X8 */
 
 	return 0;
 
@@ -816,7 +818,9 @@ static struct irqaction *__free_irq(unsigned int irq, void *dev_id)
 
 	spin_unlock_irqrestore(&desc->lock, flags);
 
+#ifndef CONFIG_ATH_2X8
 	unregister_handler_proc(irq, action);
+#endif	/* CONFIG_ATH_2X8 */
 
 	/* Make sure it's not being used on another CPU: */
 	synchronize_irq(irq);

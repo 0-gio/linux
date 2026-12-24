@@ -2273,7 +2273,7 @@ int ip_check_mc(struct in_device *in_dev, __be32 mc_addr, __be32 src_addr, u16 p
 	return rv;
 }
 
-#if defined(CONFIG_PROC_FS)
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 struct igmp_mc_iter_state {
 	struct seq_net_private p;
 	struct net_device *dev;
@@ -2616,7 +2616,7 @@ int __init igmp_mc_proc_init(void)
 {
 	return register_pernet_subsys(&igmp_net_ops);
 }
-#endif
+#endif /* CONFIG_PROC_FS && !CONFIG_ATH_2X8 */
 
 EXPORT_SYMBOL(ip_mc_dec_group);
 EXPORT_SYMBOL(ip_mc_inc_group);

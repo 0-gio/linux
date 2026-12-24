@@ -798,7 +798,7 @@ struct fib_table *fib_hash_table(u32 id)
 }
 
 /* ------------------------------------------------------------------------ */
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 
 struct fib_iter_state {
 	struct seq_net_private p;
@@ -1071,4 +1071,4 @@ void __net_exit fib_proc_exit(struct net *net)
 {
 	proc_net_remove(net, "route");
 }
-#endif /* CONFIG_PROC_FS */
+#endif /* CONFIG_PROC_FS && !CONFIG_ATH_2X8 */

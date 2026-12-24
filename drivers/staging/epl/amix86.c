@@ -51,9 +51,9 @@
 
                 $RCSfile: amix86.c,v $
 
-                $Author: D.Krueger $
+                $Author: cholden $
 
-                $Revision: 1.3 $  $Date: 2008/04/17 21:36:32 $
+                $Revision: #1 $  $Date: 2010/07/04 $
 
                 $State: Exp $
 

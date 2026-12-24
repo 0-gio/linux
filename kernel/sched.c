@@ -4902,6 +4902,7 @@ unsigned long long thread_group_sched_runtime(struct task_struct *p)
 	return ns;
 }
 
+#if !defined(CONFIG_ATH_2X8)
 /*
  * Account user cpu time to a process.
  * @p: the process that the cpu time gets accounted to
@@ -5021,9 +5022,13 @@ void account_idle_time(cputime_t cputime)
 	else
 		cpustat->idle = cputime64_add(cpustat->idle, cputime64);
 }
+#endif /* CONFIG_ATH_2X8 */
 
-#ifndef CONFIG_VIRT_CPU_ACCOUNTING
-
+#ifdef CONFIG_VIRT_CPU_ACCOUNTING
+void account_process_tick(struct task_struct *p, int user_tick)
+{
+}
+#else
 /*
  * Account a single tick of cpu time.
  * @p: the process that the cpu time gets accounted to

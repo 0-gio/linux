@@ -1094,7 +1094,9 @@ struct bus_type pci_bus_type = {
 	.probe		= pci_device_probe,
 	.remove		= pci_device_remove,
 	.shutdown	= pci_device_shutdown,
+#ifndef CONFIG_ATH_2X8
 	.dev_attrs	= pci_dev_attrs,
+#endif
 	.bus_attrs	= pci_bus_attrs,
 	.pm		= PCI_PM_OPS_PTR,
 };

@@ -31,6 +31,32 @@
 #include <net/netfilter/nf_conntrack_l3proto.h>
 #include <net/netfilter/nf_conntrack_l4proto.h>
 
+#ifdef CONFIG_ATHRS_HW_NAT
+int (*athrs_hw_nat_add_entry_hook)(uint32_t oldip, uint16_t oldport,
+                                    uint32_t newip, uint16_t newport,
+                                    u_int8_t protocol, int maniptype);
+
+void (*athrs_hw_nat_del_entry_hook)(uint32_t ipaddr, uint16_t port,
+                                    u_int8_t protocol, int maniptype);
+
+int (*athrs_hw_nat_lkup_entry_hook)( uint32_t ipaddr, uint16_t port,
+					     u_int8_t maniptype, u_int8_t protocol,
+					     uint32_t *newipaddr, uint16_t *newport);
+
+unsigned long (*athrs_hw_nat_get_ingress_pkt_count_hook)(void);
+unsigned long (*athrs_hw_nat_get_egress_pkt_count_hook)(void);
+uint32_t (*athrs_hw_nat_get_wan_ip_addr_hook)(void);
+
+EXPORT_SYMBOL(athrs_hw_nat_add_entry_hook);
+EXPORT_SYMBOL(athrs_hw_nat_del_entry_hook);
+EXPORT_SYMBOL(athrs_hw_nat_lkup_entry_hook);
+EXPORT_SYMBOL(athrs_hw_nat_get_ingress_pkt_count_hook);
+EXPORT_SYMBOL(athrs_hw_nat_get_egress_pkt_count_hook);
+EXPORT_SYMBOL(athrs_hw_nat_get_wan_ip_addr_hook);
+
+#endif
+
+
 static DEFINE_SPINLOCK(nf_nat_lock);
 
 static struct nf_conntrack_l3proto *l3proto __read_mostly;
@@ -319,6 +345,13 @@ nf_nat_setup_info(struct nf_conn *ct,
 		nf_ct_invert_tuplepr(&reply, &new_tuple);
 		nf_conntrack_alter_reply(ct, &reply);
 
+#ifdef CONFIG_ATHRS_HW_NAT
+		if(curr_tuple.dst.protonum == IPPROTO_ICMP) {
+			if(curr_tuple.src.u.icmp.id != new_tuple.src.u.icmp.id)
+				ct->newport = 0xffff;
+		}
+	
+#endif
 		/* Non-atomic: we own this at the moment. */
 		if (maniptype == IP_NAT_MANIP_SRC)
 			ct->status |= IPS_SRC_NAT;
@@ -750,6 +783,31 @@ static int __init nf_nat_init(void)
 	BUG_ON(nfnetlink_parse_nat_setup_hook != NULL);
 	rcu_assign_pointer(nfnetlink_parse_nat_setup_hook,
 			   nfnetlink_parse_nat_setup);
+
+#ifdef CONFIG_ATHRS_HW_NAT
+#if defined(CONFIG_AG7240_MODULE)
+        rcu_assign_pointer(athrs_hw_nat_lkup_entry_hook, NULL);
+        rcu_assign_pointer(athrs_hw_nat_add_entry_hook, NULL);
+        rcu_assign_pointer(athrs_hw_nat_del_entry_hook, NULL);
+        rcu_assign_pointer(athrs_hw_nat_get_ingress_pkt_count_hook, NULL);
+        rcu_assign_pointer(athrs_hw_nat_get_egress_pkt_count_hook, NULL);
+        rcu_assign_pointer(athrs_hw_nat_get_wan_ip_addr_hook, NULL);
+#elif defined(CONFIG_AG7240)
+        if (athrs_hw_nat_lkup_entry_hook == NULL)
+                rcu_assign_pointer(athrs_hw_nat_lkup_entry_hook, NULL);
+        if (athrs_hw_nat_add_entry_hook == NULL)
+                rcu_assign_pointer(athrs_hw_nat_add_entry_hook, NULL);
+        if (athrs_hw_nat_del_entry_hook == NULL)
+                rcu_assign_pointer(athrs_hw_nat_del_entry_hook, NULL);
+        if (athrs_hw_nat_get_ingress_pkt_count_hook== NULL)
+                rcu_assign_pointer(athrs_hw_nat_get_ingress_pkt_count_hook, NULL);
+        if (athrs_hw_nat_get_egress_pkt_count_hook == NULL)
+                rcu_assign_pointer(athrs_hw_nat_get_egress_pkt_count_hook, NULL);
+        if (athrs_hw_nat_get_wan_ip_addr_hook == NULL)
+                rcu_assign_pointer(athrs_hw_nat_get_wan_ip_addr_hook, NULL);
+        printk("%s: athrs h/w nat hooks set to <NULL>\n", __func__);
+#endif /* #if defined(CONFIG_AG7240_MODULE) */
+#endif /* #ifdef CONFIG_ATHRS_HW_NAT */
 	return 0;
 
  cleanup_extend:

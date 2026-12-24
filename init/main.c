@@ -463,6 +463,9 @@ static noinline void __init_refok rest_init(void)
 	 */
 	init_idle_bootup_task(current);
 	rcu_scheduler_starting();
+#ifdef CONFIG_ATH_2X8
+	drop_caches_sysctl_handler(NULL, NULL, NULL, NULL, NULL, NULL);
+#endif
 	preempt_enable_no_resched();
 	schedule();
 	preempt_disable();
@@ -810,7 +813,9 @@ static void __init do_basic_setup(void)
 	cpuset_init_smp();
 	usermodehelper_init();
 	driver_init();
+#ifndef CONFIG_ATH_2X8
 	init_irq_proc();
+#endif
 	do_ctors();
 	do_initcalls();
 }

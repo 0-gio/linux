@@ -112,7 +112,7 @@ void free_dma(unsigned int dmanr)
 
 #endif
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 
 #ifdef MAX_DMA_CHANNELS
 static int proc_dma_show(struct seq_file *m, void *v)

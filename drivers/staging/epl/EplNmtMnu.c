@@ -51,9 +51,9 @@
 
                 $RCSfile: EplNmtMnu.c,v $
 
-                $Author: D.Krueger $
+                $Author: cholden $
 
-                $Revision: 1.18 $  $Date: 2008/11/19 09:52:24 $
+                $Revision: #1 $  $Date: 2010/07/04 $
 
                 $State: Exp $
 

@@ -115,7 +115,13 @@ struct nf_conn {
 #ifdef CONFIG_NF_CONNTRACK_SECMARK
 	u_int32_t secmark;
 #endif
-
+#ifdef CONFIG_ATHRS_HW_NAT
+	__be32 newip;
+        __be16 newport;
+	unsigned long tx_cnt, rx_cnt;
+	struct nf_conn *sw_ct;
+	struct nf_conntrack_tuple tuple[IP_CT_DIR_MAX];
+#endif
 	/* Storage reserved for other modules: */
 	union nf_conntrack_proto proto;
 

@@ -237,12 +237,14 @@ static unsigned long move_vma(struct vm_area_struct *vma,
 			vma->vm_next->vm_flags |= VM_ACCOUNT;
 	}
 
+#ifdef CONFIG_HAVE_MLOCK
 	if (vm_flags & VM_LOCKED) {
 		mm->locked_vm += new_len >> PAGE_SHIFT;
 		if (new_len > old_len)
 			mlock_vma_pages_range(new_vma, new_addr + old_len,
 						       new_addr + new_len);
 	}
+#endif
 
 	return new_addr;
 }
@@ -379,11 +381,13 @@ unsigned long do_mremap(unsigned long addr,
 
 			mm->total_vm += pages;
 			vm_stat_account(mm, vma->vm_flags, vma->vm_file, pages);
+#ifdef CONFIG_HAVE_MLOCK
 			if (vma->vm_flags & VM_LOCKED) {
 				mm->locked_vm += pages;
 				mlock_vma_pages_range(vma, addr + old_len,
 						   addr + new_len);
 			}
+#endif
 			ret = addr;
 			goto out;
 		}

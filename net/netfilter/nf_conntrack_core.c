@@ -1,4 +1,4 @@
-/* Connection state tracking for netfilter.  This is separated from,
+ /* Connection state tracking for netfilter.  This is separated from,
    but required by, the NAT layer; it can also be used by an iptables
    extension. */
 
@@ -30,6 +30,7 @@
 #include <linux/socket.h>
 #include <linux/mm.h>
 #include <linux/rculist_nulls.h>
+#include <linux/ip.h>
 
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_l3proto.h>
@@ -42,8 +43,24 @@
 #include <net/netfilter/nf_conntrack_ecache.h>
 #include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_nat_core.h>
+#ifdef CONFIG_ATHRS_HW_NAT
+#include <net/ip.h>
+#endif
 
 #define NF_CONNTRACK_VERSION	"0.5.0"
+
+#ifdef CONFIG_ATHRS_HW_NAT
+#define CONFIG_ATHRS_HW_NAT_DEBUG 0   /* To enable/disable debug prints */
+#define NAT_ADD_ENTRY   0x1
+#define NAT_DEL_ENTRY   0x2
+#define NAT_SET_SKB_ENTRY 0x3
+#define NAT_LKP_ENTRY 0x4
+#endif
+
+
+#define print_tuple(x) \
+printk("%s:%d reply src:%d reply dst:%d org src:%d org dst:%d\n", __FILE__, __LINE__, \
+ 	   x->src.u.all, x->dst.u.all);
 
 int (*nfnetlink_parse_nat_setup_hook)(struct nf_conn *ct,
 				      enum nf_nat_manip_type manip,
@@ -66,6 +83,33 @@ static struct kmem_cache *nf_conntrack_cachep __read_mostly;
 
 static int nf_conntrack_hash_rnd_initted;
 static unsigned int nf_conntrack_hash_rnd;
+
+#ifdef CONFIG_ATHRS_HW_NAT
+/* prototypes */
+void athr_mangle_conntrack_dnat(struct nf_conn *ct, int op,int protocol,int dir);
+void athr_mangle_conntrack_snat(struct nf_conn *ct, int op,int protocol,int dir);
+void athr_modfiy_tb(struct nf_conn *ct, int op,int protocol,int dir, 
+ 				int newport,int newip, int oldport,int oldip);
+struct nf_conntrack_tuple_hash *
+__nf_conntrack_find_hwnat(struct net *, const struct nf_conntrack_tuple *);
+
+/* Global defines */
+
+typeof(athrs_hw_nat_del_entry_hook) athr_hw_nat_del_entry;
+typeof(athrs_hw_nat_add_entry_hook) athr_hw_nat_add_entry;
+typeof(athrs_hw_nat_get_wan_ip_addr_hook) athr_hw_nat_get_wan_ip_addr;
+typeof(athrs_hw_nat_lkup_entry_hook) athr_hw_nat_lkup_entry;
+
+
+#if CONFIG_ATHRS_HW_NAT_DEBUG
+static void tuple_print (const struct nf_conntrack_tuple *tuple, const char *func)
+{
+	printk("%s: Src Port = %u, Src IP = %x Dst: Port = %u, IP = %x Protocol = 0x%x\n", \
+		func, tuple->src.u.all, tuple->src.u3.ip, \
+		tuple->dst.u.all, tuple->dst.u3.ip, tuple->dst.protonum);
+}
+#endif
+#endif
 
 static u_int32_t __hash_conntrack(const struct nf_conntrack_tuple *tuple,
 				  unsigned int size, unsigned int rnd)
@@ -172,6 +216,401 @@ clean_from_lists(struct nf_conn *ct)
 	nf_ct_remove_expectations(ct);
 }
 
+#ifdef CONFIG_ATHRS_HW_NAT
+void athr_nat_add_or_del_tuple(struct nf_conn *ct, int op)
+{
+	uint8_t protocol;
+	int maniptype = -1;
+	unsigned long stat1, stat2, algstat;
+
+	protocol = nf_ct_protonum(ct);
+
+	if (op == NAT_ADD_ENTRY) {
+		if (test_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status)) {
+			if(protocol != IPPROTO_UDP)
+				return;
+		}
+		if ((protocol != IPPROTO_ICMP) &&
+			(protocol != IPPROTO_TCP ) && (protocol != IPPROTO_UDP)) {
+			return;
+		}
+	}
+        else if (op == NAT_DEL_ENTRY &&
+		!test_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status)) {
+		return;
+	}
+
+	stat1 = (ct->status & IPS_NAT_MASK);
+	stat2 = (ct->status & IPS_NAT_DONE_MASK);
+	algstat = test_bit(IPS_NAT_ALG_PKT_BIT, &ct->status);
+
+	/*
+	 * Remove the h/w entry only if the ct is natted and not a alg pkt
+	 */
+	if (stat1 && stat2 && !algstat &&
+	    (nf_ct_l3num(ct) == AF_INET)) {
+
+		if (!athr_hw_nat_add_entry ||
+		    !athr_hw_nat_del_entry ||
+                    !athr_hw_nat_lkup_entry ||
+                    !athr_hw_nat_get_wan_ip_addr) {
+
+                        athr_hw_nat_add_entry =
+                            rcu_dereference(athrs_hw_nat_add_entry_hook);
+
+                        athr_hw_nat_del_entry =
+                            rcu_dereference(athrs_hw_nat_del_entry_hook);
+
+                        athr_hw_nat_lkup_entry =
+                            rcu_dereference(athrs_hw_nat_lkup_entry_hook);
+
+                        athr_hw_nat_get_wan_ip_addr =
+                            rcu_dereference(athrs_hw_nat_get_wan_ip_addr_hook);
+
+                        if (!athr_hw_nat_add_entry ||
+                            !athr_hw_nat_del_entry ||
+                            !athr_hw_nat_lkup_entry ||
+                            !athr_hw_nat_get_wan_ip_addr) {
+                                return;
+                        }
+                }
+
+		protocol = nf_ct_protonum(ct);
+
+		if (protocol == IPPROTO_TCP) {
+			protocol = NAT_PROTO_TCP;
+		}
+		else if (protocol == IPPROTO_UDP) {
+			protocol = NAT_PROTO_UDP;
+		}
+		else if (protocol == IPPROTO_ICMP) {
+			protocol = NAT_PROTO_ICMP;
+		}
+		else
+		{
+			printk("%s: invalid protocol id %d\n", __func__, protocol);
+			return;
+		}
+
+
+		if (test_bit(IPS_SRC_NAT_BIT, &ct->status) &&
+			test_bit(IPS_SRC_NAT_DONE_BIT, &ct->status)) {
+			maniptype = NAT_EGRESS;
+			athr_mangle_conntrack_snat(ct,op,protocol,maniptype);
+		}
+                else if (test_bit(IPS_DST_NAT_BIT, &ct->status) &&
+		         test_bit(IPS_DST_NAT_DONE_BIT, &ct->status))
+		{
+			maniptype = NAT_INGRESS;
+			athr_mangle_conntrack_dnat(ct,op,protocol,maniptype);
+		}
+
+ 		if (unlikely(maniptype != NAT_EGRESS && maniptype != NAT_INGRESS))
+		{
+			printk("%s: invalid maniptype \n", __func__);
+			return;
+		}
+
+        }
+#if CONFIG_ATHRS_HW_NAT_DEBUG
+    else {
+		printk("Cond failed in add_del stat1=%lX stat2=%lX algstat=%lX nf_ct_l3num(ct)=%u\n\n", \
+			 stat1, stat2, algstat, nf_ct_l3num(ct));
+	}
+#endif
+}
+
+void corrupt_tuple(struct net *net, struct nf_conn *ct,
+                   enum ip_conntrack_dir dir,
+                   uint32_t ip, uint16_t port,
+                   int protocol)
+{
+	uint32_t repl_hash;
+
+//	printk("%s:%d %x\n", __func__, __LINE__, ct->tuplehash[IP_CT_DIR_HWNAT].tuple.dst.u3.ip);
+
+
+	hlist_nulls_del_rcu(&ct->tuplehash[dir].hnnode);
+
+//	if (ct->tuplehash[IP_CT_DIR_HWNAT].tuple.dst.u3.ip == 0) {
+		ct->tuplehash[IP_CT_DIR_HWNAT] = ct->tuplehash[dir];
+		ct->tuplehash[IP_CT_DIR_HWNAT].tuple.src.u.all = 0x0;
+		ct->tuplehash[IP_CT_DIR_HWNAT].tuple.src.u3.ip = 0x0;
+		repl_hash = hash_conntrack(&ct->tuplehash[IP_CT_DIR_HWNAT].tuple);
+		hlist_nulls_add_head_rcu(&ct->tuplehash[IP_CT_DIR_HWNAT].hnnode,
+		                         &net->ct.hwnat_mod_hash[repl_hash]);
+//	}
+
+	if (protocol != NAT_PROTO_ICMP)
+		ct->tuplehash[dir].tuple.dst.u.all = port;
+
+	if (dir == IP_CT_DIR_REPLY)
+		ct->tuplehash[dir].tuple.dst.u3.ip = ip;
+	/*
+	* After changing the tuple we've rehash the
+	* tuple, so that it sits in the correct hash
+	* bucket list
+	*/
+	repl_hash = hash_conntrack(&ct->tuplehash[dir].tuple);
+	hlist_nulls_add_head_rcu(&ct->tuplehash[dir].hnnode,
+	                         &net->ct.hash[repl_hash]);
+
+}
+void revert_tuple(struct net *net, struct nf_conn *ct,
+                  enum ip_conntrack_dir dir,
+                  uint32_t ip, uint16_t port)
+{
+
+	struct nf_conntrack_tuple_hash *h;
+	uint32_t repl_hash;
+
+
+	h = __nf_conntrack_find_hwnat(net,
+                                      &ct->tuplehash[IP_CT_DIR_HWNAT].tuple);
+
+	if (h) {
+	    hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_HWNAT].hnnode);
+	}
+
+	hlist_nulls_del_rcu(&ct->tuplehash[dir].hnnode);
+	ct->tuplehash[dir].tuple.dst.u3.ip = ip;
+	ct->tuplehash[dir].tuple.dst.u.all = port;
+	/*
+	* After changing the tuple we've rehash the
+	* tuple, so that it sits in the correct hash
+	* bucket list
+	*/
+	repl_hash = hash_conntrack(&ct->tuplehash[dir].tuple);
+	hlist_nulls_add_head_rcu(&ct->tuplehash[dir].hnnode,
+				 &net->ct.hash[repl_hash]);
+}
+
+
+void athr_mangle_conntrack_snat(struct nf_conn *ct, int op,
+				int protocol,int dir)
+{
+        uint32_t oldip = 0, newip = 0;
+        uint16_t oldport = 0, newport = 0;
+        struct net *net = nf_ct_net(ct);
+
+        if (dir == NAT_EGRESS) {
+                /* Fetch egress tuple details */
+                oldip = ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u3.ip;
+                oldport = ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u.all;
+                newip = ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u3.ip;
+
+
+                if (protocol == NAT_PROTO_ICMP) {
+                        if(ct->newport == 0xffff)
+                                newport = ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u.all;
+                        else
+                                newport = oldport;
+                }
+                else
+                {
+                        newport = ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u.all;
+                }
+
+                /*
+                 * Remove the reply tuple from old hash list
+                 * since we are going to change the tuple details
+                 */
+
+                if (op == NAT_ADD_ENTRY) {
+                        if ((protocol != NAT_PROTO_UDP) ||
+                           ((protocol == NAT_PROTO_UDP) &&
+                           test_bit(IPS_ATHR_HW_NAT_IS_UDP_BIT, &ct->status))) {
+
+                                if (oldport != newport) { /* port range */
+                                        ct->newport = newport;
+                                        ct->newip = newip;
+                                }
+                                else
+                                {
+                                        ct->newport = 0;
+                                        ct->newip = 0;
+                                }
+                                corrupt_tuple(net, ct, IP_CT_DIR_REPLY,
+                                              oldip, oldport, protocol);
+
+                        }
+                }
+        }
+        else
+        {
+                printk("ERROR:Unknow direction %s:%d\n",__func__,__LINE__);
+                return;
+        }
+
+	athr_modfiy_tb(ct,op,protocol,dir,newport,newip,oldport,oldip);
+}
+
+void athr_mangle_conntrack_dnat(struct nf_conn *ct, int op,int protocol,int dir) 
+{
+	uint32_t oldip = 0, newip = 0;
+	uint16_t oldport = 0, newport = 0;
+	struct net *net = nf_ct_net(ct);
+	int ret;
+	uint32_t ipaddr;
+	uint16_t port;
+
+        if (dir == NAT_INGRESS) {
+
+		/* Fetch egress tuple details */
+		oldip = ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u3.ip;
+		oldport  = ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u.all;
+		newip = ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.u3.ip;
+
+		if (protocol == NAT_PROTO_ICMP) {
+			newport = oldport;
+		}
+		else
+		{
+			newport = ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.u.all;
+		}
+
+		if (op == NAT_ADD_ENTRY) {
+                        ret = athr_hw_nat_lkup_entry(newip, newport,
+                                                      NAT_INGRESS,
+                                                      protocol,
+                                                      &ipaddr, &port);
+                        if ((ret != 0) ||
+                            test_bit(IPS_ATHR_SW_NAT_SKIPPED_BIT, &ct->status)) {
+                                corrupt_tuple(net, ct, IP_CT_DIR_ORIGINAL,
+                                              oldip, oldport, protocol);
+
+                                if (test_bit(IPS_ATHR_SW_NAT_SKIPPED_BIT, &ct->status)) {
+                                        clear_bit(IPS_ATHR_SW_NAT_SKIPPED_BIT, &ct->status);
+                                        return ;
+                                }
+                        }
+		}
+	}
+	else
+        {
+		printk("ERROR:Unknow direction %s:%d\n",__func__,__LINE__);
+		return;
+	}
+
+	athr_modfiy_tb(ct,op,protocol,dir,newport,newip,oldport,oldip);
+}
+
+void athr_modfiy_tb(struct nf_conn *ct, int op,int protocol,int dir,
+                    int newport,int newip, int oldport,int oldip)
+{
+	int ret = -1;
+	uint32_t ipaddr;
+	uint16_t port;
+
+	if (op == NAT_ADD_ENTRY) {
+
+		if ((dir == NAT_EGRESS) ||
+                    (protocol == NAT_PROTO_TCP) ||
+                    (protocol == NAT_PROTO_ICMP) ||
+                    (test_bit(IPS_ATHR_HW_NAT_IS_UDP_BIT, &ct->status) &&
+                    (dir == NAT_INGRESS))) {
+
+			ct->tuple[0].src.u3.ip = oldip;
+                        ct->tuple[0].dst.u3.ip = newip;
+                        ct->tuple[0].src.u.all = oldport;
+                        ct->tuple[0].dst.u.all = newport;
+                        ct->tuple[0].dst.protonum = protocol;
+                        ct->tuple[0].dst.dir = NAT_EGRESS;
+
+			ret = athr_hw_nat_lkup_entry(oldip, oldport,
+                                                      NAT_EGRESS, protocol,
+                                                      &ipaddr, &port);
+			if (ret) {
+				ret = 0;
+                                ret |= athr_hw_nat_add_entry(oldip, oldport, newip,
+                                                             newport, protocol, NAT_EGRESS);
+			}
+		}
+
+		if (((dir == NAT_INGRESS) ||
+                     (protocol == NAT_PROTO_TCP) ||
+                     (protocol == NAT_PROTO_ICMP) ||
+                     (test_bit(IPS_ATHR_HW_NAT_IS_UDP_BIT, &ct->status) &&
+                     (dir == NAT_EGRESS))) &&
+                     (!test_bit(IPS_ATHR_HW_NAT_IS_ONLY_EGRESS_BIT, &ct->status))) {
+
+			ct->tuple[1].src.u3.ip = newip;
+                        ct->tuple[1].dst.u3.ip = oldip;
+                        ct->tuple[1].src.u.all = newport;
+                        ct->tuple[1].dst.u.all = oldport;
+                        ct->tuple[1].dst.protonum = protocol;
+                        ct->tuple[1].dst.dir = NAT_INGRESS;
+
+			ret = athr_hw_nat_lkup_entry(newip, newport,
+                                                      NAT_INGRESS, protocol,
+                                                      &ipaddr, &port);
+			if (ret) {
+				ret = 0;
+				ret |= athr_hw_nat_add_entry(newip, newport, oldip,
+                                                             oldport, protocol, NAT_INGRESS);
+			}
+		}
+
+		if (ret == 0) {
+			set_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status);
+			return;
+		}
+                else
+		{
+			printk("Entry add failed:%d\n",ret);
+                        return;
+		}
+	}
+	else if (op == NAT_DEL_ENTRY) {
+
+		struct nf_conntrack_tuple temp =
+				ct->tuplehash[IP_CT_DIR_HWNAT].tuple;
+		struct nf_conntrack_tuple_hash *h;
+                struct net *net = nf_ct_net(ct);
+		enum ip_conntrack_dir c_dir;
+
+		if (ct->newport) {
+                        newport = ct->newport;
+                        newip = ct->newip;
+		}
+
+		if (dir == NAT_INGRESS)
+     			c_dir = IP_CT_DIR_ORIGINAL;
+		else
+     			c_dir = IP_CT_DIR_REPLY;
+
+		revert_tuple(net, ct, c_dir, ct->newip, ct->newport);
+		clear_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status);
+
+		h = __nf_conntrack_find_hwnat(net, &temp);
+
+		if (!h) {
+			if ((dir == NAT_EGRESS) ||
+                            (protocol == NAT_PROTO_TCP) ||
+                            (protocol == NAT_PROTO_ICMP) ||
+                            test_bit(IPS_ATHR_HW_NAT_IS_UDP_BIT, &ct->status)) {
+
+        			athr_hw_nat_del_entry(oldip, oldport, protocol,
+                                                      NAT_EGRESS);
+			}
+
+			if ((dir == NAT_INGRESS) ||
+                            (protocol == NAT_PROTO_TCP) ||
+                            (protocol == NAT_PROTO_ICMP) ||
+                            test_bit(IPS_ATHR_HW_NAT_IS_UDP_BIT, &ct->status)) {
+
+				if(test_bit(IPS_ATHR_HW_NAT_IS_UDP_BIT, &ct->status))
+					clear_bit(IPS_ATHR_HW_NAT_IS_UDP_BIT, &ct->status);
+
+        			athr_hw_nat_del_entry(newip, newport, protocol,
+                                                      NAT_INGRESS);
+			}
+		}
+
+	}
+}
+#endif /* CONFIG_ATHRS_HW_NAT */
+
 static void
 destroy_conntrack(struct nf_conntrack *nfct)
 {
@@ -235,6 +674,7 @@ static void death_by_event(unsigned long ul_conntrack)
 	struct nf_conn *ct = (void *)ul_conntrack;
 	struct net *net = nf_ct_net(ct);
 
+
 	if (nf_conntrack_event(IPCT_DESTROY, ct) < 0) {
 		/* bad luck, let's retry again */
 		ct->timeout.expires = jiffies +
@@ -270,6 +710,10 @@ EXPORT_SYMBOL_GPL(nf_ct_insert_dying_list);
 static void death_by_timeout(unsigned long ul_conntrack)
 {
 	struct nf_conn *ct = (void *)ul_conntrack;
+
+#ifdef CONFIG_ATHRS_HW_NAT
+        athr_nat_add_or_del_tuple(ct, NAT_DEL_ENTRY);
+#endif
 
 	if (!test_bit(IPS_DYING_BIT, &ct->status) &&
 	    unlikely(nf_conntrack_event(IPCT_DESTROY, ct) < 0)) {
@@ -322,6 +766,56 @@ begin:
 	return NULL;
 }
 EXPORT_SYMBOL_GPL(__nf_conntrack_find);
+
+#ifdef CONFIG_ATHRS_HW_NAT
+struct nf_conntrack_tuple_hash *
+__nf_conntrack_find_hwnat(struct net *net, const struct nf_conntrack_tuple *tuple)
+{
+	struct nf_conntrack_tuple_hash *h;
+	struct hlist_nulls_node *n;
+	unsigned int hash = hash_conntrack(tuple);
+#if CONFIG_ATHRS_HW_NAT_DEBUG
+        int cnt = 0, i = 0;
+#endif
+
+
+	/* Disable BHs the entire time since we normally need to disable them
+	 * at least once for the stats anyway.
+	 */
+	local_bh_disable();
+begin:
+	hlist_nulls_for_each_entry_rcu(h, n, &net->ct.hwnat_mod_hash[hash], hnnode) {
+
+		if (nf_ct_tuple_equal(tuple, &h->tuple)) {
+			local_bh_enable();
+			return h;
+		}
+#if CONFIG_ATHRS_HW_NAT_DEBUG
+                if (cnt > 60) {
+                        if (i == 0) {
+                            dump_stack();
+                            tuple_print(tuple, __func__);
+                            i++;
+                        }
+                }
+                else
+                        cnt ++;
+#endif
+	}
+	/*
+	 * if the nulls value we got at the end of this lookup is
+	 * not the expected one, we must restart lookup.
+	 * We probably met an item that was moved to another chain.
+	 */
+	if (get_nulls_value(n) != hash) {
+		goto begin;
+	}
+	local_bh_enable();
+
+	return NULL;
+}
+EXPORT_SYMBOL_GPL(__nf_conntrack_find_hwnat);
+#endif
 
 /* Find a connection corresponding to a tuple. */
 struct nf_conntrack_tuple_hash *
@@ -416,12 +910,35 @@ __nf_conntrack_confirm(struct sk_buff *skb)
 	   not in the hash.  If there is, we lost race. */
 	hlist_nulls_for_each_entry(h, n, &net->ct.hash[hash], hnnode)
 		if (nf_ct_tuple_equal(&ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
-				      &h->tuple))
+				      &h->tuple)) {
+                        printk("\nDropping packet:%s:%d %d %d %d::%d %d %d %d %d\n",__func__,__LINE__, \
+                                ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u.all, \
+                                ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.l3num, \
+                                ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.u.all, \
+                                ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum, \
+                                h->tuple.src.u.all, \
+                                h->tuple.src.l3num, \
+                                h->tuple.dst.u.all, \
+                                h->tuple.dst.protonum
+                                );
 			goto out;
+                }
 	hlist_nulls_for_each_entry(h, n, &net->ct.hash[repl_hash], hnnode)
 		if (nf_ct_tuple_equal(&ct->tuplehash[IP_CT_DIR_REPLY].tuple,
-				      &h->tuple))
+				      &h->tuple)) {
+
+                        printk("\nDropping packet:%s:%d %d %d %d :: %d %d %d %d %d\n",__func__,__LINE__, \
+                                ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u.all, \
+                                ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.l3num, \
+                                ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u.all, \
+                                ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.protonum, \
+                                h->tuple.src.u.all, \
+                                h->tuple.src.l3num, \
+                                h->tuple.dst.u.all, \
+                                h->tuple.dst.protonum
+                                );
 			goto out;
+               }
 
 	/* Remove from unconfirmed list */
 	hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode);
@@ -435,11 +952,11 @@ __nf_conntrack_confirm(struct sk_buff *skb)
 	set_bit(IPS_CONFIRMED_BIT, &ct->status);
 
 	/* Since the lookup is lockless, hash insertion must be done after
-	 * starting the timer and setting the CONFIRMED bit. The RCU barriers
-	 * guarantee that no other CPU can find the conntrack before the above
-	 * stores are visible.
-	 */
-	__nf_conntrack_hash_insert(ct, hash, repl_hash);
+     * starting the timer and setting the CONFIRMED bit. The RCU barriers
+     * guarantee that no other CPU can find the conntrack before the above
+     * stores are visible.
+     */
+    __nf_conntrack_hash_insert(ct, hash, repl_hash);
 	NF_CT_STAT_INC(net, insert);
 	spin_unlock_bh(&nf_conntrack_lock);
 
@@ -468,12 +985,25 @@ nf_conntrack_tuple_taken(const struct nf_conntrack_tuple *tuple,
 	struct nf_conntrack_tuple_hash *h;
 	struct hlist_nulls_node *n;
 	unsigned int hash = hash_conntrack(tuple);
+#ifdef CONFIG_ATHRS_HW_NAT
+	struct nf_conntrack_tuple temp = *tuple;
+#if CONFIG_ATHRS_HW_NAT_DEBUG
+        int cnt=0;
+        int i =0;
+#endif
+	if (tuple->dst.protonum != IPPROTO_ICMP ||
+	test_bit(IPS_DST_NAT_BIT, &ignored_conntrack->status)) {
+		temp.src.u.all = 0x0;
+		temp.src.u3.ip = 0x0;
+	}
+#endif
 
 	/* Disable BHs the entire time since we need to disable them at
 	 * least once for the stats anyway.
 	 */
 	rcu_read_lock_bh();
 	hlist_nulls_for_each_entry_rcu(h, n, &net->ct.hash[hash], hnnode) {
+
 		if (nf_ct_tuplehash_to_ctrack(h) != ignored_conntrack &&
 		    nf_ct_tuple_equal(tuple, &h->tuple)) {
 			NF_CT_STAT_INC(net, found);
@@ -482,6 +1012,30 @@ nf_conntrack_tuple_taken(const struct nf_conntrack_tuple *tuple,
 		}
 		NF_CT_STAT_INC(net, searched);
 	}
+#ifdef CONFIG_ATHRS_HW_NAT
+	hash = hash_conntrack(&temp);
+	hlist_nulls_for_each_entry_rcu(h, n, &net->ct.hwnat_mod_hash[hash], hnnode) {
+
+		if (nf_ct_tuplehash_to_ctrack(h) != ignored_conntrack &&
+		    nf_ct_tuple_equal(&temp, &h->tuple)) {
+			NF_CT_STAT_INC(net, found);
+			rcu_read_unlock_bh();
+			return 1;
+		}
+#if CONFIG_ATHRS_HW_NAT_DEBUG
+                if (cnt > 60) {
+                        if (i == 0) {
+                            dump_stack();
+                            tuple_print(tuple, __func__);
+                            i++;
+                        }
+                }
+                else
+                        cnt ++;
+#endif
+		NF_CT_STAT_INC(net, searched);
+	}
+#endif
 	rcu_read_unlock_bh();
 
 	return 0;
@@ -577,6 +1131,16 @@ struct nf_conn *nf_conntrack_alloc(struct net *net,
 	 */
 	memset(&ct->tuplehash[IP_CT_DIR_MAX], 0,
 	       sizeof(*ct) - offsetof(struct nf_conn, tuplehash[IP_CT_DIR_MAX]));
+#ifdef CONFIG_ATHRS_HW_NAT
+
+	memset(&ct->tuplehash[IP_CT_DIR_HWNAT], 0,
+	       sizeof(*ct) - offsetof(struct nf_conn, tuplehash[IP_CT_DIR_HWNAT]));
+
+        ct->newip   = 0;
+        ct->newport = 0;
+        ct->tx_cnt  = 0;
+        ct->rx_cnt  = 0;
+#endif
 	spin_lock_init(&ct->lock);
 	ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple = *orig;
 	ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode.pprev = NULL;
@@ -587,7 +1151,6 @@ struct nf_conn *nf_conntrack_alloc(struct net *net,
 #ifdef CONFIG_NET_NS
 	ct->ct_net = net;
 #endif
-
 	/*
 	 * changes to lookup keys must be done before setting refcnt to 1
 	 */
@@ -600,7 +1163,6 @@ EXPORT_SYMBOL_GPL(nf_conntrack_alloc);
 void nf_conntrack_free(struct nf_conn *ct)
 {
 	struct net *net = nf_ct_net(ct);
-
 	nf_ct_ext_destroy(ct);
 	atomic_dec(&net->ct.count);
 	nf_ct_ext_free(ct);
@@ -612,11 +1174,17 @@ EXPORT_SYMBOL_GPL(nf_conntrack_free);
    failed due to stress.  Otherwise it really is unclassifiable. */
 static struct nf_conntrack_tuple_hash *
 init_conntrack(struct net *net,
-	       const struct nf_conntrack_tuple *tuple,
+	       struct nf_conntrack_tuple *tuple,
 	       struct nf_conntrack_l3proto *l3proto,
 	       struct nf_conntrack_l4proto *l4proto,
 	       struct sk_buff *skb,
-	       unsigned int dataoff)
+#ifdef CONFIG_ATHRS_HW_NAT
+	       unsigned int dataoff,
+	       u_int8_t protocol
+#else
+	       unsigned int dataoff
+#endif
+	       )
 {
 	struct nf_conn *ct;
 	struct nf_conn_help *help;
@@ -627,13 +1195,17 @@ init_conntrack(struct net *net,
 		pr_debug("Can't invert tuple.\n");
 		return NULL;
 	}
-
+#ifdef CONFIG_ATHRS_HW_NAT
+	if(skb->ath_hw_nat_fw_flags == 3)
+	{
+		tuple->dst.u3.ip = athr_hw_nat_get_wan_ip_addr();
+        }
+#endif
 	ct = nf_conntrack_alloc(net, tuple, &repl_tuple, GFP_ATOMIC);
 	if (IS_ERR(ct)) {
 		pr_debug("Can't allocate conntrack.\n");
 		return (struct nf_conntrack_tuple_hash *)ct;
 	}
-
 	if (!l4proto->new(ct, skb, dataoff)) {
 		nf_conntrack_free(ct);
 		pr_debug("init conntrack: can't track with proto module\n");
@@ -674,6 +1246,10 @@ init_conntrack(struct net *net,
 	hlist_nulls_add_head_rcu(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode,
 		       &net->ct.unconfirmed);
 
+#ifdef CONFIG_ATHRS_HW_NAT
+	if(skb->ath_hw_nat_fw_flags == 3)
+		set_bit(IPS_ATHR_SW_NAT_SKIPPED_BIT, &ct->status);
+#endif
 	spin_unlock_bh(&nf_conntrack_lock);
 
 	if (exp) {
@@ -698,8 +1274,11 @@ resolve_normal_ct(struct net *net,
 		  enum ip_conntrack_info *ctinfo)
 {
 	struct nf_conntrack_tuple tuple;
-	struct nf_conntrack_tuple_hash *h;
-	struct nf_conn *ct;
+	struct nf_conntrack_tuple_hash *h = NULL;
+	struct nf_conn *ct = NULL;
+#ifdef CONFIG_ATHRS_HW_NAT
+	uint32_t temp;
+#endif
 
 	if (!nf_ct_get_tuple(skb, skb_network_offset(skb),
 			     dataoff, l3num, protonum, &tuple, l3proto,
@@ -708,17 +1287,52 @@ resolve_normal_ct(struct net *net,
 		return NULL;
 	}
 
+#ifdef CONFIG_ATHRS_HW_NAT
+        /*
+         * for ingress, change the dest ip addr to wan router ip addr
+         * so as to make conntrack to find the match. Should be called only 
+         * for DNAT */
+
+	h = nf_conntrack_find_get(net, &tuple);
+	if (!h) {
+        	if (skb->ath_hw_nat_fw_flags == 3) {
+			temp = tuple.dst.u3.ip;
+			tuple.dst.u3.ip = athr_hw_nat_get_wan_ip_addr();
+			h = nf_conntrack_find_get(net, &tuple);
+			if (h) {
+                                ct = nf_ct_tuplehash_to_ctrack(h);
+                                goto out;
+			}
+                        else
+                        {
+				tuple.dst.u3.ip = temp;
+			}
+		}
+	}
+        else
+        {
+                ct = nf_ct_tuplehash_to_ctrack(h);
+                goto out;
+        }
+#endif
+
 	/* look for tuple match */
 	h = nf_conntrack_find_get(net, &tuple);
 	if (!h) {
+#ifdef CONFIG_ATHRS_HW_NAT
+		h = init_conntrack(net, &tuple, l3proto, l4proto, skb, dataoff, protonum);
+#else
 		h = init_conntrack(net, &tuple, l3proto, l4proto, skb, dataoff);
+#endif
 		if (!h)
 			return NULL;
 		if (IS_ERR(h))
 			return (void *)h;
 	}
 	ct = nf_ct_tuplehash_to_ctrack(h);
-
+#ifdef CONFIG_ATHRS_HW_NAT
+out:
+#endif
 	/* It exists; we have (non-exclusive) reference. */
 	if (NF_CT_DIRECTION(h) == IP_CT_DIR_REPLY) {
 		*ctinfo = IP_CT_ESTABLISHED + IP_CT_IS_REPLY;
@@ -757,6 +1371,10 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 	int set_reply = 0;
 	int ret;
 
+#ifdef CONFIG_ATHRS_HW_NAT
+	uint8_t protocol;
+//    struct iphdr *ip_pkt =  (struct iphdr *)((u8 *)skb->data+14);
+#endif
 	/* Previously seen (loopback or untracked)?  Ignore. */
 	if (skb->nfct) {
 		NF_CT_STAT_INC_ATOMIC(net, ignore);
@@ -779,7 +1397,12 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 	/* It may be an special packet, error, unclean...
 	 * inverse of the return code tells to the netfilter
 	 * core what to do with the packet. */
-	if (l4proto->error != NULL) {
+
+#ifdef CONFIG_ATHRS_HW_NAT
+        if ((protonum == IPPROTO_ICMP) && (l4proto->error != NULL)) {
+#else
+        if (l4proto->error != NULL) {
+#endif
 		ret = l4proto->error(net, skb, dataoff, &ctinfo, pf, hooknum);
 		if (ret <= 0) {
 			NF_CT_STAT_INC_ATOMIC(net, error);
@@ -819,6 +1442,113 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 
 	if (set_reply && !test_and_set_bit(IPS_SEEN_REPLY_BIT, &ct->status))
 		nf_conntrack_event_cache(IPCT_STATUS, ct);
+
+#ifdef CONFIG_ATHRS_HW_NAT
+
+       	protocol = nf_ct_protonum(ct);
+
+   	if (test_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status) &&
+           (skb->ath_hw_nat_fw_flags == 1 ||
+            skb->ath_hw_nat_fw_flags == 100)) {
+
+		if (skb->ath_hw_nat_fw_flags == 1) {
+			skb->ath_hw_nat_fw_flags = 2;
+			return ret;
+		}
+                if ((protonum == IPPROTO_UDP) &&
+                    (test_bit(IPS_SEEN_REPLY_BIT, &ct->status) ||
+                     test_bit(IPS_ASSURED_BIT, &ct->status))) {
+                        if(!test_bit(IPS_ATHR_HW_NAT_IS_UDP_BIT, &ct->status)) {
+                                if(skb->ath_hw_nat_fw_flags == 100)
+                                        skb->ath_hw_nat_fw_flags = 1;
+                                else if (skb->ath_hw_nat_fw_flags == 1 && 
+                                        test_bit(IPS_DST_NAT_BIT, &ct->status) && 
+                                        test_bit(IPS_DST_NAT_DONE_BIT, &ct->status)) {
+                                                skb->ath_hw_nat_fw_flags = 2;
+                                }
+                                set_bit(IPS_ATHR_HW_NAT_IS_UDP_BIT, &ct->status);
+                                athr_nat_add_or_del_tuple(ct, NAT_ADD_ENTRY);
+                        }
+                }
+   	}
+   	else if (ctinfo == IP_CT_ESTABLISHED) {
+		unsigned long algstat;
+		athr_nat_add_or_del_tuple(ct, NAT_ADD_ENTRY);
+
+		if(skb->ath_hw_nat_fw_flags == 3
+			&& test_bit(IPS_ATHR_SW_NAT_SKIPPED_BIT, &ct->status)
+			&& (protonum != IPPROTO_UDP)) {
+
+			if (protonum == IPPROTO_TCP) {
+			        protonum = NAT_PROTO_TCP;
+			}
+			else if (protonum == IPPROTO_ICMP) {
+			        protonum = NAT_PROTO_ICMP;
+			}
+			else
+			{
+			        printk("%s: invalid protocol id %d\n", __func__, protonum);
+			        return ret;
+			}
+			algstat = test_bit(IPS_NAT_ALG_PKT_BIT, &ct->status);
+			if(!algstat && (nf_ct_l3num(ct) == AF_INET))
+				athr_mangle_conntrack_dnat(ct, NAT_ADD_ENTRY, protonum, NAT_INGRESS);
+
+                                set_bit(IPS_DST_NAT_BIT, &ct->status);
+                                set_bit(IPS_DST_NAT_DONE_BIT, &ct->status);
+
+		}
+
+		if (test_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status)) {
+                        if (!(test_bit(IPS_DST_NAT_DONE_BIT, &ct->status) &&
+                            test_bit(IPS_DST_NAT_BIT, &ct->status)))
+			skb->ath_hw_nat_fw_flags = 2;
+		}
+   	}
+   	else {
+		if(protonum == IPPROTO_UDP) {
+			if (skb->ath_hw_nat_fw_flags != 3 &&
+                           (!test_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status))) {
+
+				if (test_bit(IPS_SEEN_REPLY_BIT, &ct->status) || 
+                                    test_bit(IPS_ASSURED_BIT, &ct->status)) {
+					if (!test_bit(IPS_ATHR_HW_NAT_IS_UDP_BIT, &ct->status)) {
+						set_bit(IPS_ATHR_HW_NAT_IS_UDP_BIT, &ct->status);
+					}
+				}
+				athr_nat_add_or_del_tuple(ct, NAT_ADD_ENTRY);
+                                if (test_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status)) {
+                                        if (!(test_bit(IPS_DST_NAT_DONE_BIT, &ct->status) &&
+                                             test_bit(IPS_DST_NAT_BIT, &ct->status)) &&
+                                             skb->ath_hw_nat_fw_flags != 100) {
+                                                /* Condition added to solve UDP issue */
+                                                skb->ath_hw_nat_fw_flags = 2;
+				        }
+				}
+			} 
+                        else if (skb->ath_hw_nat_fw_flags == 3) {
+
+		    		if (test_bit(IPS_ATHR_SW_NAT_SKIPPED_BIT, &ct->status) ||
+                                   (test_bit(IPS_DST_NAT_BIT, &ct->status) && 
+                                   test_bit(IPS_DST_NAT_DONE_BIT, &ct->status))) {
+					if(!test_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status)) {
+						set_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status);
+//						printk("Calling add_hw_nat_hash\n");
+//						add_hw_nat_hash(net, ct, IP_CT_DIR_ORIGINAL);
+					}
+				}
+
+			}
+		} else {
+			if(skb->ath_hw_nat_fw_flags == 3) {
+				if (!test_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status) &&
+                                        test_bit(IPS_ATHR_SW_NAT_SKIPPED_BIT, &ct->status)) {
+					set_bit(IPS_ATHR_HW_NAT_ADDED_BIT, &ct->status);
+				}
+			}
+		}
+	}
+#endif /* CONFIG_ATHRS_HW_NAT */
 
 	return ret;
 }
@@ -1126,6 +1856,10 @@ static void nf_conntrack_cleanup_net(struct net *net)
 
 	nf_ct_free_hashtable(net->ct.hash, net->ct.hash_vmalloc,
 			     nf_conntrack_htable_size);
+#ifdef CONFIG_ATHRS_HW_NAT
+	nf_ct_free_hashtable(net->ct.hwnat_mod_hash, net->ct.hwnat_mod_hash_vmalloc,
+			     nf_conntrack_htable_size);
+#endif
 	nf_conntrack_ecache_fini(net);
 	nf_conntrack_acct_fini(net);
 	nf_conntrack_expect_fini(net);
@@ -1316,6 +2050,15 @@ static int nf_conntrack_init_net(struct net *net)
 		printk(KERN_ERR "Unable to create nf_conntrack_hash\n");
 		goto err_hash;
 	}
+#ifdef CONFIG_ATHRS_HW_NAT
+	net->ct.hwnat_mod_hash = nf_ct_alloc_hashtable(&nf_conntrack_htable_size,
+					     &net->ct.hwnat_mod_hash_vmalloc, 1);
+	if (!net->ct.hwnat_mod_hash) {
+		ret = -ENOMEM;
+		printk(KERN_ERR "Unable to create nf_conntrack_hash\n");
+		goto err_hw_hash;
+	}
+#endif
 	ret = nf_conntrack_expect_init(net);
 	if (ret < 0)
 		goto err_expect;
@@ -1342,6 +2085,11 @@ err_ecache:
 err_acct:
 	nf_conntrack_expect_fini(net);
 err_expect:
+#ifdef CONFIG_ATHRS_HW_NAT
+	nf_ct_free_hashtable(net->ct.hwnat_mod_hash, net->ct.hwnat_mod_hash_vmalloc,
+			     nf_conntrack_htable_size);
+err_hw_hash:
+#endif
 	nf_ct_free_hashtable(net->ct.hash, net->ct.hash_vmalloc,
 			     nf_conntrack_htable_size);
 err_hash:

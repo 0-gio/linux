@@ -773,7 +773,9 @@ static void forget_original_parent(struct task_struct *father)
 	struct task_struct *p, *n, *reaper;
 	LIST_HEAD(dead_children);
 
+#ifndef CONFIG_ATH_2X8
 	exit_ptrace(father);
+#endif /* CONFIG_ATH_2X8 */
 
 	write_lock_irq(&tasklist_lock);
 	reaper = find_new_reaper(father);

@@ -118,6 +118,13 @@ int __nf_ct_try_assign_helper(struct nf_conn *ct, gfp_t flags)
 	}
 
 	rcu_assign_pointer(help->helper, helper);
+#ifdef CONFIG_ATHRS_HW_NAT
+        /*
+         * mark the pkt, so that we don't have to add the pkt
+         * in the hardware
+         */
+        ct->status |= IPS_NAT_ALG_PKT;
+#endif /* CONFIG_ATHRS_HW_NAT */
 out:
 	return ret;
 }

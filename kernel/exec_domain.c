@@ -154,7 +154,7 @@ __set_personality(u_long personality)
 	return 0;
 }
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 static int execdomains_proc_show(struct seq_file *m, void *v)
 {
 	struct exec_domain	*ep;

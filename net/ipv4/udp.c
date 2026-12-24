@@ -1584,7 +1584,7 @@ struct proto udp_prot = {
 };
 
 /* ------------------------------------------------------------------------ */
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 
 static struct sock *udp_get_first(struct seq_file *seq, int start)
 {
@@ -1783,7 +1783,7 @@ void udp4_proc_exit(void)
 {
 	unregister_pernet_subsys(&udp4_net_ops);
 }
-#endif /* CONFIG_PROC_FS */
+#endif /* CONFIG_PROC_FS && !CONFIG_ATH_2X8 */
 
 void __init udp_table_init(struct udp_table *table)
 {
@@ -1825,7 +1825,7 @@ EXPORT_SYMBOL(udp_lib_setsockopt);
 EXPORT_SYMBOL(udp_poll);
 EXPORT_SYMBOL(udp_lib_get_port);
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 EXPORT_SYMBOL(udp_proc_register);
 EXPORT_SYMBOL(udp_proc_unregister);
 #endif

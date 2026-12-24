@@ -2071,7 +2071,7 @@ static unsigned int unix_dgram_poll(struct file *file, struct socket *sock,
 	return mask;
 }
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 static struct sock *first_unix_socket(int *i)
 {
 	for (*i = 0; *i <= UNIX_HASH_SIZE; (*i)++) {
@@ -2226,7 +2226,7 @@ static int unix_net_init(struct net *net)
 	if (unix_sysctl_register(net))
 		goto out;
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 	if (!proc_net_fops_create(net, "unix", 0, &unix_seq_fops)) {
 		unix_sysctl_unregister(net);
 		goto out;
@@ -2240,7 +2240,9 @@ out:
 static void unix_net_exit(struct net *net)
 {
 	unix_sysctl_unregister(net);
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 	proc_net_remove(net, "unix");
+#endif
 }
 
 static struct pernet_operations unix_net_ops = {

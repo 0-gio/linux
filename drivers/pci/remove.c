@@ -9,7 +9,9 @@ static void pci_free_resources(struct pci_dev *dev)
 
  	msi_remove_pci_irq_vectors(dev);
 
+#ifndef CONFIG_ATH_2X8
 	pci_cleanup_rom(dev);
+#endif /* CONFIG_ATH_2X8 */
 	for (i = 0; i < PCI_NUM_RESOURCES; i++) {
 		struct resource *res = dev->resource + i;
 		if (res->parent)
@@ -20,8 +22,10 @@ static void pci_free_resources(struct pci_dev *dev)
 static void pci_stop_dev(struct pci_dev *dev)
 {
 	if (dev->is_added) {
+#ifndef CONFIG_ATH_2X8
 		pci_proc_detach_device(dev);
 		pci_remove_sysfs_dev_files(dev);
+#endif /* CONFIG_ATH_2X8 */
 		device_unregister(&dev->dev);
 		dev->is_added = 0;
 	}
@@ -64,7 +68,9 @@ int pci_remove_device_safe(struct pci_dev *dev)
 
 void pci_remove_bus(struct pci_bus *pci_bus)
 {
+#ifndef CONFIG_ATH_2X8
 	pci_proc_detach_bus(pci_bus);
+#endif
 
 	down_write(&pci_bus_sem);
 	list_del(&pci_bus->node);

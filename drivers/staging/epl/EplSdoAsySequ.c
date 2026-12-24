@@ -51,9 +51,9 @@
 
                 $RCSfile: EplSdoAsySequ.c,v $
 
-                $Author: D.Krueger $
+                $Author: cholden $
 
-                $Revision: 1.10 $  $Date: 2008/11/13 17:13:09 $
+                $Revision: #1 $  $Date: 2010/07/04 $
 
                 $State: Exp $
 

@@ -453,3 +453,15 @@ int kernel_execve(const char *filename, char *const argv[], char *const envp[])
 
 	return -__v0;
 }
+
+#ifdef CONFIG_ATH_2X8
+asmlinkage void
+do_syscall_trace(struct pt_regs *regs, int entryexit)
+{
+#if 0
+	Have removed ptrace.o from Makefile.
+	Having a dummy place holder, to pacify
+	the compiler
+#endif
+}
+#endif

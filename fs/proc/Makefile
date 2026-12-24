@@ -1,9 +1,9 @@
 #
 # Makefile for the Linux proc filesystem routines.
 #
+obj-$(CONFIG_PROC_FS)		+= proc.o
 
-obj-$(CONFIG_PROC_FS) += proc.o
-
+ifneq ($(CONFIG_ATH_2X8),y)	#{
 proc-y			:= nommu.o task_nommu.o
 proc-$(CONFIG_MMU)	:= mmu.o task_mmu.o
 
@@ -26,3 +26,6 @@ proc-$(CONFIG_PROC_VMCORE)	+= vmcore.o
 proc-$(CONFIG_PROC_DEVICETREE)	+= proc_devtree.o
 proc-$(CONFIG_PRINTK)	+= kmsg.o
 proc-$(CONFIG_PROC_PAGE_MONITOR)	+= page.o
+else	#}{
+proc-y			:= root.o meminfo.o base.o generic.o inode.o
+endif	#}

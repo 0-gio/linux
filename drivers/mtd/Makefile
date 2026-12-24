@@ -29,6 +29,9 @@ obj-$(CONFIG_MTD_OOPS)		+= mtdoops.o
 nftl-objs		:= nftlcore.o nftlmount.o
 inftl-objs		:= inftlcore.o inftlmount.o
 
+obj-y		+= devices/
+ifneq ($(CONFIG_ATH_2X8),y)
 obj-y		+= chips/ lpddr/ maps/ devices/ nand/ onenand/ tests/
+endif
 
 obj-$(CONFIG_MTD_UBI)		+= ubi/

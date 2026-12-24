@@ -1245,7 +1245,7 @@ void __init arp_init(void)
 	register_netdevice_notifier(&arp_netdev_notifier);
 }
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 #if defined(CONFIG_AX25) || defined(CONFIG_AX25_MODULE)
 
 /* ------------------------------------------------------------------------ */
@@ -1400,14 +1400,14 @@ static int __init arp_proc_init(void)
 	return register_pernet_subsys(&arp_net_ops);
 }
 
-#else /* CONFIG_PROC_FS */
+#else /* CONFIG_PROC_FS && !CONFIG_ATH_2X8 */
 
 static int __init arp_proc_init(void)
 {
 	return 0;
 }
 
-#endif /* CONFIG_PROC_FS */
+#endif /* CONFIG_PROC_FS && !CONFIG_ATH_2X8 */
 
 EXPORT_SYMBOL(arp_broken_ops);
 EXPORT_SYMBOL(arp_find);

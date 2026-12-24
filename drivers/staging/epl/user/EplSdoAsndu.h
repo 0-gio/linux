@@ -51,9 +51,9 @@
 
                 $RCSfile: EplSdoAsndu.h,v $
 
-                $Author: D.Krueger $
+                $Author: cholden $
 
-                $Revision: 1.6 $  $Date: 2008/10/17 15:32:32 $
+                $Revision: #1 $  $Date: 2010/07/04 $
 
                 $State: Exp $
 

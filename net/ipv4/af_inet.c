@@ -1631,7 +1631,7 @@ fs_initcall(inet_init);
 
 /* ------------------------------------------------------------------------ */
 
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) && !defined(CONFIG_ATH_2X8)
 static int __init ipv4_proc_init(void)
 {
 	int rc = 0;
@@ -1657,12 +1657,12 @@ out_raw:
 	goto out;
 }
 
-#else /* CONFIG_PROC_FS */
+#else /* CONFIG_PROC_FS && !CONFIG_ATH_2X8 */
 static int __init ipv4_proc_init(void)
 {
 	return 0;
 }
-#endif /* CONFIG_PROC_FS */
+#endif /* CONFIG_PROC_FS && !CONFIG_ATH_2X8 */
 
 MODULE_ALIAS_NETPROTO(PF_INET);
 

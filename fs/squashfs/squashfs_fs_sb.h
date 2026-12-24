@@ -25,6 +25,14 @@
 
 #include "squashfs_fs.h"
 
+#ifdef CONFIG_SQUASHFS_MTD
+#include <linux/mtd/mtd.h>
+#include <linux/namei.h>
+#include <linux/mount.h>
+#include <linux/ctype.h>
+#endif
+
+
 struct squashfs_cache {
 	char			*name;
 	int			entries;
@@ -57,6 +65,9 @@ struct squashfs_sb_info {
 	struct squashfs_cache	*block_cache;
 	struct squashfs_cache	*fragment_cache;
 	struct squashfs_cache	*read_page;
+#ifdef CONFIG_SQUASHFS_MTD
+	struct mtd_info		*mtd;
+#endif
 	int			next_meta_index;
 	__le64			*id_table;
 	__le64			*fragment_index;
@@ -64,7 +75,7 @@ struct squashfs_sb_info {
 	struct mutex		read_data_mutex;
 	struct mutex		meta_index_mutex;
 	struct meta_index	*meta_index;
-	z_stream		stream;
+	struct crypto_pcomp	*tfm;
 	__le64			*inode_lookup_table;
 	u64			inode_table;
 	u64			directory_table;

@@ -12,7 +12,9 @@ fscache-y := \
 	operation.o \
 	page.o
 
+ifneq ($(CONFIG_ATH_2X8),y)
 fscache-$(CONFIG_PROC_FS) += proc.o
+endif
 fscache-$(CONFIG_FSCACHE_STATS) += stats.o
 fscache-$(CONFIG_FSCACHE_HISTOGRAM) += histogram.o
 
