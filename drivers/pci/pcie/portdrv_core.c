@@ -16,6 +16,10 @@
 #include <linux/slab.h>
 #include <linux/aer.h>
 
+#ifdef CONFIG_AVM_ENHANCED
+#include <linux/of.h>
+#endif
+
 #include "../pci.h"
 #include "portdrv.h"
 
@@ -115,6 +119,17 @@ static int pcie_port_enable_irq_vec(struct pci_dev *dev, int *irqs, int mask)
 		pci_free_irq_vectors(dev);
 		return -EIO;
 	}
+
+	/* AVM/CMM: temporary WAR for JZ-148350 */
+#ifdef CONFIG_AVM_ENHANCED
+	{
+		struct device_node *np;
+
+		np = pci_device_to_OF_node(dev);
+		if (np && of_property_read_bool(np, "avm,pebble-vrx518-interop-hack"))
+			nvec = nvec == 1 ? 4 : nvec;
+	}
+#endif
 
 	/*
 	 * If we allocated more than we need, free them and reallocate fewer.

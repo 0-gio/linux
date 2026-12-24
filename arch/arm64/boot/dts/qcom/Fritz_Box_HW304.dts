@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include "Fritz_Box_HW303_base.dtsi"
+
+/ {
+	model = "FRITZ!Box 7630";
+};
+
+&pcie2 {
+	avm,host_magic;
+};
+
+&pcie2_rp {
+	avm,pebble-vrx518-interop-hack;
+};
