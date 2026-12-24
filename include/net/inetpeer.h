@@ -91,7 +91,7 @@ static inline __be32 inetpeer_get_addr_v4(struct inetpeer_addr *iaddr)
 static inline void inetpeer_set_addr_v6(struct inetpeer_addr *iaddr,
 					struct in6_addr *in6)
 {
-	iaddr->a6 = *in6;
+	ipv6_addr_copy(&(iaddr->a6), &(*in6));
 	iaddr->family = AF_INET6;
 }
 
@@ -123,7 +123,7 @@ static inline struct inet_peer *inet_getpeer_v6(struct inet_peer_base *base,
 {
 	struct inetpeer_addr daddr;
 
-	daddr.a6 = *v6daddr;
+	ipv6_addr_copy(&(daddr.a6), &(*v6daddr));
 	daddr.family = AF_INET6;
 	return inet_getpeer(base, &daddr, create);
 }

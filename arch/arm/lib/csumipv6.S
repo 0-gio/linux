@@ -15,12 +15,18 @@
 ENTRY(__csum_ipv6_magic)
 		str	lr, [sp, #-4]!
 		adds	ip, r2, r3
-		ldmia	r1, {r1 - r3, lr}
+		ldr	lr, [r1, #0xc]
+		ldr	r3, [r1, #0x8]
+		ldr	r2, [r1, #0x4]
+		ldr	r1, [r1, #0x0]
 		adcs	ip, ip, r1
 		adcs	ip, ip, r2
 		adcs	ip, ip, r3
 		adcs	ip, ip, lr
-		ldmia	r0, {r0 - r3}
+		ldr	r3, [r0, #0xc]
+		ldr	r2, [r0, #0x8]
+		ldr	r1, [r0, #0x4]
+		ldr	r0, [r0, #0x0]
 		adcs	r0, ip, r0
 		adcs	r0, r0, r1
 		adcs	r0, r0, r2

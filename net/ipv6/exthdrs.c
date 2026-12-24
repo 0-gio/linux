@@ -440,7 +440,7 @@ looped_back:
 		return -1;
 	}
 
-	daddr = *addr;
+	ipv6_addr_copy(&(daddr), &(*addr));
 	*addr = ipv6_hdr(skb)->daddr;
 	ipv6_hdr(skb)->daddr = daddr;
 
