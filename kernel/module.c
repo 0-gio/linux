@@ -16,6 +16,11 @@
     along with this program; if not, write to the Free Software
     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 */
+/*
+ * Includes Intel Corporation's changes dated: 2019.
+ * Changed portions - Copyright 2019, Intel Corporation.
+ */
+
 #include <linux/export.h>
 #include <linux/moduleloader.h>
 #include <linux/ftrace_event.h>
@@ -1919,6 +1924,10 @@ static void free_module(struct module *mod)
 	/* Free lock-classes: */
 	lockdep_free_key_range(mod->module_core, mod->core_size);
 
+#ifdef CONFIG_INTEL_DEBUG_MODULES
+	printk("unload module: %s\n", mod->name);
+#endif
+
 	/* Finally, free the core (containing the module structure) */
 	unset_module_core_ro_nx(mod);
 	module_free(mod, mod->module_core);
@@ -3144,6 +3153,10 @@ static int do_init_module(struct module *mod)
 	mutex_unlock(&module_mutex);
 	wake_up_all(&module_wq);
 
+#ifdef CONFIG_INTEL_DEBUG_MODULES
+	printk("loaded module: %s 0x%p-0x%p\n", mod->name, mod->module_core, mod->module_core + mod->core_size);
+#endif
+
 	return 0;
 }
 
@@ -3896,6 +3909,9 @@ void print_modules(void)
 		if (mod->state == MODULE_STATE_UNFORMED)
 			continue;
 		printk(" %s%s", mod->name, module_flags(mod, buf));
+#ifdef CONFIG_INTEL_DEBUG_MODULES
+		printk(" 0x%p-0x%p,", mod->module_core, mod->module_core + mod->init_size + mod->core_size);
+#endif
 	}
 	preempt_enable();
 	if (last_unloaded_module[0])
