@@ -62,9 +62,14 @@
 #include <asm/unwind.h>
 #include <asm/memblock.h>
 #include <asm/virt.h>
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+#include <asm/kasan.h>
+#endif
 
 #include "atags.h"
 
+#include <avm/enh/fw_info.h>
+#include <avm/enh/module_mem.h>
 
 #if defined(CONFIG_FPE_NWFPE) || defined(CONFIG_FPE_FASTFPE)
 char fpe_type[8];
@@ -1128,12 +1133,18 @@ void __init setup_arch(char **cmdline_p)
 	early_ioremap_reset();
 
 	paging_init(mdesc);
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+	kasan_init();
+#endif
 	request_standard_resources(mdesc);
 
 	if (mdesc->restart)
 		arm_pm_restart = mdesc->restart;
 
 	unflatten_device_tree();
+
+	avm_fw_info_init();
+	avm_module_mem_init();
 
 	arm_dt_init_cpu_maps();
 	psci_dt_init();

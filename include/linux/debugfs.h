@@ -35,6 +35,11 @@ struct debugfs_regset32 {
 	const struct debugfs_reg32 *regs;
 	int nregs;
 	void __iomem *base;
+#if defined(CONFIG_AVM_ENHANCED)
+	uint32_t (*reg_read_fn)(void *, uint32_t);
+	uint32_t (*reg_write_fn)(void *, uint32_t, uint32_t);
+	void *rw_context;
+#endif
 };
 
 extern struct dentry *arch_debugfs_dir;
@@ -150,6 +155,22 @@ ssize_t debugfs_read_file_bool(struct file *file, char __user *user_buf,
 
 ssize_t debugfs_write_file_bool(struct file *file, const char __user *user_buf,
 				size_t count, loff_t *ppos);
+
+#if defined(CONFIG_AVM_ENHANCED)
+
+#define SD_MAX_INPUT_BUF 8192
+
+int add_simple_debugfs_file( const char* fname, struct dentry *parent,
+			     int (*kernel_input)(char *, void *),
+			     void (*kernel_output)(struct seq_file *, void *),
+			     void *priv_data);
+
+void remove_simple_debugfs_file( struct dentry *this );
+
+struct dentry *debugfs_create_atomic_t(const char *name, umode_t mode,
+				struct dentry *parent, atomic_t *value);
+
+#endif /* CONFIG_AVM_ENHANCED */
 
 #else
 
@@ -383,6 +404,26 @@ static inline ssize_t debugfs_write_file_bool(struct file *file,
 {
 	return -ENODEV;
 }
+
+#if defined(CONFIG_AVM_ENHANCED)
+
+static inline int add_simple_debugfs_file(
+		const char *fname __maybe_unused,
+		struct dentry *parent __maybe_unused,
+		int (*kernel_input) (char *, void *) __maybe_unused,
+		void (*kernel_output) (struct seq_file *, void *) __maybe_unused,
+		void *priv_data __maybe_unused)
+{
+	return 0;
+}
+
+static inline void remove_simple_debugfs_file(
+					struct dentry *this __maybe_unused)
+{
+	return;
+}
+
+#endif /* CONFIG_AVM_ENHANCED */
 
 #endif
 

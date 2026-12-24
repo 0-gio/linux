@@ -149,6 +149,12 @@ static int __nf_queue(struct sk_buff *skb, const struct nf_hook_state *state,
 	struct net *net = state->net;
 	unsigned int route_key_size;
 
+#if defined(CONFIG_BCM_KF_SGS) && defined(CONFIG_BCM_SGS)
+	/* Return if packet is already queued by SGS */
+	if (skbuff_bcm_ext_q_entry_get(skb))
+		return 0;
+#endif
+
 	/* QUEUE == DROP if no one is waiting, to be safe. */
 	qh = rcu_dereference(net->nf.queue_handler);
 	if (!qh) {

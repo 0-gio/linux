@@ -35,6 +35,8 @@
 #include <net/addrconf.h>
 #endif
 
+#include <avm/pa/avm_pa.h>
+
 #include "br_private.h"
 
 static void br_multicast_start_querier(struct net_bridge *br,
@@ -297,6 +299,11 @@ static void br_multicast_del_pg(struct net_bridge *br,
 		    netif_running(br->dev))
 			mod_timer(&mp->timer, jiffies);
 
+		/* Must re-learn multicast sessions because of removed port
+		 * group, otherwise avm_pa continues to forward to that port.
+		 */
+		if (p->addr.proto == htons(ETH_P_IP))
+			avm_pa_flush_multicast_sessions_for_group(p->addr.u.ip4);
 		return;
 	}
 
@@ -798,6 +805,12 @@ static int br_multicast_add_group(struct net_bridge *br,
 	br_mdb_notify(br->dev, port, group, RTM_NEWMDB, 0);
 
 found:
+	/* Must re-learn multicast sessions because of newly added port group,
+	 * otherwise avm_pa continues to forward only to existing egress ports
+	 * and not this one.
+	 */
+	if (group->proto == htons(ETH_P_IP))
+		avm_pa_flush_multicast_sessions_for_group(group->u.ip4);
 	mod_timer(&p->timer, now + br->multicast_membership_interval);
 out:
 	err = 0;
@@ -2044,6 +2057,8 @@ void br_multicast_dev_del(struct net_bridge *br)
 		goto out;
 
 	br->mdb = NULL;
+
+	avm_pa_flush_multicast_sessions();
 
 	ver = mdb->ver;
 	for (i = 0; i < mdb->max; i++) {

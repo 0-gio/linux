@@ -331,7 +331,11 @@ static struct page *__dma_alloc_buffer(struct device *dev, size_t size,
 	/*
 	 * Now split the huge page and free the excess pages
 	 */
-	split_page(page, order);
+	split_page(page, order
+#if defined(CONFIG_AVM_PAGE_TRACE)
+			, _RET_IP_
+#endif
+			);
 	for (p = page + (size >> PAGE_SHIFT), e = page + (1 << order); p < e; p++)
 		__free_page(p);
 
@@ -1348,7 +1352,11 @@ static struct page **__iommu_alloc_buffer(struct device *dev, size_t size,
 		}
 
 		if (order) {
-			split_page(pages[i], order);
+			split_page(pages[i], order
+#if defined(CONFIG_AVM_PAGE_TRACE)
+				   , _RET_IP_
+#endif
+					);
 			j = 1 << order;
 			while (--j)
 				pages[i + j] = pages[i] + j;
@@ -2393,6 +2401,9 @@ void arch_setup_dma_ops(struct device *dev, u64 dma_base, u64 size,
 #endif
 	dev->archdata.dma_ops_setup = true;
 }
+#if defined(CONFIG_BCM_KF_GLB_COHERENCY)
+EXPORT_SYMBOL(arch_setup_dma_ops);
+#endif
 
 void arch_teardown_dma_ops(struct device *dev)
 {

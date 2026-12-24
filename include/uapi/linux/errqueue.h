@@ -4,6 +4,18 @@
 
 #include <linux/types.h>
 
+#ifdef __KERNEL__
+    #include <linux/time.h>
+#else
+    #ifndef _STRUCT_TIMESPEC
+    #define _STRUCT_TIMESPEC
+        struct timespec {
+            time_t  tv_sec;         /* seconds */
+            long    tv_nsec;        /* nanoseconds */
+        };
+    #endif
+#endif
+
 struct sock_extended_err {
 	__u32	ee_errno;	
 	__u8	ee_origin;

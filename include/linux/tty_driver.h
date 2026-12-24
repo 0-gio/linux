@@ -294,6 +294,9 @@ struct tty_operations {
 	void (*poll_put_char)(struct tty_driver *driver, int line, char ch);
 #endif
 	int (*proc_show)(struct seq_file *, void *);
+#if defined(CONFIG_AVM_ENHANCED)
+	int (*avm_console_enabled)(struct tty_struct *tty);
+#endif
 } __randomize_layout;
 
 struct tty_driver {

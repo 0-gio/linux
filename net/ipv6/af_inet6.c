@@ -107,8 +107,12 @@ static __inline__ struct ipv6_pinfo *inet6_sk_generic(struct sock *sk)
 	return (struct ipv6_pinfo *)(((u8 *)sk) + offset);
 }
 
+#if !defined(CONFIG_BCM_KF_MPTCP) || !defined(CONFIG_BCM_MPTCP)
 static int inet6_create(struct net *net, struct socket *sock, int protocol,
 			int kern)
+#else
+int inet6_create(struct net *net, struct socket *sock, int protocol, int kern)
+#endif
 {
 	struct inet_sock *inet;
 	struct ipv6_pinfo *np;
@@ -1071,6 +1075,7 @@ static int __init inet6_init(void)
 	if (err)
 		goto sysctl_fail;
 #endif
+	ip6_input_init();
 
 	/* ensure that ipv6 stubs are visible only after ipv6 is ready */
 	wmb();

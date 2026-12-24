@@ -66,6 +66,14 @@
 #include <linux/audit.h>
 #include <uapi/linux/module.h>
 #include "module-internal.h"
+#if defined(CONFIG_AVM_FASTIRQ)
+#include <asm/avm_enh/avm_fiq_os.h>
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+#if defined(CONFIG_BUG_EXTRA_INFO)
+#include <asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_BUG_EXTRA_INFO) ---*/
+
+#include <avm/enh/module_mem.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/module.h>
@@ -674,7 +682,11 @@ bool __is_module_percpu_address(unsigned long addr, unsigned long *can_addr)
 {
 	struct module *mod;
 	unsigned int cpu;
-
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return false;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	preempt_disable();
 
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -2208,7 +2220,7 @@ static void free_module(struct module *mod)
 	/* This may be empty, but that's OK */
 	disable_ro_nx(&mod->init_layout);
 	module_arch_freeing_init(mod);
-	module_memfree(mod->init_layout.base);
+	avm_module_mem_free(mod->init_layout.base);
 	kfree(mod->args);
 	percpu_modfree(mod);
 
@@ -2217,7 +2229,7 @@ static void free_module(struct module *mod)
 
 	/* Finally, free the core (containing the module structure) */
 	disable_ro_nx(&mod->core_layout);
-	module_memfree(mod->core_layout.base);
+	avm_module_mem_free(mod->core_layout.base);
 }
 
 void *__symbol_get(const char *symbol)
@@ -2442,7 +2454,11 @@ static void layout_sections(struct module *mod, struct load_info *info)
 			if ((s->sh_flags & masks[m][0]) != masks[m][0]
 			    || (s->sh_flags & masks[m][1])
 			    || s->sh_entsize != ~0UL
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+			    || module_init_section(sname))
+#else
 			    || strstarts(sname, ".init"))
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
 				continue;
 			s->sh_entsize = get_offset(mod, &mod->core_layout.size, s, i);
 			pr_debug("\t%s\n", sname);
@@ -2475,7 +2491,11 @@ static void layout_sections(struct module *mod, struct load_info *info)
 			if ((s->sh_flags & masks[m][0]) != masks[m][0]
 			    || (s->sh_flags & masks[m][1])
 			    || s->sh_entsize != ~0UL
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+			    || !module_init_section(sname))
+#else
 			    || !strstarts(sname, ".init"))
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
 				continue;
 			s->sh_entsize = (get_offset(mod, &mod->init_layout.size, s, i)
 					 | INIT_OFFSET_MASK);
@@ -2793,6 +2813,18 @@ void * __weak module_alloc(unsigned long size)
 	return vmalloc_exec(size);
 }
 
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+bool __weak module_init_section(const char *name)
+{
+	return strstarts(name, ".init");
+}
+
+bool __weak module_exit_section(const char *name)
+{
+	return strstarts(name, ".exit");
+}
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
+
 #ifdef CONFIG_DEBUG_KMEMLEAK
 static void kmemleak_load_module(const struct module *mod,
 				 const struct load_info *info)
@@ -2982,7 +3014,11 @@ static int rewrite_section_headers(struct load_info *info, int flags)
 
 #ifndef CONFIG_MODULE_UNLOAD
 		/* Don't load .exit sections */
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+		if (module_exit_section(info->secstrings+shdr->sh_name))
+#else
 		if (strstarts(info->secstrings+shdr->sh_name, ".exit"))
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
 			shdr->sh_flags &= ~(unsigned long)SHF_ALLOC;
 #endif
 	}
@@ -3199,7 +3235,8 @@ static int move_module(struct module *mod, struct load_info *info)
 	void *ptr;
 
 	/* Do the allocs. */
-	ptr = module_alloc(mod->core_layout.size);
+	ptr = avm_module_mem_alloc(mod, mod->core_layout.size,
+				   avm_module_mem_type_core);
 	/*
 	 * The pointer to this block is stored in the module structure
 	 * which is inside the block. Just mark it as not being a
@@ -3213,7 +3250,8 @@ static int move_module(struct module *mod, struct load_info *info)
 	mod->core_layout.base = ptr;
 
 	if (mod->init_layout.size) {
-		ptr = module_alloc(mod->init_layout.size);
+		ptr = avm_module_mem_alloc(mod, mod->init_layout.size,
+					   avm_module_mem_type_init);
 		/*
 		 * The pointer to this block is stored in the module structure
 		 * which is inside the block. This block doesn't need to be
@@ -3222,7 +3260,7 @@ static int move_module(struct module *mod, struct load_info *info)
 		 */
 		kmemleak_ignore(ptr);
 		if (!ptr) {
-			module_memfree(mod->core_layout.base);
+			avm_module_mem_free(mod->core_layout.base);
 			return -ENOMEM;
 		}
 		memset(ptr, 0, mod->init_layout.size);
@@ -3399,8 +3437,8 @@ static void module_deallocate(struct module *mod, struct load_info *info)
 {
 	percpu_modfree(mod);
 	module_arch_freeing_init(mod);
-	module_memfree(mod->init_layout.base);
-	module_memfree(mod->core_layout.base);
+	avm_module_mem_free(mod->init_layout.base);
+	avm_module_mem_free(mod->core_layout.base);
 }
 
 int __weak module_finalize(const Elf_Ehdr *hdr,
@@ -3466,7 +3504,7 @@ struct mod_initfree {
 static void do_free_init(struct rcu_head *head)
 {
 	struct mod_initfree *m = container_of(head, struct mod_initfree, rcu);
-	module_memfree(m->module_init);
+	avm_module_mem_free(m->module_init);
 	kfree(m);
 }
 
@@ -4031,6 +4069,12 @@ const char *module_address_lookup(unsigned long addr,
 	const char *ret = NULL;
 	struct module *mod;
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return NULL;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+
 	preempt_disable();
 	mod = __module_address(addr);
 	if (mod) {
@@ -4051,6 +4095,12 @@ const char *module_address_lookup(unsigned long addr,
 int lookup_module_symbol_name(unsigned long addr, char *symname)
 {
 	struct module *mod;
+
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return -ERANGE;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -4076,6 +4126,11 @@ int lookup_module_symbol_attrs(unsigned long addr, unsigned long *size,
 			unsigned long *offset, char *modname, char *name)
 {
 	struct module *mod;
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return -ERANGE;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -4104,6 +4159,12 @@ int module_get_kallsym(unsigned int symnum, unsigned long *value, char *type,
 			char *name, char *module_name, int *exported)
 {
 	struct module *mod;
+
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return -ERANGE;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -4146,6 +4207,11 @@ unsigned long module_kallsyms_lookup_name(const char *name)
 	char *colon;
 	unsigned long ret = 0;
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return ret;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	/* Don't lock: we're in enough trouble already. */
 	preempt_disable();
 	if ((colon = strnchr(name, MODULE_NAME_LEN, ':')) != NULL) {
@@ -4321,6 +4387,11 @@ const struct exception_table_entry *search_module_extables(unsigned long addr)
 {
 	const struct exception_table_entry *e = NULL;
 	struct module *mod;
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return e;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	mod = __module_address(addr);
@@ -4354,6 +4425,11 @@ bool is_module_address(unsigned long addr)
 {
 	bool ret;
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return false;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	preempt_disable();
 	ret = __module_address(addr) != NULL;
 	preempt_enable();
@@ -4398,7 +4474,11 @@ EXPORT_SYMBOL_GPL(__module_address);
 bool is_module_text_address(unsigned long addr)
 {
 	bool ret;
-
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return false;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	preempt_disable();
 	ret = __module_text_address(addr) != NULL;
 	preempt_enable();
@@ -4432,6 +4512,12 @@ void print_modules(void)
 	struct module *mod;
 	char buf[MODULE_FLAGS_BUF_SIZE];
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+
 	printk(KERN_DEFAULT "Modules linked in:");
 	/* Most callers should already have preempt disabled, but make sure */
 	preempt_disable();
@@ -4439,6 +4525,14 @@ void print_modules(void)
 		if (mod->state == MODULE_STATE_UNFORMED)
 			continue;
 		pr_cont(" %s%s", mod->name, module_flags(mod, buf));
+#if !defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_BCM_KF_EXTRA_DEBUG)
+		pr_cont(" init_addr(%px - %px), core_addr(%px - %px)",
+			mod->init_layout.base,
+			mod->init_layout.base + mod->init_layout.text_size,
+			mod->core_layout.base,
+			mod->core_layout.base + mod->core_layout.text_size);
+		pr_cont("\n");
+#endif
 	}
 	preempt_enable();
 	if (last_unloaded_module[0])

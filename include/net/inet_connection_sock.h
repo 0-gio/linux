@@ -29,6 +29,9 @@
 
 struct inet_bind_bucket;
 struct tcp_congestion_ops;
+#if defined(CONFIG_BCM_KF_MPTCP) && defined(CONFIG_BCM_MPTCP)
+struct tcp_options_received;
+#endif
 
 /*
  * Pointers to address related TCP functions

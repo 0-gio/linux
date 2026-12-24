@@ -2674,6 +2674,9 @@ enum {
 	BPF_TCP_LISTEN,
 	BPF_TCP_CLOSING,	/* Now a valid state */
 	BPF_TCP_NEW_SYN_RECV,
+#if ((defined(CONFIG_BCM_KF_MPTCP) && defined(CONFIG_BCM_MPTCP)) || !defined(CONFIG_BCM_IN_KERNEL))
+	BPF_TCP_RST_WAIT,
+#endif
 
 	BPF_TCP_MAX_STATES	/* Leave at the end! */
 };

@@ -79,3 +79,9 @@ thunderbolt-net-y += thunderbolt.o
 obj-$(CONFIG_THUNDERBOLT_NET) += thunderbolt-net.o
 obj-$(CONFIG_NETDEVSIM) += netdevsim/
 obj-$(CONFIG_NET_FAILOVER) += net_failover.o
+
+# eth_oam-handler
+ifneq ($(CONFIG_AVM_ETH_OAM),)
+obj-y += eth_oam/
+endif
+

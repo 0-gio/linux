@@ -21,7 +21,7 @@
 
 #include "irq-gic-common.h"
 
-static DEFINE_RAW_SPINLOCK(irq_controller_lock);
+DEFINE_RAW_SPINLOCK(irq_controller_lock);
 
 static const struct gic_kvm_info *gic_kvm_info;
 
@@ -116,6 +116,12 @@ void gic_dist_config(void __iomem *base, int gic_irqs,
 	for (i = 32; i < gic_irqs; i += 4)
 		writel_relaxed(GICD_INT_DEF_PRI_X4, base + GIC_DIST_PRI + i);
 
+	/* Set all global interrupts to non-secure.
+	 */
+	for (i = 32; i < gic_irqs; i += 32)
+		writel_relaxed(GICD_INT_DEF_NONSEC,
+			       base + GIC_DIST_IGROUP + i / 8);
+
 	/*
 	 * Deactivate and disable all SPIs. Leave the PPI and SGIs
 	 * alone as they are in the redistributor registers on GICv3.
@@ -137,12 +143,13 @@ void gic_cpu_config(void __iomem *base, void (*sync_access)(void))
 
 	/*
 	 * Deal with the banked PPI and SGI interrupts - disable all
-	 * PPI interrupts, ensure all SGI interrupts are enabled.
+	 * PPI interrupts, ensure all SGI interrupts are enabled and non-secure.
 	 * Make sure everything is deactivated.
 	 */
 	writel_relaxed(GICD_INT_EN_CLR_X32, base + GIC_DIST_ACTIVE_CLEAR);
 	writel_relaxed(GICD_INT_EN_CLR_PPI, base + GIC_DIST_ENABLE_CLEAR);
 	writel_relaxed(GICD_INT_EN_SET_SGI, base + GIC_DIST_ENABLE_SET);
+	writel_relaxed(GICD_INT_DEF_NONSEC, base + GIC_DIST_IGROUP);
 
 	/*
 	 * Set priority on PPI and SGI interrupts
