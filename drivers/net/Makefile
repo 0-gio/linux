@@ -2,6 +2,9 @@
 # Makefile for the Linux network (ethercard) device drivers.
 #
 
+ifneq ($(CONFIG_IFX_3PORT_SWITCH),)
+obj-$(CONFIG_AVM_CPMAC) += avm_cpmac/
+endif
 obj-$(CONFIG_E1000) += e1000/
 obj-$(CONFIG_E1000E) += e1000e/
 obj-$(CONFIG_IBM_NEW_EMAC) += ibm_newemac/
@@ -261,4 +264,14 @@ obj-$(CONFIG_NETXEN_NIC) += netxen/
 obj-$(CONFIG_NIU) += niu.o
 obj-$(CONFIG_VIRTIO_NET) += virtio_net.o
 obj-$(CONFIG_SFC) += sfc/
+obj-$(CONFIG_ARM_AVALANCHE_CPGMAC_F) += avalanche_cpgmac_f/
+obj-$(CONFIG_ARM_AVALANCHE_PPD) += avalanche_ppd/
+obj-$(CONFIG_AG7240) += ag7240/
+obj-$(CONFIG_AVM_NET_LINK_AUDIO) += nlaudio/
+
+include $(TOPDIR)//drivers/net/Makefile.ifx
+
+ifeq ($(CONFIG_IFX_3PORT_SWITCH),)
+obj-$(CONFIG_AVM_CPMAC) += avm_cpmac/
+endif
 
