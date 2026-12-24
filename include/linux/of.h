@@ -127,7 +127,7 @@ static inline struct device_node *of_node_get(struct device_node *node)
 {
 	return node;
 }
-static inline void of_node_put(struct device_node *node) { }
+static inline void of_node_put(struct device_node *node __maybe_unused) { }
 #endif /* !CONFIG_OF_DYNAMIC */
 
 /* Pointer for first entry in chain of all nodes. */
@@ -548,8 +548,8 @@ static inline const char* of_node_full_name(const struct device_node *np)
 	return "<no-node>";
 }
 
-static inline struct device_node *of_find_node_by_name(struct device_node *from,
-	const char *name)
+static inline struct device_node *of_find_node_by_name(struct device_node *from __maybe_unused,
+	const char *name __maybe_unused)
 {
 	return NULL;
 }
@@ -619,8 +619,8 @@ static inline struct device_node *of_get_compatible_child(const struct device_no
 }
 
 static inline struct device_node *of_get_child_by_name(
-					const struct device_node *node,
-					const char *name)
+					const struct device_node *node __maybe_unused,
+					const char *name __maybe_unused)
 {
 	return NULL;
 }
@@ -641,17 +641,17 @@ static inline bool of_device_is_big_endian(const struct device_node *device)
 	return false;
 }
 
-static inline struct property *of_find_property(const struct device_node *np,
-						const char *name,
-						int *lenp)
+static inline struct property *of_find_property(const struct device_node *np __maybe_unused,
+						const char *name __maybe_unused,
+						int *lenp __maybe_unused)
 {
 	return NULL;
 }
 
 static inline struct device_node *of_find_compatible_node(
-						struct device_node *from,
-						const char *type,
-						const char *compat)
+						struct device_node *from __maybe_unused,
+						const char *type __maybe_unused,
+						const char *compat __maybe_unused)
 {
 	return NULL;
 }
@@ -668,21 +668,21 @@ static inline int of_property_read_u32_index(const struct device_node *np,
 	return -ENOSYS;
 }
 
-static inline int of_property_read_u8_array(const struct device_node *np,
-			const char *propname, u8 *out_values, size_t sz)
+static inline int of_property_read_u8_array(const struct device_node *np __maybe_unused,
+			const char *propname __maybe_unused, u8 *out_values __maybe_unused, size_t sz __maybe_unused)
 {
 	return -ENOSYS;
 }
 
-static inline int of_property_read_u16_array(const struct device_node *np,
-			const char *propname, u16 *out_values, size_t sz)
+static inline int of_property_read_u16_array(const struct device_node *np __maybe_unused,
+			const char *propname __maybe_unused, u16 *out_values __maybe_unused, size_t sz __maybe_unused)
 {
 	return -ENOSYS;
 }
 
-static inline int of_property_read_u32_array(const struct device_node *np,
-					     const char *propname,
-					     u32 *out_values, size_t sz)
+static inline int of_property_read_u32_array(const struct device_node *np __maybe_unused,
+					     const char *propname __maybe_unused,
+					     u32 *out_values __maybe_unused, size_t sz __maybe_unused)
 {
 	return -ENOSYS;
 }
@@ -715,14 +715,14 @@ static inline const void *of_get_property(const struct device_node *node,
 	return NULL;
 }
 
-static inline struct device_node *of_get_cpu_node(int cpu,
-					unsigned int *thread)
+static inline struct device_node *of_get_cpu_node(int cpu __maybe_unused,
+					unsigned int *thread __maybe_unused)
 {
 	return NULL;
 }
 
-static inline int of_property_read_u64(const struct device_node *np,
-				       const char *propname, u64 *out_value)
+static inline int of_property_read_u64(const struct device_node *np __maybe_unused,
+				       const char *propname __maybe_unused, u64 *out_value __maybe_unused)
 {
 	return -ENOSYS;
 }
@@ -734,9 +734,9 @@ static inline int of_property_match_string(const struct device_node *np,
 	return -ENOSYS;
 }
 
-static inline struct device_node *of_parse_phandle(const struct device_node *np,
-						   const char *phandle_name,
-						   int index)
+static inline struct device_node *of_parse_phandle(const struct device_node *np __maybe_unused,
+						   const char *phandle_name __maybe_unused,
+						   int index __maybe_unused)
 {
 	return NULL;
 }
@@ -750,16 +750,16 @@ static inline int of_parse_phandle_with_args(const struct device_node *np,
 	return -ENOSYS;
 }
 
-static inline int of_parse_phandle_with_fixed_args(const struct device_node *np,
-	const char *list_name, int cells_count, int index,
-	struct of_phandle_args *out_args)
+static inline int of_parse_phandle_with_fixed_args(const struct device_node *np __maybe_unused,
+	const char *list_name __maybe_unused, int cells_count __maybe_unused, int index __maybe_unused,
+	struct of_phandle_args *out_args __maybe_unused)
 {
 	return -ENOSYS;
 }
 
-static inline int of_count_phandle_with_args(struct device_node *np,
-					     const char *list_name,
-					     const char *cells_name)
+static inline int of_count_phandle_with_args(struct device_node *np __maybe_unused,
+					     const char *list_name __maybe_unused,
+					     const char *cells_name __maybe_unused)
 {
 	return -ENOSYS;
 }
@@ -805,14 +805,14 @@ static inline bool of_console_check(const struct device_node *dn, const char *na
 	return false;
 }
 
-static inline const __be32 *of_prop_next_u32(struct property *prop,
-		const __be32 *cur, u32 *pu)
+static inline const __be32 *of_prop_next_u32(struct property *prop __maybe_unused,
+		const __be32 *cur __maybe_unused, u32 *pu __maybe_unused)
 {
 	return NULL;
 }
 
-static inline const char *of_prop_next_string(struct property *prop,
-		const char *cur)
+static inline const char *of_prop_next_string(struct property *prop __maybe_unused,
+		const char *cur __maybe_unused)
 {
 	return NULL;
 }

@@ -6,6 +6,11 @@
  * Address space accounting code	<alan@lxorguk.ukuu.org.uk>
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/kernel.h>
@@ -1351,6 +1356,11 @@ unsigned long do_mmap(struct file *file, unsigned long addr,
 {
 	struct mm_struct *mm = current->mm;
 	int pkey = 0;
+
+#ifdef CONFIG_MLOCK_APPS
+	if (!(prot & PROT_WRITE) && capable(CAP_IPC_LOCK))
+		flags |= MAP_LOCKED;
+#endif
 
 	*populate = 0;
 

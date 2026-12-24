@@ -1,0 +1,43 @@
+menuconfig AVM_HW_CONFIG
+	bool "Enable AVM hardware configuration helper support"
+	depends on AVM_PROM_ENVIRONMENT
+	default y
+	help
+	  AVM-HW-Config is the traditional AVM way to obtain hardware specific
+	  informations (e.g. GPIO pins).
+
+choice AVM_HW_CONFIG_IMPLEMENTATION
+	depends on AVM_HW_CONFIG
+	prompt "AVM hardware configuration helper implementation"
+
+	config AVM_HW_CONFIG_NO_DEVICE_TREE
+		bool "Support for non-device-tree based systems (traditional)"
+		help
+		  This implementation does not use any device-tree methods but
+		  the traditional way to find a hardware description table.
+
+endchoice
+
+choice AVM_HW_CONFIG_PLATFORM
+	prompt "Please select your platform"
+	default AVM_HW_CONFIG_PUMA6_ARM if MACH_PUMA6 && ARM
+	default AVM_HW_CONFIG_PUMA6_ATOM if MACH_PUMA6 && X86
+	default AVM_HW_CONFIG_PUMA7_ARM if MACH_PUMA7 && ARM
+	default AVM_HW_CONFIG_PUMA7_ATOM if MACH_PUMA7 && X86
+
+	config AVM_HW_CONFIG_PUMA6_ARM
+		depends on ARM
+		bool "Puma 6 ARM"
+
+	config AVM_HW_CONFIG_PUMA6_ATOM
+		depends on X86
+		bool "Puma 6 Atom"
+
+	config AVM_HW_CONFIG_PUMA7_ARM
+		depends on ARM
+		bool "Puma 7 ARM"
+
+	config AVM_HW_CONFIG_PUMA7_ATOM
+		depends on ATOM
+		bool "Puma 7 Atom"
+endchoice

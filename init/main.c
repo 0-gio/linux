@@ -9,6 +9,11 @@
  *  Simplified starting of init:  Michael A. Griffith <grif@acm.org>
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017, 2019.
+ * Changed/modified portions - Copyright (c) 2017 - 2019, Intel Corporation.
+ */
+
 #define DEBUG		/* Enable initcall_debug */
 
 #include <linux/types.h>
@@ -88,6 +93,7 @@
 #include <asm/setup.h>
 #include <asm/sections.h>
 #include <asm/cacheflush.h>
+#include <asm-arm/arch-avalanche/generic/boot_monitor.h>
 
 static int kernel_init(void *);
 
@@ -974,6 +980,9 @@ static int __ref kernel_init(void *unused)
 		panic("Requested init %s failed (error %d).",
 		      execute_command, ret);
 	}
+#ifdef CONFIG_INTEL_BOOT_MONITOR_TIME_CAPTURE
+    BM_setEventTime(BOOT_MONITOR_EVENT_RCS);
+#endif
 	if (!try_to_run_init_process("/sbin/init") ||
 	    !try_to_run_init_process("/etc/init") ||
 	    !try_to_run_init_process("/bin/init") ||
