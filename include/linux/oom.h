@@ -24,6 +24,9 @@
 #include <linux/sched.h>
 #include <linux/types.h>
 #include <linux/nodemask.h>
+#if defined(CONFIG_SHRINK_PAGECACHE)
+#include <linux/fs.h>
+#endif
 
 struct zonelist;
 struct notifier_block;
@@ -72,5 +75,10 @@ extern struct task_struct *find_lock_task_mm(struct task_struct *p);
 extern int sysctl_oom_dump_tasks;
 extern int sysctl_oom_kill_allocating_task;
 extern int sysctl_panic_on_oom;
+
+#if defined(CONFIG_SHRINK_PAGECACHE)
+extern void drop_pagecache_sb(struct super_block *sb, void *unused);
+extern void drop_slab(void);
+#endif
 #endif /* __KERNEL__*/
 #endif /* _INCLUDE_LINUX_OOM_H */

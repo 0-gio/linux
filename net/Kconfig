@@ -45,6 +45,11 @@ config COMPAT_NETLINK_MESSAGES
 
 menu "Networking options"
 
+config EADOMAIN
+	bool "EA dns redirect"
+	help
+	  RA EA mode dns specific handle
+
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"

@@ -46,7 +46,6 @@
 #include <net/xfrm.h>
 
 
-
 inline int ip6_rcv_finish( struct sk_buff *skb)
 {
 	if (skb_dst(skb) == NULL)

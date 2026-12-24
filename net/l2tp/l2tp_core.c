@@ -88,6 +88,12 @@
 			printk(_lvl "L2TP: " _fmt, ##args);		\
 	} while (0)
 
+#if defined (CONFIG_RA_HW_NAT_PPTP_L2TP)
+uint32_t l2tp_fast_path = 0;
+EXPORT_SYMBOL(l2tp_fast_path);
+extern uint32_t pptp_fast_path;
+#endif
+
 /* Private data stored for received packets in the skb.
  */
 struct l2tp_skb_cb {
@@ -365,6 +371,7 @@ static void l2tp_recv_dequeue(struct l2tp_session *session)
 	 * expect to send up next, dequeue it and any other
 	 * in-sequence packets behind it.
 	 */
+start:
 	spin_lock_bh(&session->reorder_q.lock);
 	skb_queue_walk_safe(&session->reorder_q, skb, tmp) {
 		if (time_after(jiffies, L2TP_SKB_CB(skb)->expires)) {
@@ -401,7 +408,7 @@ static void l2tp_recv_dequeue(struct l2tp_session *session)
 		 */
 		spin_unlock_bh(&session->reorder_q.lock);
 		l2tp_recv_dequeue_skb(session, skb);
-		spin_lock_bh(&session->reorder_q.lock);
+		goto start;
 	}
 
 out:
@@ -855,7 +862,7 @@ static int l2tp_build_l2tpv2_header(struct l2tp_session *session, void *buf)
 	struct l2tp_tunnel *tunnel = session->tunnel;
 	__be16 *bufp = buf;
 	__be16 *optr = buf;
-	u16 flags = L2TP_HDR_VER_2;
+	u16 flags = L2TP_HDR_VER_2 | L2TP_HDRFLAG_O;
 	u32 tunnel_id = tunnel->peer_tunnel_id;
 	u32 session_id = session->peer_session_id;
 
@@ -874,6 +881,7 @@ static int l2tp_build_l2tpv2_header(struct l2tp_session *session, void *buf)
 		PRINTK(session->debug, L2TP_MSG_SEQ, KERN_DEBUG,
 		       "%s: updated ns to %u\n", session->name, session->ns);
 	}
+	*bufp++ = 0;
 
 	return bufp - optr;
 }
@@ -1010,7 +1018,7 @@ int l2tp_xmit_skb(struct l2tp_session *session, struct sk_buff *skb, int hdr_len
 	 * UDP and L2TP headers. If not enough, expand it to
 	 * make room. Adjust truesize.
 	 */
-	headroom = NET_SKB_PAD + sizeof(struct iphdr) +
+	headroom = NET_SKB_PAD_ORIG + sizeof(struct iphdr) +
 		uhlen + hdr_len;
 	old_headroom = skb_headroom(skb);
 	if (skb_cow_head(skb, headroom))
@@ -1321,7 +1329,12 @@ int l2tp_tunnel_create(struct net *net, int fd, int version, u32 tunnel_id, u32 
 			goto err;
 		}
 	}
-
+/*goto:l2tp fast path*/
+#if defined (CONFIG_RA_HW_NAT_PPTP_L2TP)
+	l2tp_fast_path = 1;
+	pptp_fast_path = 0;
+	//printk("l2tp_tunnel_create L2TP core driver, %s!!!!!!!!!!!1\n", L2TP_DRV_VERSION);
+#endif
 	sk = sock->sk;
 
 	if (cfg != NULL)
@@ -1393,6 +1406,7 @@ int l2tp_tunnel_create(struct net *net, int fd, int version, u32 tunnel_id, u32 
 	tunnel->old_sk_destruct = sk->sk_destruct;
 	sk->sk_destruct = &l2tp_tunnel_destruct;
 	tunnel->sock = sk;
+	tunnel->fd = fd;
 	sk->sk_allocation = GFP_ATOMIC;
 
 	/* Add tunnel to our list */
@@ -1430,6 +1444,10 @@ int l2tp_tunnel_delete(struct l2tp_tunnel *tunnel)
 	int err = 0;
 	struct socket *sock = tunnel->sock ? tunnel->sock->sk_socket : NULL;
 
+#if defined (CONFIG_RA_HW_NAT_PPTP_L2TP)
+	l2tp_fast_path = 0;
+	printk("l2tp_tunnel_delete L2TP core driver, %s!!!!!!!!!!!1\n", L2TP_DRV_VERSION);
+#endif
 	/* Force the tunnel socket to close. This will eventually
 	 * cause the tunnel to be deleted via the normal socket close
 	 * mechanisms when userspace closes the tunnel socket.
@@ -1515,7 +1533,7 @@ EXPORT_SYMBOL_GPL(l2tp_session_delete);
 void l2tp_session_set_header_len(struct l2tp_session *session, int version)
 {
 	if (version == L2TP_HDR_VER_2) {
-		session->hdr_len = 6;
+		session->hdr_len = 8;
 		if (session->send_seq)
 			session->hdr_len += 4;
 	} else {

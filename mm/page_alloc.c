@@ -2105,6 +2105,11 @@ nopage:
 			p->comm, order, gfp_mask);
 		dump_stack();
 		show_mem();
+#if defined(CONFIG_SHRINK_PAGECACHE)
+		iterate_supers(drop_pagecache_sb, NULL);
+		drop_slab();
+		printk(KERN_WARNING "%s: shrink pagecache for page allocation failure.\n", p->comm);
+#endif
 	}
 	return page;
 got_pg:

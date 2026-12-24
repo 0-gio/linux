@@ -822,6 +822,7 @@ asmlinkage long sys_fanotify_mark(int fanotify_fd, unsigned int flags,
 
 int kernel_execve(const char *filename, const char *const argv[], const char *const envp[]);
 
+asmlinkage int sys_track_flag(int __user *flag, void __user *data);		// ASUS
 
 asmlinkage long sys_perf_event_open(
 		struct perf_event_attr __user *attr_uptr,

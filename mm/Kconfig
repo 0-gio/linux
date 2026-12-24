@@ -301,3 +301,9 @@ config NOMMU_INITIAL_TRIM_EXCESS
 	  of 1 says that all excess pages should be trimmed.
 
 	  See Documentation/nommu-mmap.txt for more information.
+
+config SHRINK_PAGECACHE
+	bool "Shrink pagecache"
+	default n
+	help
+	 Shrink pagecache for page allocation failure.

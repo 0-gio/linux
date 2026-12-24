@@ -145,6 +145,15 @@
 #include <linux/mroute.h>
 #include <linux/netlink.h>
 
+#ifdef CONFIG_EADOMAIN
+#include <linux/if_ether.h>
+#include <linux/ip.h>
+#include <linux/udp.h>
+#include <linux/tcp.h>
+
+extern unsigned int hij_flag;
+#endif
+
 /*
  *	Process Router Attention IP option (RFC 2113)
  */
@@ -376,6 +385,28 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, 
 {
 	struct iphdr *iph;
 	u32 len;
+#ifdef CONFIG_EADOMAIN
+	int dns_fin = 0;
+
+	if (hij_flag & HIJ_FLAG_ENABLE) {
+		struct udphdr *uh;
+		struct tcphdr *th;
+		u16 proto = ntohs(eth_hdr(skb)->h_proto);
+
+		if(proto == ETH_P_IP 
+				&& (iph = (struct iphdr *)skb->data) 
+				&& (iph->protocol == IPPROTO_UDP 
+					&& (uh = (struct udphdr*)(skb->data+(iph->ihl<<2))) 
+					&& ntohs(uh->dest) == 53))
+			dns_fin = 1;
+		else if (proto == ETH_P_IP 
+				&& (iph = (struct iphdr *)skb->data) 
+				&& (iph->protocol == IPPROTO_TCP 
+					&& (th = (struct tcphdr*)(skb->data+(iph->ihl<<2))) 
+					&& ntohs(th->dest) == 80))
+			dns_fin = 1;
+	}
+#endif
 
 	/* When the interface is in promisc. mode, drop all the crap
 	 * that it receives, do not try to analyse it.
@@ -415,7 +446,11 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, 
 
 	iph = ip_hdr(skb);
 
+#ifdef CONFIG_EADOMAIN
+	if ((!dns_fin) && (unlikely(ip_fast_csum((u8 *)iph, iph->ihl))))
+#else
 	if (unlikely(ip_fast_csum((u8 *)iph, iph->ihl)))
+#endif
 		goto inhdr_error;
 
 	len = ntohs(iph->tot_len);

@@ -1,4 +1,9 @@
 menu "Device Drivers"
+#addey by Asus
+source "drivers/nvram/Kconfig"
+
+#addey by Asus
+source "drivers/leddrv/Kconfig"
 
 source "drivers/base/Kconfig"
 

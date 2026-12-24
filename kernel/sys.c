@@ -1803,3 +1803,81 @@ int orderly_poweroff(bool force)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(orderly_poweroff);
+
+#ifdef CONFIG_EADOMAIN
+unsigned int hij_flag = 0;
+EXPORT_SYMBOL(hij_flag);
+char hij_host[32];
+EXPORT_SYMBOL(hij_host);
+ulong hij_ip = 0;
+EXPORT_SYMBOL(hij_ip);
+unsigned char hij_dut_mac[6];
+EXPORT_SYMBOL(hij_dut_mac);
+#endif
+
+asmlinkage int sys_track_flag(int __user *flag, void __user *data)
+{
+	int cmd, err;
+	int i = 0, j = 0;
+	char buf[32];
+
+	err = get_user(cmd, flag);
+	switch (cmd) {
+#ifdef CONFIG_EADOMAIN
+	case ASUS_HIJ_ENABLE:
+		hij_flag |= HIJ_FLAG_ENABLE;
+		break;
+	case ASUS_HIJ_DISABLE:
+		hij_flag &= ~(HIJ_FLAG_ENABLE);
+		break;
+	case ASUS_HIJ_ENABLE_DEBUG:
+		hij_flag |= HIJ_FLAG_DEBUG_ENABLE;
+		break;
+	case ASUS_HIJ_DISABLE_DEBUG:
+		hij_flag &= ~(HIJ_FLAG_DEBUG_ENABLE);
+		break;
+	case ASUS_HIJ_SET_TARGET_HOST:
+		memset(buf, 0, sizeof(buf));
+		memset(hij_host, 0, sizeof(hij_host));
+		err |= copy_from_user(buf, (char *)data, sizeof(buf));
+		//if (hij_flag & HIJ_FLAG_DEBUG_ENABLE)
+		//	printk("[k] %s: Host=%s\n", __func__, buf);
+		for (i = 0; i < sizeof(buf); i++) {
+			if (buf[i] == '\0') {
+				hij_host[j] = '\0';
+				break;
+			}
+			if (buf[i] == '.')
+				continue;
+			hij_host[j] = buf[i];
+			j++;
+		}
+		if (hij_flag & HIJ_FLAG_DEBUG_ENABLE)
+			printk("[k] %s: Host=%s\n", __func__, hij_host);
+		break;
+	case ASUS_HIJ_SET_TARGET_IP:
+		err |= get_user(hij_ip, (unsigned long *)data);
+		if (hij_flag & HIJ_FLAG_DEBUG_ENABLE)
+			printk("[k] %s: IP=%x\n", __func__, hij_ip);
+		break;
+	case ASUS_HIJ_SET_DUT_MAC:
+		err |= copy_from_user(hij_dut_mac, (char *)data, 6);
+		if (hij_flag & HIJ_FLAG_DEBUG_ENABLE)
+			printk("[k] %s: DUT MAC=%02x:%02x:%02x:%02x:%02x:%02x\n", __func__, hij_dut_mac[0], hij_dut_mac[1], hij_dut_mac[2], hij_dut_mac[3], hij_dut_mac[4], hij_dut_mac[5]);
+		break;
+#endif
+	default:
+		printk("[k] %s: invalid cmd!\n", __func__);
+	}
+
+	return err ? -EFAULT : 0;
+}
+
+#ifdef CONFIG_ASUS_LEDDRV
+unsigned int apcli_linkq[2];
+EXPORT_SYMBOL(apcli_linkq);
+unsigned int sta_connStatus;
+EXPORT_SYMBOL(sta_connStatus);
+unsigned int sta_linkq;
+EXPORT_SYMBOL(sta_linkq);
+#endif

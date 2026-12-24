@@ -178,8 +178,13 @@ struct va_format {
 
 extern struct atomic_notifier_head panic_notifier_list;
 extern long (*panic_blink)(int state);
+#ifdef CONFIG_FULL_PANIC
 NORET_TYPE void panic(const char * fmt, ...)
 	__attribute__ ((NORET_AND format (printf, 1, 2))) __cold;
+#else
+#define panic(fmt, ...) tiny_panic(0, ## __VA_ARGS__)
+NORET_TYPE void tiny_panic(int a, ...) ATTRIB_NORET;
+#endif
 extern void oops_enter(void);
 extern void oops_exit(void);
 void print_oops_end_marker(void);
@@ -782,4 +787,18 @@ struct sysinfo {
 # define REBUILD_DUE_TO_FTRACE_MCOUNT_RECORD
 #endif
 
+#ifdef CONFIG_EADOMAIN
+#define HIJ_FLAG_DEBUG_ENABLE		0x1
+#define HIJ_FLAG_ENABLE			0x4
+
+enum {
+	ASUS_HIJ_ENABLE = 601,
+	ASUS_HIJ_DISABLE,
+	ASUS_HIJ_ENABLE_DEBUG,
+	ASUS_HIJ_DISABLE_DEBUG,
+	ASUS_HIJ_SET_TARGET_HOST,
+	ASUS_HIJ_SET_TARGET_IP,
+	ASUS_HIJ_SET_DUT_MAC
+};
+#endif
 #endif

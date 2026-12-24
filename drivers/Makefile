@@ -5,6 +5,15 @@
 # Rewritten to use lists instead of if-statements.
 #
 
+
+#added by ASUS
+obj-$(CONFIG_ASUS_NVRAM_API)    += nvram/
+
+#added by ASUS
+ifdef CONFIG_ASUS_LEDDRV
+obj-m    += leddrv/
+endif
+
 obj-y				+= gpio/
 obj-$(CONFIG_PCI)		+= pci/
 obj-$(CONFIG_PARISC)		+= parisc/

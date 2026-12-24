@@ -22,6 +22,26 @@ static const struct nf_queue_handler *queue_handler[NFPROTO_NUMPROTO] __read_mos
 
 static DEFINE_MUTEX(queue_handler_mutex);
 
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+static const struct nf_queue_handler *queue_imq_handler;
+
+void nf_register_queue_imq_handler(const struct nf_queue_handler *qh)
+{
+	mutex_lock(&queue_handler_mutex);
+	rcu_assign_pointer(queue_imq_handler, qh);
+	mutex_unlock(&queue_handler_mutex);
+}
+EXPORT_SYMBOL(nf_register_queue_imq_handler);
+
+void nf_unregister_queue_imq_handler(void)
+{
+	mutex_lock(&queue_handler_mutex);
+	rcu_assign_pointer(queue_imq_handler, NULL);
+  mutex_unlock(&queue_handler_mutex);
+}
+EXPORT_SYMBOL(nf_unregister_queue_imq_handler);
+#endif
+
 /* return EBUSY when somebody else is registered, return EEXIST if the
  * same handler is registered, return 0 in case of success. */
 int nf_register_queue_handler(u_int8_t pf, const struct nf_queue_handler *qh)
@@ -82,7 +102,7 @@ void nf_unregister_queue_handlers(const struct nf_queue_handler *qh)
 }
 EXPORT_SYMBOL_GPL(nf_unregister_queue_handlers);
 
-static void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
+void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
 {
 	/* Release those devices we held, or Alexey will kill me. */
 	if (entry->indev)
@@ -102,7 +122,7 @@ static void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
 	/* Drop reference to owner of hook which queued us. */
 	module_put(entry->elem->owner);
 }
-
+EXPORT_SYMBOL_GPL(nf_queue_entry_release_refs);
 /*
  * Any packet that leaves via this function must come back
  * through nf_reinject().
@@ -113,7 +133,8 @@ static int __nf_queue(struct sk_buff *skb,
 		      struct net_device *indev,
 		      struct net_device *outdev,
 		      int (*okfn)(struct sk_buff *),
-		      unsigned int queuenum)
+		      unsigned int queuenum,
+		      bool imq_queue)
 {
 	int status;
 	struct nf_queue_entry *entry = NULL;
@@ -123,12 +144,24 @@ static int __nf_queue(struct sk_buff *skb,
 #endif
 	const struct nf_afinfo *afinfo;
 	const struct nf_queue_handler *qh;
-
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	const struct nf_queue_handler *qih = NULL;
+#endif
 	/* QUEUE == DROP if noone is waiting, to be safe. */
 	rcu_read_lock();
-
 	qh = rcu_dereference(queue_handler[pf]);
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
+	if (pf == PF_INET || pf == PF_INET6)
+#else
+	if (pf == PF_INET)
+#endif
+		qih = rcu_dereference(queue_imq_handler);
+
+	if (!qh && !qih)
+#else /* !IMQ */
 	if (!qh)
+#endif		
 		goto err_unlock;
 
 	afinfo = nf_get_afinfo(pf);
@@ -147,15 +180,19 @@ static int __nf_queue(struct sk_buff *skb,
 		.indev	= indev,
 		.outdev	= outdev,
 		.okfn	= okfn,
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	.next_outfn = qh ? qh->outfn : NULL,
+	//.next_outfn = NULL,
+ 	.next_queuenum = queuenum,
+#endif		
 	};
-
+	
 	/* If it's going away, ignore hook. */
 	if (!try_module_get(entry->elem->owner)) {
 		rcu_read_unlock();
 		kfree(entry);
 		return 0;
 	}
-
 	/* Bump dev refs so they don't vanish while packet is out */
 	if (indev)
 		dev_hold(indev);
@@ -173,15 +210,24 @@ static int __nf_queue(struct sk_buff *skb,
 #endif
 	skb_dst_force(skb);
 	afinfo->saveroute(skb, entry);
-	status = qh->outfn(entry, queuenum);
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	if (qih) {
+		status = qih->outfn(entry, queuenum);
+		goto imq_skip_queue;
+	}
+#endif
 
+	status = qh->outfn(entry, queuenum);
+	
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+imq_skip_queue:
+#endif
 	rcu_read_unlock();
 
 	if (status < 0) {
 		nf_queue_entry_release_refs(entry);
 		goto err;
 	}
-
 	return 1;
 
 err_unlock:
@@ -192,19 +238,35 @@ err:
 	return 1;
 }
 
-int nf_queue(struct sk_buff *skb,
+static int _nf_queue(struct sk_buff *skb,
 	     struct list_head *elem,
 	     u_int8_t pf, unsigned int hook,
 	     struct net_device *indev,
 	     struct net_device *outdev,
 	     int (*okfn)(struct sk_buff *),
-	     unsigned int queuenum)
+	     unsigned int queuenum,
+	     bool imq_queue)
 {
 	struct sk_buff *segs;
 
-	if (!skb_is_gso(skb))
+	/*
+	 * Seems kernel bug here.
+	 *
+	 * When LRO enabled, the ingress packets would contain GSO data
+	 * for tcp_measure_recv_mss() purpose only, but not for TSO.
+	 *
+	 * However the code here always do TSO segmentation by skb_gso_segment()
+	 * for the packets which is with GSO enabled, and leads to kernel panic
+	 * null pointer access returned from skb_gso_segment(). 
+	 *
+	 * Currently we add the hook point check here to prevent from such situation.
+	 * especially for superdmz web access. -- MTK/Ralink yyhuang
+	 */
+
+	if(	!skb_is_gso(skb) ||
+		(skb_is_gso(skb) && (hook == NF_INET_PRE_ROUTING || hook == NF_INET_LOCAL_IN)) )
 		return __nf_queue(skb, elem, pf, hook, indev, outdev, okfn,
-				  queuenum);
+				  queuenum, imq_queue);
 
 	switch (pf) {
 	case NFPROTO_IPV4:
@@ -225,19 +287,45 @@ int nf_queue(struct sk_buff *skb,
 
 		segs->next = NULL;
 		if (!__nf_queue(segs, elem, pf, hook, indev, outdev, okfn,
-				queuenum))
+				queuenum, imq_queue))
 			kfree_skb(segs);
 		segs = nskb;
 	} while (segs);
 	return 1;
 }
 
+int nf_queue(struct sk_buff *skb,
+	     struct list_head *elem,
+	     u_int8_t pf, unsigned int hook,
+	     struct net_device *indev,
+	     struct net_device *outdev,
+	     int (*okfn)(struct sk_buff *),
+	     unsigned int queuenum)
+{
+	return _nf_queue(skb, elem, pf, hook, indev, outdev, okfn, queuenum,
+			 false);
+}
+
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+int nf_imq_queue(struct sk_buff *skb,
+	     struct list_head *elem,
+	     u_int8_t pf, unsigned int hook,
+	     struct net_device *indev,
+	     struct net_device *outdev,
+	     int (*okfn)(struct sk_buff *),
+	     unsigned int queuenum)
+{
+	return _nf_queue(skb, elem, pf, hook, indev, outdev, okfn, queuenum,
+			 true);
+}
+#endif
+
 void nf_reinject(struct nf_queue_entry *entry, unsigned int verdict)
 {
 	struct sk_buff *skb = entry->skb;
 	struct list_head *elem = &entry->elem->list;
 	const struct nf_afinfo *afinfo;
-
+ 
 	rcu_read_lock();
 
 	nf_queue_entry_release_refs(entry);
@@ -272,7 +360,13 @@ void nf_reinject(struct nf_queue_entry *entry, unsigned int verdict)
 	case NF_QUEUE:
 		if (!__nf_queue(skb, elem, entry->pf, entry->hook,
 				entry->indev, entry->outdev, entry->okfn,
-				verdict >> NF_VERDICT_BITS))
+				verdict >> NF_VERDICT_BITS, false))
+			goto next_hook;
+		break;
+	case NF_IMQ_QUEUE:
+		if (!__nf_queue(skb, elem, entry->pf, entry->hook,
+				entry->indev, entry->outdev, entry->okfn,
+				verdict >> NF_VERDICT_BITS, true))
 			goto next_hook;
 		break;
 	case NF_STOLEN:

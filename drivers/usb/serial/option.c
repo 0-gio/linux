@@ -77,6 +77,9 @@ static void option_instat_callback(struct urb *urb);
 #define OPTION_PRODUCT_ETNA_MODEM_EX		0x7061
 #define OPTION_PRODUCT_ETNA_KOI_MODEM		0x7100
 #define OPTION_PRODUCT_GTM380_MODEM		0x7201
+#define OPTION_PRODUCT_GI1515                   0xD157          // 0703 add
+#define OPTION_PRODUCT_GLOBETROTTER             0x9100          // 0703 add
+#define OPTION_PRODUCT_ICON_711                 0x4005          // 0703 add
 
 #define HUAWEI_VENDOR_ID			0x12D1
 #define HUAWEI_PRODUCT_E600			0x1001
@@ -148,7 +151,11 @@ static void option_instat_callback(struct urb *urb);
 #define HUAWEI_PRODUCT_K4505			0x1464
 #define HUAWEI_PRODUCT_K3765			0x1465
 #define HUAWEI_PRODUCT_E14AC			0x14AC
+#define HUAWEI_PRODUCT_E353_SE                  0x14DB          // 0703 add
+#define HUAWEI_PRODUCT_K5005                    0x14C8          // 0703 add
+#define HUAWEI_PRODUCT_E173_MSTAR               0x1C12          // 0703 add
 #define HUAWEI_PRODUCT_ETS1220			0x1803
+#define HUAWEI_PRODUCT_E353			0x1506
 
 #define QUANTA_VENDOR_ID			0x0408
 #define QUANTA_PRODUCT_Q101			0xEA02
@@ -177,6 +184,7 @@ static void option_instat_callback(struct urb *urb);
 #define NOVATELWIRELESS_PRODUCT_V620		0x1110
 #define NOVATELWIRELESS_PRODUCT_V740		0x1120
 #define NOVATELWIRELESS_PRODUCT_V720		0x1130
+#define NOVATELWIRELESS_PRODUCT_U760		0x5030
 
 /* MERLIN HSDPA/HSPA PRODUCTS */
 #define NOVATELWIRELESS_PRODUCT_U730		0x1400
@@ -289,6 +297,7 @@ static void option_instat_callback(struct urb *urb);
 #define BANDRICH_PRODUCT_1010			0x1010
 #define BANDRICH_PRODUCT_1011			0x1011
 #define BANDRICH_PRODUCT_1012			0x1012
+#define BANDRICH_PRODUCT_C339                   0x2006          // 0703 add
 
 #define QUALCOMM_VENDOR_ID			0x05C6
 
@@ -309,6 +318,7 @@ static void option_instat_callback(struct urb *urb);
 #define ZTE_PRODUCT_AC8710			0xfff1
 #define ZTE_PRODUCT_AC2726			0xfff5
 #define ZTE_PRODUCT_AC8710T			0xffff
+#define ZTE_PRODUCT_A371B                       0x0170          // 0703 add
 
 /* ZTE PRODUCTS -- alternate vendor ID */
 #define ZTE_VENDOR_ID2				0x1d6b
@@ -339,6 +349,7 @@ static void option_instat_callback(struct urb *urb);
 #define TOSHIBA_PRODUCT_G450			0x0d45
 
 #define ALINK_VENDOR_ID				0x1e0e
+#define ALINK_PRODUCT_PH300			0x9100
 #define ALINK_PRODUCT_3GU			0x9200
 
 /* ALCATEL PRODUCTS */
@@ -378,11 +389,25 @@ static void option_instat_callback(struct urb *urb);
  * It seems to contain a Qualcomm QSC6240/6290 chipset            */
 #define FOUR_G_SYSTEMS_PRODUCT_W14		0x9603
 
+/* Zoom */
+#define ZOOM_PRODUCT_4597			0x9607
+
 /* Haier products */
 #define HAIER_VENDOR_ID				0x201e
 #define HAIER_PRODUCT_CE100			0x2009
+#define HAIER_PRODUCT_CE682                     0x1022          // 0703 add
 
+/* Cinterion (formerly Siemens) products */
 #define CINTERION_VENDOR_ID			0x0681
+#define SIEMENS_VENDOR_ID			0x0681
+#define CINTERION_VENDOR_ID_1			0x1e2d		/* copy from src-ra/.../option.c */
+#define CINTERION_PRODUCT_HC25_MDM		0x0047
+#define CINTERION_PRODUCT_HC25_MDMNET		0x0040
+#define CINTERION_PRODUCT_HC28_MDM		0x004C
+#define CINTERION_PRODUCT_HC28_MDMNET		0x004A /* same for HC28J */
+#define CINTERION_PRODUCT_EU3_E			0x0051
+#define CINTERION_PRODUCT_EU3_P			0x0052
+#define CINTERION_PRODUCT_PH8			0x0053
 
 /* Olivetti products */
 #define OLIVETTI_VENDOR_ID			0x0b3c
@@ -391,6 +416,79 @@ static void option_instat_callback(struct urb *urb);
 /* Celot products */
 #define CELOT_VENDOR_ID				0x211f
 #define CELOT_PRODUCT_CT680M			0x6801
+#define CELOT_PRODUCT_CT680                     0x6802                  // 0703 add
+
+/* ONDA Communication vendor id */
+#define ONDA_VENDOR_ID				0x1ee8
+
+/* ONDA MT825UP HSDPA 14.2 modem */
+#define ONDA_MT825UP				0x000b
+#define ONDA_PRODUCT_MSA14_4                    0x005f                  // 0703 add
+
+/* Ericsson products */
+#define ERICSSON_VENDOR_ID			0x0bdb
+#define ERICSSON_PRODUCT_F3507G_1		0x1900
+#define ERICSSON_PRODUCT_F3507G_2		0x1902
+
+/* Samsung products */
+#define SAMSUNG_VENDOR_ID			0x04e8
+#define SAMSUNG_PRODUCT_GT_B3730		0x6889
+#define SAMSUNG_PRODUCT_GT_B1110                0x6792
+
+/* PANTECH PRODUCTS */
+#define PANTECH_VENDOR_ID			0x106c
+#define PANTECH_PRODUCT_UM150			0x3711
+#define PANTECH_PRODUCT_UM175			0x3714
+
+/* SIERRA PRODUCTS */
+#define SIERRA_VENDOR_ID			0x1199
+#define SIERRA_PRODUCT_U595			0x0120
+#define SIERRA_PRODUCT_U597			0x0023
+#define SIERRA_PRODUCT_U598			0x0025
+
+/* STRONGRISING PRODUCTS*/                                              // 0703 add
+#define STRONGRISING_VENDOR_ID                  0x21f5
+#define STRONGRISING_PRODUCT_FLEXINET           0x2008
+
+/* LG PRODUCTS*/
+#define LG_VENDOR_ID                            0x1004
+#define LG_PRODUCT_L02C                         0x618f
+#define LG_PRODUCT_SD711                        0x61e6
+#define LG_PRODUCT_L08C                         0x61ea
+#define LG_PRODUCT_L07A                         0x6135
+
+/* I-O DATA PRODUCTS */
+#define IODATA_VENDOR_ID                        0x04bb
+#define IODATA_PRODUCT_WMX2_U                   0x0949
+
+/* Telenet PRODUCTS */
+#define TELENET_VENDOR_ID                       0x2077
+#define TELENET_PRODUCT_WU160                   0x9000
+
+/* Nokia PRODUCTS */
+#define NOKIA_VENDOR_ID                         0x0421
+#define NOKIA_PRODUCT_CS21M02                   0x0638
+
+/* Telewell PRODUCTS */
+#define TELEWELL_VENDOR_ID                      0x1c9e
+#define TELEWELL_PRODUCT_TW3G                   0x9801
+
+/* MediaTek PRODUCTS */
+#define MEDIATEK_VENDOR_ID                      0x0e8d
+#define MEDIATEK_PRODUCT_MT6276M                0x00a1
+#define MEDIATEK_PRODUCT_MT6276M_2              0x00a2
+
+/* TATA PRODUCTS */
+#define TATA_VENDOR_ID                          0x22f4
+#define TATA_PRODUCT_TATAPHONE                  0x0021
+
+/* HISENSE PRODUCTS */
+#define HISENSE_VENDOR_ID                       0x109b
+#define HISENSE_PRODUCT_E910                    0x9114
+
+/* ASUS PRODUCTS */
+#define ASUS_VENDOR_ID                          0x0b05
+#define ASUS_PRODUCT_T500                       0x0302
 
 /* some devices interfaces need special handling due to a number of reasons */
 enum option_blacklist_reason {
@@ -412,7 +510,7 @@ static const struct option_blacklist_info four_g_w14_blacklist = {
 	.reason = OPTION_BLACKLIST_SENDSETUP
 };
 
-static const struct usb_device_id option_ids[] = {
+static /*const*/ struct usb_device_id option_ids[] = {
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_COLT) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_RICOLA) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_RICOLA_LIGHT) },
@@ -512,6 +610,7 @@ static const struct usb_device_id option_ids[] = {
 	{ USB_DEVICE_AND_INTERFACE_INFO(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_K4505, 0xff, 0xff, 0xff) },
 	{ USB_DEVICE_AND_INTERFACE_INFO(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_K3765, 0xff, 0xff, 0xff) },
 	{ USB_DEVICE_AND_INTERFACE_INFO(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_ETS1220, 0xff, 0xff, 0xff) },
+	{ USB_DEVICE_AND_INTERFACE_INFO(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E353, 0xff, 0x01, 0x01) },
 	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E14AC) },
 	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID, NOVATELWIRELESS_PRODUCT_V640) },
 	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID, NOVATELWIRELESS_PRODUCT_V620) },
@@ -925,6 +1024,58 @@ static const struct usb_device_id option_ids[] = {
 	{ USB_DEVICE(CINTERION_VENDOR_ID, 0x0047) },
 	{ USB_DEVICE(OLIVETTI_VENDOR_ID, OLIVETTI_PRODUCT_OLICARD100) },
 	{ USB_DEVICE(CELOT_VENDOR_ID, CELOT_PRODUCT_CT680M) }, /* CT-650 CDMA 450 1xEVDO modem */
+
+	/* ASUS Ext */
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_GI1515) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_GLOBETROTTER) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_711) },
+	{ USB_DEVICE_AND_INTERFACE_INFO(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E353_SE, 0xff, 0xff, 0xff) },
+	{ USB_DEVICE_AND_INTERFACE_INFO(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_K5005, 0xff, 0xff, 0xff) },
+	{ USB_DEVICE_AND_INTERFACE_INFO(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E173_MSTAR, 0xff, 0xff, 0xff) },
+	{ USB_DEVICE(BANDRICH_VENDOR_ID, BANDRICH_PRODUCT_C339) },              /* 0703 add */
+	{ USB_DEVICE_AND_INTERFACE_INFO(ZTE_VENDOR_ID, ZTE_PRODUCT_A371B, 0xff, 0xff, 0xff) },          // 0703 add
+	{ USB_DEVICE(HAIER_VENDOR_ID, HAIER_PRODUCT_CE682) },           // 0703 add
+	{ USB_DEVICE(CELOT_VENDOR_ID, CELOT_PRODUCT_CT680)},   /* Celot CT-680 */       // 0703 add
+	{ USB_DEVICE(ONDA_VENDOR_ID, ONDA_MT825UP) }, /* ONDA MT825UP modem */
+	{ USB_DEVICE(ONDA_VENDOR_ID, ONDA_PRODUCT_MSA14_4) },   // 0703 add
+	{ USB_DEVICE(ERICSSON_VENDOR_ID, ERICSSON_PRODUCT_F3507G_1) },
+	{ USB_DEVICE(ERICSSON_VENDOR_ID, ERICSSON_PRODUCT_F3507G_2) },
+	{ USB_DEVICE_AND_INTERFACE_INFO(SAMSUNG_VENDOR_ID, SAMSUNG_PRODUCT_GT_B3730, USB_CLASS_CDC_DATA, 0x00, 0x00) }, /* Samsung GT-B3730 LTE USB modem.*/
+	{ USB_DEVICE_AND_INTERFACE_INFO(SAMSUNG_VENDOR_ID, SAMSUNG_PRODUCT_GT_B1110, USB_CLASS_CDC_DATA, 0x00, 0x00) }, /* Samsung GT-B1110 LTE USB modem.*/
+	{ USB_DEVICE(PANTECH_VENDOR_ID, PANTECH_PRODUCT_UM150) },
+	{ USB_DEVICE(PANTECH_VENDOR_ID, PANTECH_PRODUCT_UM175) },
+	{ USB_DEVICE(SIERRA_VENDOR_ID, SIERRA_PRODUCT_U595) },
+	{ USB_DEVICE(SIERRA_VENDOR_ID, SIERRA_PRODUCT_U597) },
+	{ USB_DEVICE(SIERRA_VENDOR_ID, SIERRA_PRODUCT_U598) },
+	{ USB_DEVICE(STRONGRISING_VENDOR_ID, STRONGRISING_PRODUCT_FLEXINET) },
+	{ USB_DEVICE(LG_VENDOR_ID, LG_PRODUCT_L02C) },                  // 0703 add
+	{ USB_DEVICE(LG_VENDOR_ID, LG_PRODUCT_SD711) },                 // 0703 add
+	{ USB_DEVICE(LG_VENDOR_ID, LG_PRODUCT_L08C) },                  // 0703 add
+	{ USB_DEVICE(LG_VENDOR_ID, LG_PRODUCT_L07A) },                  // 0703 add
+	{ USB_DEVICE(IODATA_VENDOR_ID, IODATA_PRODUCT_WMX2_U) },
+	{ USB_DEVICE(TELENET_VENDOR_ID, TELENET_PRODUCT_WU160) },
+	{ USB_DEVICE(NOKIA_VENDOR_ID, NOKIA_PRODUCT_CS21M02) },
+	{ USB_DEVICE(TELEWELL_VENDOR_ID, TELEWELL_PRODUCT_TW3G) },
+	{ USB_DEVICE(MEDIATEK_VENDOR_ID, MEDIATEK_PRODUCT_MT6276M) },
+	{ USB_DEVICE(MEDIATEK_VENDOR_ID, MEDIATEK_PRODUCT_MT6276M_2) },
+	{ USB_DEVICE(TATA_VENDOR_ID, TATA_PRODUCT_TATAPHONE) },
+	{ USB_DEVICE(HISENSE_VENDOR_ID, HISENSE_PRODUCT_E910) },
+	{ USB_DEVICE(ASUS_VENDOR_ID, ASUS_PRODUCT_T500) },
+	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID, NOVATELWIRELESS_PRODUCT_U760) },
+	{ USB_DEVICE(ALINK_VENDOR_ID, ALINK_PRODUCT_PH300) },
+	{ USB_DEVICE(LONGCHEER_VENDOR_ID, ZOOM_PRODUCT_4597) },
+	{ USB_DEVICE(CINTERION_VENDOR_ID_1, 0x0047) },
+	{ USB_DEVICE(CINTERION_VENDOR_ID_1, CINTERION_PRODUCT_EU3_E) },
+	{ USB_DEVICE(CINTERION_VENDOR_ID_1, CINTERION_PRODUCT_EU3_P) },
+	{ USB_DEVICE(CINTERION_VENDOR_ID_1, CINTERION_PRODUCT_PH8) },
+	{ USB_DEVICE(CINTERION_VENDOR_ID_1, CINTERION_PRODUCT_HC28_MDM) },
+	{ USB_DEVICE(CINTERION_VENDOR_ID_1, CINTERION_PRODUCT_HC28_MDMNET) },
+	{ USB_DEVICE(SIEMENS_VENDOR_ID, CINTERION_PRODUCT_HC25_MDM) },
+	{ USB_DEVICE(SIEMENS_VENDOR_ID, CINTERION_PRODUCT_HC25_MDMNET) },
+	{ USB_DEVICE(SIEMENS_VENDOR_ID, CINTERION_PRODUCT_HC28_MDM) }, /* HC28 enumerates with Siemens or Cinterion VID depending on FW revision */
+	{ USB_DEVICE(SIEMENS_VENDOR_ID, CINTERION_PRODUCT_HC28_MDMNET) },
+
+	{ },    /* Reserved element for user specified VID/PID */
 	{ } /* Terminating entry */
 };
 MODULE_DEVICE_TABLE(usb, option_ids);
@@ -976,6 +1127,8 @@ static struct usb_serial_driver option_1port_device = {
 };
 
 static int debug;
+static __u16 vendor  = 0;
+static __u16 product = 0;
 
 /* per port private data */
 
@@ -1010,6 +1163,15 @@ struct option_port_private {
 static int __init option_init(void)
 {
 	int retval;
+
+	/* Add user specified VID/PID to reserved element of table. */
+	if (vendor > 0 && product > 0) {
+		int i = sizeof(option_ids)/sizeof(option_ids[0]) - 2;
+		option_ids[i].idVendor = vendor;
+		option_ids[i].idProduct = product;
+		option_ids[i].match_flags = USB_DEVICE_ID_MATCH_DEVICE;
+	}
+
 	retval = usb_serial_register(&option_1port_device);
 	if (retval)
 		goto failed_1port_device_register;
@@ -1058,6 +1220,13 @@ static int option_probe(struct usb_serial *serial,
 		(serial->dev->descriptor.idProduct == HUAWEI_PRODUCT_K3765 ||
 			serial->dev->descriptor.idProduct == HUAWEI_PRODUCT_K4505) &&
 		serial->interface->cur_altsetting->desc.bInterfaceNumber == 1)
+		return -ENODEV;
+
+	/* Don't bind network interface on Samsung GT-B3730, it is handled by a separate module */
+	if (serial->dev->descriptor.idVendor == SAMSUNG_VENDOR_ID &&
+                (serial->dev->descriptor.idProduct == SAMSUNG_PRODUCT_GT_B3730 ||
+                serial->dev->descriptor.idProduct == SAMSUNG_PRODUCT_GT_B1110) &&
+		serial->interface->cur_altsetting->desc.bInterfaceClass != USB_CLASS_CDC_DATA)
 		return -ENODEV;
 
 	data = serial->private = kzalloc(sizeof(struct usb_wwan_intf_private), GFP_KERNEL);
@@ -1184,3 +1353,8 @@ MODULE_LICENSE("GPL");
 
 module_param(debug, bool, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(debug, "Debug messages");
+module_param(vendor, ushort, 0);
+MODULE_PARM_DESC(vendor, "User specified USB idVendor");
+module_param(product, ushort, 0);
+MODULE_PARM_DESC(product, "User specified USB idProduct");
+

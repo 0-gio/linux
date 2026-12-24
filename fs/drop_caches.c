@@ -12,7 +12,11 @@
 /* A global variable is a bit ugly, but it keeps the code simple */
 int sysctl_drop_caches;
 
+#if defined (CONFIG_SHRINK_PAGECACHE)
+void drop_pagecache_sb(struct super_block *sb, void *unused)
+#else
 static void drop_pagecache_sb(struct super_block *sb, void *unused)
+#endif
 {
 	struct inode *inode, *toput_inode = NULL;
 
@@ -33,7 +37,15 @@ static void drop_pagecache_sb(struct super_block *sb, void *unused)
 	iput(toput_inode);
 }
 
+#if defined(CONFIG_SHRINK_PAGECACHE)
+EXPORT_SYMBOL(drop_pagecache_sb);
+#endif
+
+#if defined (CONFIG_SHRINK_PAGECACHE)
+void drop_slab(void)
+#else
 static void drop_slab(void)
+#endif
 {
 	int nr_objects;
 
@@ -41,6 +53,10 @@ static void drop_slab(void)
 		nr_objects = shrink_slab(1000, GFP_KERNEL, 1000);
 	} while (nr_objects > 10);
 }
+
+#if defined(CONFIG_SHRINK_PAGECACHE)
+EXPORT_SYMBOL(drop_slab);
+#endif
 
 int drop_caches_sysctl_handler(ctl_table *table, int write,
 	void __user *buffer, size_t *length, loff_t *ppos)

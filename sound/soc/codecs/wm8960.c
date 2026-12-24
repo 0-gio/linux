@@ -57,7 +57,12 @@ struct snd_soc_codec_device soc_codec_dev_wm8960;
  * using 2 wire for device control, so we cache them instead.
  */
 static const u16 wm8960_reg[WM8960_CACHEREGNUM] = {
+#if defined(CONFIG_SND_RALINK_SOC)
+	0x002b, 0x002b, 0x00ff, 0x00ff,
+#else
 	0x0097, 0x0097, 0x0000, 0x0000,
+#endif
+
 	0x0000, 0x0008, 0x0000, 0x000a,
 	0x01c0, 0x0000, 0x00ff, 0x00ff,
 	0x0000, 0x0000, 0x0000, 0x0000,
@@ -67,7 +72,11 @@ static const u16 wm8960_reg[WM8960_CACHEREGNUM] = {
 	0x0000, 0x0000, 0x0000, 0x0000,
 	0x0100, 0x0100, 0x0050, 0x0050,
 	0x0050, 0x0050, 0x0000, 0x0000,
+#if defined(CONFIG_SND_RALINK_SOC)
+	0x007b, 0x007b, 0x0040, 0x0000,
+#else
 	0x0000, 0x0000, 0x0040, 0x0000,
+#endif
 	0x0000, 0x0050, 0x0050, 0x0000,
 	0x0002, 0x0037, 0x004d, 0x0080,
 	0x0008, 0x0031, 0x0026, 0x00e9,
@@ -83,7 +92,15 @@ struct wm8960_priv {
 	int playback_fs;
 };
 
+#if defined(CONFIG_SND_RALINK_SOC)
+#define wm8960_reset(c)	do{ \
+	int i = 0;\
+	snd_soc_write(c, WM8960_RESET, 0);\
+	for(i = 0; i < 1000*HZ; i++);\
+	}while(0)
+#else
 #define wm8960_reset(c)	snd_soc_write(c, WM8960_RESET, 0)
+#endif
 
 /* enumerated controls */
 static const char *wm8960_polarity[] = {"No Inversion", "Left Inverted",
@@ -433,7 +450,6 @@ static int wm8960_set_dai_fmt(struct snd_soc_dai *codec_dai,
 {
 	struct snd_soc_codec *codec = codec_dai->codec;
 	u16 iface = 0;
-
 	/* set master/slave audio interface */
 	switch (fmt & SND_SOC_DAIFMT_MASTER_MASK) {
 	case SND_SOC_DAIFMT_CBM_CFM:
@@ -482,6 +498,7 @@ static int wm8960_set_dai_fmt(struct snd_soc_dai *codec_dai,
 		return -EINVAL;
 	}
 
+	//printk("%s:%d iface:%x\n",__func__,__LINE__,iface);
 	/* set iface */
 	snd_soc_write(codec, WM8960_IFACE1, iface);
 	return 0;
@@ -512,7 +529,7 @@ static int wm8960_hw_params(struct snd_pcm_substream *substream,
 	struct wm8960_priv *wm8960 = snd_soc_codec_get_drvdata(codec);
 	u16 iface = snd_soc_read(codec, WM8960_IFACE1) & 0xfff3;
 	int i;
-
+	//printk("hw fmt:%d \n",params_format(params));
 	/* bit size */
 	switch (params_format(params)) {
 	case SNDRV_PCM_FORMAT_S16_LE:
@@ -542,11 +559,57 @@ static int wm8960_hw_params(struct snd_pcm_substream *substream,
 	return 0;
 }
 
+#ifdef CONFIG_SND_RALINK_SOC
+static int wm8960_trigger(struct snd_pcm_substream *substream, int cmd,struct snd_soc_dai *dai){
+     int ret = 0;
+     struct snd_soc_codec *codec = dai->codec;
+	 u32 reg;
+    // printk("%s:%d \n",__func__,__LINE__);
+     switch (cmd) {
+     case SNDRV_PCM_TRIGGER_START:
+#if 0
+		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK){
+			reg = snd_soc_read(codec, WM8960_LOUT1) &0xff;
+			printk("LOUT1:%s \n",reg);
+			if(reg == 0)
+				snd_soc_update_bits(codec, WM8960_LOUT1, 0x17f, 0x1f8);
+
+			reg = snd_soc_read(codec, WM8960_ROUT1) &0xff;
+			if(reg == 0)
+				snd_soc_update_bits(codec, WM8960_ROUT1, 0x17f, 0x1f8);
+
+			reg = snd_soc_read(codec, WM8960_LOUT2) &0xff;
+			if(reg == 0)
+				snd_soc_update_bits(codec, WM8960_LOUT2, 0x17f, 0x1f8);
+
+			reg = snd_soc_read(codec, WM8960_ROUT2) &0xff;
+			if(reg == 0)
+				snd_soc_update_bits(codec, WM8960_ROUT2, 0x17f, 0x1f8);
+		}
+		else{
+			reg = snd_soc_read(codec, WM8960_LINVOL) &0xff;
+			if(reg == 0)
+				snd_soc_update_bits(codec, WM8960_LINVOL, 0x13f, 0x120);
+
+			reg = snd_soc_read(codec, WM8960_RINVOL) &0xff;
+			if(reg == 0)
+				snd_soc_update_bits(codec, WM8960_RINVOL, 0x13f, 0x120);
+		}
+#endif
+         break;
+     case SNDRV_PCM_TRIGGER_STOP:
+		break;
+     default:
+         break;
+     }
+     return ret;
+}
+#endif
 static int wm8960_mute(struct snd_soc_dai *dai, int mute)
 {
 	struct snd_soc_codec *codec = dai->codec;
 	u16 mute_reg = snd_soc_read(codec, WM8960_DACCTL1) & 0xfff7;
-
+	//printk("%s:%d mute:%d\n",__func__,__LINE__,mute);
 	if (mute)
 		snd_soc_write(codec, WM8960_DACCTL1, mute_reg | 0x8);
 	else
@@ -621,6 +684,7 @@ static int wm8960_set_bias_level_capless(struct snd_soc_codec *codec,
 	struct wm8960_priv *wm8960 = snd_soc_codec_get_drvdata(codec);
 	int reg;
 
+	//printk("%s:%d lv:%d\n",__func__,__LINE__,level);
 	switch (level) {
 	case SND_SOC_BIAS_ON:
 		break;
@@ -727,7 +791,7 @@ static int pll_factors(unsigned int source, unsigned int target,
 	unsigned long long Kpart;
 	unsigned int K, Ndiv, Nmod;
 
-	pr_debug("WM8960 PLL: setting %dHz->%dHz\n", source, target);
+//	printk("WM8960 PLL: setting %dHz->%dHz\n", source, target);
 
 	/* Scale up target to PLL operating frequency */
 	target *= 4;
@@ -741,7 +805,7 @@ static int pll_factors(unsigned int source, unsigned int target,
 		pll_div->pre_div = 0;
 
 	if ((Ndiv < 6) || (Ndiv > 12)) {
-		pr_err("WM8960 PLL: Unsupported N=%d\n", Ndiv);
+//		printk("WM8960 PLL: Unsupported N=%d\n", Ndiv);
 		return -EINVAL;
 	}
 
@@ -762,7 +826,7 @@ static int pll_factors(unsigned int source, unsigned int target,
 
 	pll_div->k = K;
 
-	pr_debug("WM8960 PLL: N=%x K=%x pre_div=%d\n",
+	//printk("WM8960 PLL: N=%x K=%x pre_div=%d\n", \
 		 pll_div->n, pll_div->k, pll_div->pre_div);
 
 	return 0;
@@ -775,7 +839,7 @@ static int wm8960_set_dai_pll(struct snd_soc_dai *codec_dai, int pll_id,
 	u16 reg;
 	static struct _pll_div pll_div;
 	int ret;
-
+	//printk("%s:%d \n",__func__,__LINE__);
 	if (freq_in && freq_out) {
 		ret = pll_factors(freq_in, freq_out, &pll_div);
 		if (ret != 0)
@@ -795,13 +859,17 @@ static int wm8960_set_dai_pll(struct snd_soc_dai *codec_dai, int pll_id,
 	reg = snd_soc_read(codec, WM8960_PLL1) & ~0x3f;
 	reg |= pll_div.pre_div << 4;
 	reg |= pll_div.n;
-
 	if (pll_div.k) {
 		reg |= 0x20;
-
+#ifdef CONFIG_SND_RALINK_SOC
+		snd_soc_write(codec, WM8960_PLL2, (pll_div.k >> 16) & 0xff);
+		snd_soc_write(codec, WM8960_PLL3, (pll_div.k >> 8) & 0xff);
+		snd_soc_write(codec, WM8960_PLL4, pll_div.k & 0xff);
+#else
 		snd_soc_write(codec, WM8960_PLL2, (pll_div.k >> 18) & 0x3f);
 		snd_soc_write(codec, WM8960_PLL3, (pll_div.k >> 9) & 0x1ff);
 		snd_soc_write(codec, WM8960_PLL4, pll_div.k & 0x1ff);
+#endif
 	}
 	snd_soc_write(codec, WM8960_PLL1, reg);
 
@@ -820,7 +888,7 @@ static int wm8960_set_dai_clkdiv(struct snd_soc_dai *codec_dai,
 {
 	struct snd_soc_codec *codec = codec_dai->codec;
 	u16 reg;
-
+	//printk("%s:%d \n",__func__,__LINE__);
 	switch (div_id) {
 	case WM8960_SYSCLKDIV:
 		reg = snd_soc_read(codec, WM8960_CLOCK1) & 0x1f9;
@@ -835,7 +903,12 @@ static int wm8960_set_dai_clkdiv(struct snd_soc_dai *codec_dai,
 		snd_soc_write(codec, WM8960_PLL1, reg | div);
 		break;
 	case WM8960_DCLKDIV:
+#if defined(CONFIG_SND_RALINK_SOC)
+		reg = snd_soc_read(codec, WM8960_CLOCK2) & 0x1ff;
+#else
 		reg = snd_soc_read(codec, WM8960_CLOCK2) & 0x03f;
+#endif
+
 		snd_soc_write(codec, WM8960_CLOCK2, reg | div);
 		break;
 	case WM8960_TOCLKSEL:
@@ -855,6 +928,16 @@ static int wm8960_set_dai_clkdiv(struct snd_soc_dai *codec_dai,
 	(SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S20_3LE | \
 	SNDRV_PCM_FMTBIT_S24_LE)
 
+#ifdef CONFIG_SND_RALINK_SOC
+static const struct snd_soc_dai_ops wm8960_dai_ops = {
+     .hw_params = NULL,
+     .digital_mute = NULL,
+     .set_fmt = NULL,
+     .set_clkdiv = NULL,
+     .set_pll = NULL,
+     .trigger = wm8960_trigger,
+ };
+#else
 static struct snd_soc_dai_ops wm8960_dai_ops = {
 	.hw_params = wm8960_hw_params,
 	.digital_mute = wm8960_mute,
@@ -862,6 +945,7 @@ static struct snd_soc_dai_ops wm8960_dai_ops = {
 	.set_clkdiv = wm8960_set_dai_clkdiv,
 	.set_pll = wm8960_set_dai_pll,
 };
+#endif
 
 struct snd_soc_dai wm8960_dai = {
 	.name = "WM8960",
@@ -886,7 +970,7 @@ static int wm8960_suspend(struct platform_device *pdev, pm_message_t state)
 {
 	struct snd_soc_device *socdev = platform_get_drvdata(pdev);
 	struct snd_soc_codec *codec = socdev->card->codec;
-
+	printk("%s:%d \n",__func__,__LINE__);
 	codec->set_bias_level(codec, SND_SOC_BIAS_OFF);
 	return 0;
 }
@@ -898,7 +982,7 @@ static int wm8960_resume(struct platform_device *pdev)
 	int i;
 	u8 data[2];
 	u16 *cache = codec->reg_cache;
-
+	printk("%s:%d \n",__func__,__LINE__);
 	/* Sync reg_cache with the hardware */
 	for (i = 0; i < ARRAY_SIZE(wm8960_reg); i++) {
 		data[0] = (i << 1) | ((cache[i] >> 8) & 0x0001);
@@ -963,6 +1047,9 @@ struct snd_soc_codec_device soc_codec_dev_wm8960 = {
 };
 EXPORT_SYMBOL_GPL(soc_codec_dev_wm8960);
 
+extern void audiohw_preinit();
+extern void audiohw_set_apll(int srate);
+extern int audiohw_postinit(int bSlave, int AIn, int AOut, int pll_en);
 static int wm8960_register(struct wm8960_priv *wm8960,
 			   enum snd_soc_control_type control)
 {
@@ -977,6 +1064,7 @@ static int wm8960_register(struct wm8960_priv *wm8960,
 		goto err;
 	}
 
+	//printk("%s:%d \n",__func__,__LINE__);
 	codec->set_bias_level = wm8960_set_bias_level_out3;
 
 	if (!pdata) {
@@ -999,6 +1087,9 @@ static int wm8960_register(struct wm8960_priv *wm8960,
 	codec->name = "WM8960";
 	codec->owner = THIS_MODULE;
 	codec->bias_level = SND_SOC_BIAS_OFF;
+#if defined(CONFIG_SND_RALINK_SOC)
+	wm8960_dai.codec = codec;
+#endif
 	codec->dai = &wm8960_dai;
 	codec->num_dai = 1;
 	codec->reg_cache_size = WM8960_CACHEREGNUM;
@@ -1011,8 +1102,11 @@ static int wm8960_register(struct wm8960_priv *wm8960,
 		dev_err(codec->dev, "Failed to set cache I/O: %d\n", ret);
 		goto err;
 	}
-
+#if defined(CONFIG_SND_RALINK_SOC)
+	wm8960_reset(codec);
+#else
 	ret = wm8960_reset(codec);
+#endif
 	if (ret < 0) {
 		dev_err(codec->dev, "Failed to issue reset\n");
 		goto err;
@@ -1057,7 +1151,10 @@ static int wm8960_register(struct wm8960_priv *wm8960,
 		dev_err(codec->dev, "Failed to register DAI: %d\n", ret);
 		goto err_codec;
 	}
-
+	//audiohw_preinit();
+	//audiohw_set_apll(44100);
+	//audiohw_postinit(1, 1, 1, 1);
+	//printk("%s:%d done \n",__func__,__LINE__);
 	return 0;
 
 err_codec:
@@ -1093,7 +1190,7 @@ static __devinit int wm8960_i2c_probe(struct i2c_client *i2c,
 
 	codec->dev = &i2c->dev;
 
-	return wm8960_register(wm8960, SND_SOC_I2C);
+	return wm8960_register(wm8960,SND_SOC_CUSTOM);
 }
 
 static __devexit int wm8960_i2c_remove(struct i2c_client *client)

@@ -215,6 +215,13 @@ config NET_IPIP
 	  be inserted in and removed from the running kernel whenever you
 	  want). Most people won't need this and can say N.
 
+config NET_IPGRE_DEMUX
+	tristate "IP: GRE demultiplexer"
+	help
+	 This is helper module to demultiplex GRE packets on GRE version field criteria.
+	 Required by ip_gre and pptp modules.
+
+
 config NET_IPGRE
 	tristate "IP: GRE tunnels over IP"
 	depends on IPV6 || IPV6=n
@@ -419,6 +426,12 @@ config INET_LRO
 	  Support for Large Receive Offload (ipv4/tcp).
 
 	  If unsure, say Y.
+
+config IPSEC_NAT_TRAVERSAL
+       bool "IPSEC NAT-Traversal (KLIPS compatible)"
+       depends on INET
+       ---help---
+       Includes support for RFC3947/RFC3948 NAT-Traversal of ESP over UDP.
 
 config INET_DIAG
 	tristate "INET: socket monitoring interface"

@@ -25,6 +25,12 @@
 
 #include "nf_internals.h"
 
+#ifdef CONFIG_IP_NF_LFP
+typedef int (*lfpHitHook)(int pf, unsigned int hook, struct sk_buff *skb);
+extern lfpHitHook lfp_hit_hook;
+#endif
+
+
 static DEFINE_MUTEX(afinfo_mutex);
 
 const struct nf_afinfo *nf_afinfo[NFPROTO_NUMPROTO] __read_mostly;
@@ -169,6 +175,12 @@ int nf_hook_slow(u_int8_t pf, unsigned int hook, struct sk_buff *skb,
 	/* We may already have this, but read-locks nest anyway */
 	rcu_read_lock();
 
+#ifdef CONFIG_IP_NF_LFP
+	if(likely(lfp_hit_hook)) {
+		ret = lfp_hit_hook(pf, hook, skb);
+		if(unlikely(ret)) goto unlock;
+	}
+#endif
 	elem = &nf_hooks[pf][hook];
 next_hook:
 	verdict = nf_iterate(&nf_hooks[pf][hook], skb, hook, indev,
@@ -182,7 +194,14 @@ next_hook:
 		if (!nf_queue(skb, elem, pf, hook, indev, outdev, okfn,
 			      verdict >> NF_VERDICT_BITS))
 			goto next_hook;
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	} else if ((verdict & NF_VERDICT_MASK) == NF_IMQ_QUEUE) {
+		if (!nf_imq_queue(skb, elem, pf, hook, indev, outdev, okfn,
+			      verdict >> NF_VERDICT_BITS))
+			goto next_hook;
+#endif
 	}
+unlock:	
 	rcu_read_unlock();
 	return ret;
 }
