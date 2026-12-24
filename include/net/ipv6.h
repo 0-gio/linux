@@ -515,6 +515,27 @@ struct frag_queue {
 
 void ip6_expire_frag_queue(struct net *net, struct frag_queue *fq);
 
+static inline
+void ipv6_addr_copy(struct in6_addr *dst, const struct in6_addr *src)
+{
+	__be32 a0, a1, a2, a3;
+
+	a0 = src->s6_addr32[0];
+	__asm__ __volatile__("":::"memory");
+	a1 = src->s6_addr32[1];
+	__asm__ __volatile__("":::"memory");
+	a2 = src->s6_addr32[2];
+	__asm__ __volatile__("":::"memory");
+	a3 = src->s6_addr32[3];
+	dst->s6_addr32[0] = a0;
+	__asm__ __volatile__("":::"memory");
+	dst->s6_addr32[1] = a1;
+	__asm__ __volatile__("":::"memory");
+	dst->s6_addr32[2] = a2;
+	__asm__ __volatile__("":::"memory");
+	dst->s6_addr32[3] = a3;
+}
+
 static inline bool ipv6_addr_any(const struct in6_addr *a)
 {
 #if defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS) && BITS_PER_LONG == 64
@@ -522,8 +543,16 @@ static inline bool ipv6_addr_any(const struct in6_addr *a)
 
 	return (ul[0] | ul[1]) == 0UL;
 #else
-	return (a->s6_addr32[0] | a->s6_addr32[1] |
-		a->s6_addr32[2] | a->s6_addr32[3]) == 0;
+	__be32 a0, a1, a2, a3;
+
+	a0 = a->s6_addr32[0];
+	__asm__ __volatile__("":::"memory");
+	a1 = a->s6_addr32[1];
+	__asm__ __volatile__("":::"memory");
+	a2 = a->s6_addr32[2];
+	__asm__ __volatile__("":::"memory");
+	a3 = a->s6_addr32[3];
+	return (a0 | a1 | a2 | a3) == 0;
 #endif
 }
 
@@ -535,15 +564,28 @@ static inline u32 ipv6_addr_hash(const struct in6_addr *a)
 
 	return (u32)(x ^ (x >> 32));
 #else
-	return (__force u32)(a->s6_addr32[0] ^ a->s6_addr32[1] ^
-			     a->s6_addr32[2] ^ a->s6_addr32[3]);
+	__be32 a0, a1, a2, a3;
+
+	a0 = a->s6_addr32[0];
+	__asm__ __volatile__("":::"memory");
+	a1 = a->s6_addr32[1];
+	__asm__ __volatile__("":::"memory");
+	a2 = a->s6_addr32[2];
+	__asm__ __volatile__("":::"memory");
+	a3 = a->s6_addr32[3];
+	return (__force u32)(a0 ^ a1 ^ a2 ^ a3);
 #endif
 }
 
 /* more secured version of ipv6_addr_hash() */
 static inline u32 __ipv6_addr_jhash(const struct in6_addr *a, const u32 initval)
 {
-	u32 v = (__force u32)a->s6_addr32[0] ^ (__force u32)a->s6_addr32[1];
+	u32 a0, a1, v;
+
+	a0 = (__force u32)a->s6_addr32[0];
+	__asm__ __volatile__("":::"memory");
+	a1 = (__force u32)a->s6_addr32[1];
+	v = a0 ^ a1;
 
 	return jhash_3words(v,
 			    (__force u32)a->s6_addr32[2],
@@ -821,6 +863,7 @@ int ip6_xmit(const struct sock *sk, struct sk_buff *skb, struct flowi6 *fl6,
 
 int ip6_find_1stfragopt(struct sk_buff *skb, u8 **nexthdr);
 
+void ip6_input_init(void);
 int ip6_append_data(struct sock *sk,
 		    int getfrag(void *from, char *to, int offset, int len,
 				int odd, struct sk_buff *skb),

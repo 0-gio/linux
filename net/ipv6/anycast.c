@@ -73,7 +73,7 @@ int ipv6_sock_ac_join(struct sock *sk, int ifindex, const struct in6_addr *addr)
 	if (!pac)
 		return -ENOMEM;
 	pac->acl_next = NULL;
-	pac->acl_addr = *addr;
+	ipv6_addr_copy(&(pac->acl_addr), &(*addr));
 
 	if (ifindex == 0) {
 		struct rt6_info *rt;
@@ -232,7 +232,7 @@ static struct ifacaddr6 *aca_alloc(struct rt6_info *rt,
 	if (!aca)
 		return NULL;
 
-	aca->aca_addr = *addr;
+	ipv6_addr_copy(&(aca->aca_addr), &(*addr));
 	in6_dev_hold(idev);
 	aca->aca_idev = idev;
 	aca->aca_rt = rt;
