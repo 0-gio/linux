@@ -166,6 +166,7 @@ ipv4_connected:
 	fl6.flowi6_mark = sk->sk_mark;
 	fl6.fl6_dport = inet->inet_dport;
 	fl6.fl6_sport = inet->inet_sport;
+	fl6.flowi6_uid = sk->sk_uid;
 
 	if (!fl6.flowi6_oif)
 		fl6.flowi6_oif = np->sticky_pktinfo.ipi6_ifindex;
@@ -542,7 +543,7 @@ void ip6_datagram_recv_common_ctl(struct sock *sk, struct msghdr *msg,
 
 		if (is_ipv6) {
 			src_info.ipi6_ifindex = IP6CB(skb)->iif;
-			src_info.ipi6_addr = ipv6_hdr(skb)->daddr;
+			ipv6_addr_copy(&src_info.ipi6_addr, &ipv6_hdr(skb)->daddr);
 		} else {
 			src_info.ipi6_ifindex =
 				PKTINFO_SKB_CB(skb)->ipi_ifindex;
@@ -635,7 +636,7 @@ void ip6_datagram_recv_specific_ctl(struct sock *sk, struct msghdr *msg,
 		struct in6_pktinfo src_info;
 
 		src_info.ipi6_ifindex = opt->iif;
-		src_info.ipi6_addr = ipv6_hdr(skb)->daddr;
+		ipv6_addr_copy(&src_info.ipi6_addr, &ipv6_hdr(skb)->daddr);
 		put_cmsg(msg, SOL_IPV6, IPV6_2292PKTINFO, sizeof(src_info), &src_info);
 	}
 	if (np->rxopt.bits.rxohlim) {
@@ -670,7 +671,7 @@ void ip6_datagram_recv_specific_ctl(struct sock *sk, struct msghdr *msg,
 			 * written with this assumption in mind.
 			 */
 			sin6.sin6_family = AF_INET6;
-			sin6.sin6_addr = ipv6_hdr(skb)->daddr;
+			ipv6_addr_copy(&sin6.sin6_addr, &ipv6_hdr(skb)->daddr);
 			sin6.sin6_port = ports[1];
 			sin6.sin6_flowinfo = 0;
 			sin6.sin6_scope_id =
