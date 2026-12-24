@@ -2082,6 +2082,7 @@ static int ftdi_write(struct tty_struct *tty, struct usb_serial_port *port,
 	dbg("%s write returning: %d", __func__, count);
 	return count;
 error:
+    usb_unlink_urb(urb);
 	usb_free_urb(urb);
 error_no_urb:
 	kfree(buffer);
