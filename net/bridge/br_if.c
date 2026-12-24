@@ -25,6 +25,7 @@
 #include <net/net_namespace.h>
 
 #include "br_private.h"
+#include "ecnt_br.h"
 
 /*
  * Determine initial path cost based on speed.
@@ -370,6 +371,8 @@ void br_dev_delete(struct net_device *dev, struct list_head *head)
 	struct net_bridge *br = netdev_priv(dev);
 	struct net_bridge_port *p, *n;
 
+	ecnt_br_dev_delete_inline_hook(br);
+
 	list_for_each_entry_safe(p, n, &br->port_list, list) {
 		del_nbp(p);
 	}
@@ -455,8 +458,10 @@ int br_add_bridge(struct net *net, const char *name)
 	dev->rtnl_link_ops = &br_link_ops;
 
 	res = register_netdev(dev);
-	if (res)
+	if (res) {
+		ecnt_br_add_bridge_2_inline_hook(dev);
 		free_netdev(dev);
+	}
 	return res;
 }
 

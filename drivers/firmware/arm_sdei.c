@@ -12,6 +12,7 @@
 #include <linux/cpuhotplug.h>
 #include <linux/cpu.h>
 #include <linux/cpu_pm.h>
+#include <linux/debugfs.h>
 #include <linux/errno.h>
 #include <linux/hardirq.h>
 #include <linux/kernel.h>
@@ -194,6 +195,16 @@ int sdei_api_event_context(u32 query, u64 *result)
 }
 NOKPROBE_SYMBOL(sdei_api_event_context);
 
+int sdei_api_event_interrupt_bind(int hwirq)
+{
+	u64 event_number;
+
+	invoke_sdei_fn(SDEI_1_0_FN_SDEI_INTERRUPT_BIND, hwirq, 0, 0, 0, 0,
+			&event_number);
+
+	return (int)event_number;
+}
+
 static int sdei_api_event_get_info(u32 event, u32 info, u64 *result)
 {
 	return invoke_sdei_fn(SDEI_1_0_FN_SDEI_EVENT_GET_INFO, event, info, 0,
@@ -241,6 +252,7 @@ static struct sdei_event *sdei_event_create(u32 event_num,
 			return ERR_PTR(-ENOMEM);
 		}
 
+		sdei_event_stats_init(&reg->stats);
 		reg->event_num = event_num;
 		reg->priority = event->priority;
 
@@ -260,6 +272,7 @@ static struct sdei_event *sdei_event_create(u32 event_num,
 		for_each_possible_cpu(cpu) {
 			reg = per_cpu_ptr(regs, cpu);
 
+			sdei_event_stats_init(&reg->stats);
 			reg->event_num = event->event_num;
 			reg->priority = event->priority;
 			reg->callback = cb;
@@ -472,6 +485,16 @@ int sdei_event_disable(u32 event_num)
 	return err;
 }
 EXPORT_SYMBOL(sdei_event_disable);
+
+int sdei_event_signal(u32 event_num, int cpu)
+{
+	if (event_num != 0)
+		return -EINVAL;
+
+	return invoke_sdei_fn(SDEI_1_0_FN_SDEI_EVENT_SIGNAL, event_num, cpu,
+			      0, 0, 0, NULL);
+}
+EXPORT_SYMBOL(sdei_event_signal);
 
 static int sdei_api_event_unregister(u32 event_num)
 {
@@ -1054,6 +1077,8 @@ static int sdei_probe(struct platform_device *pdev)
 
 	sdei_hp_state = err;
 
+	sdei_backtrace_probe();
+
 	return 0;
 
 remove_reboot:
@@ -1123,8 +1148,76 @@ static bool __init sdei_present_acpi(void)
 	return true;
 }
 
+static void sdei_show_event(struct seq_file *m,
+			    struct sdei_registered_event *reg, int cpu)
+{
+	struct sdei_event_stats *stats;
+	char type[64], *priority;
+
+	stats = &reg->stats;
+
+	if (cpu >= 0)
+		snprintf(type, sizeof(type), "private (%d)", cpu);
+	else
+		snprintf(type, sizeof(type), "shared");
+
+	if (reg->priority == SDEI_EVENT_PRIORITY_CRITICAL)
+		priority = "critical";
+	else
+		priority = "normal";
+
+	seq_printf(m, "%-6u %-14s %-8s %10d %ps\n",
+		   reg->event_num, type, priority, atomic_read(&stats->count),
+		   reg->callback);
+}
+
+static int sdei_stats_show(struct seq_file *m, void *v)
+{
+	struct sdei_registered_event *reg;
+	struct sdei_event *event;
+	int cpu;
+
+	seq_printf(m, "%-6s %-14s %-8s %10s %s\n",
+		   "event", "type", "priority", "count", "handler");
+
+	spin_lock(&sdei_list_lock);
+	list_for_each_entry(event, &sdei_list, list) {
+		if (event->type == SDEI_EVENT_TYPE_SHARED) {
+			sdei_show_event(m, event->registered, -1);
+		} else {
+			for_each_possible_cpu(cpu) {
+				reg = per_cpu_ptr(event->private_registered,
+						  cpu);
+
+				sdei_show_event(m, reg, cpu);
+			}
+		}
+	}
+	spin_unlock(&sdei_list_lock);
+
+	return 0;
+}
+
+static int sdei_stats_open(struct inode *inode, struct file *filp)
+{
+	return single_open(filp, sdei_stats_show, NULL);
+}
+
+static const struct file_operations sdei_stat_ops = {
+	.open		= sdei_stats_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= single_release,
+};
+
 static int __init sdei_init(void)
 {
+	struct dentry *dir;
+	int ret;
+
+	dir = debugfs_create_dir("sdei", NULL);
+	debugfs_create_file("stats", 0444, dir, NULL, &sdei_stat_ops);
+
 	if (sdei_present_dt() || sdei_present_acpi())
 		platform_driver_register(&sdei_driver);
 

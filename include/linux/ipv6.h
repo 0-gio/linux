@@ -65,6 +65,19 @@ struct ipv6_devconf {
 		struct in6_addr secret;
 	} stable_secret;
 	__s32		use_oif_addrs_only;
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT)
+	char slaac_addr[64];
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_WAN_CHILD_PREFIX) || IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	__s32 child_prefix_orign;
+	char child_prefix[64]; /*used to calulate the new prefix in ra*/
+	char parent_pd_prefix[64]; /*used to calulate the new prefix in ra*/
+	char slaac_prefix[64]; /*get current ra prefix*/
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+	__s32 slaac_lflag;
+#endif
+#endif
+
 	__s32		keep_addr_on_down;
 	__s32		seg6_enabled;
 #ifdef CONFIG_IPV6_SEG6_HMAC

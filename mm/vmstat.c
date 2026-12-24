@@ -136,6 +136,13 @@ void all_vm_events(unsigned long *ret)
 }
 EXPORT_SYMBOL_GPL(all_vm_events);
 
+#if defined(CONFIG_AVM_SYSTEM_LOAD)
+void __all_vm_events(unsigned long *ret)
+{
+	sum_vm_events(ret);
+}
+#endif
+
 /*
  * Fold the foreign cpu events into our own.
  *

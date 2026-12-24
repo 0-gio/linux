@@ -20,6 +20,9 @@
 #include <net/udp.h>
 
 #include <linux/highmem.h>
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+#include <ecnt_hook/ecnt_hook_crypto.h>
+#endif
 
 struct esp_skb_cb {
 	struct xfrm_skb_cb xfrm;
@@ -487,6 +490,12 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 	struct ip_esp_hdr *esph;
 	struct crypto_aead *aead;
 	struct esp_info esp;
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+	int err;
+	err = CRYPTO_API_DO_IPSEC_ESP_OUTPUT(ECNT_CRYPTO, x, skb);
+	if (err != ECNT_CONTINUE)
+		return err;
+#endif
 
 	esp.inplace = true;
 
@@ -709,6 +718,14 @@ static int esp_input(struct xfrm_state *x, struct sk_buff *skb)
 	u8 *iv;
 	struct scatterlist *sg;
 	int err = -EINVAL;
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+	err = CRYPTO_API_DO_IPSEC_ESP_INPUT_PT(ECNT_CRYPTO, x, skb);
+	if (err == ECNT_CONTINUE) /* can't find correct CRYPTO_API */
+		err = -EINVAL;
+	else
+		return err;
+#endif
 
 	if (!pskb_may_pull(skb, sizeof(struct ip_esp_hdr) + ivlen))
 		goto out;

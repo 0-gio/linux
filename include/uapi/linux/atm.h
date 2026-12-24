@@ -1,6 +1,9 @@
-/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
+// SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note
+/*
+ * Copyright (c) 2024 AIROHA Inc
+ */
 /* atm.h - general ATM declarations */
- 
+
 /* Written 1995-2000 by Werner Almesberger, EPFL LRC/ICA */
  
 
@@ -130,6 +133,7 @@
 #define ATM_VBR		3
 #define ATM_ABR		4
 #define ATM_ANYCLASS	5		/* compatible with everything */
+#define ATM_nrtVBR 6
 
 #define ATM_MAX_PCR	-1		/* maximum available PCR */
 
@@ -154,7 +158,9 @@ struct atm_trafprm {
         unsigned int trm       :3;    	/* Time between forward RM cells (3-bit) */    
 	unsigned int adtf      :10;     /* ACR Decrease Time Factor (10-bit) */
 	unsigned int cdf       :3;      /* Cutoff Decrease Factor (3-bit) */
-        unsigned int spare     :9;      /* spare bits */ 
+        unsigned int spare     :9;      /* spare bits */
+	int scr; /* desired SCR in cells per second */
+	int mbs; /* maximum burst size (MBS) in cells */
 };
 
 struct atm_qos {

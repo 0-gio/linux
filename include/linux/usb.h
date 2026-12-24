@@ -692,6 +692,10 @@ struct usb_device {
 
 	struct list_head filelist;
 
+#if IS_ENABLED(CONFIG_TCSUPPORT_MUH_TEST)
+#define USB_MAXCHILDREN (31)
+	struct usb_device *children[USB_MAXCHILDREN];
+#endif
 	int maxchild;
 
 	u32 quirks;
@@ -699,6 +703,9 @@ struct usb_device {
 
 	unsigned long active_duration;
 
+#if IS_ENABLED(CONFIG_TCSUPPORT_USB_HOST_LED)
+	u8 phyportnum;
+#endif
 	unsigned long connect_time;
 
 	unsigned do_remote_wakeup:1;

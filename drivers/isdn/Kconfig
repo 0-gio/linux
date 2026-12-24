@@ -25,4 +25,6 @@ source "drivers/isdn/capi/Kconfig"
 
 source "drivers/isdn/mISDN/Kconfig"
 
+source "drivers/isdn/capi_oslib/Kconfig"
+
 endif # ISDN

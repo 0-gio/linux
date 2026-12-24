@@ -1757,6 +1757,26 @@ config SLUB_DEBUG
 	  SLUB sysfs support. /sys/slab will not exist and there will be
 	  no support for cache validation etc.
 
+config SLUB_STACKTRACE
+	bool "Enable stack backtrace for SLUB debugging"
+	depends on STACKTRACE
+	help
+	  Independently toggle the stack backtrace for SLUB debugging. When
+	  using the debug flag SLAB_STORE_USER_LITE, deactivating the backtrace
+	  improves performance. However, switching to SLAB_STORE_USER requires
+	  a rebuild of the kernel, if the backtrace is needed.
+
+config SLUB_AVM_ALLOC_LIST
+	default y
+	bool "Add AVM SLUB debugging interfaces"
+	depends on PROC_FS
+	depends on SLUB_DEBUG
+	help
+	 This feature makes use of either the regular SLUB debugging or the AVM
+	 introduced lightweight debugging to expose additional debugging
+	 interfaces. Part of it is /proc/slab_allocators, showing information
+	 about the alloc callers of the different slab pools.
+
 config SLUB_MEMCG_SYSFS_ON
 	default n
 	bool "Enable memcg SLUB sysfs support by default" if EXPERT

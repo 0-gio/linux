@@ -28,6 +28,12 @@
 #include <linux/kernel.h>
 
 #include <crypto/aead.h>
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+#include <ecnt_hook/ecnt_hook_ipsec.h>
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+#include <ecnt_hook/ecnt_hook_crypto.h>
+#endif
 
 #include "xfrm_hash.h"
 
@@ -660,6 +666,10 @@ int __xfrm_state_delete(struct xfrm_state *x)
 
 	if (x->km.state != XFRM_STATE_DEAD) {
 		x->km.state = XFRM_STATE_DEAD;
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+		if (x->soe_sa_create)
+			IPSEC_API_FREE_SA(x);
+#endif
 		spin_lock(&net->xfrm.xfrm_state_lock);
 		list_del(&x->km.all);
 		hlist_del_rcu(&x->bydst);
@@ -677,6 +687,10 @@ int __xfrm_state_delete(struct xfrm_state *x)
 		 */
 		xfrm_state_put(x);
 		err = 0;
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+		CRYPTO_API_FREE_ADAPTER(ECNT_CRYPTO, x->id.spi);
+#endif
 	}
 
 	return err;
@@ -2416,6 +2430,15 @@ struct xfrm_state_afinfo *xfrm_state_afinfo_get_rcu(unsigned int family)
 	return rcu_dereference(xfrm_state_afinfo[family]);
 }
 EXPORT_SYMBOL_GPL(xfrm_state_afinfo_get_rcu);
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+/* xfrm_state_afinfo_get_rcu is a GPL function and can't be used in crypto.ko, so make a copy of it */
+struct xfrm_state_afinfo *arht_xfrm_state_afinfo_get_rcu(unsigned int family)
+{
+	return xfrm_state_afinfo_get_rcu(family);
+}
+EXPORT_SYMBOL(arht_xfrm_state_afinfo_get_rcu);
+#endif
 
 struct xfrm_state_afinfo *xfrm_state_get_afinfo(unsigned int family)
 {

@@ -72,6 +72,7 @@
 #include "sd.h"
 #include "scsi_priv.h"
 #include "scsi_logging.h"
+#include "ecnt_scsi.h"
 
 MODULE_AUTHOR("Eric Youngdale");
 MODULE_DESCRIPTION("SCSI disk (sd) driver");
@@ -3401,6 +3402,7 @@ static int sd_probe(struct device *dev)
 	sd_printk(KERN_NOTICE, sdkp, "Attached SCSI %sdisk\n",
 		  sdp->removable ? "removable " : "");
 	scsi_autopm_put_device(sdp);
+	send_signal_to_app(SIGUSR1);
 
 	return 0;
 
@@ -3449,7 +3451,7 @@ static int sd_remove(struct device *dev)
 	dev_set_drvdata(dev, NULL);
 	put_device(&sdkp->dev);
 	mutex_unlock(&sd_ref_mutex);
-
+	send_signal_to_app(SIGUSR2);
 	return 0;
 }
 
@@ -3629,6 +3631,7 @@ static int __init init_sd(void)
 {
 	int majors = 0, i, err;
 
+	init_auto_mount();
 	SCSI_LOG_HLQUEUE(3, printk("init_sd: sd driver entry point\n"));
 
 	for (i = 0; i < SD_MAJORS; i++) {

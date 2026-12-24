@@ -90,6 +90,8 @@
 #include <net/compat.h>
 
 #include "internal.h"
+#include "ecnt_packet.h"
+#include <ecnt_hook/ecnt_hook_net.h>
 
 /*
    Assumptions:
@@ -1900,6 +1902,8 @@ static int packet_rcv_spkt(struct sk_buff *skb, struct net_device *dev,
 	strscpy(spkt->spkt_device, dev->name, sizeof(spkt->spkt_device));
 	spkt->spkt_protocol = skb->protocol;
 
+	arht_packet_rcv_spkt_rcv_inline_hook(sk, skb);
+
 	/*
 	 *	Charge the memory to the socket. This is done specifically
 	 *	to prevent sockets using all the memory up.
@@ -2073,8 +2077,10 @@ static unsigned int run_filter(struct sk_buff *skb,
 
 	rcu_read_lock();
 	filter = rcu_dereference(sk->sk_filter);
-	if (filter != NULL)
+	if (filter != NULL) {
 		res = bpf_prog_run_clear_cb(filter->prog, skb);
+		ecnt_packet_run_filter_hook(skb, (struct sock *)sk, &res);
+	}
 	rcu_read_unlock();
 
 	return res;
@@ -2188,6 +2194,8 @@ static int packet_rcv(struct sk_buff *skb, struct net_device *dev,
 
 	if (pskb_trim(skb, snaplen))
 		goto drop_n_acct;
+
+	ecnt_packet_rcv_inline_hook(sk, skb, orig_dev);
 
 	skb_set_owner_r(skb, sk);
 	skb->dev = NULL;
@@ -3042,6 +3050,7 @@ static int packet_snd(struct socket *sock, struct msghdr *msg, size_t len)
 	skb->priority = sk->sk_priority;
 	skb->mark = sockc.mark;
 	skb->tstamp = sockc.transmit_time;
+	ecnt_packet_snd_inline_hook(sk, skb, RECEIVE_OR_SEND, FOEINFORECOVER);
 
 	if (unlikely(extra_len == 4))
 		skb->no_fcs = 1;
@@ -3443,6 +3452,8 @@ static int packet_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 
 	if (skb == NULL)
 		goto out;
+
+	ecnt_packet_recvmsg_inline_hook(sk, skb, RECEIVE_OR_SEND, FOEINFOSTORE);
 
 	packet_rcv_try_clear_pressure(pkt_sk(sk));
 
@@ -4022,8 +4033,16 @@ packet_setsockopt(struct socket *sock, int level, int optname, char __user *optv
 		WRITE_ONCE(po->xmit, val ? packet_direct_xmit : dev_queue_xmit);
 		return 0;
 	}
-	default:
+	default: {
+		int ret;
+		ret = ecnt_packet_setsockopt_inline_hook(sk, optname, optval, optlen);
+		if (ret == ECNT_RETURN)
+			return 0;
+		else if (ret == ECNT_HOOK_ERROR)
+			return -EFAULT;
+
 		return -ENOPROTOOPT;
+	}
 	}
 }
 
@@ -4136,8 +4155,16 @@ static int packet_getsockopt(struct socket *sock, int level, int optname,
 	case PACKET_QDISC_BYPASS:
 		val = packet_use_direct_xmit(po);
 		break;
-	default:
+	default: {
+		int ret;
+		ret = ecnt_packet_getsockopt_inline_hook(sk, optname, optval, optlen, len, lv, data);
+		if (ECNT_RETURN == ret)
+			return 0;
+		else if (ECNT_HOOK_ERROR == ret)
+			return -EFAULT;
+
 		return -ENOPROTOOPT;
+	}
 	}
 
 	if (len > lv)

@@ -64,6 +64,7 @@
 #include <net/rtnh.h>
 
 #include <linux/nospec.h>
+#include "ecnt_net_ipv4.h"
 
 struct ipmr_rule {
 	struct fib_rule		common;
@@ -1118,6 +1119,8 @@ static int ipmr_cache_report(struct mr_table *mrt,
 	igmpmsg_netlink_event(mrt, skb);
 
 	/* Deliver to mrouted */
+	ecnt_ipmr_cache_report_inline_hook(mroute_sk, skb, pkt);
+
 	ret = sock_queue_rcv_skb(mroute_sk, skb);
 	rcu_read_unlock();
 	if (ret < 0) {

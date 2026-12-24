@@ -38,6 +38,7 @@
 #include <asm/pgtable.h>
 #include <asm/tlbflush.h>
 #include <asm/traps.h>
+#include <avm/sammel/system_load.h>
 
 struct fault_info {
 	int	(*fn)(unsigned long addr, unsigned int esr,
@@ -410,6 +411,7 @@ static vm_fault_t __do_page_fault(struct mm_struct *mm, unsigned long addr,
 			   unsigned int mm_flags, unsigned long vm_flags)
 {
 	struct vm_area_struct *vma = find_vma(mm, addr);
+	vm_fault_t fault;
 
 	if (unlikely(!vma))
 		return VM_FAULT_BADMAP;
@@ -431,7 +433,10 @@ static vm_fault_t __do_page_fault(struct mm_struct *mm, unsigned long addr,
 	 */
 	if (!(vma->vm_flags & vm_flags))
 		return VM_FAULT_BADACCESS;
-	return handle_mm_fault(vma, addr & PAGE_MASK, mm_flags);
+	pagefault_pending_inc();
+	fault = handle_mm_fault(vma, addr & PAGE_MASK, mm_flags);
+	pagefault_pending_dec();
+	return fault;
 }
 
 static bool is_el0_instruction_abort(unsigned int esr)

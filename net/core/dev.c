@@ -97,6 +97,7 @@
 #include <net/sock.h>
 #include <net/busy_poll.h>
 #include <linux/rtnetlink.h>
+#include <avm/pa/avm_pa.h>
 #include <linux/stat.h>
 #include <net/dst.h>
 #include <net/dst_metadata.h>
@@ -143,7 +144,7 @@
 #include <linux/net_namespace.h>
 #include <linux/indirect_call_wrapper.h>
 #include <net/devlink.h>
-
+#include "ecnt_net_core.h"
 #include "net-sysfs.h"
 
 #define MAX_GRO_SKBS 8
@@ -282,7 +283,6 @@ EXPORT_PER_CPU_SYMBOL(softnet_data);
  *		Protocol management and registration routines
  *
  *******************************************************************************/
-
 
 /*
  *	Add a protocol ID to the list. Now that the input handler is
@@ -3209,6 +3209,11 @@ static int xmit_one(struct sk_buff *skb, struct net_device *dev,
 	unsigned int len;
 	int rc;
 
+	/* At this point all offload features are handled and the skb is
+	 * optimized for the driver.
+	 */
+	avm_pa_dev_snoop_transmit(AVM_PA_DEVINFO(dev), skb);
+
 	if (dev_nit_active(dev))
 		dev_queue_xmit_nit(skb, dev);
 
@@ -3296,7 +3301,12 @@ static struct sk_buff *validate_xmit_skb(struct sk_buff *skb, struct net_device 
 	if (unlikely(!skb))
 		goto out_null;
 
+#if IS_ENABLED(CONFIG_TCSUPPORT_TSO_ENABLE)
+	if (netif_needs_gso(skb, features) && ((!(skb->tso_mark & TSO_ENABLE_MARK)) || strncmp(skb->dev->name, "ra", 2) == 0)) {
+#else
 	if (netif_needs_gso(skb, features)) {
+#endif
+
 		struct sk_buff *segs;
 
 		segs = skb_gso_segment(skb, features);
@@ -3307,10 +3317,18 @@ static struct sk_buff *validate_xmit_skb(struct sk_buff *skb, struct net_device 
 			skb = segs;
 		}
 	} else {
-		if (skb_needs_linearize(skb, features) &&
-		    __skb_linearize(skb))
-			goto out_kfree_skb;
+#if IS_ENABLED(CONFIG_TCSUPPORT_TSO_ENABLE)
+		if (isEN7580 && (PDIDR < 3)) {
+			if (__skb_linearize(skb))
+				goto out_kfree_skb;
+		} else
+#endif
+		{
 
+			if (skb_needs_linearize(skb, features) &&
+			    __skb_linearize(skb))
+				goto out_kfree_skb;
+		}
 		/* If packet is not checksummed and device does not
 		 * support checksumming for this protocol, complete
 		 * checksumming here.
@@ -3322,7 +3340,13 @@ static struct sk_buff *validate_xmit_skb(struct sk_buff *skb, struct net_device 
 			else
 				skb_set_transport_header(skb,
 							 skb_checksum_start_offset(skb));
+#if IS_ENABLED(CONFIG_TCSUPPORT_TSO_ENABLE)
+			if (!(features & NETIF_F_CSUM_MASK) && ((!(skb->tso_mark & TSO_ENABLE_MARK)) || strncmp(skb->dev->name, "ra", 2) == 0) &&
+			    skb_csum_hwoffload_help(skb, features))
+#else
 			if (skb_csum_hwoffload_help(skb, features))
+#endif
+
 				goto out_kfree_skb;
 		}
 	}
@@ -3467,6 +3491,7 @@ static inline int __dev_xmit_skb(struct sk_buff *skb, struct Qdisc *q,
 		qdisc_run_end(q);
 		rc = NET_XMIT_SUCCESS;
 	} else {
+		avm_pa_mark_shaped(skb);
 		rc = q->enqueue(skb, q, &to_free) & NET_XMIT_MASK;
 		if (qdisc_run_begin(q)) {
 			if (unlikely(contended)) {
@@ -3742,7 +3767,11 @@ static int __dev_queue_xmit(struct sk_buff *skb, struct net_device *sb_dev)
 	struct Qdisc *q;
 	int rc = -ENOMEM;
 	bool again = false;
+	int ret;
 
+	ret = ecnt_dev_queue_xmit_inline_hook(&skb);
+	if (ret != ECNT_CONTINUE)
+		return NET_XMIT_DROP;
 	skb_reset_mac_header(skb);
 	skb_assert_len(skb);
 
@@ -4738,6 +4767,27 @@ void netdev_rx_handler_unregister(struct net_device *dev)
 }
 EXPORT_SYMBOL_GPL(netdev_rx_handler_unregister);
 
+#ifdef CONFIG_AVM_RECV_HOOKS
+static int (*avm_recvhook)(struct sk_buff *skb) __read_mostly;
+static int (*avm_early_recvhook)(struct sk_buff *skb) __read_mostly;
+#endif
+
+void set_avm_recvhook(int (*recvhook)(struct sk_buff *skb))
+{
+#ifdef CONFIG_AVM_RECV_HOOKS
+	avm_recvhook = recvhook;
+#endif
+}
+EXPORT_SYMBOL(set_avm_recvhook);
+
+void set_avm_early_recvhook(int (*recvhook)(struct sk_buff *skb))
+{
+#ifdef CONFIG_AVM_RECV_HOOKS
+	avm_early_recvhook = recvhook;
+#endif
+}
+EXPORT_SYMBOL(set_avm_early_recvhook);
+
 /*
  * Limit the use of PFMEMALLOC reserves to those protocols that implement
  * the special handling of PFMEMALLOC skbs.
@@ -4794,6 +4844,9 @@ static int __netif_receive_skb_core(struct sk_buff **pskb, bool pfmemalloc,
 
 	orig_dev = skb->dev;
 
+	ret = ecnt_netif_recv_inline_hook(&skb);
+	if (ret != ECNT_CONTINUE)
+		return NET_RX_DROP;
 	skb_reset_network_header(skb);
 	if (!skb_transport_header_was_set(skb))
 		skb_reset_transport_header(skb);
@@ -4818,6 +4871,11 @@ another_round:
 			goto out;
 		}
 		skb_reset_mac_len(skb);
+	}
+
+	if (avm_pa_dev_receive(AVM_PA_DEVINFO(skb->dev), skb) == 0) {
+		ret = NET_RX_SUCCESS;
+		goto out;
 	}
 
 	if (skb->protocol == cpu_to_be16(ETH_P_8021Q) ||
@@ -4861,6 +4919,16 @@ skip_classify:
 	if (pfmemalloc && !skb_pfmemalloc_protocol(skb))
 		goto drop;
 
+#ifdef CONFIG_AVM_RECV_HOOKS
+	if (avm_early_recvhook && (*avm_early_recvhook)(skb)) {
+		/*
+		 * paket consumed by hook
+		 */
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
+#endif
+
 	if (skb_vlan_tag_present(skb)) {
 		if (pt_prev) {
 			ret = deliver_skb(skb, pt_prev, orig_dev);
@@ -4892,6 +4960,16 @@ skip_classify:
 			BUG();
 		}
 	}
+
+#ifdef CONFIG_AVM_RECV_HOOKS
+	if (avm_recvhook && (*avm_recvhook)(skb)) {
+		/*
+		 * paket consumed by hook
+		 */
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
+#endif
 
 	if (unlikely(skb_vlan_tag_present(skb))) {
 check_vlan_id:
@@ -5537,7 +5615,7 @@ static enum gro_result dev_gro_receive(struct napi_struct *napi, struct sk_buff 
 	int same_flow;
 	int grow;
 
-	if (netif_elide_gro(skb->dev))
+	if (netif_elide_gro(skb->dev) || avm_pa_dev_elide_gro(AVM_PA_DEVINFO(skb->dev), skb))
 		goto normal;
 
 	gro_head = gro_list_prepare(napi, skb);
@@ -6033,6 +6111,27 @@ void __napi_schedule_irqoff(struct napi_struct *n)
 		__napi_schedule(n);
 }
 EXPORT_SYMBOL(__napi_schedule_irqoff);
+/**
+ *	napiComplete - Mark the completion of NAPI poll cycle
+ *	@n: Pointer to the NAPI structure representing the network polling instance
+ *
+ * This function indicated that the NAPI poll cycle is complete.It:
+ * 1.Removes the NAPI structure from the poll list.
+ * 2.ensures memory ordering before atomic operations.
+ * 3.Clears the NAPI_STATE_SCHED bit in the state field.
+ *
+ * Typically called by the network driver after processing packets.
+ */
+
+__IMEM void napiComplete(struct napi_struct *n)
+{
+	BUG_ON(!test_bit(NAPI_STATE_SCHED, &n->state));
+
+	list_del_init(&n->poll_list);
+	smp_mb__before_atomic();
+	clear_bit(NAPI_STATE_SCHED, &n->state);
+}
+EXPORT_SYMBOL(napiComplete);
 
 bool napi_complete_done(struct napi_struct *n, int work_done)
 {
@@ -9232,6 +9331,7 @@ int register_netdevice(struct net_device *dev)
 	if (dev->addr_assign_type == NET_ADDR_PERM)
 		memcpy(dev->perm_addr, dev->dev_addr, dev->addr_len);
 
+	ecnt_register_netdevice_inline_hook(dev);
 	/* Notify protocols, that a new device appeared. */
 	ret = call_netdevice_notifiers(NETDEV_REGISTER, dev);
 	ret = notifier_to_errno(ret);
@@ -9461,6 +9561,7 @@ void netdev_run_todo(void)
 		dev->reg_state = NETREG_UNREGISTERED;
 
 		netdev_wait_allrefs(dev);
+		avm_pa_dev_unregister_sync(AVM_PA_DEVINFO(dev));
 
 		/* paranoia */
 		BUG_ON(netdev_refcnt_read(dev));
@@ -9532,6 +9633,9 @@ struct rtnl_link_stats64 *dev_get_stats(struct net_device *dev,
 	storage->rx_dropped += (unsigned long)atomic_long_read(&dev->rx_dropped);
 	storage->tx_dropped += (unsigned long)atomic_long_read(&dev->tx_dropped);
 	storage->rx_nohandler += (unsigned long)atomic_long_read(&dev->rx_nohandler);
+
+	ecnt_netif_hw_stats_inline_hook(dev, storage);
+
 	return storage;
 }
 EXPORT_SYMBOL(dev_get_stats);
@@ -9652,6 +9756,8 @@ struct net_device *alloc_netdev_mqs(int sizeof_priv, const char *name,
 	hash_init(dev->qdisc_hash);
 #endif
 	dev->priv_flags = IFF_XMIT_DST_RELEASE | IFF_XMIT_DST_RELEASE_PERM;
+	avm_pa_dev_init(AVM_PA_DEVINFO(dev));
+	ecnt_ppp_flags_init_inline_hook(dev);
 	setup(dev);
 
 	if (!dev->tx_queue_len) {
@@ -9767,6 +9873,7 @@ EXPORT_SYMBOL(synchronize_net);
 void unregister_netdevice_queue(struct net_device *dev, struct list_head *head)
 {
 	ASSERT_RTNL();
+	ecnt_unregister_netdevice_queue_inline_hook(dev);
 
 	if (head) {
 		list_move_tail(&dev->unreg_list, head);
@@ -10159,6 +10266,8 @@ static void __net_exit netdev_exit(struct net *net)
 {
 	kfree(net->dev_name_head);
 	kfree(net->dev_index_head);
+	ecnt_netdev_dest_hook();
+
 	if (net != &init_net)
 		WARN_ON_ONCE(!list_empty(&net->dev_base_head));
 }
@@ -10354,6 +10463,7 @@ static int __init net_dev_init(void)
 				       NULL, dev_cpu_dead);
 	WARN_ON(rc < 0);
 	rc = 0;
+	ecnt_netdev_init_hook();
 out:
 	return rc;
 }

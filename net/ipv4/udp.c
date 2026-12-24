@@ -112,6 +112,11 @@
 #include <net/sock_reuseport.h>
 #include <net/addrconf.h>
 #include <net/udp_tunnel.h>
+#include "ecnt_net_ipv4.h"
+
+#include <ecnt_hook/ecnt_hook_net.h>
+
+#include <avm/pa/avm_pa.h>
 
 struct udp_table udp_table __read_mostly;
 EXPORT_SYMBOL(udp_table);
@@ -900,6 +905,7 @@ csum_partial:
 		uh->check = CSUM_MANGLED_0;
 
 send:
+	ecnt_udp_send_skb_inline_hook(inet, sk, skb);
 	err = ip_send_skb(sock_net(sk), skb);
 	if (err) {
 		if (err == -ENOBUFS && !inet->recverr) {
@@ -1755,6 +1761,7 @@ try_again:
 	skb = __skb_recv_udp(sk, flags, noblock, &off, &err);
 	if (!skb)
 		return err;
+	ecnt_udp_recvmsg_inline_hook(sk, skb);
 
 	ulen = udp_skb_len(skb);
 	copied = len;
@@ -2012,6 +2019,7 @@ static int __udp_queue_rcv_skb(struct sock *sk, struct sk_buff *skb)
 static int udp_queue_rcv_one_skb(struct sock *sk, struct sk_buff *skb)
 {
 	struct udp_sock *up = udp_sk(sk);
+	struct net *net = dev_net(skb->dev);
 	int is_udplite = IS_UDPLITE(sk);
 
 	/*
@@ -2020,6 +2028,8 @@ static int udp_queue_rcv_one_skb(struct sock *sk, struct sk_buff *skb)
 	if (!xfrm4_policy_check(sk, XFRM_POLICY_IN, skb))
 		goto drop;
 	nf_reset_ct(skb);
+
+	avm_pa_add_local_session(AVM_PA_NET_IP_DEVINFO(net), skb, sk);
 
 	if (static_branch_unlikely(&udp_encap_needed_key) && up->encap_type) {
 		int (*encap_rcv)(struct sock *sk, struct sk_buff *skb);
@@ -2312,6 +2322,10 @@ int __udp4_lib_rcv(struct sk_buff *skb, struct udp_table *udptable,
 	saddr = ip_hdr(skb)->saddr;
 	daddr = ip_hdr(skb)->daddr;
 
+	if (ECNT_RETURN_DROP == ecnt_udp_v4_rcv_inline_hook(skb, uh)) {
+		goto drop;
+	}
+
 	if (ulen > skb->len)
 		goto short_packet;
 
@@ -2515,8 +2529,14 @@ int udp_v4_early_demux(struct sk_buff *skb)
 
 int udp_rcv(struct sk_buff *skb)
 {
+	struct net_data_s net_data;
+
+	net_data.pskb = &skb;
+	ECNT_UDP_RCV_HOOK(ECNT_NET_UDP_RCV, &net_data);
+
 	return __udp4_lib_rcv(skb, &udp_table, IPPROTO_UDP);
 }
+EXPORT_SYMBOL(udp_rcv);
 
 void udp_destroy_sock(struct sock *sk)
 {

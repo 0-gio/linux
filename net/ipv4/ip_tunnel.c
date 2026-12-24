@@ -49,6 +49,7 @@
 #include <net/ip6_fib.h>
 #include <net/ip6_route.h>
 #endif
+#include <ecnt_hook/ecnt_hook_net.h>
 
 static unsigned int ip_tunnel_hash(__be32 key, __be32 remote)
 {
@@ -366,6 +367,8 @@ int ip_tunnel_rcv(struct ip_tunnel *tunnel, struct sk_buff *skb,
 	struct pcpu_sw_netstats *tstats;
 	const struct iphdr *iph = ip_hdr(skb);
 	int nh, err;
+	struct net_data_s net_data;
+	int ret = -1;
 
 #ifdef CONFIG_NET_IPGRE_BROADCAST
 	if (ipv4_is_multicast(iph->daddr)) {
@@ -435,6 +438,13 @@ int ip_tunnel_rcv(struct ip_tunnel *tunnel, struct sk_buff *skb,
 
 	if (tun_dst)
 		skb_dst_set(skb, (struct dst_entry *)tun_dst);
+
+	net_data.pskb = &skb;
+	/*ecnt_dp_hook*/
+	ret = ECNT_GRE_GENERIC_HOOK(ECNT_NET_GRE_TUNNEL_RECV, &net_data);
+	if (ECNT_RETURN == ret) {
+		return 0;
+	}
 
 	gro_cells_receive(&tunnel->gro_cells, skb);
 	return 0;

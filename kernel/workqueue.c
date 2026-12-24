@@ -53,7 +53,7 @@
 #include <linux/kvm_para.h>
 
 #include "workqueue_internal.h"
-
+#include "ecnt_kernel.h"
 enum {
 	/*
 	 * worker_pool flags
@@ -1951,7 +1951,9 @@ static struct worker *create_worker(struct worker_pool *pool)
 
 	/* successful, attach the worker to the pool */
 	worker_attach_to_pool(worker, pool);
-
+	if (pool->cpu < 0) {
+		ecnt_reset_kthread_cpus_allowed(worker->task);
+	}
 	/* start the newly created worker */
 	spin_lock_irq(&pool->lock);
 	worker->pool->nr_workers++;
@@ -4242,7 +4244,6 @@ static int init_rescuer(struct workqueue_struct *wq)
 	}
 
 	wq->rescuer = rescuer;
-	kthread_bind_mask(rescuer->task, cpu_possible_mask);
 	wake_up_process(rescuer->task);
 
 	return 0;

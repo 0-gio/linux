@@ -1210,7 +1210,25 @@ SYSCALL_DEFINE1(close, unsigned int, fd)
 
 	return retval;
 }
+#if !IS_ENABLED(CONFIG_TCSUPPORT_CPU_ARMV8_64)
+EXPORT_SYMBOL(sys_close); /*export for MTK RTP support*/
+#else
+int sys_close(unsigned int fd)
+{
+	int retval = __close_fd(current->files, fd);
 
+	/* can't restart close syscall because file table entry was cleared */
+	if (unlikely(retval == -ERESTARTSYS ||
+		     retval == -ERESTARTNOINTR ||
+		     retval == -ERESTARTNOHAND ||
+		     retval == -ERESTART_RESTARTBLOCK))
+		retval = -EINTR;
+
+	return retval;
+}
+
+EXPORT_SYMBOL(sys_close); /*export for MTK RTP support*/
+#endif
 /*
  * This routine simulates a hangup on the tty, to arrange that users
  * are given clean terminals at login time.

@@ -18,13 +18,16 @@
 #include <linux/ctype.h>
 #include <linux/genhd.h>
 #include <linux/blktrace_api.h>
+#ifdef CONFIG_FIT_PARTITION
+#include <linux/root_dev.h>
+#endif
 
 #include "partitions/check.h"
 
 #ifdef CONFIG_BLK_DEV_MD
 extern void md_autodetect_dev(dev_t dev);
 #endif
- 
+
 /*
  * disk_name() is used by partition check code and the genhd driver.
  * It formats the devicename of the indicated disk into
@@ -36,7 +39,7 @@ char *disk_name(struct gendisk *hd, int partno, char *buf)
 {
 	if (!partno)
 		snprintf(buf, BDEVNAME_SIZE, "%s", hd->disk_name);
-	else if (isdigit(hd->disk_name[strlen(hd->disk_name)-1]))
+	else if (isdigit(hd->disk_name[strlen(hd->disk_name) - 1]))
 		snprintf(buf, BDEVNAME_SIZE, "%sp%d", hd->disk_name, partno);
 	else
 		snprintf(buf, BDEVNAME_SIZE, "%s%d", hd->disk_name, partno);
@@ -65,7 +68,7 @@ EXPORT_SYMBOL(bio_devname);
 const char *__bdevname(dev_t dev, char *buffer)
 {
 	scnprintf(buffer, BDEVNAME_SIZE, "unknown-block(%u,%u)",
-				MAJOR(dev), MINOR(dev));
+		  MAJOR(dev), MINOR(dev));
 	return buffer;
 }
 
@@ -84,14 +87,14 @@ static ssize_t part_start_show(struct device *dev,
 {
 	struct hd_struct *p = dev_to_part(dev);
 
-	return sprintf(buf, "%llu\n",(unsigned long long)p->start_sect);
+	return sprintf(buf, "%llu\n", (unsigned long long)p->start_sect);
 }
 
 ssize_t part_size_show(struct device *dev,
 		       struct device_attribute *attr, char *buf)
 {
 	struct hd_struct *p = dev_to_part(dev);
-	return sprintf(buf, "%llu\n",(unsigned long long)part_nr_sects_read(p));
+	return sprintf(buf, "%llu\n", (unsigned long long)part_nr_sects_read(p));
 }
 
 static ssize_t part_ro_show(struct device *dev,
@@ -124,26 +127,26 @@ ssize_t part_stat_show(struct device *dev,
 
 	inflight = part_in_flight(q, p);
 	return sprintf(buf,
-		"%8lu %8lu %8llu %8u "
-		"%8lu %8lu %8llu %8u "
-		"%8u %8u %8u "
-		"%8lu %8lu %8llu %8u"
-		"\n",
-		part_stat_read(p, ios[STAT_READ]),
-		part_stat_read(p, merges[STAT_READ]),
-		(unsigned long long)part_stat_read(p, sectors[STAT_READ]),
-		(unsigned int)part_stat_read_msecs(p, STAT_READ),
-		part_stat_read(p, ios[STAT_WRITE]),
-		part_stat_read(p, merges[STAT_WRITE]),
-		(unsigned long long)part_stat_read(p, sectors[STAT_WRITE]),
-		(unsigned int)part_stat_read_msecs(p, STAT_WRITE),
-		inflight,
-		jiffies_to_msecs(part_stat_read(p, io_ticks)),
-		jiffies_to_msecs(part_stat_read(p, time_in_queue)),
-		part_stat_read(p, ios[STAT_DISCARD]),
-		part_stat_read(p, merges[STAT_DISCARD]),
-		(unsigned long long)part_stat_read(p, sectors[STAT_DISCARD]),
-		(unsigned int)part_stat_read_msecs(p, STAT_DISCARD));
+		       "%8lu %8lu %8llu %8u "
+		       "%8lu %8lu %8llu %8u "
+		       "%8u %8u %8u "
+		       "%8lu %8lu %8llu %8u"
+		       "\n",
+		       part_stat_read(p, ios[STAT_READ]),
+		       part_stat_read(p, merges[STAT_READ]),
+		       (unsigned long long)part_stat_read(p, sectors[STAT_READ]),
+		       (unsigned int)part_stat_read_msecs(p, STAT_READ),
+		       part_stat_read(p, ios[STAT_WRITE]),
+		       part_stat_read(p, merges[STAT_WRITE]),
+		       (unsigned long long)part_stat_read(p, sectors[STAT_WRITE]),
+		       (unsigned int)part_stat_read_msecs(p, STAT_WRITE),
+		       inflight,
+		       jiffies_to_msecs(part_stat_read(p, io_ticks)),
+		       jiffies_to_msecs(part_stat_read(p, time_in_queue)),
+		       part_stat_read(p, ios[STAT_DISCARD]),
+		       part_stat_read(p, merges[STAT_DISCARD]),
+		       (unsigned long long)part_stat_read(p, sectors[STAT_DISCARD]),
+		       (unsigned int)part_stat_read_msecs(p, STAT_DISCARD));
 }
 
 ssize_t part_inflight_show(struct device *dev, struct device_attribute *attr,
@@ -180,6 +183,18 @@ ssize_t part_fail_store(struct device *dev,
 }
 #endif
 
+static ssize_t part_name_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct hd_struct *p = dev_to_part(dev);
+
+	if (p->info && p->info->volname)
+		return sprintf(buf, "%s\n", p->info->volname);
+
+	buf[0] = '\0';
+	return 0;
+}
+
 static DEVICE_ATTR(partition, 0444, part_partition_show, NULL);
 static DEVICE_ATTR(start, 0444, part_start_show, NULL);
 static DEVICE_ATTR(size, 0444, part_size_show, NULL);
@@ -188,9 +203,10 @@ static DEVICE_ATTR(alignment_offset, 0444, part_alignment_offset_show, NULL);
 static DEVICE_ATTR(discard_alignment, 0444, part_discard_alignment_show, NULL);
 static DEVICE_ATTR(stat, 0444, part_stat_show, NULL);
 static DEVICE_ATTR(inflight, 0444, part_inflight_show, NULL);
+static DEVICE_ATTR(name, 0444, part_name_show, NULL);
 #ifdef CONFIG_FAIL_MAKE_REQUEST
 static struct device_attribute dev_attr_fail =
-	__ATTR(make-it-fail, 0644, part_fail_show, part_fail_store);
+	__ATTR(make - it - fail, 0644, part_fail_show, part_fail_store);
 #endif
 
 static struct attribute *part_attrs[] = {
@@ -202,6 +218,7 @@ static struct attribute *part_attrs[] = {
 	&dev_attr_discard_alignment.attr,
 	&dev_attr_stat.attr,
 	&dev_attr_inflight.attr,
+	&dev_attr_name.attr,
 #ifdef CONFIG_FAIL_MAKE_REQUEST
 	&dev_attr_fail.attr,
 #endif
@@ -239,16 +256,16 @@ static int part_uevent(struct device *dev, struct kobj_uevent_env *env)
 }
 
 struct device_type part_type = {
-	.name		= "partition",
-	.groups		= part_attr_groups,
-	.release	= part_release,
-	.uevent		= part_uevent,
+	.name = "partition",
+	.groups = part_attr_groups,
+	.release = part_release,
+	.uevent = part_uevent,
 };
 
 static void delete_partition_work_fn(struct work_struct *work)
 {
 	struct hd_struct *part = container_of(to_rcu_work(work), struct hd_struct,
-					rcu_work);
+					      rcu_work);
 
 	part->start_sect = 0;
 	part->nr_sects = 0;
@@ -504,13 +521,11 @@ static bool part_zone_aligned(struct gendisk *disk,
 		}
 
 	} else {
-
 		if (from & (zone_sectors - 1))
 			return false;
 		if ((from + size) < get_capacity(disk) &&
 		    (size & (zone_sectors - 1)))
 			return false;
-
 	}
 
 	return true;
@@ -589,7 +604,7 @@ rescan:
 		if (from >= get_capacity(disk)) {
 			printk(KERN_WARNING
 			       "%s: p%d start %llu is beyond EOD, ",
-			       disk->disk_name, p, (unsigned long long) from);
+			       disk->disk_name, p, (unsigned long long)from);
 			if (disk_unlock_native_capacity(disk))
 				goto rescan;
 			continue;
@@ -598,7 +613,7 @@ rescan:
 		if (from + size > get_capacity(disk)) {
 			printk(KERN_WARNING
 			       "%s: p%d size %llu extends beyond EOD, ",
-			       disk->disk_name, p, (unsigned long long) size);
+			       disk->disk_name, p, (unsigned long long)size);
 
 			if (disk_unlock_native_capacity(disk)) {
 				/* free state and restart */
@@ -624,8 +639,8 @@ rescan:
 		    !part_zone_aligned(disk, bdev, from, size)) {
 			printk(KERN_WARNING
 			       "%s: p%d start %llu+%llu is not zone aligned\n",
-			       disk->disk_name, p, (unsigned long long) from,
-			       (unsigned long long) size);
+			       disk->disk_name, p, (unsigned long long)from,
+			       (unsigned long long)size);
 			continue;
 		}
 
@@ -640,6 +655,10 @@ rescan:
 #ifdef CONFIG_BLK_DEV_MD
 		if (state->parts[p].flags & ADDPART_FLAG_RAID)
 			md_autodetect_dev(part_to_dev(part)->devt);
+#endif
+#ifdef CONFIG_FIT_PARTITION
+		if ((state->parts[p].flags & ADDPART_FLAG_ROOTDEV) && ROOT_DEV == 0)
+			ROOT_DEV = part_to_dev(part)->devt;
 #endif
 	}
 	free_partitions(state);
@@ -671,12 +690,12 @@ unsigned char *read_dev_sector(struct block_device *bdev, sector_t n, Sector *p)
 	struct address_space *mapping = bdev->bd_inode->i_mapping;
 	struct page *page;
 
-	page = read_mapping_page(mapping, (pgoff_t)(n >> (PAGE_SHIFT-9)), NULL);
+	page = read_mapping_page(mapping, (pgoff_t)(n >> (PAGE_SHIFT - 9)), NULL);
 	if (!IS_ERR(page)) {
 		if (PageError(page))
 			goto fail;
 		p->v = page;
-		return (unsigned char *)page_address(page) +  ((n & ((1 << (PAGE_SHIFT - 9)) - 1)) << 9);
+		return (unsigned char *)page_address(page) + ((n & ((1 << (PAGE_SHIFT - 9)) - 1)) << 9);
 fail:
 		put_page(page);
 	}

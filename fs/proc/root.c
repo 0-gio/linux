@@ -233,6 +233,7 @@ void __init proc_root_init(void)
 	proc_sys_init();
 
 	register_filesystem(&proc_fs_type);
+	proc_mkdir("tc3162", NULL);
 }
 
 static int proc_root_getattr(const struct path *path, struct kstat *stat,

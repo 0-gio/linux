@@ -24,20 +24,40 @@
 #define EBT_IP_PROTO 0x08
 #define EBT_IP_SPORT 0x10
 #define EBT_IP_DPORT 0x20
+#if 1 /* IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES) */
 #define EBT_IP_ICMP 0x40
 #define EBT_IP_IGMP 0x80
+#endif
+#if !1 /* IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES) */
+#define EBT_IP_IPP 0x40
+#define EBT_IP_DSCP 0x80
+#define EBT_IP_MASK (EBT_IP_SOURCE | EBT_IP_DEST | EBT_IP_TOS | EBT_IP_PROTO | \
+		     EBT_IP_SPORT | EBT_IP_DPORT | EBT_IP_IPP | EBT_IP_DSCP)
+#else
 #define EBT_IP_MASK (EBT_IP_SOURCE | EBT_IP_DEST | EBT_IP_TOS | EBT_IP_PROTO |\
 		     EBT_IP_SPORT | EBT_IP_DPORT | EBT_IP_ICMP | EBT_IP_IGMP)
+#endif
 #define EBT_IP_MATCH "ip"
 
 /* the same values are used for the invflags */
 struct ebt_ip_info {
+#if 1 /* IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES) */
 	__be32 saddr;
 	__be32 daddr;
 	__be32 smsk;
 	__be32 dmsk;
+#else
+	__be32 saddr[2];
+	__be32 daddr[2];
+	__be32 smsk[2];
+	__be32 dmsk[2];
+#endif
 	__u8  tos;
+#if !1 /* IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES) */
+	__u8 protocol[2];
+#else
 	__u8  protocol;
+#endif
 	__u8  bitmask;
 	__u8  invflags;
 	union {
@@ -49,6 +69,10 @@ struct ebt_ip_info {
 		__u16 dport[2];
 		__u8 icmp_code[2];
 	};
+#if !1 /* IS_ENABLED(CONFIG_TCSUPPORT_ORN_EBTABLES) */
+	__u8 ipp[2];
+	__u8 dscp[2];
+#endif
 };
 
 #endif

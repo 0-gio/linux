@@ -43,6 +43,8 @@
 #include <net/netns/generic.h>
 #include <linux/etherdevice.h>
 
+#include <avm/pa/avm_pa.h>
+
 static int xfrmi_dev_init(struct net_device *dev);
 static void xfrmi_dev_setup(struct net_device *dev);
 static struct rtnl_link_ops xfrmi_link_ops __read_mostly;
@@ -630,6 +632,8 @@ static int xfrmi_dev_init(struct net_device *dev)
 		eth_hw_addr_random(dev);
 		eth_broadcast_addr(dev->broadcast);
 	}
+
+	avm_pa_dev_register(dev);
 
 	return 0;
 }

@@ -367,6 +367,10 @@ static void netlink_skb_destructor(struct sk_buff *skb)
 		    !atomic_dec_return(&(skb_shinfo(skb)->dataref)))
 			vfree_atomic(skb->head);
 
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+		/*sub used skb number*/
+		atomic_dec(&g_used_skb_num);
+#endif
 		skb->head = NULL;
 	}
 	if (skb->sk != NULL)

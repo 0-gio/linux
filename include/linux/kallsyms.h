@@ -101,6 +101,9 @@ int lookup_symbol_attrs(unsigned long addr, unsigned long *size, unsigned long *
 /* How and when do we show kallsyms values? */
 extern bool kallsyms_show_value(const struct cred *cred);
 
+char *snprint_memory_classifier(char *buffer, size_t size, unsigned long addr,
+				bool with_prefix);
+
 #else /* !CONFIG_KALLSYMS */
 
 static inline unsigned long kallsyms_lookup_name(const char *name)
@@ -164,11 +167,23 @@ static inline bool kallsyms_show_value(const struct cred *cred)
 	return false;
 }
 
+static inline char *snprint_memory_classifier(char *buffer, size_t size,
+					      unsigned long addr,
+					      bool with_prefix)
+{
+	if (size > 0)
+		buffer[0] = 0;
+
+	return buffer;
+}
+
 #endif /*CONFIG_KALLSYMS*/
 
 static inline void print_ip_sym(unsigned long ip)
 {
 	printk("[<%px>] %pS\n", (void *) ip, (void *) ip);
 }
+
+#define print_memory_classifier snprint_memory_classifier
 
 #endif /*_LINUX_KALLSYMS_H*/

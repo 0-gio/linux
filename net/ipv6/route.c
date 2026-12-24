@@ -66,6 +66,7 @@
 #ifdef CONFIG_SYSCTL
 #include <linux/sysctl.h>
 #endif
+#include "ecnt_net_ipv6.h"
 
 static int ip6_rt_type_to_error(u8 fib6_type);
 
@@ -2241,6 +2242,7 @@ struct rt6_info *ip6_pol_route(struct net *net, struct fib6_table *table,
 	if (net->ipv6.devconf_all->forwarding == 0)
 		strict |= RT6_LOOKUP_F_REACHABLE;
 
+	ecnt_ip6_pol_route_inline_hook(&strict);
 	rcu_read_lock();
 
 	fib6_table_lookup(net, table, oif, fl6, &res, strict);
@@ -2745,7 +2747,7 @@ static void __ip6_rt_update_pmtu(struct dst_entry *dst, const struct sock *sk,
 {
 	const struct in6_addr *daddr, *saddr;
 	struct rt6_info *rt6 = (struct rt6_info *)dst;
-
+	int allfrag = 0;
 	/* Note: do *NOT* check dst_metric_locked(dst, RTAX_MTU)
 	 * IPv6 pmtu discovery isn't optional, so 'mtu lock' cannot disable it.
 	 * [see also comment in rt6_mtu_change_route()]
@@ -2775,6 +2777,8 @@ static void __ip6_rt_update_pmtu(struct dst_entry *dst, const struct sock *sk,
 		/* update rt6_ex->stamp for cache */
 		if (rt6->rt6i_flags & RTF_CACHE)
 			rt6_update_exception_stamp_rt(rt6);
+
+		ecnt___ip6_rt_update_pmtu_inline_hook(allfrag, rt6);
 	} else if (daddr) {
 		struct fib6_result res = {};
 		struct rt6_info *nrt6;
@@ -2809,6 +2813,7 @@ static void __ip6_rt_update_pmtu(struct dst_entry *dst, const struct sock *sk,
 
 		nrt6 = ip6_rt_cache_alloc(&res, daddr, saddr);
 		if (nrt6) {
+			ecnt___ip6_rt_update_pmtu_inline_hook(allfrag, nrt6);
 			rt6_do_update_pmtu(nrt6, mtu);
 			if (rt6_insert_exception(nrt6, &res))
 				dst_release_immediate(&nrt6->dst);

@@ -47,6 +47,7 @@
 #include <linux/dma-mapping.h>
 
 #include "hub.h"
+#include "ecnt_drivers_usb_core.h"
 
 const char *usbcore_name = "usbcore";
 
@@ -633,6 +634,14 @@ static bool usb_dev_authorized(struct usb_device *dev, struct usb_hcd *hcd)
 	}
 }
 
+#if IS_ENABLED(CONFIG_TCSUPPORT_MUH_TEST)
+bool arht_usb_dev_authorized(struct usb_device *dev, struct usb_hcd *hcd)
+{
+	return usb_dev_authorized(dev, hcd);
+}
+EXPORT_SYMBOL(arht_usb_dev_authorized);
+#endif
+
 /**
  * usb_alloc_dev - usb device constructor (usbcore-internal)
  * @parent: hub to which device is connected; null to allocate a root hub
@@ -770,6 +779,7 @@ struct usb_device *usb_alloc_dev(struct usb_device *parent,
 	if (!root_hub)
 		dev->wusb = usb_bus_is_wusb(bus) ? 1 : 0;
 
+	ecnt_usb_alloc_dev_inline_hook(parent, dev, port1);
 	return dev;
 }
 EXPORT_SYMBOL_GPL(usb_alloc_dev);
@@ -1068,6 +1078,10 @@ static int __init usb_init(void)
 		pr_info("%s: USB support disabled\n", usbcore_name);
 		return 0;
 	}
+#if !IS_ENABLED(CONFIG_TCSUPPORT_CPU_ARMV8)
+	ecnt_usb_phy_init();
+#endif
+
 	usb_init_pool_max();
 
 	usb_debugfs_init();

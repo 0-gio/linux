@@ -434,6 +434,13 @@ static ssize_t autosuspend_store(struct device *dev,
 			value <= -INT_MAX/1000)
 		return -EINVAL;
 
+/* == 20171115 AVM/VGJ Prevent suspension of blacklisted devices == */
+#if defined(CONFIG_AVM_USB_PM)
+	if (avm_usb_pm_is_blacklisted(to_usb_device(dev))) {
+		value = -1;
+	}
+#endif
+
 	pm_runtime_set_autosuspend_delay(dev, value * 1000);
 	return count;
 }

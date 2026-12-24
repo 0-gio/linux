@@ -103,6 +103,7 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #endif
+#include "ecnt_net_ipv4.h"
 
 #ifdef CONFIG_IP_MULTICAST
 /* Parameter names and values are taken from igmp-v2-06 draft */
@@ -1480,6 +1481,8 @@ static void ____ip_mc_inc_group(struct in_device *in_dev, __be32 addr,
 	igmp_group_added(im);
 	if (!in_dev->dead)
 		ip_rt_multicast_event(in_dev);
+
+	ecnt_dp_ip_mc_inc_group_inline_hook(addr);
 out:
 	return;
 }
@@ -2760,6 +2763,7 @@ int ip_check_mc_rcu(struct in_device *in_dev, __be32 mc_addr, __be32 src_addr, u
 	}
 	return rv;
 }
+EXPORT_SYMBOL(ip_check_mc_rcu);
 
 #if defined(CONFIG_PROC_FS)
 struct igmp_mc_iter_state {

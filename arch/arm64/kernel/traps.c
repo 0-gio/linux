@@ -141,6 +141,141 @@ void show_stack(struct task_struct *tsk, unsigned long *sp)
 	barrier();
 }
 
+#define LONGS_PER_ROW 8
+#define BYTES_PER_ROW (LONGS_PER_ROW * sizeof(unsigned long))
+/* 2 hex chars per byte plus " " */
+#define LONG_HEX_STR_SIZE (sizeof(unsigned long) * 2 + 1)
+
+/*
+ * Dump out the contents of some memory nicely...
+ */
+static void dump_mem(const char *prefix, unsigned long bottom,
+		     unsigned long top)
+{
+	unsigned long first;
+	int i;
+
+	pr_emerg("%s(0x%016lx to 0x%016lx)\n", prefix, bottom, top);
+
+	for (first = bottom & ~(BYTES_PER_ROW - 1); first < top;
+	     first += BYTES_PER_ROW) {
+		char str[LONG_HEX_STR_SIZE * LONGS_PER_ROW + 1];
+		unsigned long p;
+
+		for (p = first, i = 0; i < LONGS_PER_ROW && p < top; i++,
+		     p += sizeof(unsigned long)) {
+			char *next = &str[i * LONG_HEX_STR_SIZE];
+			unsigned long val;
+
+			if (p < bottom) {
+				memset(next, ' ', LONG_HEX_STR_SIZE);
+				next[LONG_HEX_STR_SIZE] = '\0';
+				continue;
+			}
+
+			if (!probe_kernel_address((void *)p, val))
+				sprintf(next, " %016lx", val);
+			else
+				sprintf(next, " invalid address!");
+		}
+
+		pr_emerg(" %04lx:%s\n", first & 0xffff, str);
+	}
+}
+
+static void dump_stack_mem(struct pt_regs *regs)
+{
+	unsigned long bottom, top;
+	struct stack_info info;
+
+	if (!regs || user_mode(regs))
+		return;
+
+	if (on_accessible_stack(current, regs->sp, &info)) {
+		static const char *const stack_name[] = {
+			[STACK_TYPE_TASK] = "task",
+			[STACK_TYPE_IRQ] = "irq",
+			[STACK_TYPE_OVERFLOW] = "overflow",
+			[STACK_TYPE_SDEI_NORMAL] = "normal sdei",
+			[STACK_TYPE_SDEI_CRITICAL] = "critical sdei",
+		};
+
+		if (info.type < ARRAY_SIZE(stack_name) && stack_name[info.type])
+			pr_emerg("The stack pointer is contained within the %s stack at (0x%08lx, 0x%08lx)\n",
+				 stack_name[info.type], info.low, info.high);
+		else
+			pr_emerg("The stack pointer is contained within an unknown stack (type = %u) at (0x%08lx, 0x%08lx)\n",
+				 info.type, info.low, info.high);
+
+		bottom = regs->sp;
+		top = info.high;
+	} else {
+		pr_emerg("Invalid stack pointer (0x%016llx), dumping all memory allocated for the task stack.\n",
+			 regs->sp);
+
+		bottom = (unsigned long)task_stack_page(current);
+		top = bottom + THREAD_SIZE;
+	}
+
+	dump_mem("Stack: ", bottom, top);
+}
+
+static bool match_or_insert(unsigned long stackdata, unsigned long *history,
+			    size_t size, size_t count)
+{
+	size_t i;
+
+	if (count > size)
+		return false;
+
+	for (i = 0; i < count; i++) {
+		if (history[i] == stackdata)
+			return true;
+	}
+
+	history[i] = stackdata;
+	return false;
+}
+
+#define MAX_STACK_DEPTH 60
+
+static void show_stack_memory_classified(struct pt_regs *regs)
+{
+	unsigned long history[MAX_STACK_DEPTH];
+	unsigned long sp, sp_top, data;
+	char buffer[KSYM_SYMBOL_LEN];
+	size_t depth = 0, count = 0;
+
+	if (!regs || user_mode(regs))
+		return;
+
+	sp = kernel_stack_pointer(regs);
+	sp_top = (sp & ~(THREAD_SIZE - 1)) + THREAD_SIZE;
+
+	pr_emerg("Classified pointer on stack:\n");
+	for (; sp < sp_top && depth < MAX_STACK_DEPTH; sp += 2) {
+		if (probe_kernel_address((void *)sp, data))
+			break;
+
+		if (count >= ARRAY_SIZE(history)) {
+			pr_emerg("...\n");
+			break;
+		}
+
+		if (data && match_or_insert(data, history, ARRAY_SIZE(history),
+					    count))
+			continue;
+
+		snprint_memory_classifier(buffer, sizeof(buffer), data, false);
+		if (buffer[0]) {
+			pr_emerg(" 0x%lx %s\n", data, buffer);
+			count += 1;
+		}
+
+		depth += 1;
+	}
+}
+
 #ifdef CONFIG_PREEMPT
 #define S_PREEMPT " PREEMPT"
 #else
@@ -165,6 +300,9 @@ static int __die(const char *str, int err, struct pt_regs *regs)
 	show_regs(regs);
 
 	dump_kernel_instr(KERN_EMERG, regs);
+
+	dump_stack_mem(regs);
+	show_stack_memory_classified(regs);
 
 	return ret;
 }

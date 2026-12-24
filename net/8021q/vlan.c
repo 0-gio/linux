@@ -118,6 +118,8 @@ void unregister_vlan_dev(struct net_device *dev, struct list_head *head)
 	vlan_vid_del(real_dev, vlan->vlan_proto, vlan_id);
 }
 
+EXPORT_SYMBOL(unregister_vlan_dev);
+
 int vlan_check_real_dev(struct net_device *real_dev,
 			__be16 protocol, u16 vlan_id,
 			struct netlink_ext_ack *extack)
@@ -203,6 +205,8 @@ out_vid_del:
 	vlan_vid_del(real_dev, vlan->vlan_proto, vlan_id);
 	return err;
 }
+
+EXPORT_SYMBOL(register_vlan_dev);
 
 /*  Attach a VLAN device to a mac address (ie Ethernet Card).
  *  Returns 0 if the device was created or a negative error code otherwise.

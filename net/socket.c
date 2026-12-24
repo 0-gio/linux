@@ -103,6 +103,7 @@
 #include <linux/sockios.h>
 #include <net/busy_poll.h>
 #include <linux/errqueue.h>
+#include "ecnt_net.h"
 
 #ifdef CONFIG_NET_RX_BUSY_POLL
 unsigned int sysctl_net_busy_read __read_mostly;
@@ -408,7 +409,7 @@ struct file *sock_alloc_file(struct socket *sock, int flags, const char *dname)
 }
 EXPORT_SYMBOL(sock_alloc_file);
 
-static int sock_map_fd(struct socket *sock, int flags)
+int sock_map_fd(struct socket *sock, int flags)
 {
 	struct file *newfile;
 	int fd = get_unused_fd_flags(flags);
@@ -426,7 +427,7 @@ static int sock_map_fd(struct socket *sock, int flags)
 	put_unused_fd(fd);
 	return PTR_ERR(newfile);
 }
-
+EXPORT_SYMBOL(sock_map_fd);
 /**
  *	sock_from_file - Return the &socket bounded to @file.
  *	@file: file
@@ -1092,6 +1093,19 @@ static long sock_do_ioctl(struct net *net, struct socket *sock,
  *	what to do with it - that's up to the protocol still.
  */
 
+// #ifdef CONFIG_SMUX
+static DEFINE_MUTEX(smux_ioctl_mutex);
+static int (*smux_ioctl_hook)(void __user *arg);
+
+void smux_ioctl_set(int (*hook)(void __user *))
+{
+	mutex_lock(&smux_ioctl_mutex);
+	smux_ioctl_hook = hook;
+	mutex_unlock(&smux_ioctl_mutex);
+}
+EXPORT_SYMBOL(smux_ioctl_set);
+// #endif /* CONFIG_SMUX */
+
 static long sock_ioctl(struct file *file, unsigned cmd, unsigned long arg)
 {
 	struct socket *sock;
@@ -1099,6 +1113,9 @@ static long sock_ioctl(struct file *file, unsigned cmd, unsigned long arg)
 	void __user *argp = (void __user *)arg;
 	int pid, err;
 	struct net *net;
+#ifdef CONFIG_AVM_SK_TC_INDEX
+	unsigned long tc_index;
+#endif
 
 	sock = file->private_data;
 	sk = sock->sk;
@@ -1193,6 +1210,30 @@ static long sock_ioctl(struct file *file, unsigned cmd, unsigned long arg)
 						   cmd == SIOCGSTAMP_NEW,
 						   false);
 			break;
+#ifdef CONFIG_AVM_SK_TC_INDEX
+		case SIOCSET_TC_INDEX:
+			err = -EFAULT;
+			if (get_user(tc_index, (unsigned long __user *)argp))
+				break;
+			sock->sk->sk_tc_index = tc_index;
+			err = 0;
+			break;
+
+		case SIOCGET_TC_INDEX:
+			err = put_user(sock->sk->sk_tc_index, (unsigned long __user *)argp);
+			break;
+#endif
+			// #ifdef CONFIG_SMUX
+		case SIOCSIFSMUX:
+			err = -ENOPKG;
+			if (!smux_ioctl_hook)
+				request_module("smux");
+			mutex_lock(&smux_ioctl_mutex);
+			if (smux_ioctl_hook)
+				err = smux_ioctl_hook(argp);
+			mutex_unlock(&smux_ioctl_mutex);
+			break;
+			// #endif /* CONFIG_SMUX */
 		default:
 			err = sock_do_ioctl(net, sock, cmd, arg);
 			break;
@@ -1442,6 +1483,8 @@ int __sock_create(struct net *net, int family, int type, int protocol,
 	err = security_socket_post_create(sock, family, type, protocol, kern);
 	if (err)
 		goto out_sock_release;
+
+	ecnt_sock_create_inline_hook(sock);
 	*res = sock;
 
 	return 0;
@@ -1780,7 +1823,7 @@ int __sys_accept4(int fd, struct sockaddr __user *upeer_sockaddr,
 
 	fd_install(newfd, newfile);
 	err = newfd;
-
+	ecnt_sock_accept4_inline_hook(newsock);
 out_put:
 	fput_light(sock->file, fput_needed);
 out:

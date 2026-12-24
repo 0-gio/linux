@@ -60,6 +60,7 @@
 #include <net/flow_dissector.h>
 #include <linux/uaccess.h>
 #include <net/pkt_sched.h>
+#include "ecnt_eth.h"
 
 __setup("ether=", netdev_boot_setup);
 
@@ -377,6 +378,8 @@ void ether_setup(struct net_device *dev)
 	dev->tx_queue_len	= DEFAULT_TX_QUEUE_LEN;
 	dev->flags		= IFF_BROADCAST|IFF_MULTICAST;
 	dev->priv_flags		|= IFF_TX_SKB_SHARING;
+
+	ecnt_ether_setup_inline_hook(dev);
 
 	eth_broadcast_addr(dev->broadcast);
 

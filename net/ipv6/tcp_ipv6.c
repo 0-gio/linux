@@ -67,6 +67,9 @@
 #include <linux/scatterlist.h>
 
 #include <trace/events/tcp.h>
+#include "ecnt_net_ipv6.h"
+
+#include <avm/pa/avm_pa.h>
 
 static void	tcp_v6_send_reset(const struct sock *sk, struct sk_buff *skb);
 static void	tcp_v6_reqsk_send_ack(const struct sock *sk, struct sk_buff *skb,
@@ -1486,8 +1489,8 @@ ipv6_pktoptions:
 	return 0;
 }
 
-static void tcp_v6_fill_cb(struct sk_buff *skb, const struct ipv6hdr *hdr,
-			   const struct tcphdr *th)
+void tcp_v6_fill_cb(struct sk_buff *skb, const struct ipv6hdr *hdr,
+		    const struct tcphdr *th)
 {
 	/* This is tricky: we move IP6CB at its correct location into
 	 * TCP_SKB_CB(). It must be done after xfrm6_policy_check(), because
@@ -1552,7 +1555,12 @@ lookup:
 	if (!sk)
 		goto no_tcp_socket;
 
+	if (ECNT_RETURN_DROP == ecnt_dp_tcp_v6_rcv_inline_hook(sk, skb, (struct tcphdr *)th))
+		goto discard_it;
+
 process:
+	avm_pa_add_local_session(AVM_PA_NET_IP6_DEVINFO(net), skb, sk);
+
 	if (sk->sk_state == TCP_TIME_WAIT)
 		goto do_time_wait;
 
@@ -1888,13 +1896,16 @@ static void get_tcp6_sock(struct seq_file *seq, struct sock *sp, int i)
 	const struct in6_addr *dest, *src;
 	__u16 destp, srcp;
 	int timer_active;
+	int rx_queue;
+	int state;
 	unsigned long timer_expires;
 	const struct inet_sock *inet = inet_sk(sp);
 	const struct tcp_sock *tp = tcp_sk(sp);
 	const struct inet_connection_sock *icsk = inet_csk(sp);
 	const struct fastopen_queue *fastopenq = &icsk->icsk_accept_queue.fastopenq;
-	int rx_queue;
-	int state;
+
+	if (ECNT_RETURN == ecnt_get_tcp6_sock_inline_hook(seq, sp, i))
+		return;
 
 	dest  = &sp->sk_v6_daddr;
 	src   = &sp->sk_v6_rcv_saddr;

@@ -50,8 +50,10 @@ Possible debug options are::
 	U		User tracking (free and alloc)
 	T		Trace (please only use on single slabs)
 	A		Toggle failslab filter mark for the cache
+	L		A lightweight version of U
 	O		Switch debugging off for caches that would have
 			caused higher minimum slab orders
+	C		Cause a panic on detected memory corruption (red zone or poison)
 	-		Switch all debugging off (useful if the kernel is
 			configured with CONFIG_SLUB_DEBUG_ON)
 
@@ -362,6 +364,65 @@ c) Execute ``slabinfo-gnuplot.sh`` in '-t' mode, passing all of the
       in ``slabinfo -X >> FOO_STATS; sleep 1;`` case, using a ``-r
       40,60`` range will plot only samples collected between 40th and
       60th seconds).
+
+Store User Out-Of-Band
+======================
+
+The caches used for ``kmalloc`` have the unique condition, that object are
+naturally aligned if they have a power-of-two size. This alignment results in
+wasted memory, if one of the debug flags U or L is set. A slab then looks
+something like this::
+
+   +--------+-------------+------------+----------------+--------+-------------+------------+----
+   | object | track alloc | track free | ... wasted ... | object | track alloc | track free | ...
+   +--------+-------------+------------+----------------+--------+-------------+------------+----
+            |                                           |
+            alignment boundary                          alignment boundary
+
+While this may be acceptable for smaller object sizes like 64B, with increasing
+sizes the wasted memory becomes ~50%. For a 4kB object this is ~4kB unused
+space.
+
+To change this, the flag SLAB_STORE_USER_OOB marks an out-of-bounds tracking of
+this alloc and free information. This is only implemented for ``kmalloc`` caches
+and also only if neither red zone or poison are activated, since these two
+options destroy the alignment anyway.
+
+This mechanism splits the object memory and tracking information memory into two
+slabs::
+
+            alignment boundary
+            |
+            |        alignment boundary
+            |        |
+   +--------+--------+----
+   | object | object | ...
+   +--------+--------+----
+        |        |
+        |        +-----------------+
+        |                          |
+     +--+----------+            +--+----------+
+     |             |            |             |
+   +-------------+------------+-------------+------------+----
+   | track alloc | track free | track alloc | track free | ...
+   +-------------+------------+-------------+------------+----
+
+To efficiently connect each object to its tracking information, the ``freelist``
+of ``struct page`` is used. Instead of pointing to a free object of the slab, it
+now points to the array of tracking information with the previous free object
+pointer prepended::
+
+                   +---------------------+-------------+------------+----
+   ``freelist`` -> | free object pointer | track alloc | track free | ...
+                   +---------------------+-------------+------------+----
+
+The index of an object in its slab can then simply be used to access its
+tracking information in the out-of-bands bookkeeping. Since the bookkeeping
+memory is allocated once for the entire slab, no lock is needed during access.
+
+The changes to the semantic of the ``freelist`` pointer disallows the
+``cmpxchg_double_slab()`` / ``__cmpxchg_double_slab()``. Since this fast path is
+only available without SLAB_STORE_USER/SLAB_STORE_USER_LIGHT this is no problem.
 
 Christoph Lameter, May 30, 2007
 Sergey Senozhatsky, October 23, 2015

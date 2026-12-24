@@ -48,6 +48,8 @@
 #include <linux/uaccess.h>
 
 #include <linux/bpfilter.h>
+#include "ecnt_net_ipv4.h"
+#include <ecnt_hook/ecnt_hook_ppe.h>
 
 /*
  *	SOL_IP control messages.
@@ -236,6 +238,8 @@ void ip_cmsg_recv_offset(struct msghdr *msg, struct sock *sk,
 
 	if (flags & IP_CMSG_RECVFRAGSIZE)
 		ip_cmsg_recv_fragsize(msg, skb);
+
+	ecnt_ip_cmsg_recv_inline_hook(msg, skb, flags);
 }
 EXPORT_SYMBOL(ip_cmsg_recv_offset);
 
@@ -930,6 +934,16 @@ static int do_ip_setsockopt(struct sock *sk, int level,
 				break;
 		}
 
+		{
+			PPE_MULTICAST_INFO_t info;
+
+			memset(&info, 0, sizeof(PPE_MULTICAST_INFO_t));
+			info.proto = PPE_MULTICAST_PROTO_IPV4;
+			memmove(info.grp_addr, &(mreq.imr_multiaddr.s_addr), 4);
+
+			PPE_API_MULTICAST_SUBSCRIBE_GROUP(&info, (optname == IP_ADD_MEMBERSHIP) ? 1 : 0);
+		}
+
 		if (optname == IP_ADD_MEMBERSHIP)
 			err = ip_mc_join_group(sk, &mreq);
 		else
@@ -1191,6 +1205,8 @@ mc_msf_out:
 		err = -ENOPROTOOPT;
 		break;
 	}
+	ecnt_do_ip_setsockopt_inline_hook(sk, level, inet,
+					  optname, optval, optlen, &err);
 	release_sock(sk);
 	if (needs_rtnl)
 		rtnl_unlock();
@@ -1320,6 +1336,7 @@ static int do_ip_getsockopt(struct sock *sk, int level, int optname,
 	bool needs_rtnl = getsockopt_needs_rtnl(optname);
 	int val, err = 0;
 	int len;
+	int ret = 0;
 
 	if (level != SOL_IP)
 		return -EOPNOTSUPP;
@@ -1335,6 +1352,12 @@ static int do_ip_getsockopt(struct sock *sk, int level, int optname,
 	if (needs_rtnl)
 		rtnl_lock();
 	lock_sock(sk);
+	ret = ecnt_do_ip_getsockopt_inline_hook(sk, level, inet,
+						optname, optval, optlen, flags);
+	if (ECNT_CONTINUE != ret) {
+		release_sock(sk);
+		return (ECNT_RETURN == ret ? 0 : -EINVAL);
+	}
 
 	switch (optname) {
 	case IP_OPTIONS:

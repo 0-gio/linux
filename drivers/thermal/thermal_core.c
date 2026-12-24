@@ -22,6 +22,7 @@
 #include <net/netlink.h>
 #include <net/genetlink.h>
 #include <linux/suspend.h>
+#include <avm/enh/reboot_status.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/thermal.h>
@@ -335,6 +336,13 @@ static void handle_non_critical_trips(struct thermal_zone_device *tz, int trip)
  */
 static void thermal_emergency_poweroff_func(struct work_struct *work)
 {
+	/* Signal the bootloader to cool down before restarting,
+	 * even if the userspace was unable to shut down the system
+	 * fast enough, and generate a crash log.
+	 */
+	avm_set_reset_status(RS_TEMP_REBOOT);
+	panic("Userspace hang during thermal poweroff\n");
+
 	/*
 	 * We have reached here after the emergency thermal shutdown
 	 * Waiting period has expired. This means orderly_poweroff has
@@ -401,7 +409,7 @@ static void handle_critical_trips(struct thermal_zone_device *tz,
 			 * orderly_poweroff failure
 			 */
 			thermal_emergency_poweroff();
-			orderly_poweroff(true);
+			orderly_poweroff_with_reason(true, LINUX_REBOOT_REASON_THERMAL);
 			power_off_triggered = true;
 		}
 		mutex_unlock(&poweroff_lock);

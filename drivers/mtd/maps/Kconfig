@@ -256,6 +256,23 @@ config MTD_NETtel
 	help
 	  Support for flash chips on NETtel/SecureEdge/SnapGear boards.
 
+config MTD_TC3162
+	tristate "TrendChip TC3162/TC3262 MTD support"
+	depends on (MIPS_TC3162 || MIPS_TC3162U || MIPS_TC3262)
+	help
+	  Flash memory access on TrendChip TC3162 Boards
+
+config MTD_ECNT
+	tristate "ECONET MTD support"
+	depends on (ARCH_ECONET)
+	help
+	  Flash memory access on ECONET Boards
+
+config MTD_AIROHA
+	tristate "AIROHA MTD support"
+	help
+	  Say Y here to include support
+
 config MTD_LANTIQ
 	tristate "Lantiq SoC NOR support"
 	depends on LANTIQ
@@ -400,5 +417,17 @@ config MTD_PISMO
 	  and/or MTD_PLATRAM according to the devices on your module.
 
 	  When built as a module, it will be called pismo.ko
+
+config MTD_AVM_MTDRAM
+	bool "AVM mtdram driver"
+	select MTD_RAM
+	help
+	  This enables the AVM mtdram driver.
+
+	  This understands the commandline parameters mtdram1=<start>,<end> and
+	  mtdram=<name>,<start>,<end>. The former will provide an mtd device
+	  "update-image.0" which is backed by the phsyical mem area
+	  <start>-<end>. the latter will do the same but will use <name> as
+	  name.
 
 endmenu

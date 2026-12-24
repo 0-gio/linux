@@ -440,6 +440,10 @@ static int pppoe_rcv(struct sk_buff *skb, struct net_device *dev,
 	if (pskb_trim_rcsum(skb, len))
 		goto drop;
 
+	/*drop packect not for onu when pppoe-relay is on and session id is the same as ppp wan*/
+	if (strstr(dev->name, "nas") && memcmp(dev->dev_addr, eth_hdr(skb)->h_dest, ETH_ALEN))
+		goto drop;
+
 	ph = pppoe_hdr(skb);
 	pn = pppoe_pernet(dev_net(dev));
 
@@ -500,6 +504,10 @@ static int pppoe_disc_rcv(struct sk_buff *skb, struct net_device *dev,
 
 	ph = pppoe_hdr(skb);
 	if (ph->code != PADT_CODE)
+		goto abort;
+
+	/*drop PADT packect not for onu which will cause sock state ZOMBIE when pppoe-relay is on and session id is the same as ppp wan*/
+	if (strstr(dev->name, "nas") && memcmp(dev->dev_addr, eth_hdr(skb)->h_dest, ETH_ALEN))
 		goto abort;
 
 	pn = pppoe_pernet(dev_net(dev));

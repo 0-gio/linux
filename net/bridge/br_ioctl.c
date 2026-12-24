@@ -16,6 +16,7 @@
 #include <net/net_namespace.h>
 #include <linux/uaccess.h>
 #include "br_private.h"
+#include "ecnt_br.h"
 
 static int get_bridge_ifindices(struct net *net, int *indices, int num)
 {
@@ -116,6 +117,20 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	if (copy_from_user(args, rq->ifr_data, sizeof(args)))
 		return -EFAULT;
 
+	/*ecnt_old_dev_ioctl_inline_hook*/
+	/*case BRCTL_GET_BRIDGE_INFO , and case BRCTL_GET_PORT_INFO, have been moved to hook*/
+	/*any changes , be careful*/
+	{
+		int retval = 0;
+		int ecnt_ret = 0;
+		ecnt_ret = ecnt_old_dev_ioctl_inline_hook(br, rq, &retval);
+		if (ECNT_HOOK_ERROR == ecnt_ret)
+			return -EFAULT;
+		else if (ECNT_RETURN_DROP == ecnt_ret)
+			return 0;
+		else if (ECNT_RETURN == ecnt_ret)
+			return retval;
+	}
 	switch (args[0]) {
 	case BRCTL_ADD_IF:
 	case BRCTL_DEL_IF:

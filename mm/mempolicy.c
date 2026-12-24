@@ -1009,7 +1009,7 @@ struct page *alloc_new_node_page(struct page *page, unsigned long node)
 		return thp;
 	} else
 		return __alloc_pages_node(node, GFP_HIGHUSER_MOVABLE |
-						    __GFP_THISNODE, 0);
+						    __GFP_THISNODE, 0, _RET_IP_);
 }
 
 /*
@@ -2054,7 +2054,7 @@ static struct page *alloc_page_interleave(gfp_t gfp, unsigned order,
 {
 	struct page *page;
 
-	page = __alloc_pages(gfp, order, nid);
+	page = __alloc_pages(gfp, order, nid, _RET_IP_);
 	/* skip NUMA_INTERLEAVE_HIT counter update if numa stats is disabled */
 	if (!static_branch_likely(&vm_numa_stat_key))
 		return page;
@@ -2129,7 +2129,8 @@ alloc_pages_vma(gfp_t gfp, int order, struct vm_area_struct *vma,
 		if (!nmask || node_isset(hpage_node, *nmask)) {
 			mpol_cond_put(pol);
 			page = __alloc_pages_node(hpage_node,
-						gfp | __GFP_THISNODE, order);
+						gfp | __GFP_THISNODE, order,
+						_RET_IP_);
 
 			/*
 			 * If hugepage allocations are configured to always
@@ -2140,7 +2141,7 @@ alloc_pages_vma(gfp_t gfp, int order, struct vm_area_struct *vma,
 			if (!page && (gfp & __GFP_DIRECT_RECLAIM))
 				page = __alloc_pages_nodemask(gfp | __GFP_NORETRY,
 							order, hpage_node,
-							nmask);
+							nmask, _RET_IP_);
 
 			goto out;
 		}
@@ -2148,7 +2149,8 @@ alloc_pages_vma(gfp_t gfp, int order, struct vm_area_struct *vma,
 
 	nmask = policy_nodemask(gfp, pol);
 	preferred_nid = policy_node(gfp, pol, node);
-	page = __alloc_pages_nodemask(gfp, order, preferred_nid, nmask);
+	page = __alloc_pages_nodemask(gfp, order, preferred_nid, nmask,
+				      _RET_IP_);
 	mpol_cond_put(pol);
 out:
 	return page;
@@ -2187,7 +2189,8 @@ struct page *alloc_pages_current(gfp_t gfp, unsigned order)
 	else
 		page = __alloc_pages_nodemask(gfp, order,
 				policy_node(gfp, pol, numa_node_id()),
-				policy_nodemask(gfp, pol));
+				policy_nodemask(gfp, pol),
+				_RET_IP_);
 
 	return page;
 }

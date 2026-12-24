@@ -81,6 +81,9 @@
 #include <linux/scatterlist.h>
 
 #include <trace/events/tcp.h>
+#include "ecnt_net_ipv4.h"
+
+#include <avm/pa/avm_pa.h>
 
 #ifdef CONFIG_TCP_MD5SIG
 static int tcp_v4_md5_hash_hdr(char *md5_hash, const struct tcp_md5sig_key *key,
@@ -641,6 +644,9 @@ void __tcp_v4_send_check(struct sk_buff *skb, __be32 saddr, __be32 daddr)
 void tcp_v4_send_check(struct sock *sk, struct sk_buff *skb)
 {
 	const struct inet_sock *inet = inet_sk(sk);
+#if IS_ENABLED(CONFIG_TCSUPPORT_TSO_ENABLE)
+	ecnt_tcp_v4_send_check_inline_hook(skb, inet->inet_saddr, inet->inet_daddr);
+#endif
 
 	__tcp_v4_send_check(skb, inet->inet_saddr, inet->inet_daddr);
 }
@@ -1890,10 +1896,15 @@ int tcp_v4_rcv(struct sk_buff *skb)
 lookup:
 	sk = __inet_lookup_skb(&tcp_hashinfo, skb, __tcp_hdrlen(th), th->source,
 			       th->dest, sdif, &refcounted);
+	if (ECNT_RETURN_DROP == ecnt_tcp_v4_rcv_inline_hook(sk, skb, net, (struct iphdr *)iph, (struct tcphdr *)th))
+		goto discard_it;
+
 	if (!sk)
 		goto no_tcp_socket;
 
 process:
+	avm_pa_add_local_session(AVM_PA_NET_IP_DEVINFO(net), skb, sk);
+
 	if (sk->sk_state == TCP_TIME_WAIT)
 		goto do_time_wait;
 
@@ -2507,6 +2518,8 @@ static void get_tcp4_sock(struct sock *sk, struct seq_file *f, int i)
 		 */
 		rx_queue = max_t(int, READ_ONCE(tp->rcv_nxt) -
 				      READ_ONCE(tp->copied_seq), 0);
+
+	ecnt_get_tcp4_sock_inline_hook(sk, &src);
 
 	seq_printf(f, "%4d: %08X:%04X %08X:%04X %02X %08X:%08X %02X:%08lX "
 			"%08X %5u %8d %lu %d %pK %lu %lu %u %u %d",

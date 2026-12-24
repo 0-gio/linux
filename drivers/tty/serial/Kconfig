@@ -751,6 +751,17 @@ config SERIAL_CORE_CONSOLE
 config CONSOLE_POLL
 	bool
 
+config AVM_TTY_POLLING
+	bool "Support polling I/O for in-kernel users"
+	default y if AVM_PIGLET_DECT
+	select CONSOLE_POLL
+	help
+	  Enable polling support in tty drivers, bypassing the device files.
+	  This provides a synchronous interface for kernel code to directly access
+	  uart devices which have a driver that supports console polling.
+
+	  Currently, the avm piglet driver is the sole user of this interface.
+
 config SERIAL_MCF
 	bool "Coldfire serial support"
 	depends on COLDFIRE
@@ -1212,6 +1223,20 @@ config SERIAL_ALTERA_UART_CONSOLE
 	select SERIAL_EARLYCON
 	help
 	  Enable a Altera UART port to be the system console.
+
+config SERIAL_TC3162
+	bool "TC3162/TC3262 serial port support"
+	select SERIAL_CORE
+	depends on MIPS_TC3262
+
+config SERIAL_ECNT
+	bool "ECNT serial port 1 support"
+	select SERIAL_CORE
+	select SERIAL_CORE_CONSOLE
+	select SERIAL_EARLYCON
+	depends on (ARCH_ECONET)
+	help
+	  ECNT uart 1
 
 config SERIAL_IFX6X60
         tristate "SPI protocol driver for Infineon 6x60 modem (EXPERIMENTAL)"

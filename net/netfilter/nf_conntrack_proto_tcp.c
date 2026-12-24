@@ -31,6 +31,8 @@
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
+#include "ecnt_netfilter.h"
+
 /* "Be conservative in what you do,
     be liberal in what you accept from others."
     If it's non-zero, we mark only out of window RST segments as INVALID. */
@@ -614,6 +616,9 @@ static bool tcp_in_window(const struct nf_conn *ct,
 		 (in_recv_win ? 1 : 0),
 		 before(sack, receiver->td_end + 1),
 		 after(sack, receiver->td_end - MAXACKWINDOW(sender) - 1));
+
+	if (ECNT_RETURN == ecnt_tcp_in_window_inline_hook())
+		return true;
 
 	if (before(seq, sender->td_maxend + 1) &&
 	    in_recv_win &&

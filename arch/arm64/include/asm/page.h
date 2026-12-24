@@ -38,4 +38,8 @@ extern int pfn_valid(unsigned long);
 
 #include <asm-generic/getorder.h>
 
+#ifdef CONFIG_ARCH_ECONET
+#define ARCH_ZONE_DMA_BITS 30
+#endif
+
 #endif

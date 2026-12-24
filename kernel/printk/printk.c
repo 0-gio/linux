@@ -55,6 +55,7 @@
 #include <trace/events/initcall.h>
 #define CREATE_TRACE_POINTS
 #include <trace/events/printk.h>
+#include <avm/rte/rte.h>
 
 #include "console_cmdline.h"
 #include "braille.h"
@@ -92,6 +93,17 @@ EXPORT_SYMBOL_GPL(console_drivers);
  * circumstances, like after kernel panic happens.
  */
 int __read_mostly suppress_printk;
+
+/* AVM RTE extension for caller_id */
+#define PRINTK_CALLER_IRQ     0x80000000 /* Same as in mainline */
+#define PRINTK_CALLER_AVM_RTE 0x40000000
+#define PRINTK_CALLER_MASK  (PRINTK_CALLER_IRQ | PRINTK_CALLER_AVM_RTE)
+
+#define __avm_caller_char(id)			\
+	(((id) & PRINTK_CALLER_IRQ)     ? 'C' :	\
+	 ((id) & PRINTK_CALLER_AVM_RTE) ? 'F' :	\
+					  'T')
+#define __avm_caller_nr(id) ((id) & ~PRINTK_CALLER_MASK)
 
 #ifdef CONFIG_LOCKDEP
 static struct lockdep_map console_lock_dep_map = {
@@ -734,7 +746,8 @@ static ssize_t msg_print_ext_header(char *buf, size_t size,
 	u32 id = msg->caller_id;
 
 	snprintf(caller, sizeof(caller), ",caller=%c%u",
-		 id & 0x80000000 ? 'C' : 'T', id & ~0x80000000);
+		__avm_caller_char(id),
+		__avm_caller_nr(id));
 #else
 	caller[0] = '\0';
 #endif
@@ -1308,7 +1321,8 @@ static size_t print_caller(u32 id, char *buf)
 	char caller[12];
 
 	snprintf(caller, sizeof(caller), "%c%u",
-		 id & 0x80000000 ? 'C' : 'T', id & ~0x80000000);
+		__avm_caller_char(id),
+		__avm_caller_nr(id));
 	return sprintf(buf, "[%6s]", caller);
 }
 #else
@@ -1844,8 +1858,14 @@ static inline void printk_delay(void)
 
 static inline u32 printk_caller_id(void)
 {
+	BUILD_BUG_ON(PID_MAX_LIMIT > ~PRINTK_CALLER_MASK);
+
+	if (is_rte_context())
+		return PRINTK_CALLER_AVM_RTE + raw_smp_processor_id();
+
+	/* In Linux context, use unchanged upstream format */
 	return in_task() ? task_pid_nr(current) :
-		0x80000000 + raw_smp_processor_id();
+		PRINTK_CALLER_IRQ + raw_smp_processor_id();
 }
 
 /*
@@ -1976,6 +1996,7 @@ int vprintk_store(int facility, int level,
 			text += 2;
 		}
 	}
+	lflags |= LOG_CONT;
 
 	if (level == LOGLEVEL_DEFAULT)
 		level = default_message_loglevel;
@@ -2598,6 +2619,8 @@ void console_unblank(void)
  */
 void console_flush_on_panic(enum con_flush_mode mode)
 {
+	unsigned long timeout = USEC_PER_SEC;
+
 	/*
 	 * If someone else is holding the console lock, trylock will fail
 	 * and may_schedule may be set.  Ignore and proceed to unlock so
@@ -2605,7 +2628,9 @@ void console_flush_on_panic(enum con_flush_mode mode)
 	 * context and we don't want to get preempted while flushing,
 	 * ensure may_schedule is cleared.
 	 */
-	console_trylock();
+	while (!console_trylock() && timeout--)
+		udelay(1);
+
 	console_may_schedule = 0;
 
 	if (mode == CONSOLE_REPLAY_ALL) {

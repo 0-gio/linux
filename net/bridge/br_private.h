@@ -47,6 +47,8 @@ enum {
 
 /* Path to usermode spanning tree program */
 #define BR_STP_PROG	"/sbin/bridge-stp"
+#define UPNP_MCAST htonl(0xEFFFFFFA)
+#define MDNS_MCAST htonl(0xE00000FB)
 
 typedef struct bridge_id bridge_id;
 typedef struct mac_addr mac_addr;
@@ -61,7 +63,7 @@ struct mac_addr {
 	unsigned char	addr[ETH_ALEN];
 };
 
-#ifdef CONFIG_BRIDGE_IGMP_SNOOPING
+// #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 /* our own querier */
 struct bridge_mcast_own_query {
 	struct timer_list	timer;
@@ -85,7 +87,7 @@ struct bridge_mcast_stats {
 	struct br_mcast_stats mstats;
 	struct u64_stats_sync syncp;
 };
-#endif
+// #endif
 
 struct br_vlan_stats {
 	u64 rx_bytes;
@@ -179,6 +181,7 @@ enum {
 	BR_FDB_STICKY,
 	BR_FDB_ADDED_BY_USER,
 	BR_FDB_ADDED_BY_EXT_LEARN,
+	BR_FDB_DYNAMIC_LEARNED,
 };
 
 struct net_bridge_fdb_key {
@@ -200,11 +203,23 @@ struct net_bridge_fdb_entry {
 	unsigned long			used;
 
 	struct rcu_head			rcu;
+	u16 vlan;
 };
 
 #define MDB_PG_FLAGS_PERMANENT	BIT(0)
 #define MDB_PG_FLAGS_OFFLOAD	BIT(1)
 #define MDB_PG_FLAGS_FAST_LEAVE	BIT(2)
+
+#define IS_FDB_LOCAL(fdb) test_bit(BR_FDB_LOCAL, &(fdb)->flags)
+#define IS_FDB_STATIC(fdb) test_bit(BR_FDB_STATIC, &(fdb)->flags)
+
+/*IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SNOOPING) start*/
+struct net_bridge_mc_src_entry {
+	struct in_addr src;
+	struct in6_addr src6;
+	int filt_mode;
+};
+/*IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SNOOPING) end*/
 
 struct net_bridge_port_group {
 	struct net_bridge_port		*port;
@@ -215,6 +230,15 @@ struct net_bridge_port_group {
 	struct br_ip			addr;
 	unsigned char			eth_addr[ETH_ALEN] __aligned(2);
 	unsigned char			flags;
+	unsigned char state;
+	/*IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SNOOPING) start*/
+	unsigned long ageing_time;
+	int leave_count;
+	struct net_bridge_mc_src_entry src_entry; // for IGMPv3
+	unsigned char group_mac[6]; /*Multicast address*/
+	unsigned char host_mac[6]; /*host mac address*/
+	u8 version; // version = 4 or 6
+	/*IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SNOOPING) end*/
 };
 
 struct net_bridge_mdb_entry {
@@ -259,7 +283,7 @@ struct net_bridge_port {
 	struct kobject			kobj;
 	struct rcu_head			rcu;
 
-#ifdef CONFIG_BRIDGE_IGMP_SNOOPING
+	// #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	struct bridge_mcast_own_query	ip4_own_query;
 #if IS_ENABLED(CONFIG_IPV6)
 	struct bridge_mcast_own_query	ip6_own_query;
@@ -269,7 +293,14 @@ struct net_bridge_port {
 	struct timer_list		multicast_router_timer;
 	struct hlist_head		mglist;
 	struct hlist_node		rlist;
-#endif
+
+	/*IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SNOOPING) start*/
+	struct net_bridge_mc_src_entry src_entry; // for IGMPv3 temp
+	mac_addr macAddr;
+	mac_addr groupMacAddr;
+	u8 version; // version = 4 or 6;
+	/*IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SNOOPING) end*/
+	// #endif
 
 #ifdef CONFIG_SYSFS
 	char				sysfs_name[IFNAMSIZ];
@@ -369,13 +400,27 @@ struct net_bridge {
 
 	u8				group_addr[ETH_ALEN];
 
+	unsigned int igmpsnoop_max_group;
 	enum {
 		BR_NO_STP, 		/* no spanning tree */
 		BR_KERNEL_STP,		/* old STP in kernel */
 		BR_USER_STP,		/* new RSTP in userspace */
 	} stp_enabled;
 
-#ifdef CONFIG_BRIDGE_IGMP_SNOOPING
+	// #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
+
+	u8 multicast_disabled : 1;
+	u8 multicast_querier : 1;
+	u8 multicast_query_use_ifaddr : 1;
+	u8 has_ipv6_addr : 1;
+
+	/*IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SNOOPING) start*/
+	u8 quick_leave : 1;
+	/*IS_ENABLED(CONFIG_TCSUPPORT_IGMP_SNOOPING) end*/
+	/*IS_ENABLED(CONFIG_TCSUPPORT_SNOOPING_SEPERATION) start*/
+	u8 igmp_disabled : 1;
+	u8 mld_disabled : 1;
+	/*IS_ENABLED(CONFIG_TCSUPPORT_SNOOPING_SEPERATION) end*/
 
 	u32				hash_max;
 
@@ -410,7 +455,7 @@ struct net_bridge {
 	struct bridge_mcast_own_query	ip6_own_query;
 	struct bridge_mcast_querier	ip6_querier;
 #endif /* IS_ENABLED(CONFIG_IPV6) */
-#endif
+	// #endif
 
 	struct timer_list		hello_timer;
 	struct timer_list		tcn_timer;
@@ -418,6 +463,9 @@ struct net_bridge {
 	struct delayed_work		gc_work;
 	struct kobject			*ifobj;
 	u32				auto_cnt;
+
+	atomic_t			fdb_n_learned;
+	u32				fdb_max_learned;
 
 #ifdef CONFIG_NET_SWITCHDEV
 	int offload_fwd_mark;
@@ -429,10 +477,10 @@ struct br_input_skb_cb {
 	struct net_device *brdev;
 
 	u16 frag_max_size;
-#ifdef CONFIG_BRIDGE_IGMP_SNOOPING
+	// #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	u8 igmp;
 	u8 mrouters_only:1;
-#endif
+	// #endif
 	u8 proxyarp_replied:1;
 	u8 src_port_isolated:1;
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
@@ -449,11 +497,11 @@ struct br_input_skb_cb {
 
 #define BR_INPUT_SKB_CB(__skb)	((struct br_input_skb_cb *)(__skb)->cb)
 
-#ifdef CONFIG_BRIDGE_IGMP_SNOOPING
+// #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 # define BR_INPUT_SKB_CB_MROUTERS_ONLY(__skb)	(BR_INPUT_SKB_CB(__skb)->mrouters_only)
-#else
-# define BR_INPUT_SKB_CB_MROUTERS_ONLY(__skb)	(0)
-#endif
+// #else
+// # define BR_INPUT_SKB_CB_MROUTERS_ONLY(__skb)	(0)
+// #endif
 
 #define br_printk(level, br, format, args...)	\
 	printk(level "%s: " format, (br)->dev->name, ##args)
@@ -661,13 +709,14 @@ int br_ioctl_deviceless_stub(struct net *net, unsigned int cmd,
 			     void __user *arg);
 
 /* br_multicast.c */
-#ifdef CONFIG_BRIDGE_IGMP_SNOOPING
+#if 1 // CONFIG_BRIDGE_IGMP_SNOOPING
 int br_multicast_rcv(struct net_bridge *br, struct net_bridge_port *port,
 		     struct sk_buff *skb, u16 vid);
 struct net_bridge_mdb_entry *br_mdb_get(struct net_bridge *br,
 					struct sk_buff *skb, u16 vid);
 int br_multicast_add_port(struct net_bridge_port *port);
 void br_multicast_del_port(struct net_bridge_port *port);
+void br_multicast_del_pg(struct net_bridge *br, struct net_bridge_port_group *pg);
 void br_multicast_enable_port(struct net_bridge_port *port);
 void br_multicast_disable_port(struct net_bridge_port *port);
 void br_multicast_init(struct net_bridge *br);
@@ -712,6 +761,7 @@ void br_mdb_init(void);
 void br_mdb_uninit(void);
 void br_multicast_host_join(struct net_bridge_mdb_entry *mp, bool notify);
 void br_multicast_host_leave(struct net_bridge_mdb_entry *mp, bool notify);
+int ecnt_br_multicast_querier_exists(struct net_bridge *br, struct ethhdr *eth);
 
 #define mlock_dereference(X, br) \
 	rcu_dereference_protected(X, lockdep_is_held(&br->multicast_lock))
@@ -746,6 +796,9 @@ __br_multicast_querier_exists(struct net_bridge *br,
 static inline bool br_multicast_querier_exists(struct net_bridge *br,
 					       struct ethhdr *eth)
 {
+	if (ecnt_br_multicast_querier_exists(br, eth))
+		return true;
+
 	switch (eth->h_proto) {
 	case (htons(ETH_P_IP)):
 		return __br_multicast_querier_exists(br,

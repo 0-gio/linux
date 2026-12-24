@@ -93,6 +93,7 @@
 #include <linux/cache.h>
 #include <linux/rodata_test.h>
 #include <linux/jump_label.h>
+#include <linux/mtd/avm_mtd.h>
 
 #include <asm/io.h>
 #include <asm/setup.h>
@@ -101,6 +102,8 @@
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/initcall.h>
+#include <linux/libcompileoption.h>
+#include <ecnt_hook/ecnt_hook.h>
 
 static int kernel_init(void *);
 
@@ -579,6 +582,7 @@ asmlinkage __visible void __init start_kernel(void)
 	set_task_stack_end_magic(&init_task);
 	smp_setup_processor_id();
 	debug_objects_early_init();
+	init_compileoption_val();
 
 	cgroup_init_early();
 
@@ -696,6 +700,7 @@ asmlinkage __visible void __init start_kernel(void)
 
 	early_boot_irqs_disabled = false;
 	local_irq_enable();
+	ecnt_hook_init();
 
 	kmem_cache_init_late();
 
@@ -1212,4 +1217,6 @@ static noinline void __init kernel_init_freeable(void)
 	 */
 
 	integrity_load_keys();
+
+	avm_mtd_cleanup();
 }

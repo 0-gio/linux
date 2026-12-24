@@ -1029,6 +1029,7 @@ bool ipv6_chk_mcast_addr(struct net_device *dev, const struct in6_addr *group,
 	rcu_read_unlock();
 	return rv;
 }
+EXPORT_SYMBOL(ipv6_chk_mcast_addr);
 
 static void mld_gq_start_timer(struct inet6_dev *idev)
 {

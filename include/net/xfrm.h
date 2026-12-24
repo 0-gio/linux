@@ -249,6 +249,13 @@ struct xfrm_state {
 	struct xfrm_mode	inner_mode_iaf;
 	struct xfrm_mode	outer_mode;
 
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+	int alg_soe_support;
+	int soe_sa_id;
+	char soe_sa_create;
+	u32 soe_sa_dir;
+#endif
+
 	const struct xfrm_type_offload	*type_offload;
 
 	/* Security context */
@@ -1683,6 +1690,7 @@ int km_report(struct net *net, u8 proto, struct xfrm_selector *sel,
 	      xfrm_address_t *addr);
 
 void xfrm_input_init(void);
+void xfrm_output_init(void);
 int xfrm_parse_spi(struct sk_buff *skb, u8 nexthdr, __be32 *spi, __be32 *seq);
 
 void xfrm_probe_algs(void);

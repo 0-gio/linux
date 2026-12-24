@@ -49,6 +49,16 @@
 #include <uapi/linux/pkt_cls.h>
 #include <linux/hashtable.h>
 
+
+/* Do not include avm_pa.h to avoid include cycle. Since we can't determine
+ * the size here we reserve some space, including some extra space for future
+ * extensions without having to rebuild the world.
+ *
+ * avm_pa contains a BUILD_BUG_ON() in case the reserve is too small.
+ */
+#define AVM_PA_DEV_INFO_DEV_RESERVE 32
+struct avm_pa_dev_info;
+
 struct netpoll_info;
 struct device;
 struct phy_device;
@@ -336,11 +346,13 @@ struct napi_struct {
 	unsigned long		state;
 	int			weight;
 	unsigned long		gro_bitmask;
+	unsigned int gro_count;
 	int			(*poll)(struct napi_struct *, int);
 #ifdef CONFIG_NETPOLL
 	int			poll_owner;
 #endif
 	struct net_device	*dev;
+	struct sk_buff *gro_list;
 	struct gro_list		gro_hash[GRO_HASH_BUCKETS];
 	struct sk_buff		*skb;
 	struct list_head	rx_list; /* Pending GRO_NORMAL skbs */
@@ -432,6 +444,7 @@ typedef enum rx_handler_result rx_handler_result_t;
 typedef rx_handler_result_t rx_handler_func_t(struct sk_buff **pskb);
 
 void __napi_schedule(struct napi_struct *n);
+void napiComplete(struct napi_struct *n);
 void __napi_schedule_irqoff(struct napi_struct *n);
 
 static inline bool napi_disable_pending(struct napi_struct *n)
@@ -1291,12 +1304,10 @@ struct net_device_ops {
 						   struct neigh_parms *);
 	void			(*ndo_tx_timeout) (struct net_device *dev);
 
-	void			(*ndo_get_stats64)(struct net_device *dev,
-						   struct rtnl_link_stats64 *storage);
-	bool			(*ndo_has_offload_stats)(const struct net_device *dev, int attr_id);
-	int			(*ndo_get_offload_stats)(int attr_id,
-							 const struct net_device *dev,
-							 void *attr_data);
+	void (*ndo_get_stats64)(struct net_device *dev,
+				struct rtnl_link_stats64 *storage);
+	bool (*ndo_has_offload_stats)(const struct net_device *dev, int attr_id);
+	int (*ndo_get_offload_stats)(int attr_id, const struct net_device *dev, void *attr_data);
 	struct net_device_stats* (*ndo_get_stats)(struct net_device *dev);
 
 	int			(*ndo_vlan_rx_add_vid)(struct net_device *dev,
@@ -1962,6 +1973,7 @@ struct net_device {
 /*
  * Cache lines mostly used on receive path (including eth_type_trans())
  */
+	unsigned long last_rx;
 	/* Interface address info used in eth_type_trans() */
 	unsigned char		*dev_addr;
 
@@ -1986,6 +1998,13 @@ struct net_device {
 #ifdef CONFIG_RFS_ACCEL
 	struct cpu_rmap		*rx_cpu_rmap;
 #endif
+
+	/*
+	 * trans_start here is expensive for high speed devices on SMP,
+	 * please use netdev_queue->trans_start instead.
+	 */
+	unsigned long trans_start;
+
 	struct hlist_node	index_hlist;
 
 /*
@@ -2052,6 +2071,12 @@ struct net_device {
 		struct pcpu_dstats __percpu		*dstats;
 	};
 
+#ifdef CONFIG_AVM_PA
+	u8			avm_pa[AVM_PA_DEV_INFO_DEV_RESERVE];
+#define AVM_PA_DEVINFO(dev)	((struct avm_pa_dev_info *) (dev)->avm_pa)
+#else
+#define AVM_PA_DEVINFO(dev)	((struct avm_pa_dev_info *) NULL)
+#endif
 #if IS_ENABLED(CONFIG_GARP)
 	struct garp_port __rcu	*garp_port;
 #endif
@@ -2091,7 +2116,60 @@ struct net_device {
 	struct lock_class_key	qdisc_xmit_lock_key;
 	struct lock_class_key	addr_list_lock_key;
 	bool			proto_down;
+	u8 vlan_mode;
+	u16 tci;
+	u16 multicast_tci;
+	u8 ipversion;
+	struct list_head ext_mvlan_list;
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT) || IS_ENABLED(CONFIG_TCSUPPORT_OPENWRT_MULTI_WAN)
+#if IS_ENABLED(CONFIG_TCSUPPORT_PORTBIND) || IS_ENABLED(CONFIG_TCSUPPORT_OPENWRT_MULTI_WAN)
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_PORT_BIND) || IS_ENABLED(CONFIG_TCSUPPORT_OPENWRT_MULTI_WAN)
+	/*
+	** every bit indicate a group that this interface belongs to
+	** so a interface may belongs to 64 groups at most.
+	** add 32bit used for vxlan and l2tpvpn(reserved) interfaces.
+	*/
+	u32 bind_group[3];
+	/*
+	** bind index
+	** for lan interface, it record bind bridge mode wan interface's
+	** ifindex(0~63, user space defined), it equals group id
+	** in routing mode, this value must be 0
+	** for wan interface, it record wan interface's group id
+	*/
+	int bind_index;
+	/*
+	** every bit indicate a type that this interface belongs to,
+	** there are six kinds of type:
+	** IF_TYPE_WAN_ROUTE
+	** IF_TYPE_WAN_BRIDE
+	** IF_TYPE_LAN
+	** IF_TYPE_INTERNET
+	** IF_TYPE_OTHER
+	*/
+	u8 bind_type;
+#else
+	/*
+	** every bit indicate a group that this interface belongs to
+	** so a interface may belongs to 16 groups at most.
+	*/
+	u16 bind_group;
+#endif
+#endif
+#endif
 	unsigned		wol_enabled:1;
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_PPP_ONDEMAND)
+#define PPP_ONDEMAND_DOWN (1 << 0)
+#define PPP_ONDEMAND_UP (1 << 1)
+	int ppp_flags;
+#endif
+	unsigned int dev_flags;
+	/*
+	dev_flags bit0: IFF_IPVLAN_MASTER  1 << 0
+	dev_flags bit1: IFF_IPVLAN_SLAVE 1 << 1
+	dev_flags bit2: IFF_RSMUX  1 << 2
+	dev_flags bit3: IFF_OSMUX 1 << 3
+	*/
 };
 #define to_net_dev(d) container_of(d, struct net_device, dev)
 
@@ -2103,6 +2181,10 @@ static inline bool netif_elide_gro(const struct net_device *dev)
 }
 
 #define	NETDEV_ALIGN		32
+#define IFF_IPVLAN_MASTER 1 << 0
+#define IFF_IPVLAN_SLAVE 1 << 1
+#define IFF_RSMUX 1 << 2
+#define IFF_OSMUX 1 << 3
 
 static inline
 int netdev_get_prio_tc_map(const struct net_device *dev, u32 prio)
@@ -3706,7 +3788,8 @@ int netdev_rx_handler_register(struct net_device *dev,
 			       rx_handler_func_t *rx_handler,
 			       void *rx_handler_data);
 void netdev_rx_handler_unregister(struct net_device *dev);
-
+void set_avm_recvhook(int (*recvhook)(struct sk_buff *skb));
+void set_avm_early_recvhook(int (*recvhook)(struct sk_buff *skb));
 bool dev_valid_name(const char *name);
 static inline bool is_socket_ioctl_cmd(unsigned int cmd)
 {

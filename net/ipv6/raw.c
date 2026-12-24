@@ -58,6 +58,7 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/export.h>
+#include "ecnt_net_ipv6.h"
 
 #define	ICMPV6_HDRLEN	4	/* ICMPv6 header, RFC 4443 Section 2.1 */
 
@@ -511,6 +512,8 @@ static int rawv6_recvmsg(struct sock *sk, struct msghdr *msg, size_t len,
 							  inet6_iif(skb));
 		*addr_len = sizeof(*sin6);
 	}
+
+	arht_rawv6_recvmsg_inline_hook(sk, skb);
 
 	sock_recv_ts_and_drops(msg, sk, skb);
 

@@ -2611,7 +2611,7 @@ struct vmcs *alloc_vmcs_cpu(bool shadow, int cpu, gfp_t flags)
 	struct page *pages;
 	struct vmcs *vmcs;
 
-	pages = __alloc_pages_node(node, flags, vmcs_config.order);
+	pages = __alloc_pages_node(node, flags, vmcs_config.order, _RET_IP_);
 	if (!pages)
 		return NULL;
 	vmcs = page_address(pages);

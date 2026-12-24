@@ -420,31 +420,44 @@ void ctrl_alt_del(void)
 char poweroff_cmd[POWEROFF_CMD_PATH_LEN] = "/sbin/poweroff";
 static const char reboot_cmd[] = "/sbin/reboot";
 
-static int run_cmd(const char *cmd)
+static int run_cmd(const char *cmd, const char *reason)
 {
 	char **argv;
-	static char *envp[] = {
+	char *envp[] = {
 		"HOME=/",
 		"PATH=/sbin:/bin:/usr/sbin:/usr/bin",
+		NULL,
 		NULL
 	};
+	char *reason_env = NULL;
 	int ret;
 	argv = argv_split(GFP_KERNEL, cmd, NULL);
-	if (argv) {
-		ret = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_EXEC);
-		argv_free(argv);
-	} else {
+	if (!argv) {
 		ret = -ENOMEM;
+		goto fail_alloc_argv;
 	}
+	if (reason) {
+		reason_env = kasprintf(GFP_KERNEL, "REASON=%s", reason);
+		if (!reason_env) {
+			ret = -ENOMEM;
+			goto fail_alloc_reason;
+		}
+		envp[2] = reason_env;
+	}
+	ret = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_EXEC);
 
+	kfree(reason_env);
+fail_alloc_reason:
+	argv_free(argv);
+fail_alloc_argv:
 	return ret;
 }
 
-static int __orderly_reboot(void)
+static int __orderly_reboot(const char *reason)
 {
 	int ret;
 
-	ret = run_cmd(reboot_cmd);
+	ret = run_cmd(reboot_cmd, reason);
 
 	if (ret) {
 		pr_warn("Failed to start orderly reboot: forcing the issue\n");
@@ -455,11 +468,11 @@ static int __orderly_reboot(void)
 	return ret;
 }
 
-static int __orderly_poweroff(bool force)
+static int __orderly_poweroff(bool force, const char *reason)
 {
 	int ret;
 
-	ret = run_cmd(poweroff_cmd);
+	ret = run_cmd(poweroff_cmd, reason);
 
 	if (ret && force) {
 		pr_warn("Failed to start orderly shutdown: forcing the issue\n");
@@ -477,10 +490,11 @@ static int __orderly_poweroff(bool force)
 }
 
 static bool poweroff_force;
+static const char *poweroff_reason;
 
 static void poweroff_work_func(struct work_struct *work)
 {
-	__orderly_poweroff(poweroff_force);
+	__orderly_poweroff(poweroff_force, READ_ONCE(poweroff_reason));
 }
 
 static DECLARE_WORK(poweroff_work, poweroff_work_func);
@@ -488,36 +502,44 @@ static DECLARE_WORK(poweroff_work, poweroff_work_func);
 /**
  * orderly_poweroff - Trigger an orderly system poweroff
  * @force: force poweroff if command execution fails
+ * @reason: the reason for the poweroff, must be a string with static
+ *          lifetime or NULL
  *
  * This may be called from any context to trigger a system shutdown.
  * If the orderly shutdown fails, it will force an immediate shutdown.
  */
-void orderly_poweroff(bool force)
+void orderly_poweroff_with_reason(bool force, const char *reason)
 {
 	if (force) /* do not override the pending "true" */
 		poweroff_force = true;
+	WRITE_ONCE(poweroff_reason, reason);
 	schedule_work(&poweroff_work);
 }
-EXPORT_SYMBOL_GPL(orderly_poweroff);
+EXPORT_SYMBOL_GPL(orderly_poweroff_with_reason);
+
+static const char *reboot_reason;
 
 static void reboot_work_func(struct work_struct *work)
 {
-	__orderly_reboot();
+	__orderly_reboot(READ_ONCE(reboot_reason));
 }
 
 static DECLARE_WORK(reboot_work, reboot_work_func);
 
 /**
  * orderly_reboot - Trigger an orderly system reboot
+ * @reason: the reason for the reboot, must be a string with static
+ *          lifetime or NULL
  *
  * This may be called from any context to trigger a system reboot.
  * If the orderly reboot fails, it will force an immediate reboot.
  */
-void orderly_reboot(void)
+void orderly_reboot_with_reason(const char *reason)
 {
+	WRITE_ONCE(reboot_reason, reason);
 	schedule_work(&reboot_work);
 }
-EXPORT_SYMBOL_GPL(orderly_reboot);
+EXPORT_SYMBOL_GPL(orderly_reboot_with_reason);
 
 static int __init reboot_setup(char *str)
 {

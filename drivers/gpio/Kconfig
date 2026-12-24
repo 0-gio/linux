@@ -96,6 +96,24 @@ config GPIO_74XX_MMIO
 	    8 bits:	74244 (Input), 74273 (Output)
 	    16 bits:	741624 (Input), 7416374 (Output)
 
+config GPIO_AIROHA
+	tristate "Airoha GPIO support"
+	depends on ARCH_ECONET
+	default ARCH_ECONET
+	select GPIO_GENERIC
+	select GPIOLIB_IRQCHIP
+	help
+	  Say Y or M here to support the GPIO controller block on the
+	  Airoha EN7523 SoC. It supports two banks of 32 GPIOs.
+
+config SGPIO_AIROHA
+	tristate "Airoha SGPIO support"
+	depends on ARCH_ECONET
+	default ARCH_ECONET
+	help
+	  Say Y or M here to support the SGPIO controller block on the
+	  Airoha SoC.
+
 config GPIO_ALTERA
 	tristate "Altera GPIO"
 	depends on OF_GPIO
@@ -199,6 +217,16 @@ config GPIO_EM
 	depends on (ARCH_EMEV2 || COMPILE_TEST) && OF_GPIO
 	help
 	  Say yes here to support GPIO on Renesas Emma Mobile SoCs.
+
+config GPIO_EN7523
+	tristate "Airoha GPIO support"
+	depends on ARCH_ECONET
+	default ARCH_ECONET
+	select GPIO_GENERIC
+	select GPIOLIB_IRQCHIP
+	help
+	  Say Y or M here to support the GPIO controller block on the
+	  Airoha EN7523 SoC. It supports two banks of 32 GPIOs.
 
 config GPIO_EP93XX
 	def_bool y
@@ -1481,6 +1509,18 @@ config GPIO_VIPERBOARD
 	  of the module parameters.
 
 endmenu
+
+config GPIO_AGGREGATOR
+	tristate "GPIO Aggregator"
+	help
+	  Say yes here to enable the GPIO Aggregator, which provides a way to
+	  aggregate existing GPIO lines into a new virtual GPIO chip.
+	  This can serve the following purposes:
+	    - Assign permissions for a collection of GPIO lines to a user,
+	    - Export a collection of GPIO lines to a virtual machine,
+	    - Provide a generic driver for a GPIO-operated device in an
+	      industrial control context, to be operated from userspace using
+	      the GPIO chardev interface.
 
 config GPIO_MOCKUP
 	tristate "GPIO Testing Driver"

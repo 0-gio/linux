@@ -77,8 +77,17 @@ void ctrl_alt_del(void);
 #define POWEROFF_CMD_PATH_LEN	256
 extern char poweroff_cmd[POWEROFF_CMD_PATH_LEN];
 
-extern void orderly_poweroff(bool force);
-extern void orderly_reboot(void);
+extern void orderly_poweroff_with_reason(bool force, const char *reason);
+extern void orderly_reboot_with_reason(const char *reason);
+
+static inline void orderly_poweroff(bool force)
+{
+	orderly_poweroff_with_reason(force, NULL);
+}
+static inline void orderly_reboot(void)
+{
+	orderly_reboot_with_reason(NULL);
+}
 
 /*
  * Emergency restart, callable from an interrupt handler.

@@ -1842,7 +1842,7 @@ static __net_init int inet_init_net(struct net *net)
 #endif
 
 	/* Some igmp sysctl, whose values are always used */
-	net->ipv4.sysctl_igmp_max_memberships = 20;
+	net->ipv4.sysctl_igmp_max_memberships = 200;
 	net->ipv4.sysctl_igmp_max_msf = 10;
 	/* IGMP reports for link-local multicast groups are enabled by default */
 	net->ipv4.sysctl_igmp_llm_reports = 1;
@@ -1979,6 +1979,8 @@ static int __init inet_init(void)
 	 */
 
 	ip_init();
+
+	ip_input_init();
 
 	/* Initialise per-cpu ipv4 mibs */
 	if (init_ipv4_mibs())

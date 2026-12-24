@@ -21,6 +21,9 @@
 #include <linux/rculist.h>
 #include "br_private.h"
 #include "br_private_tunnel.h"
+#include "ecnt_br.h"
+
+extern int (*ecnt_br_map_link_local_packet_handle_hook)(struct sk_buff *skb);
 
 static int
 br_netif_receive_skb(struct net *net, struct sock *sk, struct sk_buff *skb)
@@ -73,6 +76,24 @@ static int br_pass_frame_up(struct sk_buff *skb)
 		       br_netif_receive_skb);
 }
 
+static int br_handle_1905_frame(struct net *net, struct sock *sk, struct sk_buff *skb)
+{
+	struct net_bridge_port *p = br_port_get_rcu(skb->dev);
+	struct net_bridge *br;
+
+	if (!p || p->state == BR_STATE_DISABLED)
+		goto drop;
+
+	br = p->br;
+	BR_INPUT_SKB_CB(skb)->brdev = br->dev;
+	br_pass_frame_up(skb);
+out:
+	return 0;
+drop:
+	kfree_skb(skb);
+	goto out;
+}
+
 /* note: already called with rcu_read_lock */
 int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
@@ -83,6 +104,7 @@ int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb
 	bool local_rcv, mcast_hit = false;
 	struct net_bridge *br;
 	u16 vid = 0;
+	int ret = 0;
 
 	if (!p || p->state == BR_STATE_DISABLED)
 		goto drop;
@@ -90,12 +112,21 @@ int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb
 	if (!br_allowed_ingress(p->br, nbp_vlan_group_rcu(p), skb, &vid))
 		goto out;
 
+	ret = ecnt_br_handle_frame_finish_inline_hook(skb, vid);
+
+	if (ECNT_RETURN_DROP == ret) {
+		goto drop;
+	}
 	nbp_switchdev_frame_mark(p, skb);
 
 	/* insert into forwarding database after filtering to avoid spoofing */
 	br = p->br;
-	if (p->flags & BR_LEARNING)
-		br_fdb_update(br, p, eth_hdr(skb)->h_source, vid, false);
+	if (p->flags & BR_LEARNING) {
+		if (0 == ecnt_br_input_is_igmp_icmpv6_inline_hook(skb)) {
+			br_fdb_update(br, p, eth_hdr(skb)->h_source, vid, false);
+			ecnt_br_fdb_set_vlan_inline_hook(br, eth_hdr(skb)->h_source, vid, skb);
+		}
+	}
 
 	local_rcv = !!(br->dev->flags & IFF_PROMISC);
 	if (is_multicast_ether_addr(eth_hdr(skb)->h_dest)) {
@@ -136,6 +167,9 @@ int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb
 	switch (pkt_type) {
 	case BR_PKT_MULTICAST:
 		mdst = br_mdb_get(br, skb, vid);
+
+		ecnt_br_multicast_recover_vlan_inline_hook(skb);
+
 		if ((mdst || BR_INPUT_SKB_CB_MROUTERS_ONLY(skb)) &&
 		    br_multicast_querier_exists(br, eth_hdr(skb))) {
 			if ((mdst && mdst->host_joined) ||
@@ -155,15 +189,23 @@ int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb
 		break;
 	}
 
+	if (ECNT_RETURN == arht_br_pass_frame_up_inline_hook(skb, pkt_type)) {
+		return br_pass_frame_up(skb);
+	}
+
 	if (dst) {
 		unsigned long now = jiffies;
 
 		if (test_bit(BR_FDB_LOCAL, &dst->flags))
 			return br_pass_frame_up(skb);
 
-		if (now != dst->used)
-			dst->used = now;
-		br_forward(dst->dst, skb, local_rcv, false);
+		if (dst->dst && ECNT_CONTINUE != arht_br_handle_frame_finish_forward_inline_hook(skb, skb->dev, dst->dst->dev)) {
+			br_flood(br, skb, pkt_type, local_rcv, false);
+		} else {
+			if (now != dst->used)
+				dst->used = now;
+			br_forward(dst->dst, skb, local_rcv, false);
+		}
 	} else {
 		if (!mcast_hit)
 			br_flood(br, skb, pkt_type, local_rcv, false);
@@ -190,14 +232,19 @@ static void __br_handle_local_finish(struct sk_buff *skb)
 	/* check if vlan is allowed, to avoid spoofing */
 	if ((p->flags & BR_LEARNING) &&
 	    !br_opt_get(p->br, BROPT_NO_LL_LEARN) &&
-	    br_should_learn(p, skb, &vid))
+	    br_should_learn(p, skb, &vid)) {
 		br_fdb_update(p->br, p, eth_hdr(skb)->h_source, vid, false);
+		ecnt_br_fdb_set_vlan_inline_hook(p->br, eth_hdr(skb)->h_source, vid, skb);
+	}
 }
 
 /* note: already called with rcu_read_lock */
 static int br_handle_local_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
-	__br_handle_local_finish(skb);
+	struct net_bridge_port *p = br_port_get_rcu(skb->dev);
+
+	if (p->state != BR_STATE_DISABLED)
+		__br_handle_local_finish(skb);
 
 	/* return 1 to signal the okfn() was called so it's ok to use the skb */
 	return 1;
@@ -331,6 +378,11 @@ rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 				goto forward;
 		}
 
+		if (ecnt_br_map_link_local_packet_handle_hook) {
+			if (ECNT_CONTINUE != ecnt_br_map_link_local_packet_handle_hook(skb)) {
+				return RX_HANDLER_CONSUMED;
+			}
+		}
 		/* The else clause should be hit when nf_hook():
 		 *   - returns < 0 (drop/error)
 		 *   - returns = 0 (stolen/nf_queue)
@@ -347,12 +399,31 @@ rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 
 forward:
 	switch (p->state) {
+	case BR_STATE_DISABLED:
+		if (ether_addr_equal(p->br->dev->dev_addr, dest))
+			skb->pkt_type = PACKET_HOST;
+
+		if (NF_HOOK(NFPROTO_BRIDGE, NF_BR_PRE_ROUTING,
+			    dev_net(skb->dev), NULL, skb, skb->dev, NULL,
+			    br_handle_local_finish) == 1) {
+			return RX_HANDLER_PASS;
+		}
+		break;
+
 	case BR_STATE_FORWARDING:
+		ecnt_br_input_state_forward_inline_hook(skb);
+		/* fall through */ // do not delete the note for executing the next case
 	case BR_STATE_LEARNING:
 		if (ether_addr_equal(p->br->dev->dev_addr, dest))
 			skb->pkt_type = PACKET_HOST;
 
 		return nf_hook_bridge_pre(skb, pskb);
+	case BR_STATE_BLOCKING:
+		if (skb->protocol == htons(0x893a) && skb->data[2] == 0 && skb->data[3] == 0)
+			NF_HOOK(NFPROTO_BRIDGE, NF_BR_PRE_ROUTING, dev_net(skb->dev), NULL, skb, skb->dev, NULL, br_handle_1905_frame);
+		else
+			kfree_skb(skb);
+		break;
 	default:
 drop:
 		kfree_skb(skb);

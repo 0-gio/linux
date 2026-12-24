@@ -16,6 +16,7 @@
 #define VLAN_HLEN	4		/* The additional bytes required by VLAN
 					 * (in addition to the Ethernet header)
 					 */
+#define VLAN_ETH_ALEN 6 /* Octets in one ethernet addr	 */
 #define VLAN_ETH_HLEN	18		/* Total octets in header.	 */
 #define VLAN_ETH_ZLEN	64		/* Min. octets in frame sans FCS */
 
@@ -221,6 +222,10 @@ extern void vlan_vids_del_by_dev(struct net_device *dev,
 				 const struct net_device *by_dev);
 
 extern bool vlan_uses_dev(const struct net_device *dev);
+/* export for vlan_gtk when create/delete vlan dev */
+extern int register_vlan_dev(struct net_device *dev, struct netlink_ext_ack *extack);
+extern void unregister_vlan_dev(struct net_device *dev, struct list_head *head);
+extern void vlan_setup(struct net_device *dev);
 
 #else
 static inline struct net_device *

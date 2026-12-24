@@ -7,14 +7,13 @@
 
 #include <linux/types.h>
 #include <linux/fs.h>
+#include <linux/ecnt_proc_fs.h>
 
 struct proc_dir_entry;
 struct seq_file;
 struct seq_operations;
 
 #ifdef CONFIG_PROC_FS
-
-typedef int (*proc_write_t)(struct file *, char *, size_t);
 
 extern void proc_root_init(void);
 extern void proc_flush_task(struct task_struct *);

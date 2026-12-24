@@ -65,8 +65,10 @@
 #include <net/inet_common.h>
 #include <net/dsfield.h>
 #include <net/l3mdev.h>
+#include <avm/pa/avm_pa.h>
 
 #include <linux/uaccess.h>
+#include "ecnt_net_ipv6.h"
 
 /*
  *	The ICMP socket(s). This is the most convenient way to flow control
@@ -539,7 +541,7 @@ void icmp6_send(struct sk_buff *skb, u8 type, u8 code, __u32 info,
 	fl6.flowi6_uid = sock_net_uid(net, NULL);
 	fl6.mp_hash = rt6_multipath_hash(net, &fl6, skb, NULL);
 	security_skb_classify_flow(skb, flowi6_to_flowi(&fl6));
-
+	ecnt_icmp6_send_inline_hook(&fl6, code);
 	sk = icmpv6_xmit_lock(net);
 	if (!sk)
 		goto out_bh_enable;
@@ -874,6 +876,8 @@ static int icmpv6_rcv(struct sk_buff *skb)
 	type = hdr->icmp6_type;
 
 	ICMP6MSGIN_INC_STATS(dev_net(dev), idev, type);
+
+	avm_pa_add_local_session(AVM_PA_NET_IP6_DEVINFO(dev_net(skb->dev)), skb, NULL);
 
 	switch (type) {
 	case ICMPV6_ECHO_REQUEST:
