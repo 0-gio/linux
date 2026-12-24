@@ -28,7 +28,7 @@
  * memzero again.
  */
 
-ENTRY(memset)
+ENTRY(arm_memset)
 	ands	r3, r0, #3		@ 1 unaligned?
 	bne	1b			@ 1
 /*
@@ -124,4 +124,4 @@ ENTRY(memset)
 	tst	r2, #1
 	strneb	r1, [r0], #1
 	mov	pc, lr
-ENDPROC(memset)
+ENDPROC(arm_memset)
