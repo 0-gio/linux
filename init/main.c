@@ -69,6 +69,16 @@ extern int irda_device_init(void);
 #include <asm/smp.h>
 #endif
 
+
+#if defined(CONFIG_MIPS_AVALANCHE_ADAM2) || defined (CONFIG_MIPS_AVALANCHE_PSPBOOT)
+#include <asm/avalanche/generic/adam2_env.h> 
+#endif
+
+#if defined(CONFIG_MIPS_SANGAM)
+#include <asm/avalanche/generic/avalanche_misc.h>
+#endif
+
+
 /*
  * Versions of gcc older than that listed below may actually compile
  * and link okay, but the end product can have subtle run time bugs.
@@ -107,6 +117,8 @@ extern void ecard_init(void);
 extern void ipc_init(void);
 #endif
 
+
+
 /*
  * Boot command-line arguments
  */
@@ -115,6 +127,10 @@ extern void ipc_init(void);
 
 extern void time_init(void);
 extern void softirq_init(void);
+
+#ifdef CONFIG_CPU_XSCALE
+extern int xscale_locking_init(void);
+#endif
 
 int rows, cols;
 
@@ -195,6 +211,7 @@ static struct dev_name_struct {
 	{ "scd",     0x0b00 },
 	{ "mcd",     0x1700 },
 	{ "cdu535",  0x1800 },
+	{ "gdrom",   0xFA00 },
 	{ "sonycd",  0x1800 },
 	{ "aztcd",   0x1d00 },
 	{ "cm206cd", 0x2000 },
@@ -539,6 +556,9 @@ static void rest_init(void)
  *	Activate the first processor.
  */
 
+#if defined(CONFIG_MIPS) && defined(CONFIG_NEW_TIME_C)
+extern void calibrate_mips_counter(void);
+#endif
 asmlinkage void __init start_kernel(void)
 {
 	char * command_line;
@@ -551,6 +571,7 @@ asmlinkage void __init start_kernel(void)
 	lock_kernel();
 	printk(linux_banner);
 	setup_arch(&command_line);
+
 	printk("Kernel command line: %s\n", saved_command_line);
 	parse_options(command_line);
 	trap_init();
@@ -581,6 +602,9 @@ asmlinkage void __init start_kernel(void)
 	kmem_cache_init();
 	sti();
 	calibrate_delay();
+#if defined(CONFIG_MIPS) && defined(CONFIG_NEW_TIME_C)
+	calibrate_mips_counter();
+#endif
 #ifdef CONFIG_BLK_DEV_INITRD
 	if (initrd_start && !initrd_below_start_ok &&
 			initrd_start < min_low_pfn << PAGE_SHIFT) {
@@ -592,6 +616,14 @@ asmlinkage void __init start_kernel(void)
 	mem_init();
 	kmem_cache_sizes_init();
 	pgtable_cache_init();
+
+	/*
+	 * This is called early on so that all drivers/subsystems
+	 * can do cache/tlb
+	 */
+#ifdef CONFIG_CPU_XSCALE
+	xscale_locking_init();
+#endif
 
 	mempages = num_physpages;
 
@@ -725,6 +757,7 @@ static void __init do_basic_setup(void)
 	tc_init();
 #endif
 
+	
 	/* Networking initialization needs a process context */ 
 	sock_init();
 
@@ -740,8 +773,14 @@ static void __init do_basic_setup(void)
 #endif
 }
 
+
+#ifdef CONFIG_BLK_DEV_RAM
 extern void rd_load(void);
+#endif /* CONFIG_BLK_DEV_RAM */
+
+#ifdef CONFIG_BLK_DEV_INITRD
 extern void initrd_load(void);
+#endif /* CONFIG_BLK_DEV_INITRD */
 
 /*
  * Prepare the namespace - decide what/where to mount, load ramdisks, etc.
@@ -764,6 +803,11 @@ static void prepare_namespace(void)
 	else
 #endif
 	rd_load();
+#endif
+
+
+#if defined(CONFIG_MIPS_AVALANCHE_SOC) 
+ ROOT_DEV = name_to_kdev_t("/dev/mtdblock/0");
 #endif
 
 	/* Mount the root filesystem.. */
@@ -796,6 +840,7 @@ static void prepare_namespace(void)
 #endif
 }
 
+
 static int init(void * unused)
 {
 	lock_kernel();
@@ -824,11 +869,27 @@ static int init(void * unused)
 	 * trying to recover a really broken machine.
 	 */
 
+#if defined(CONFIG_MIPS_SANGAM)
+    {
+        int envs = 0;
+        while (envs < MAX_INIT_ARGS && envp_init[envs]) envs++;
+        if (envs < MAX_INIT_ARGS) {
+            static char reset_status[] = "reset_status=0";
+            reset_status[13] = avalanche_get_sys_last_reset_status() + 0x30;
+            envp_init[envs] = reset_status;
+            envp_init[envs+1] = NULL;
+        }
+    }
+#endif
+    
 	if (execute_command)
 		execve(execute_command,argv_init,envp_init);
 	execve("/sbin/init",argv_init,envp_init);
 	execve("/etc/init",argv_init,envp_init);
 	execve("/bin/init",argv_init,envp_init);
 	execve("/bin/sh",argv_init,envp_init);
+#if defined(CONFIG_MIPS_AVALANCHE_ADAM2) || defined(CONFIG_MIPS_AVALANCHE_PSPBOOT)
+	adam2_env_set_variable("crash", ""); 
+#endif
 	panic("No init found.  Try passing init= option to kernel.");
 }

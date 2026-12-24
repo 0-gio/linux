@@ -20,7 +20,8 @@
 # ifdef CONFIG_BLK_DEV_IDEPCI
 #define MAX_HWIFS	10
 # else
-#define MAX_HWIFS	6
+/* #define MAX_HWIFS	6 BRO: FIXME */ 
+#define MAX_HWIFS	1
 # endif
 #endif
 

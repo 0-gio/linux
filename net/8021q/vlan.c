@@ -256,6 +256,7 @@ int unregister_802_1Q_vlan_device(const char *vlan_IF_name)
 		return -EINVAL;
 	}
 }
+EXPORT_SYMBOL(unregister_802_1Q_vlan_device);
 
 /*  Attach a VLAN device to a mac address (ie Ethernet Card).
  *  Returns the device that was created, or NULL if there was
@@ -459,6 +460,7 @@ out_put_dev:
 out_ret_null:
 	return NULL;
 }
+EXPORT_SYMBOL(register_802_1Q_vlan_device);
 
 static int vlan_device_event(struct notifier_block *unused, unsigned long event, void *ptr)
 {
