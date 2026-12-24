@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# vim: set autoread filetype=make:
+#
+# Auto-generated at 1.141.1.16-release_smart24-v1.141.16
+# while generating for brcm6764
+#
+ARCH = arm
+export ARCH
+
+CROSS_COMPILE = arm-buildroot-linux-gnueabi-
+export CROSS_COMPILE
+CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
+export CONFIG_CROSS_COMPILE
+
+# Disable auto-vcs mark (e.g. "+" for not-tagged versions)
+override LOCALVERSION = $()
+export LOCALVERSION
+
+INSTALL_HDR_PATH = ../filesystem/
+INSTALL_MOD_PATH = ../filesystem/
+INSTALL_MOD_STRIP =
+
+override INSTALL_HDR_PATH := $(INSTALL_HDR_PATH)
+override INSTALL_MOD_PATH := $(INSTALL_MOD_PATH)
+export INSTALL_HDR_PATH INSTALL_MOD_PATH
+
+EXTRA_CFLAGS = 
+
+export AVM_KCONFIG_CONFIG = avm/conf/linux-4.19.brcm6764
+
+# Enable reproducibility by setting 'reproducibility' to any nonempty value;
+# defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
+# where used to create the officially delivered F!OS kernel.
+#reproducibility = yes
+
+ifneq ($(reproducibility),)
+export SOURCE_DATE_EPOCH = 1750150731
+export KBUILD_BUILD_USER = kbuild-team
+export KBUILD_BUILD_HOST = core.avm.de
+export KBUILD_BUILD_TIMESTAMP = 2025-06-17
+endif
+# INC_BCMDRIVER_PATH is exported because it is included in $(kernelvariables_extra)
+override INC_BCMDRIVER_PATH := brcm_sdk/targets/963138BGWV_FB7569/fs.build/bcmdrivers/
+export INC_BCMDRIVER_PATH
+
+# BUILD_ETHTOOL is exported because it is included in $(kernelvariables_extra)
+override BUILD_ETHTOOL := y
+export BUILD_ETHTOOL
+
+# CXX is exported because it is included in $(kernelvariables_extra)
+override CXX := arm-buildroot-linux-gnueabi-g++
+export CXX
+
+# INC_UTILS_PATH is exported because it is included in $(kernelvariables_extra)
+override INC_UTILS_PATH := brcm_sdk/shared/opensource/utils
+export INC_UTILS_PATH
+
+# INC_FLASH_PATH is exported because it is included in $(kernelvariables_extra)
+override INC_FLASH_PATH := 
+export INC_FLASH_PATH
+
+# INC_SPI_PATH is exported because it is included in $(kernelvariables_extra)
+override INC_SPI_PATH := 
+export INC_SPI_PATH
+
+# BRCM_BOARD is exported because it is included in $(kernelvariables_extra)
+override BRCM_BOARD := bcm963xx
+export BRCM_BOARD
+
+# BRCM_CHIP is exported because it is included in $(kernelvariables_extra)
+override BRCM_CHIP := 6764
+export BRCM_CHIP
+
+# SHARED_DIR is exported because it is included in $(kernelvariables_extra)
+override SHARED_DIR := brcm_sdk/shared
+export SHARED_DIR
+
+# REL_INC_BRCMSHARED_PUB_PATH is exported because it is included in $(kernelvariables_extra)
+override REL_INC_BRCMSHARED_PUB_PATH := brcm_sdk/shared/opensource/include
+export REL_INC_BRCMSHARED_PUB_PATH
+
+# REL_INC_BRCMSHARED_PRIV_PATH is exported because it is included in $(kernelvariables_extra)
+override REL_INC_BRCMSHARED_PRIV_PATH := brcm_sdk/shared/broadcom/include
+export REL_INC_BRCMSHARED_PRIV_PATH
+
+# REL_INC_BRCMDRIVER_PRIV_PATH is exported because it is included in $(kernelvariables_extra)
+override REL_INC_BRCMDRIVER_PRIV_PATH := brcm_sdk/bcmdrivers/broadcom/include
+export REL_INC_BRCMDRIVER_PRIV_PATH
+
+# REL_INC_BRCMDRIVER_PUB_PATH is exported because it is included in $(kernelvariables_extra)
+override REL_INC_BRCMDRIVER_PUB_PATH := brcm_sdk/bcmdrivers/opensource/include
+export REL_INC_BRCMDRIVER_PUB_PATH
+
+# REL_BRCMDRIVERS_DIR is exported because it is included in $(kernelvariables_extra)
+override REL_BRCMDRIVERS_DIR := brcm_sdk/bcmdrivers
+export REL_BRCMDRIVERS_DIR
+
+# INC_BRCMBOARDPARMS_PATH is exported because it is included in $(kernelvariables_extra)
+override INC_BRCMBOARDPARMS_PATH := brcm_sdk/shared/opensource/boardparms
+export INC_BRCMBOARDPARMS_PATH
+
+# INC_BRCMSHARED_PUB_PATH is exported because it is included in $(kernelvariables_extra)
+override INC_BRCMSHARED_PUB_PATH := brcm_sdk/shared/opensource/include
+export INC_BRCMSHARED_PUB_PATH
+
+# BCM_KF is exported because it is included in $(kernelvariables_extra)
+override BCM_KF := y
+export BCM_KF
+
