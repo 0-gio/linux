@@ -841,6 +841,7 @@ struct net_device
 /*
  * One part is mostly used on xmit path (device)
  */
+	void			*priv;	/* wzy: pointer to br2684_dev for SINGLE_PVC_MULTI_CONNECT, 28Apr12 */
 	/* These may be needed for future network-power-down code. */
 
 	/*

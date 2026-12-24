@@ -23,9 +23,148 @@
 #include <linux/netfilter_ipv4.h>
 #include <linux/netfilter/x_tables.h>
 
+#undef CONFIG_INCLUDE_FULLCONE
+
+#define CONFIG_INCLUDE_FULLCONE
+
+#if defined(CONFIG_INCLUDE_FULLCONE)
+#include <net/netfilter/nf_conntrack.h>
+#include <net/netfilter/nf_conntrack_core.h>
+#include <net/netfilter/nf_conntrack_helper.h>
+#include <net/netfilter/nf_nat.h>
+#include <net/netfilter/nf_nat_rule.h>
+#include <net/netfilter/nf_nat_helper.h>
+#endif /* CONFIG_INCLUDE_FULLCONE */
+
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Netfilter Core Team <coreteam@netfilter.org>");
 MODULE_DESCRIPTION("Xtables: automatic-address SNAT");
+
+#if defined(CONFIG_INCLUDE_FULLCONE)
+/****************************************************************************/
+static void bcm_nat_expect(struct nf_conn *ct,
+			   struct nf_conntrack_expect *exp)
+{
+	struct nf_nat_range range;
+
+	/* This must be a fresh one. */
+	BUG_ON(ct->status & IPS_NAT_DONE_MASK);
+
+	/* Change src to where new ct comes from */
+	range.flags = IP_NAT_RANGE_MAP_IPS;
+	range.min_ip = range.max_ip =
+		ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u3.ip;
+	nf_nat_setup_info(ct, &range, IP_NAT_MANIP_SRC);
+	 
+	/* For DST manip, map port here to where it's expected. */
+	range.flags = (IP_NAT_RANGE_MAP_IPS | IP_NAT_RANGE_PROTO_SPECIFIED);
+	range.min = range.max = exp->saved_proto;
+	range.min_ip = range.max_ip = exp->saved_ip;
+	nf_nat_setup_info(ct, &range, IP_NAT_MANIP_DST);
+}
+
+/****************************************************************************/
+static int bcm_nat_help(struct sk_buff *pskb, unsigned int protoff,
+			struct nf_conn *ct, enum ip_conntrack_info ctinfo)
+{
+	int dir = CTINFO2DIR(ctinfo);
+	struct nf_conn_help *help = nfct_help(ct);
+	struct nf_conntrack_expect *exp;
+	
+	if (dir != IP_CT_DIR_ORIGINAL || help->expecting[NF_CT_EXPECT_CLASS_DEFAULT])
+		return NF_ACCEPT;
+
+	pr_debug("bcm_nat: packet[%d bytes] %u.%u.%u.%u:%hu->%u.%u.%u.%u:%hu, "
+	       "reply: %u.%u.%u.%u:%hu->%u.%u.%u.%u:%hu\n",
+	       pskb->len,
+	       NIPQUAD(ct->tuplehash[dir].tuple.src.u3.ip),
+	       ntohs(ct->tuplehash[dir].tuple.src.u.udp.port),
+	       NIPQUAD(ct->tuplehash[dir].tuple.dst.u3.ip),
+	       ntohs(ct->tuplehash[dir].tuple.dst.u.udp.port),
+	       NIPQUAD(ct->tuplehash[!dir].tuple.src.u3.ip),
+	       ntohs(ct->tuplehash[!dir].tuple.src.u.udp.port),
+	       NIPQUAD(ct->tuplehash[!dir].tuple.dst.u3.ip),
+	       ntohs(ct->tuplehash[!dir].tuple.dst.u.udp.port));
+	
+	/* Create expect */
+	if ((exp = nf_ct_expect_alloc(ct)) == NULL)
+		return NF_ACCEPT;
+
+	nf_ct_expect_init(exp, NF_CT_EXPECT_CLASS_DEFAULT, AF_INET, NULL,
+				 &ct->tuplehash[!dir].tuple.dst.u3,
+				 IPPROTO_UDP, NULL,
+				 &ct->tuplehash[!dir].tuple.dst.u.udp.port);
+	exp->flags = NF_CT_EXPECT_PERMANENT;
+	exp->saved_ip = ct->tuplehash[dir].tuple.src.u3.ip;
+	exp->saved_proto.udp.port = ct->tuplehash[dir].tuple.src.u.udp.port;
+	exp->dir = !dir;
+	exp->expectfn = bcm_nat_expect;
+
+	/* Setup expect */
+	nf_ct_expect_related(exp);
+	pr_debug("bcm_nat: expect setup\n");
+
+	return NF_ACCEPT;
+}
+
+/****************************************************************************/
+static const struct nf_conntrack_expect_policy fullcone_exp_policy __read_mostly = {
+		.max_expected   = 1000,
+		.timeout        = 240,
+};
+
+static struct nf_conntrack_helper nf_conntrack_helper_bcm_nat __read_mostly = {
+	.hnode = {NULL, NULL},
+	.name = "BCM-NAT",
+	.me = THIS_MODULE,
+	.expect_policy = &fullcone_exp_policy,
+	.tuple.src.l3num = AF_INET,
+	.tuple.dst.protonum = IPPROTO_UDP,
+	.help = bcm_nat_help,
+};
+
+/****************************************************************************/
+static inline int find_exp(u_int32_t ip, u_int16_t port, struct nf_conn *ct)
+{
+	struct net *net = nf_ct_net(ct);
+	struct nf_conntrack_expect * exp;
+	struct nf_conntrack_tuple tuple;
+
+	memset(&tuple, 0, sizeof(tuple));
+	tuple.dst.u3.ip = ip;
+	tuple.dst.u.tcp.port = port;
+	tuple.dst.protonum = ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum;
+
+	exp = nf_ct_expect_find_get(net, &tuple);
+	if (exp && exp->master == ct)
+		return 1;
+	return 0;
+}
+
+/****************************************************************************/
+static inline struct nf_conntrack_expect *find_fullcone_exp(struct nf_conn *ct)
+{
+	struct net *net = nf_ct_net(ct);
+	struct nf_conntrack_expect * exp;
+	struct hlist_node *n;
+	struct nf_conntrack_tuple * tp =
+		&ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
+	unsigned int h;
+
+	for (h = 0; h < nf_ct_expect_hsize; h++)
+	{
+		hlist_for_each_entry_rcu(exp, n, &net->ct.expect_hash[h], hnode) {
+			if (exp->saved_ip == tp->src.u3.ip &&
+			    exp->saved_proto.all == tp->src.u.all &&
+			    exp->tuple.dst.protonum == tp->dst.protonum &&
+			    exp->tuple.src.u3.ip == 0 &&
+			    exp->tuple.src.u.udp.port == 0)
+				return exp;
+		}
+	}
+	return NULL;
+}
+#endif /* CONFIG_INCLUDE_FULLCONE */
 
 /* FIXME: Multiple targets. --RR */
 static bool masquerade_tg_check(const struct xt_tgchk_param *par)
@@ -77,6 +216,63 @@ masquerade_tg(struct sk_buff *skb, const struct xt_target_param *par)
 	}
 
 	nat->masq_index = par->out->ifindex;
+
+#if defined(CONFIG_INCLUDE_FULLCONE)
+	if (mr->range[0].min_ip != 0 /* nat_mode == full cone */
+		&& nfct_help(ct) == NULL
+	    && ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum ==
+	    IPPROTO_UDP) {
+		unsigned int ret;
+		u_int16_t minport;
+		u_int16_t maxport;
+		struct nf_conntrack_expect *exp;
+
+		pr_debug("bcm_nat: need full cone NAT\n");
+
+		/* Choose port */
+		read_lock_bh(&nf_conntrack_lock);
+		exp = find_fullcone_exp(ct);
+		if (exp) {
+			minport = maxport = exp->tuple.dst.u.udp.port;
+			pr_debug("bcm_nat: existing mapped port = %hu\n",
+			       ntohs(minport));
+		} else { /* no previous expect */
+			u_int16_t newport, tmpport;
+			
+			minport = mr->range[0].min.all == 0? 
+				ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.
+				u.udp.port : mr->range[0].min.all;
+			maxport = mr->range[0].max.all == 0? 
+				htons(65535) : mr->range[0].max.all;
+			for (newport = ntohs(minport),tmpport = ntohs(maxport); 
+			     newport <= tmpport; newport++) {
+			     	if (!find_exp(newsrc, htons(newport), ct)) {
+					pr_debug("bcm_nat: new mapped port = "
+					       "%hu\n", newport);
+					minport = maxport = htons(newport);
+					break;
+				}
+			}
+		}
+		read_unlock_bh(&nf_conntrack_lock);
+
+		newrange = ((struct nf_nat_range)
+			{ mr->range[0].flags | IP_NAT_RANGE_MAP_IPS |
+			  IP_NAT_RANGE_MAP_IPS, newsrc, newsrc,
+			  {.udp = {minport}}, {.udp = {maxport}}});
+	
+		/* Set ct helper */
+		ret = nf_nat_setup_info(ct, &newrange, IP_NAT_MANIP_SRC);
+		if (ret == NF_ACCEPT) {
+			struct nf_conn_help *help;
+			help = nf_ct_helper_ext_add(ct, GFP_ATOMIC);
+			if (help)
+				rcu_assign_pointer(help->helper, &nf_conntrack_helper_bcm_nat);
+			pr_debug("bcm_nat: helper set\n");
+		}
+		return ret;
+	}
+#endif /* CONFIG_INCLUDE_FULLCONE */
 
 	/* Transfer from original range. */
 	newrange = ((struct nf_nat_range)

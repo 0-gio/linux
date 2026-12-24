@@ -603,6 +603,25 @@ config NETFILTER_XT_TARGET_TCPMSS
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
+
+#yangxv added 2012.3
+config NETFILTER_XT_TARGET_TRIGGER 
+    tristate '"Port Trigger" target support'   
+    depends on NETFILTER_ADVANCED && NF_NAT 
+    help     
+      To compile it as a module, choose M here.  If unsure, say Y. 
+       
+config NETFILTER_XT_MATCH_MASSURL 
+    tristate '"massurl" match support'   
+    depends on NETFILTER_XTABLES 
+    help     
+      This option adds a 'massurl' match 
+ 
+      To compile it as a module, choose M here.  If unsure, say Y.
+
+#end added 
+
+
 config NETFILTER_XT_TARGET_TCPOPTSTRIP
 	tristate '"TCPOPTSTRIP" target support (EXPERIMENTAL)'
 	depends on EXPERIMENTAL

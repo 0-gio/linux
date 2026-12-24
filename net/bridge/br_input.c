@@ -16,6 +16,9 @@
 #include <linux/etherdevice.h>
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
+#ifdef CONFIG_TP_IGMP_SNOOPING
+#include "br_igmp.h"
+#endif
 
 #if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
 extern int brnf_filter_pre_routing_enable;
@@ -78,6 +81,11 @@ int br_handle_frame_finish(struct sk_buff *skb)
 	if (is_multicast_ether_addr(dest)) {
 		br->dev->stats.multicast++;
 		skb2 = skb;
+#ifdef CONFIG_TP_IGMP_SNOOPING
+		br_igmp_process_info(br, skb);
+		if (br_igmp_mc_forward(br, skb, dest, 1, 1))				
+			skb = NULL;
+#endif	
 	} else if ((dst = __br_fdb_get(br, dest)) && dst->is_local) {
 		skb2 = skb;
 		/* Do not forward the packet since it's local. */
@@ -88,7 +96,10 @@ int br_handle_frame_finish(struct sk_buff *skb)
 		skb2 = skb_clone(skb, GFP_ATOMIC);
 
 	if (skb2)
+	{
 		br_pass_frame_up(br, skb2);
+	}
+
 
 	if (skb) {
 		if (dst)

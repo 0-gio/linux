@@ -1,1 +1,1 @@
-obj-$(CONFIG_IFX_ATM)	+= ifxmips_atm/
+../../../../../target/linux/ltqcpe/files/drivers/atm/Makefile.ifx

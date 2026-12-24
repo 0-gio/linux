@@ -85,13 +85,28 @@ struct br2684_vcc {
 	unsigned copies_needed, copies_failed;
 };
 
+#ifdef SINGLE_PVC_MULTI_CONNECT
+#include "../bridge/br_private.h" /* wzy: for __br_fdb_get() 18Apr12 */
+
+struct net_devext {
+    struct list_head list;
+    struct net_device net_dev;
+    struct net_device_stats stats;
+    enum br2684_payload payload;
+};
+#endif /* SINGLE_PVC_MULTI_CONNECT */
+
+
 #ifdef CONFIG_WAN_VLAN_SUPPORT
 extern struct wan_vlan_struct;
 uint32_t g_br2684_tag_vlan_enable;
 #endif
 struct br2684_dev {
 	struct net_device *net_dev;
-	struct list_head br2684_devs;
+#ifdef SINGLE_PVC_MULTI_CONNECT
+	struct list_head net_devexts;	/* 横向链表, 相同PVC */
+#endif /* SINGLE_PVC_MULTI_CONNECT */
+	struct list_head br2684_devs;	/* 纵向链表, 不同PVC */
 	int number;
 	struct list_head brvccs;	/* one device <=> one vcc (before xmas) */
 	int mac_was_set;
@@ -114,7 +129,11 @@ static LIST_HEAD(br2684_devs);
 
 static inline struct br2684_dev *BRPRIV(const struct net_device *net_dev)
 {
+#ifdef SINGLE_PVC_MULTI_CONNECT	/* wzy: modify at 28Apr12 */
+	return (struct br2684_dev *) net_dev->priv;
+#else
 	return (struct br2684_dev *)netdev_priv(net_dev);
+#endif /* #if 0 */
 }
 
 static inline struct net_device *list_entry_brdev(const struct list_head *le)
@@ -297,11 +316,28 @@ int br2684_remove_vlan_tag_rcv( struct sk_buff *skb, struct br2684_dev *brdev, i
 }
 #endif
 
+#ifdef SINGLE_PVC_MULTI_CONNECT
+static inline struct net_devext *EXTPRIV(const struct net_device *net_dev)
+{
+	return (struct net_devext *) net_dev->atalk_ptr;
+}
+
+static inline struct net_device *list_entry_devext(const struct list_head *le)
+{
+	return &(list_entry(le, struct net_devext, list)->net_dev);
+}
+#endif /* SINGLE_PVC_MULTI_CONNECT */
+
 /* Caller should hold read_lock(&devs_lock) */
 static struct net_device *br2684_find_dev(const struct br2684_if_spec *s)
 {
 	struct list_head *lh;
 	struct net_device *net_dev;
+#ifdef SINGLE_PVC_MULTI_CONNECT
+	struct br2684_dev *brdev;
+	struct net_device *ext_net_dev;
+	struct list_head *lh_dev_ext;
+#endif /* SINGLE_PVC_MULTI_CONNECT */
 	switch (s->method) {
 	case BR2684_FIND_BYNUM:
 		list_for_each(lh, &br2684_devs) {
@@ -312,9 +348,22 @@ static struct net_device *br2684_find_dev(const struct br2684_if_spec *s)
 		break;
 	case BR2684_FIND_BYIFNAME:
 		list_for_each(lh, &br2684_devs) {
-			net_dev = list_entry_brdev(lh);
+			net_dev = list_entry_brdev(lh);	/* major node for each PVC list */
 			if (!strncmp(net_dev->name, s->spec.ifname, IFNAMSIZ))
 				return net_dev;
+#ifdef SINGLE_PVC_MULTI_CONNECT
+			brdev = net_dev->priv;
+			if(!list_empty(&(brdev->net_devexts)))
+			{
+				list_for_each(lh_dev_ext, &(brdev->net_devexts)) 
+				{
+					ext_net_dev = list_entry_devext(lh_dev_ext);	/* ext node for current PVC list */
+					if (!strncmp(ext_net_dev->name, s->spec.ifname, IFNAMSIZ))
+						return ext_net_dev;
+				}
+			}
+#endif /* SINGLE_PVC_MULTI_CONNECT */
+
 		}
 		break;
 	}
@@ -337,6 +386,115 @@ static void br2684_pop(struct atm_vcc *vcc, struct sk_buff *skb)
 		netif_wake_queue(net_dev);
 
 }
+
+
+#ifdef SINGLE_PVC_MULTI_CONNECT
+/*print the interface name for each devs in list br2684_devs and list net_devexts*/
+static void br2684_print_dev(void)
+{
+	struct list_head *lh_br2684_dev;
+	struct list_head *lh_dev_ext;
+	struct net_device *net_dev;
+	struct br2684_dev *cur_br2684_dev;
+	struct net_devext *cur_dev_ext;
+	int i;
+
+	i				= 1;
+	cur_br2684_dev	= NULL;
+	cur_dev_ext		= NULL;
+	lh_br2684_dev	= NULL;
+	lh_dev_ext		= NULL;
+
+	
+	printk("%s  %s           %s\n", "index", "if_name", "if_mac");
+	list_for_each(lh_br2684_dev, &br2684_devs) 
+	{
+		net_dev = list_entry_brdev(lh_br2684_dev);
+		cur_br2684_dev = BRPRIV(net_dev);
+		if(list_empty(&(cur_br2684_dev->net_devexts)))/* is there any extend if */
+		{
+			short vpi = 0;
+			int vci = 0;
+			struct br2684_vcc *vcc = pick_outgoing_vcc(NULL, cur_br2684_dev);
+			if (vcc)
+			{
+				vpi = vcc->atmvcc->vpi;
+				vci = vcc->atmvcc->vci;
+			}
+
+			printk("%d      %s       %02x:%02x:%02x:%02x:%02x:%02x    (%d/%d)\n", 
+				i, net_dev->name, 
+				(net_dev->dev_addr)[0], /* big endin */
+				(net_dev->dev_addr)[1], 
+				(net_dev->dev_addr)[2], 
+				(net_dev->dev_addr)[3], 
+				(net_dev->dev_addr)[4], 
+				(net_dev->dev_addr)[5],
+				vpi, vci);
+			i++;	
+		}
+		else
+		{
+			short vpi = 0;
+			int vci = 0;
+			struct br2684_vcc *vcc = pick_outgoing_vcc(NULL, cur_br2684_dev);
+			if (vcc)
+			{
+				vpi = vcc->atmvcc->vpi;
+				vci = vcc->atmvcc->vci;
+			}
+
+			printk("%d      %s       %02x:%02x:%02x:%02x:%02x:%02x    (%d/%d)\n", 
+				i, net_dev->name, 
+				(net_dev->dev_addr)[0], /* big endin */
+				(net_dev->dev_addr)[1], 
+				(net_dev->dev_addr)[2], 
+				(net_dev->dev_addr)[3], 
+				(net_dev->dev_addr)[4], 
+				(net_dev->dev_addr)[5],
+				vpi, vci);
+			i++;
+			list_for_each(lh_dev_ext, &(cur_br2684_dev->net_devexts)) 
+			{
+				net_dev = list_entry_devext(lh_dev_ext);
+				printk("  %d    %s     %02x:%02x:%02x:%02x:%02x:%02x\n", 
+					i, net_dev->name, 
+					(net_dev->dev_addr)[0], 
+					(net_dev->dev_addr)[1], 
+					(net_dev->dev_addr)[2], 
+					(net_dev->dev_addr)[3], 
+					(net_dev->dev_addr)[4], 
+					(net_dev->dev_addr)[5]);
+				i++;
+			}
+		}
+	}
+	printk("\n");
+}
+
+static void printSkbuff(struct sk_buff *skb)
+{
+	{
+		unsigned char * pdata = skb->data - ETH_HLEN;
+		int i = 1;
+		
+		printk("\nzxmdebug br2684 skbuf data:\n");
+		while(pdata != skb->tail)
+		{
+			printk("%02x ", *pdata);
+			if (i%16 == 0)
+			{
+				printk("\n");
+			}
+			i++;
+			pdata++;
+		}
+		printk("\n");
+	}
+}
+#endif /* SINGLE_PVC_MULTI_CONNECT */
+
+
 /*
  * Send a packet out a particular vcc.  Not to useful right now, but paves
  * the way for multiple vcc's per itf.  Returns true if we can send,
@@ -412,7 +570,8 @@ static int br2684_xmit_vcc(struct sk_buff *skb, struct net_device *dev,
 	ATM_SKB(skb)->atm_options = atmvcc->atm_options;
 	dev->stats.tx_packets++;
 	dev->stats.tx_bytes += skb->len;
-	atmvcc->send(atmvcc, skb);
+
+	atmvcc->send(atmvcc, skb);		/* wzy:  28Apr12 */
 
 	if (!atm_may_send(atmvcc, 0)) {
 		netif_stop_queue(brvcc->device);
@@ -627,6 +786,14 @@ static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 	struct br2684_vcc *brvcc = BR2684_VCC(atmvcc);
 	struct net_device *net_dev = brvcc->device;
 	struct br2684_dev *brdev = BRPRIV(net_dev);
+#ifdef SINGLE_PVC_MULTI_CONNECT
+	struct list_head *lh;
+	struct net_device * net_dev_ext;
+	struct net_devext *devext;
+	struct sk_buff * skb2;
+	//struct net_device * net_dev_match = NULL;
+	unsigned char *dstAddr;
+#endif /* SINGLE_PVC_MULTI_CONNECT */
 
 	pr_debug("br2684_push\n");
 
@@ -728,6 +895,152 @@ static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 	/* sigh, interface is down? */
 	if (unlikely(!(net_dev->flags & IFF_UP)))
 		goto dropped;
+
+#ifdef SINGLE_PVC_MULTI_CONNECT
+		dstAddr = skb->mac_header;
+	
+		if(list_empty(&brdev->net_devexts)) 
+		{
+			/* brdev */skb->dev->stats.rx_packets++;
+			/* brdev */skb->dev->stats.rx_bytes += skb->len;
+			memset(ATM_SKB(skb), 0, sizeof(struct atm_skb_data));
+	
+			netif_rx(skb);
+		}
+		else
+		{
+			if(dstAddr[0] & 1)
+			{			
+				/* 对每个net_devext都发送一份skb的拷贝 */
+				list_for_each(lh, &brdev->net_devexts)
+				{
+					net_dev_ext = list_entry_devext(lh);
+					devext = EXTPRIV(net_dev_ext);
+					skb2 = skb_copy(skb, GFP_ATOMIC);
+					if (NULL == skb2)
+					{
+						continue;
+					}
+					skb2->dev = net_dev_ext;
+					skb2->pkt_type = PACKET_HOST;
+	
+					devext->stats.rx_packets++;
+					devext->stats.rx_bytes += skb2->len;
+					memset(ATM_SKB(skb2), 0, sizeof(struct atm_skb_data));
+					//printk("zxmdebug 2 ===> broadcast. Ext netdevice: %s\n", (skb2->dev)->name);
+					netif_rx(skb2);
+				}
+				/* brdev */skb->dev->stats.rx_packets++;
+				/* brdev */skb->dev->stats.rx_bytes += skb->len;
+				memset(ATM_SKB(skb), 0, sizeof(struct atm_skb_data));
+				//printk("zxmdebug 2 ===> broadcast. netdevice: %s\n", (skb->dev)->name);
+				netif_rx(skb);		/* 这里不需要更新skb->dev吗? */
+			}
+			else
+			{			
+				struct net_bridge_fdb_entry *fdb = NULL;
+				struct net_bridge *br = NULL;
+				int isPktTxed = 0;//发给Bridge:1，发给Router:2
+	
+				/* 第一个循环，将数据包优先发给路由接口 */
+				list_for_each(lh, &brdev->net_devexts)
+				{
+					net_dev_ext = list_entry_devext(lh);
+					//printk("zxmdebug 3 ===> %s\n", net_dev_ext->name);
+					devext = EXTPRIV(net_dev_ext);
+	
+					/* 匹配主接口或者从接口的mac地址 */
+					if(!memcmp(dstAddr, net_dev_ext->dev_addr, ETH_ALEN)) 
+					{
+						skb->dev = net_dev_ext;
+						skb->pkt_type = PACKET_HOST;
+						/* brdev */skb->dev->stats.rx_packets++;
+						/* brdev */skb->dev->stats.rx_bytes += skb->len;
+						memset(ATM_SKB(skb), 0, sizeof(struct atm_skb_data));
+						//printk("zxmdebug 5 ===> mac equal. netdevice: %s\n", (skb->dev)->name);
+						netif_rx(skb);
+						isPktTxed = 2;
+						break;	
+					}
+				}
+	
+				/* 没有匹配到路由接口，匹配桥接口 */
+				if (0 == isPktTxed)
+				{
+					list_for_each(lh, &brdev->net_devexts)
+					{
+						net_dev_ext = list_entry_devext(lh);
+						//printk("zxmdebug 6 ===> %s\n", net_dev_ext->name);
+						devext = EXTPRIV(net_dev_ext);
+						
+						if ((net_dev_ext->br_port) && (br = net_dev_ext->br_port->br))
+						{
+							//printk("zxmdebug 3 ===> %s\n", br->dev->name);
+							fdb = __br_fdb_get(br, dstAddr);
+							if (fdb)
+							{
+								skb->dev = net_dev_ext;
+								skb->pkt_type = PACKET_HOST;
+								/* brdev */skb->dev->stats.rx_packets++;
+								/* brdev */skb->dev->stats.rx_bytes += skb->len;
+								memset(ATM_SKB(skb), 0, sizeof(struct atm_skb_data));
+								//printk("zxmdebug 5 ===> mac equal. netdevice: %s\n", (skb->dev)->name);
+								netif_rx(skb);
+								isPktTxed = 1;
+								break;	
+							}
+						}
+						
+					}
+				}
+	
+				
+				/* wzy: 如果即没匹配到Router又没匹配到Bridge的话, 需要洪泛到所有扩展接口; 17Apr12 */
+				if (0 == isPktTxed)
+				{
+					// 对每个net_devext都发送一份skb的拷贝 
+					list_for_each(lh, &brdev->net_devexts)
+					{
+						net_dev_ext = list_entry_devext(lh);
+						devext = EXTPRIV(net_dev_ext);
+						skb2 = skb_copy(skb, GFP_ATOMIC);
+						if (NULL == skb2)
+						{
+							continue;
+						}
+						skb2->dev = net_dev_ext;
+						skb2->pkt_type = PACKET_HOST;
+	
+						devext->stats.rx_packets++;
+						devext->stats.rx_bytes += skb2->len;
+						memset(ATM_SKB(skb2), 0, sizeof(struct atm_skb_data));
+						//printk("zxmdebug 6 ===> other. Ext netdevice: %s\n", (skb2->dev)->name);
+						netif_rx(skb2);
+					}
+					/* brdev */skb->dev->stats.rx_packets++;
+					/* brdev */skb->dev->stats.rx_bytes += skb->len;
+					memset(ATM_SKB(skb), 0, sizeof(struct atm_skb_data));
+					//printk("zxmdebug 6 ===> other.. netdevice: %s\n", (skb->dev)->name);
+					netif_rx(skb);
+					isPktTxed = 2;
+				}
+	
+#if 0	/* wzy: modify at 17Apr12 */
+				if (isPktTxed != 2)
+				{
+					dev_kfree_skb(skb);
+					//printk("zxmdebug 7 === > drop!\n");
+					brdev->stats.rx_dropped++;
+				}
+#else
+				if (isPktTxed == 0)
+				{
+					goto dropped;
+				}
+#endif /* #if 0 */
+			}
+		}	
+#else
 	net_dev->stats.rx_packets++;
 	net_dev->stats.rx_bytes += skb->len;
 	memset(ATM_SKB(skb), 0, sizeof(struct atm_skb_data));
@@ -737,6 +1050,8 @@ static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 	}
 #endif
 	netif_rx(skb);
+#endif
+
 	return;
 
 dropped:
@@ -808,9 +1123,10 @@ static int br2684_regvcc(struct atm_vcc *atmvcc, void __user * arg)
 			net_dev->dev_addr[2] = 1;
 	}
 	list_add(&brvcc->brvccs, &brdev->brvccs);
-	write_unlock_irq(&devs_lock);
+	/* write_unlock_irq(&devs_lock); zl del 2012-6-14 */
 	brvcc->device = net_dev;
 	brvcc->atmvcc = atmvcc;
+	write_unlock_irq(&devs_lock); /* zl add 2012-6-14 */
 	atmvcc->user_back = brvcc;
 	brvcc->encaps = (enum br2684_encaps)be.encaps;
 	brvcc->old_push = atmvcc->push;
@@ -875,11 +1191,25 @@ static int br2684_unregvcc(struct atm_vcc *atmvcc, void __user *arg)
 		err = -ENXIO;
 		goto error;
 	}
+
 	brdev = BRPRIV(net_dev);
+#ifdef SINGLE_PVC_MULTI_CONNECT
+	/* wzy: 如果还存在有扩展接口, 则直接返回error(需要先将全部扩展接口删除再删主接口), 02May12 */
+	if (!list_empty(&brdev->net_devexts))
+	{
+		printk(KERN_ERR
+			"br2684: All ext netdev should be deleted before deleting the major node\n");
+		err = -ENXIO;
+		goto error;
+	}
+	printk("br2684_unregvcc(): list_empty(&brdev->net_devexts) == TRUE\n");
+#endif /* #if 0 */
+	
 	while (!list_empty(&brdev->brvccs)) {
 		brvcc = list_entry_brvcc(brdev->brvccs.next);
 		br2684_close_vcc(brvcc);
 	}
+
 	list_del(&brdev->br2684_devs);
 	write_unlock_irq(&devs_lock);
 	unregister_netdev(net_dev);
@@ -894,8 +1224,12 @@ error:
 
 static void br2684_setup(struct net_device *netdev)
 {
-	struct br2684_dev *brdev = BRPRIV(netdev);
+	struct br2684_dev *brdev;
 
+#ifdef SINGLE_PVC_MULTI_CONNECT
+	netdev->priv = netdev_priv(netdev);
+#endif
+	brdev = BRPRIV(netdev);
 	ether_setup(netdev);
 	brdev->net_dev = netdev;
 
@@ -906,8 +1240,12 @@ static void br2684_setup(struct net_device *netdev)
 
 static void br2684_setup_routed(struct net_device *netdev)
 {
-	struct br2684_dev *brdev = BRPRIV(netdev);
+	struct br2684_dev *brdev;
 
+#ifdef SINGLE_PVC_MULTI_CONNECT
+	netdev->priv = netdev_priv(netdev);
+#endif
+	brdev = BRPRIV(netdev);
 	brdev->net_dev = netdev;
 	netdev->hard_header_len = 0;
 	netdev->netdev_ops = &br2684_netdev_ops_routed;
@@ -946,11 +1284,20 @@ static int br2684_create(void __user * arg)
 	netdev = alloc_netdev(sizeof(struct br2684_dev),
 			      ni.ifname[0] ? ni.ifname : "nas%d",
 			      (payload == p_routed) ?
-			      br2684_setup_routed : br2684_setup);
+			      br2684_setup_routed : br2684_setup);	/* alloc_netdev_mq() */
 	if (!netdev)
 		return -ENOMEM;
 
+	/* added by yangxv for QoS */
+	netdev->priv_flags |= IFF_WAN_DEV;
+	/* end added */
+
 	brdev = BRPRIV(netdev);
+
+#ifdef SINGLE_PVC_MULTI_CONNECT
+	brdev->net_dev->priv = brdev;
+	INIT_LIST_HEAD(&brdev->net_devexts);
+#endif /* SINGLE_PVC_MULTI_CONNECT */
 
 	pr_debug("registered netdev %s\n", netdev->name);
 	/* open, stop, do_ioctl ? */
@@ -969,8 +1316,187 @@ static int br2684_create(void __user * arg)
 	    BRPRIV(list_entry_brdev(br2684_devs.prev))->number + 1;
 	list_add_tail(&brdev->br2684_devs, &br2684_devs);
 	write_unlock_irq(&devs_lock);
+
 	return 0;
 }
+
+
+#ifdef SINGLE_PVC_MULTI_CONNECT
+extern struct net_device *init_extnetdev_mq(struct net_device *dev, void (*setup)(struct net_device *), 
+									unsigned int queue_count);
+extern void free_extnetdev(struct net_device *dev);
+
+static void extdev_setup_bridged(struct net_device *netdev)
+{
+	netdev->type		= ARPHRD_ETHER;
+	netdev->hard_header_len 	= ETH_HLEN;
+	netdev->mtu		= ETH_DATA_LEN;
+	netdev->addr_len		= ETH_ALEN;
+	netdev->tx_queue_len	= 1000;	/* Ethernet wants good queues */
+	netdev->flags		= IFF_BROADCAST|IFF_MULTICAST;
+	netdev->netdev_ops = &br2684_netdev_ops;
+	
+	netdev->header_ops		= &eth_header_ops;
+	memset(netdev->broadcast, 0xFF, ETH_ALEN);
+}
+
+static void extdev_setup_routed(struct net_device *netdev)
+{
+	netdev->type = ARPHRD_PPP;
+	netdev->hard_header_len = 0;
+	netdev->mtu = 1500;
+	netdev->addr_len = 0;
+	netdev->tx_queue_len = 100;
+	netdev->flags = IFF_POINTOPOINT | IFF_NOARP | IFF_MULTICAST;
+	netdev->netdev_ops = &br2684_netdev_ops_routed;
+}
+static int br2684_ext(void __user * arg)
+{
+	int err;
+	struct net_device *major_netdev;
+	struct br2684_dev *brdev;
+	struct atm_newif_br2684 ni;
+	enum br2684_payload payload;
+	
+	struct net_devext * net_dev_ext;
+	struct br2684_if_spec s;
+	int ext;
+
+	pr_debug("br2684_ext\n");
+
+	if (copy_from_user(&ni, arg, sizeof ni)) {
+		return -EFAULT;
+	}
+
+	if (ni.media & BR2684_FLAG_ROUTED)
+		payload = p_routed;
+	else
+		payload = p_bridged;
+	
+	ext = (ni.media >> 24) & 0xff;			/* get ext_inf_num */
+	ni.media &= 0xffff;	/* strip flags */
+
+	if (ni.media != BR2684_MEDIA_ETHERNET || ni.mtu != 1500) {
+		return -EINVAL;
+	}
+
+	/* 1. 为net_devext申请空间 */
+	if ((net_dev_ext = kmalloc(sizeof(struct net_devext), GFP_KERNEL)) == NULL)
+		return -ENOMEM;
+
+	/* 2. 初始化net_devext */
+	memset(net_dev_ext, 0, sizeof(struct net_devext));
+
+	/* 2.1 初始化net_devext->net_dev */
+	if (init_extnetdev_mq(&net_dev_ext->net_dev,
+			      		(payload == p_routed) ? extdev_setup_routed : extdev_setup_bridged, 
+			      		1) == NULL)
+		return -ENOMEM;
+	
+	s.method = BR2684_FIND_BYIFNAME;
+	sprintf(s.spec.ifname, "%s%s", "", ni.ifname); // To pass the link error;
+	major_netdev = br2684_find_dev(&s); /* get major_node */
+	if (!major_netdev)
+	{
+		printk(KERN_ERR
+		    "br2684: tried to attach to ext_dev to a non-existant device\n");
+		return -ENOMEM;
+	}	
+	brdev = BRPRIV(major_netdev);	
+	sprintf(net_dev_ext->net_dev.name, "%s_%d", brdev->net_dev->name, ext);
+	net_dev_ext->net_dev.atalk_ptr = net_dev_ext;
+
+	/* 2.2 初始化扩展节点的net_dev.priv */
+	net_dev_ext->net_dev.priv = brdev;
+	
+
+	/* 3. 注册net_devext */
+	pr_debug("registered netdev %s\n", net_dev_ext->net_dev.name);
+	err = register_netdev(&net_dev_ext->net_dev);
+	if (err < 0) {
+		printk(KERN_ERR "br2684_create: register_netdev failed\n");
+		free_netdev(&net_dev_ext->net_dev);
+		return err;
+	}
+	/* Mark br2684 device */
+	net_dev_ext->net_dev.priv_flags |= (IFF_BR2684 | IFF_WAN_DEV);
+
+	/* 4. 添加到brdev->net_devexts */
+	write_lock_irq(&devs_lock);
+	list_add_tail(&net_dev_ext->list, &brdev->net_devexts);
+	write_unlock_irq(&devs_lock);
+
+	return 0;
+}
+
+
+static int br2684_del(void __user *arg)
+{
+	int del;
+
+	struct atm_newif_br2684 ni;
+	struct net_device *net_dev;
+	struct net_devext * net_dev_ext;
+	struct br2684_if_spec s;
+
+	pr_debug("br2684_del\n");
+
+	if (copy_from_user(&ni, (void *) arg, sizeof ni)) {
+		return -EFAULT;
+	}
+
+
+	del = (ni.media >> 24) & 0xff;
+	ni.media &= 0xffff; /* strip flags */
+	if (ni.media != BR2684_MEDIA_ETHERNET || ni.mtu != 1500) {
+		return -EINVAL;
+	}
+	
+	s.method = BR2684_FIND_BYIFNAME;
+	if (del > 0)
+	{
+		sprintf(s.spec.ifname, "%s_%d", ni.ifname, del);
+	}
+	else
+	{
+		printk(KERN_ERR "br2684_del: delete nas device error del = %d\n", del);
+		return -ENXIO;
+	}
+	pr_debug("delete netdevice:%s\n\n", s.spec.ifname);
+	
+	net_dev = br2684_find_dev(&s);
+	if (net_dev == NULL) {
+		printk(KERN_ERR
+		    "br2684: tried to attach to non-existant device\n");
+		return -ENXIO;
+	}
+	
+	net_dev_ext = net_dev->atalk_ptr;	
+	read_lock(&devs_lock);
+	list_del(&net_dev_ext->list);
+	read_unlock(&devs_lock);
+	unregister_netdev(net_dev);
+	free_extnetdev(net_dev);	
+#if 0	
+	/*	Compatibility with error handling in drivers */
+	if (dev->reg_state == NETREG_UNINITIALIZED) {
+		kfree((char *)dev - dev->padded);
+		return;
+	}
+
+	BUG_ON(dev->reg_state != NETREG_UNREGISTERED);
+	dev->reg_state = NETREG_RELEASED;
+
+	/* will free via device release */
+	put_device(&dev->dev);
+#endif /* #if 0 */
+	kfree(net_dev_ext);	
+
+	return 0;
+}
+#endif /* SINGLE_PVC_MULTI_CONNECT */
+
+
 
 /*
  * This handles ioctls actually performed on our vcc - we must return
@@ -984,10 +1510,21 @@ static int br2684_ioctl(struct socket *sock, unsigned int cmd,
 	atm_backend_t b;
 
 	int err;
+	
 	switch (cmd) {
+#ifdef SINGLE_PVC_MULTI_CONNECT
+	case ATM_SHOWBACKENDIF: 	
+		br2684_print_dev(); 
+		return 0;
+#endif /* SINGLE_PVC_MULTI_CONNECT */
 	case ATM_SETBACKEND:
 	case ATM_NEWBACKENDIF:
 	case ATM_DELBACKENDIF:
+#ifdef SINGLE_PVC_MULTI_CONNECT
+	case ATM_ADDEXTBACKENDIF:
+	case ATM_DELEXTBACKENDIF:
+	case ATM_ATTACHBACKEND:
+#endif /* SINGLE_PVC_MULTI_CONNECT */
 		err = get_user(b, (atm_backend_t __user *) argp);
 		if (err)
 			return -EFAULT;
@@ -995,12 +1532,48 @@ static int br2684_ioctl(struct socket *sock, unsigned int cmd,
 			return -ENOIOCTLCMD;
 		if (!capable(CAP_NET_ADMIN))
 			return -EPERM;
+
+#ifdef SINGLE_PVC_MULTI_CONNECT
+		if (cmd == ATM_SETBACKEND)
+		{
+			/* printk("br2684_ioctl cmd: ATM_SETBACKEND\n"); */
+			return br2684_regvcc(atmvcc, argp);
+		}
+		else if (cmd == ATM_NEWBACKENDIF)
+		{
+			/* printk("br2684_ioctl cmd: ATM_NEWBACKENDIF\n"); */
+			return br2684_create(argp);
+		}
+		else if (cmd == ATM_DELBACKENDIF)
+		{
+			/* printk("br2684_ioctl cmd: ATM_DELBACKENDIF\n"); */
+			return br2684_unregvcc(atmvcc, argp);
+		}
+		else if (cmd == ATM_ADDEXTBACKENDIF)
+		{
+			/* printk("br2684_ioctl cmd: ATM_ADDEXTBACKENDIF\n"); */
+			return br2684_ext(argp);
+		}
+		else if (cmd == ATM_DELEXTBACKENDIF)		
+		{
+			/* printk("br2684_ioctl cmd: ATM_DELEXTBACKENDIF\n"); */
+			return br2684_del(argp);		
+		}
+		else
+		{
+			printk("br2684_ioctl error cmd\n");
+			//return br2684_ext_attachvcc(atmvcc, argp);
+			
+		}
+#else
 		if (cmd == ATM_SETBACKEND)
 			return br2684_regvcc(atmvcc, argp);
 		else if (cmd == ATM_DELBACKENDIF)
 			return br2684_unregvcc(atmvcc, argp);
 		else
 			return br2684_create(argp);
+#endif /* SINGLE_PVC_MULTI_CONNECT */
+
 #ifdef CONFIG_ATM_BR2684_IPFILTER
 	case BR2684_SETFILT:
 		if (atmvcc->push != br2684_push)

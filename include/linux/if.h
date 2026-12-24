@@ -72,6 +72,9 @@
 #define IFF_XMIT_DST_RELEASE 0x400	/* dev_hard_start_xmit() is allowed to
 					 * release skb->dst
 					 */
+/* added by yangxv for QoS */
+#define IFF_WAN_DEV	0x800
+/* end added */
 
 #define IF_GET_IFACE	0x0001		/* for querying only */
 #define IF_GET_PROTO	0x0002

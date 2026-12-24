@@ -1,3 +1,1 @@
-obj-$(CONFIG_IFX_PPA_DATAPATH)	+= ifxmips_ppa_datapath_ar10_e5.o
-obj-$(CONFIG_IFX_PPA_DATAPATH)	+= ifxmips_ppa_hal_ar10_e5.o
-obj-$(CONFIG_IFX_PPA_DATAPATH)	+= ifxmips_ppa_datapath_ar10_venus.o
+../../../../../../../../../target/linux/ltqcpe/files/drivers/net/ifxmips_ppa/platform/ar10/e5/Makefile

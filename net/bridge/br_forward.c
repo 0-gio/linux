@@ -28,8 +28,48 @@ extern int brnf_filter_post_routing_enable;
 static inline int should_deliver(const struct net_bridge_port *p,
 				 const struct sk_buff *skb)
 {
+#ifdef CONFIG_LTQ_VLAN_SWITCH_PORT_ISOLATION
+	/* Check if pkt was Rx on switch port, if so don't Tx back on 
+	 * another switch port, since switch has already done this .
+	 * We don't want a) duplicate pkts; b) MAC table entry bouncing.
+	 * -- Ritesh
+	 * */
+	if (!(skb->dev->priv_flags & IFF_802_1Q_VLAN))
+		goto lbl_ahead;
+
+	if (NULL == p->dev)
+	{
+		//printk("dev = NULL!\n\n\n\n\n\n\n\n\n\n\n\n\n\n");
+		return 0;
+	}
+	
+
+	if (!memcmp(p->dev->name, "eth0", 4))
+	{
+		return 0; /* don't forward */
+	}
+
+lbl_ahead:
+#endif
+
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	if ((skb->dev == p->dev && !(p->flags & BR_HAIRPIN_MODE)) || p->state != BR_STATE_FORWARDING)
+	//if ((skb->dev == p->dev ) || p->state != BR_STATE_FORWARDING)
+	{
+			return 0;
+	}
+
+	/* block WAN-to-WAN bridging traffic */
+	if ((skb->dev->priv_flags & p->dev->priv_flags) & IFF_WAN_DEV)
+	{
+			return 0;
+	}
+	return 1;
+#else
 	return (((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
 		p->state == BR_STATE_FORWARDING);
+#endif
+
 }
 
 static inline unsigned packet_length(const struct sk_buff *skb)

@@ -325,7 +325,7 @@ static void pppoe_flush_dev(struct net_device *dev)
 			lock_sock(sk);
 
 			if (po->pppoe_dev == dev
-			    && sk->sk_state & (PPPOX_CONNECTED | PPPOX_BOUND)) {
+			    && sk->sk_state & (PPPOX_CONNECTED | PPPOX_BOUND | PPPOX_ZOMBIE)) {
 				pppox_unbind_sock(sk);
 				sk->sk_state = PPPOX_ZOMBIE;
 				sk->sk_state_change(sk);
@@ -583,7 +583,12 @@ static int pppoe_release(struct socket *sock)
 
 	po = pppox_sk(sk);
 
-	if (sk->sk_state & (PPPOX_CONNECTED | PPPOX_BOUND)) {
+	/* release socket的时候应当把它使用的dev的refcnt --，否则在删除接口的时候会被锁在内核里。
+	 * 这里的判断条件中漏掉了PPPOX_ZOMBIE。参考ralink、realtek的内核，此处修改为判断dev指针是否为空。
+	 * 因为执行完refcnt--之后，该dev指针会被置为NULL。  by Yin Jun, 2012-09-14.
+	 */
+	/* if (sk->sk_state & (PPPOX_CONNECTED | PPPOX_BOUND)) { */
+	if (po->pppoe_dev) {
 		dev_put(po->pppoe_dev);
 		po->pppoe_dev = NULL;
 	}

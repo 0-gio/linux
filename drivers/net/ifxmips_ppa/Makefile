@@ -1,2 +1,1 @@
-obj-$(CONFIG_IFX_PPA)		+= platform/ ppa_api/
-
+../../../../../../target/linux/ltqcpe/files/drivers/net/ifxmips_ppa/Makefile

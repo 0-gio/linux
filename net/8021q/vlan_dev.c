@@ -155,6 +155,21 @@ int vlan_skb_recv(struct sk_buff *skb, struct net_device *dev,
 	vlan_tci = ntohs(vhdr->h_vlan_TCI);
 	vlan_id = vlan_tci & VLAN_VID_MASK;
 
+#ifdef CONFIG_LTQ_VLAN_SWITCH_PORT_ISOLATION
+	/* 
+	 * The switch port is configured with VID 1-4 for port 0-3 in TX, 
+	 * and VID 0x801-804 for port 0-3 in RX. vconfig interfaces in the 
+	 * stack are only made for VID 1-4 as in eth0.1-eht0.4 --Ritesh 
+	 */
+	if (vlan_id>2047 && vlan_id<2054)
+	{
+		/* if (!memcmp(skb->dev->name, "eth0", 4)) */
+		{
+			vlan_id &= ~0x800; /* Strip off the MSbit of 12-bit VLAN Id */
+		}
+	}
+#endif
+
 	rcu_read_lock();
 	skb->dev = __find_vlan_dev(dev, vlan_id);
 	if (!skb->dev) {

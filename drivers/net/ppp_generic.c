@@ -1055,6 +1055,11 @@ static void ppp_setup(struct net_device *dev)
 	dev->flags = IFF_POINTOPOINT | IFF_NOARP | IFF_MULTICAST;
 	dev->features |= NETIF_F_NETNS_LOCAL;
 	dev->priv_flags &= ~IFF_XMIT_DST_RELEASE;
+
+/* added by yangxv for QoS */
+	dev->priv_flags |= IFF_WAN_DEV;
+/* end added */
+
 }
 
 /*
@@ -1602,6 +1607,15 @@ ppp_input(struct ppp_channel *chan, struct sk_buff *skb)
 	proto = PPP_PROTO(skb);
 	read_lock_bh(&pch->upl);
 	if (!pch->ppp || proto >= 0xc000 || proto == PPP_CCPFRAG) {
+		/* yuanshang ,record lcp reply to rx ,2010-07-19 */
+		if( (proto == 0xc021) && (skb->data[2] == 10)
+			&& (skb->data[2] == 9) )/*lcp echo reply*/
+		{			
+			++((pch->ppp)->dev->stats.rx_packets);
+			(pch->ppp)->dev->stats.rx_bytes += skb->len - 2;
+		}
+		/* end added */
+
 		/* put it on the channel queue */
 		skb_queue_tail(&pch->file.rq, skb);
 		/* drop old frames if queue too long */

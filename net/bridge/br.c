@@ -21,6 +21,9 @@
 #include <net/stp.h>
 
 #include "br_private.h"
+#ifdef CONFIG_TP_IGMP_SNOOPING
+#include "br_igmp.h"
+#endif
 
 int (*br_should_route_hook)(struct sk_buff *skb);
 
@@ -71,6 +74,10 @@ static int __init br_init(void)
 
 #ifdef CONFIG_IFX_IGMP_SNOOPING
 	br_mcast_snoop_init();
+#endif
+
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	br_igmp_snooping_init();
 #endif
 
 	return 0;
