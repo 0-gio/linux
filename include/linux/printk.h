@@ -7,6 +7,10 @@
 #include <linux/linkage.h>
 #include <linux/cache.h>
 
+#if IS_ENABLED(CONFIG_AVM_KERNEL)
+#include <linux/avm_printk.h>
+#endif
+
 extern const char linux_banner[];
 extern const char linux_proc_banner[];
 
@@ -187,13 +191,14 @@ devkmsg_sysctl_set_loglvl(struct ctl_table *table, int write, void __user *buf,
 
 extern void wake_up_klogd(void);
 
+struct task_struct;
 char *log_buf_addr_get(void);
 u32 log_buf_len_get(void);
 void log_buf_kexec_setup(void);
 void __init setup_log_buf(int early);
 __printf(1, 2) void dump_stack_set_arch_desc(const char *fmt, ...);
-void dump_stack_print_info(const char *log_lvl);
-void show_regs_print_info(const char *log_lvl);
+void dump_stack_print_info(const char *log_lvl, struct task_struct *task);
+void show_regs_print_info(const char *log_lvl, struct task_struct *task);
 #else
 static inline __printf(1, 0)
 int vprintk(const char *s, va_list args)
@@ -246,11 +251,11 @@ static inline __printf(1, 2) void dump_stack_set_arch_desc(const char *fmt, ...)
 {
 }
 
-static inline void dump_stack_print_info(const char *log_lvl)
+static inline void dump_stack_print_info(const char *log_lvl, struct task_struct *task)
 {
 }
 
-static inline void show_regs_print_info(const char *log_lvl)
+static inline void show_regs_print_info(const char *log_lvl, struct task_struct *task)
 {
 }
 #endif

@@ -165,7 +165,7 @@ static inline pte_t ptep_get_and_clear_full(struct mm_struct *mm,
 static inline void pte_clear_not_present_full(struct mm_struct *mm,
 					      unsigned long address,
 					      pte_t *ptep,
-					      int full)
+					      int full __maybe_unused)
 {
 	pte_clear(mm, address, ptep);
 }
@@ -633,7 +633,7 @@ static inline int is_zero_pfn(unsigned long pfn)
 	return pfn == zero_pfn;
 }
 
-static inline unsigned long my_zero_pfn(unsigned long addr)
+static inline unsigned long my_zero_pfn(unsigned long addr __maybe_unused)
 {
 	extern unsigned long zero_pfn;
 	return zero_pfn;

@@ -53,10 +53,28 @@ config NET_EGRESS
 
 menu "Networking options"
 
+source "net/avm_pa/Kconfig"
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
 source "net/iucv/Kconfig"
+source "net/lantiq/Kconfig"
+
+config AVM_RECV_HOOKS
+	bool "Module hooks in for received packets (AVM)"
+	depends on AVM_ENHANCED
+	default y
+	help
+	  This option enables the receive and early receive hooks for incoming
+	  packets (in netif_receive_skb()). These are required for kdsldsmod to
+	  do anything useful.
+
+config AVM_NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging (AVM)"
+	depends on AVM_ENHANCED
+	default n
+	help
+	  Track last user of the SKBs, by looking into /proc/skbuff_last_user
 
 config INET
 	bool "TCP/IP networking"
@@ -108,6 +126,26 @@ config NETWORK_PHY_TIMESTAMPING
 	  overhead in the transmit and receive paths.
 
 	  If you are unsure how to answer this question, answer N.
+
+config AVM_GENERIC_CONNTRACK
+	bool "Generic connection tracking interface (AVM)"
+	depends on AVM_ENHANCED
+	default y
+	help
+	  This allows the use of a connection tracking with
+	  a generic interface to access the connection tracking
+	  entries. Do not use together with NETFILTER connection
+	  tracking.
+
+config AVM_GENERIC_CONNTRACK_PP_SUPPORT
+	bool "Generic connection tracking support for Vendor PP (e.g. Puma7 PP)"
+	depends on AVM_GENERIC_CONNTRACK
+	default n
+	help
+	   Enable if you have AVM PA and Vendor PP (e.g. Puma7 PP)
+	   running together to allow the connection tracking with
+	   generic interface to distinguish between AVM PA and
+	   Vendor PP sessions.
 
 menuconfig NETFILTER
 	bool "Network packet filtering framework (Netfilter)"
@@ -363,6 +401,29 @@ endmenu
 
 endmenu
 
+config APPCPU_GW_PP_HANDLE
+	bool "Enable packet processor handling for GW on ATOM"
+	depends on TI_PACKET_PROCESSOR
+	default n
+
+config INTEL_NF_GWMETA_SUPPORT
+        bool "Intel Gateway Packet Meta Data"
+        default y
+        help
+        This feature allows to label skb data of ip packets (GWMETA module of iptables/Netfilter )
+
+config INTEL_NF_TRIGGER_SUPPORT
+        bool "Intel Netfilter Port Trigger"
+    default y
+        help
+        This feature allows to use Port Trigger module of iptables/Netfilter
+
+config INTEL_NF_WEBSTR_SUPPORT
+        bool "WEBSTR match support"
+        default y
+        help
+        This option allows to match string in http web header
+
 source "net/ax25/Kconfig"
 source "net/can/Kconfig"
 source "net/irda/Kconfig"
@@ -374,6 +435,8 @@ source "net/strparser/Kconfig"
 config FIB_RULES
 	bool
 
+# TI Specific Networking Extensions
+source "net/ti.Kconfig"
 menuconfig WIRELESS
 	bool "Wireless"
 	depends on !S390
@@ -421,6 +484,17 @@ config MAY_USE_DEVLINK
 	  Drivers using the devlink infrastructure should have a dependency
 	  on MAY_USE_DEVLINK to ensure they do not cause link errors when
 	  devlink is a loadable module and the driver using it is built-in.
+
+config AVM_SK_TC_INDEX
+	bool "Store tc_index in struct sock"
+	depends on AVM_ENHANCED
+	default y
+	---help---
+	This allows application to store a tc_index in the socket via SIOCSET_TC_INDEX.
+	Skbs arriving on this socket will inherit this.
+	We need this to automatically give voice traffic better priority.
+
+	Say y
 
 endif   # if NET
 
