@@ -42,6 +42,10 @@
 
 #define NF_CONNTRACK_VERSION	"0.5.0"
 
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+void (*ap2apRouteFlowDelete_ptr)(void *) = NULL;
+#endif
+
 unsigned int
 (*nfnetlink_parse_nat_setup_hook)(struct nf_conn *ct,
 				  enum nf_nat_manip_type manip,
@@ -52,6 +56,9 @@ DEFINE_SPINLOCK(nf_conntrack_lock);
 EXPORT_SYMBOL_GPL(nf_conntrack_lock);
 
 unsigned int nf_conntrack_htable_size __read_mostly;
+unsigned int *nf_ct_table_size = &nf_conntrack_htable_size;
+
+EXPORT_SYMBOL(nf_ct_table_size);
 EXPORT_SYMBOL_GPL(nf_conntrack_htable_size);
 
 int nf_conntrack_max __read_mostly;
@@ -180,6 +187,13 @@ destroy_conntrack(struct nf_conntrack *nfct)
 	pr_debug("destroy_conntrack(%p)\n", ct);
 	NF_CT_ASSERT(atomic_read(&nfct->use) == 0);
 	NF_CT_ASSERT(!timer_pending(&ct->timeout));
+
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+	if(ap2apRouteFlowDelete_ptr != NULL)
+		(*ap2apRouteFlowDelete_ptr)(ct);
+	else
+		printk("\n%s: ap2ap_lkm not initialized properly\n",__FUNCTION__);
+#endif
 
 	nf_conntrack_event(IPCT_DESTROY, ct);
 	set_bit(IPS_DYING_BIT, &ct->status);
@@ -858,6 +872,16 @@ acct:
 	if (event)
 		nf_conntrack_event_cache(event, ct);
 }
+
+/* Refresh conntrack for this many jiffies */
+void nf_ct_entry_refresh_no_acct(struct nf_conn *ct,
+                                 const struct sk_buff *skb,
+                                 unsigned long extra_jiffies)
+{
+        __nf_ct_refresh_acct(ct, 0, skb, extra_jiffies, 0);
+}
+
+EXPORT_SYMBOL(nf_ct_entry_refresh_no_acct);
 EXPORT_SYMBOL_GPL(__nf_ct_refresh_acct);
 
 bool __nf_ct_kill_acct(struct nf_conn *ct,
@@ -1278,3 +1302,7 @@ out_net:
 out_init_net:
 	return ret;
 }
+
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+EXPORT_SYMBOL(ap2apRouteFlowDelete_ptr);
+#endif

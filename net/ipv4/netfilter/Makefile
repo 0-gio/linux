@@ -73,3 +73,4 @@ obj-$(CONFIG_IP_NF_ARPFILTER) += arptable_filter.o
 
 obj-$(CONFIG_IP_NF_QUEUE) += ip_queue.o
 
+include $(TOPDIR)//net/ipv4/netfilter/Makefile.ifx

@@ -15,24 +15,65 @@ static cycle_t c0_hpt_read(void)
 	return read_c0_count();
 }
 
-static struct clocksource clocksource_mips = {
+struct clocksource clocksource_mips[] = {
+    {
 	.name		= "MIPS",
 	.read		= c0_hpt_read,
 	.mask		= CLOCKSOURCE_MASK(32),
 	.flags		= CLOCK_SOURCE_IS_CONTINUOUS,
+    },
+    {
+	.name		= "MIPS-111",
+	.read		= c0_hpt_read,
+	.mask		= CLOCKSOURCE_MASK(32),
+	.flags		= CLOCK_SOURCE_IS_CONTINUOUS,
+    },
+    {
+	.name		= "MIPS-333",
+	.read		= c0_hpt_read,
+	.mask		= CLOCKSOURCE_MASK(32),
+	.flags		= CLOCK_SOURCE_IS_CONTINUOUS,
+    },
+    {
+	.name		= "MIPS-393",
+	.read		= c0_hpt_read,
+	.mask		= CLOCKSOURCE_MASK(32),
+	.flags		= CLOCK_SOURCE_IS_CONTINUOUS,
+    }
 };
 
 int __init init_mips_clocksource(void)
 {
+    int i = 0;
 	if (!cpu_has_counter || !mips_hpt_frequency)
 		return -ENXIO;
 
 	/* Calculate a somewhat reasonable rating value */
-	clocksource_mips.rating = 200 + mips_hpt_frequency / 10000000;
+	clocksource_mips[i].rating = 200 + mips_hpt_frequency / 10000000;
 
-	clocksource_set_clock(&clocksource_mips, mips_hpt_frequency);
+	clocksource_set_clock(&clocksource_mips[i], mips_hpt_frequency);
 
-	clocksource_register(&clocksource_mips);
+	clocksource_register(&clocksource_mips[i]);
+
+    for(i = 1 ; i < sizeof(clocksource_mips) / sizeof(clocksource_mips[0]) ; i++) {
+        unsigned long int freq;
+        switch(i) {
+            case 1: 
+                freq = 111111111UL / 2;
+                break;
+            case 2: 
+                freq = 333333333UL / 2;
+                break;
+            case 3: 
+                freq = 394715332UL / 2;
+                break;
+            default:
+                freq = 0;
+        }
+        clocksource_mips[i].rating = 200 + freq / 10000000;
+        clocksource_set_clock(&clocksource_mips[i], freq );
+        clocksource_register(&clocksource_mips[i]);
+    }
 
 	return 0;
 }

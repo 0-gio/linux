@@ -46,7 +46,7 @@ void handle_bad_irq(unsigned int irq, struct irq_desc *desc)
  *
  * Controller mappings for all interrupt sources:
  */
-int nr_irqs = NR_IRQS;
+unsigned int nr_irqs = NR_IRQS;
 EXPORT_SYMBOL_GPL(nr_irqs);
 
 struct irq_desc irq_desc[NR_IRQS] __cacheline_aligned_in_smp = {
@@ -173,8 +173,11 @@ unsigned int __do_IRQ(unsigned int irq)
 
 	kstat_incr_irqs_this_cpu(irq, desc);
 
+    /*--- printk("I"); ---*/
+
 	if (CHECK_IRQ_PER_CPU(desc->status)) {
 		irqreturn_t action_ret;
+        /*--- printk("perCPU "); ---*/
 
 		/*
 		 * No locking required for CPU-local interrupts:

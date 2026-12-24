@@ -63,6 +63,7 @@ SECTIONS
 	RODATA
 
 	/* writeable */
+	__data_start = .;
 	.data : {	/* Data */
 		. = . + DATAOFFSET;		/* for CONFIG_MAPPED_KERNEL */
 		/*

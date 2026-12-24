@@ -1,0 +1,2 @@
+obj-$(CONFIG_MTD_IFX_NAND)        += ifxmips_mtd_nand.o
+

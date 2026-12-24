@@ -240,7 +240,6 @@ int kthreadd(void *unused)
 	set_cpus_allowed_ptr(tsk, CPU_MASK_ALL_PTR);
 
 	current->flags |= PF_NOFREEZE | PF_FREEZER_NOSIG;
-
 	for (;;) {
 		set_current_state(TASK_INTERRUPTIBLE);
 		if (list_empty(&kthread_create_list))
@@ -262,6 +261,5 @@ int kthreadd(void *unused)
 		}
 		spin_unlock(&kthread_create_lock);
 	}
-
 	return 0;
 }

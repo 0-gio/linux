@@ -21,6 +21,11 @@
 #include "usb.h"
 #include "hcd.h"
 
+#ifdef CONFIG_AVM_POWERMETER
+#include <linux/avm_power.h>
+#endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+
+
 static inline const char *plural(int n)
 {
 	return (n == 1 ? "" : "s");
@@ -101,6 +106,23 @@ int usb_choose_configuration(struct usb_device *udev)
 			insufficient_power++;
 			continue;
 		}
+
+#if defined(CONFIG_AVM_POWERMETER)
+#if defined(CONFIG_AR9)
+		if (udev->level == 1) {
+			unsigned totalmA = PowerManagmentActivatePowerMode("usb_current_req");
+			unsigned nextmA = (c->desc.bMaxPower * 2);
+
+			if ((nextmA + totalmA) > 600) {
+				if (le16_to_cpu(udev->descriptor.idVendor) != 0x057C) {
+					printk (KERN_INFO "AVM: rejecting new USB device with %u mA; old power was %u mA!\n", nextmA, totalmA);
+					insufficient_power++;
+					continue;
+				}
+			}
+		}
+#endif // CONFIG_AR9
+#endif // CONFIG_AVM_POWERMETER
 
 		/* When the first config's first interface is one of Microsoft's
 		 * pet nonstandard Ethernet-over-USB protocols, ignore it unless

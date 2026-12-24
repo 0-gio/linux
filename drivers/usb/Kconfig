@@ -43,6 +43,7 @@ config USB_ARCH_HAS_OHCI
 	default y if PPC_MPC52xx
 	# MIPS:
 	default y if SOC_AU1X00
+	default y if FUSIV_VX180
 	# SH:
 	default y if CPU_SUBTYPE_SH7720
 	default y if CPU_SUBTYPE_SH7721
@@ -56,6 +57,7 @@ config USB_ARCH_HAS_EHCI
 	default y if PPC_83xx
 	default y if SOC_AU1200
 	default y if ARCH_IXP4XX
+	default y if FUSIV_VX180
 	default PCI
 
 # ARM SA1111 chips have a non-PCI based "OHCI-compatible" USB host interface.
@@ -109,6 +111,8 @@ source "drivers/usb/class/Kconfig"
 source "drivers/usb/storage/Kconfig"
 
 source "drivers/usb/image/Kconfig"
+
+
 
 comment "USB port drivers"
 	depends on USB

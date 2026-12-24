@@ -4746,9 +4746,9 @@ EXPORT_SYMBOL(complete_all);
 static inline long __sched
 do_wait_for_common(struct completion *x, long timeout, int state)
 {
+    /*--- printk("entering do_wait_for_common timeout=%ld \n", timeout); ---*/
 	if (!x->done) {
 		DECLARE_WAITQUEUE(wait, current);
-
 		wait.flags |= WQ_FLAG_EXCLUSIVE;
 		__add_wait_queue_tail(&x->wait, &wait);
 		do {
@@ -4758,7 +4758,9 @@ do_wait_for_common(struct completion *x, long timeout, int state)
 			}
 			__set_current_state(state);
 			spin_unlock_irq(&x->wait.lock);
-			timeout = schedule_timeout(timeout);
+            /*--- printk("before schedule_timeout\n"); ---*/
+			timeout = schedule_timeout(timeout); /* hier haengt er */
+            /*--- printk("schedule_timeout passed!\n"); ---*/
 			spin_lock_irq(&x->wait.lock);
 		} while (!x->done && timeout);
 		__remove_wait_queue(&x->wait, &wait);
@@ -4773,7 +4775,6 @@ static long __sched
 wait_for_common(struct completion *x, long timeout, int state)
 {
 	might_sleep();
-
 	spin_lock_irq(&x->wait.lock);
 	timeout = do_wait_for_common(x, timeout, state);
 	spin_unlock_irq(&x->wait.lock);

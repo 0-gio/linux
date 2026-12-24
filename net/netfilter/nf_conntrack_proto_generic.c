@@ -107,3 +107,6 @@ struct nf_conntrack_l4proto nf_conntrack_l4proto_generic __read_mostly =
 #endif
 #endif
 };
+
+EXPORT_SYMBOL(nf_ct_generic_timeout);
+

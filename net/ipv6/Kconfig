@@ -203,6 +203,14 @@ config IPV6_SUBTREES
 
 	  If unsure, say N.
 
+
+
+
+if LANTIQ
+#IFX plaform specific
+source "net/ipv6/Kconfig.ifx"
+endif
+
 config IPV6_MROUTE
 	bool "IPv6: multicast routing (EXPERIMENTAL)"
 	depends on IPV6 && EXPERIMENTAL

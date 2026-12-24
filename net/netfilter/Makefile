@@ -92,3 +92,4 @@ obj-$(CONFIG_NETFILTER_XT_MATCH_U32) += xt_u32.o
 
 # IPVS
 obj-$(CONFIG_IP_VS) += ipvs/
+include $(TOPDIR)//net/netfilter/Makefile.ifx
