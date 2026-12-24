@@ -45,6 +45,10 @@
 #include <asm/io.h>
 #include <asm/irq.h>
 
+#ifdef CONFIG_GEN3_UART
+#include <linux/pci.h>
+#endif
+
 #include "8250.h"
 
 /*
@@ -57,6 +61,13 @@ static unsigned int share_irqs = SERIAL8250_SHARE_IRQS;
 static unsigned int nr_uarts = CONFIG_SERIAL_8250_RUNTIME_UARTS;
 
 static struct uart_driver serial8250_reg;
+
+/*
+ * Intel CE2600 have only two UARTS, while previous platform have three UARTS
+*/
+#ifdef CONFIG_GEN3_UART
+#define CE2600_SERIAL_8250_NR_UARTS 2
+#endif
 
 static int serial_index(struct uart_port *port)
 {
@@ -233,10 +244,20 @@ static const struct serial8250_config uart_config[] = {
 		.flags		= UART_CAP_FIFO | UART_NATSEMI,
 	},
 	[PORT_XSCALE] = {
+/*
+ * The following code is for Intel Media SOC Gen3 base support.
+*/
+#ifdef CONFIG_GEN3_UART
+		.name		= "GEN3_serial",
+		.fifo_size	= 64,
+		.tx_loadsz	= 64,
+		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_DMA_SELECT | UART_FCR_R_TRIG_10,
+#else
 		.name		= "XScale",
 		.fifo_size	= 32,
 		.tx_loadsz	= 32,
 		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
+#endif
 		.flags		= UART_CAP_FIFO | UART_CAP_UUE | UART_CAP_RTOIE,
 	},
 	[PORT_OCTEON] = {
@@ -1045,6 +1066,9 @@ static void autoconfig(struct uart_8250_port *up, unsigned int probeflags)
 	struct uart_port *port = &up->port;
 	unsigned long flags;
 	unsigned int old_capabilities;
+#ifdef CONFIG_GEN3_UART
+	unsigned int id;
+#endif
 
 	if (!port->iobase && !port->mapbase && !port->membase)
 		return;
@@ -1059,6 +1083,13 @@ static void autoconfig(struct uart_8250_port *up, unsigned int probeflags)
 	spin_lock_irqsave(&port->lock, flags);
 
 	up->capabilities = 0;
+#ifdef CONFIG_GEN3_UART
+	/* do not enable modem status interrupt for IntelCE uart0 port */
+	intelce_get_soc_info(&id, NULL);
+	if((CE4200_SOC_DEVICE_ID == id) && (0 == serial_index(&up->port)))
+		up->bugs = UART_BUG_NOMSR;
+	else
+#endif
 	up->bugs = 0;
 
 	if (!(port->flags & UPF_BUGGY_UART)) {
@@ -1908,11 +1939,21 @@ static void serial8250_put_poll_char(struct uart_port *port,
 	 *	First save the IER then disable the interrupts
 	 */
 	ier = serial_port_in(port, UART_IER);
+
+	/*
+	 * The following code is for Intel Media SOC Gen3 base support.
+	*/
+#ifdef CONFIG_GEN3_UART
+	/*
+	 * Should enable UUE (Uart Unit Enable) bit.
+	*/
+		serial_port_out(port, UART_IER, UART_IER_UUE);
+#else
 	if (up->capabilities & UART_CAP_UUE)
 		serial_port_out(port, UART_IER, UART_IER_UUE);
 	else
 		serial_port_out(port, UART_IER, 0);
-
+#endif
 	wait_for_xmitr(up, BOTH_EMPTY);
 	/*
 	 *	Send the character out.
@@ -3321,6 +3362,12 @@ static int __init serial8250_init(void)
 {
 	int ret;
 
+#ifdef CONFIG_GEN3_UART
+	unsigned int id;
+	intelce_get_soc_info(&id, NULL);
+	if(CE2600_SOC_DEVICE_ID == id)
+		nr_uarts = CE2600_SERIAL_8250_NR_UARTS;
+#endif
 	serial8250_isa_init_ports();
 
 	printk(KERN_INFO "Serial: 8250/16550 driver, "
@@ -3331,6 +3378,13 @@ static int __init serial8250_init(void)
 	ret = sunserial_register_minors(&serial8250_reg, UART_NR);
 #else
 	serial8250_reg.nr = UART_NR;
+
+#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
+	if (uart_sysfs_create_uart_enable_ctrl()) {
+		ret = -ENOMEM;
+		goto out;
+	}
+#endif
 	ret = uart_register_driver(&serial8250_reg);
 #endif
 	if (ret)

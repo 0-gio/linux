@@ -37,6 +37,10 @@
 #include <asm/irq.h>
 #include <asm/uaccess.h>
 
+#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
+#include <asm/intel-ce2700.h>
+#endif
+
 /*
  * This is used to lock changes in serial line configuration.
  */
@@ -88,6 +92,9 @@ static void __uart_start(struct tty_struct *tty)
 {
 	struct uart_state *state = tty->driver_data;
 	struct uart_port *port = state->uart_port;
+
+	if (port->ops->wake_peer)
+		port->ops->wake_peer(port);
 
 	if (!uart_circ_empty(&state->xmit) && state->xmit.buf &&
 	    !tty->stopped && !tty->hw_stopped)
@@ -1833,9 +1840,13 @@ uart_set_options(struct uart_port *port, struct console *co,
 	/*
 	 * Ensure that the serial console lock is initialised
 	 * early.
+	 * If this port is a console, then the spinlock is already
+	 * initialised.
 	 */
-	spin_lock_init(&port->lock);
-	lockdep_set_class(&port->lock, &port_lock_key);
+	if (!(uart_console(port) && (port->cons->flags & CON_ENABLED))) {
+		spin_lock_init(&port->lock);
+		lockdep_set_class(&port->lock, &port_lock_key);
+	}
 
 	memset(&termios, 0, sizeof(struct ktermios));
 
@@ -2278,6 +2289,32 @@ static const struct tty_port_operations uart_port_ops = {
 	.dtr_rts	= uart_dtr_rts,
 };
 
+#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
+static ssize_t uart_get_attr_enable_ctrl(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	int enable;
+
+	if (intel_ce2700_read_atom_uartctrl(&enable) != IOCNFG_OK)
+		pr_err(KERN_ERR "Unable to read AtomUartCtrl status\n");
+
+	return sprintf(buf, "%d\n", enable);
+}
+
+static ssize_t uart_set_attr_enable_ctrl(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	int enable;
+
+	enable = (int)(buf[0] - '0');
+	if ((enable == 0) || (enable == 1))
+		intel_ce2700_config_atom_uartctrl(enable);
+	else
+		pr_info(KERN_ERR "uart_enable_ctrl: 0(disable) / 1(enable) UART\n");
+
+	return count;
+}
+#endif
 /**
  *	uart_register_driver - register a driver with the uart core layer
  *	@drv: low level driver structure
@@ -2529,6 +2566,9 @@ static DEVICE_ATTR(custom_divisor, S_IRUSR | S_IRGRP, uart_get_attr_custom_divis
 static DEVICE_ATTR(io_type, S_IRUSR | S_IRGRP, uart_get_attr_io_type, NULL);
 static DEVICE_ATTR(iomem_base, S_IRUSR | S_IRGRP, uart_get_attr_iomem_base, NULL);
 static DEVICE_ATTR(iomem_reg_shift, S_IRUSR | S_IRGRP, uart_get_attr_iomem_reg_shift, NULL);
+#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
+static DEVICE_ATTR(uart_enable_ctrl, S_IRUSR | S_IWUSR, uart_get_attr_enable_ctrl, uart_set_attr_enable_ctrl);
+#endif
 
 static struct attribute *tty_dev_attrs[] = {
 	&dev_attr_type.attr,
@@ -2804,6 +2844,20 @@ void uart_insert_char(struct uart_port *port, unsigned int status,
 			++port->icount.buf_overrun;
 }
 EXPORT_SYMBOL_GPL(uart_insert_char);
+
+#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
+int uart_sysfs_create_uart_enable_ctrl(void)
+{
+	int retval = sysfs_create_file(kernel_kobj, &dev_attr_uart_enable_ctrl.attr);
+
+	if (retval)
+		return -ENOMEM;
+
+	return retval;
+}
+EXPORT_SYMBOL_GPL(uart_sysfs_create_uart_enable_ctrl);
+#endif
+
 
 EXPORT_SYMBOL(uart_write_wakeup);
 EXPORT_SYMBOL(uart_register_driver);

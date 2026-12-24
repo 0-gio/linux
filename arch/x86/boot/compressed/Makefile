@@ -40,7 +40,8 @@ $(obj)/vmlinux: $(VMLINUX_OBJS) FORCE
 	$(call if_changed,ld)
 	@:
 
-OBJCOPYFLAGS_vmlinux.bin :=  -R .comment -S
+# fuer dissassemble-helper in avmterm:
+OBJCOPYFLAGS_vmlinux.bin :=  -R .comment -S -K kallsyms_names -K kallsyms_token_table -K kallsyms_token_index -K kallsyms_num_syms -K kallsyms_addresses
 $(obj)/vmlinux.bin: vmlinux FORCE
 	$(call if_changed,objcopy)
 

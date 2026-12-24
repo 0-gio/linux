@@ -776,7 +776,7 @@ static int netlink_mmap_sendmsg(struct sock *sk, struct msghdr *msg,
 					  GFP_KERNEL);
 		}
 		err = netlink_unicast(sk, skb, dst_portid,
-				      msg->msg_flags & MSG_DONTWAIT);
+				msg->msg_flags & MSG_DONTWAIT, 0);
 		if (err < 0)
 			goto out;
 		len += err;
@@ -1790,14 +1790,14 @@ static int netlink_unicast_kernel(struct sock *sk, struct sk_buff *skb,
 	return ret;
 }
 
-int netlink_unicast(struct sock *ssk, struct sk_buff *skb,
-		    u32 portid, int nonblock)
+int netlink_unicast_intel(struct sock *ssk, struct sk_buff *skb,
+		    u32 portid, int nonblock, gfp_t allocation)
 {
 	struct sock *sk;
 	int err;
 	long timeo;
 
-	skb = netlink_trim(skb, gfp_any());
+	skb = netlink_trim(skb, allocation ? allocation : gfp_any());
 
 	timeo = sock_sndtimeo(ssk, nonblock);
 retry:
@@ -1824,7 +1824,42 @@ retry:
 
 	return netlink_sendskb(sk, skb);
 }
-EXPORT_SYMBOL(netlink_unicast);
+/* Do not export symbol netlink_unicast(), since we have to overload it for
+ * Intel Puma 7 SDK compatibility.
+ */
+
+int netlink_unicast_overload(int arguments, struct sock *ssk,
+			     struct sk_buff *skb, __u32 portid, ...)
+{
+	int ret = -1;
+	va_list v;
+	int nonblock;
+	gfp_t allocation;
+
+	if (arguments < 1 || arguments > 2) {
+		pr_err("%s: Invalid arguments, count magic does not work! (args: %i)\n",
+		       __func__, arguments);
+		return -EINVAL;
+	}
+
+	va_start(v, arguments);
+
+	nonblock = va_arg(v, int);
+
+	if (arguments == 2) {
+		allocation = va_arg(v, gfp_t);
+		ret = netlink_unicast_intel(ssk, skb, portid, nonblock,
+					    allocation);
+	} else { /* arguments == 1 */
+		ret = netlink_unicast_intel(ssk, skb, portid, nonblock, 0);
+	}
+
+	va_end(v);
+
+	return ret;
+
+}
+EXPORT_SYMBOL(netlink_unicast_overload);
 
 struct sk_buff *netlink_alloc_skb(struct sock *ssk, unsigned int size,
 				  u32 dst_portid, gfp_t gfp_mask)
@@ -2366,7 +2401,8 @@ static int netlink_sendmsg(struct kiocb *kiocb, struct socket *sock,
 		atomic_inc(&skb->users);
 		netlink_broadcast(sk, skb, dst_portid, dst_group, GFP_KERNEL);
 	}
-	err = netlink_unicast(sk, skb, dst_portid, msg->msg_flags&MSG_DONTWAIT);
+	err = netlink_unicast(sk, skb, dst_portid,
+			msg->msg_flags&MSG_DONTWAIT, 0);
 
 out:
 	scm_destroy(siocb->scm);
@@ -2823,7 +2859,8 @@ void netlink_ack(struct sk_buff *in_skb, struct nlmsghdr *nlh, int err)
 	errmsg = nlmsg_data(rep);
 	errmsg->error = err;
 	memcpy(&errmsg->msg, nlh, err ? nlh->nlmsg_len : sizeof(*nlh));
-	netlink_unicast(in_skb->sk, skb, NETLINK_CB(in_skb).portid, MSG_DONTWAIT);
+	netlink_unicast(in_skb->sk, skb, NETLINK_CB(in_skb).portid,
+					MSG_DONTWAIT, 0);
 }
 EXPORT_SYMBOL(netlink_ack);
 
@@ -2899,7 +2936,7 @@ int nlmsg_notify(struct sock *sk, struct sk_buff *skb, u32 portid,
 	if (report) {
 		int err2;
 
-		err2 = nlmsg_unicast(sk, skb, portid);
+		err2 = nlmsg_unicast(sk, skb, portid, flags);
 		if (!err || err == -ESRCH)
 			err = err2;
 	}

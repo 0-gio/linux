@@ -24,6 +24,13 @@ config USB_ANNOUNCE_NEW_DEVICES
 
 comment "Miscellaneous USB options"
 
+config AVM_USB_PM
+	bool "Enable AVM USB power management feature"
+	depends on PM_RUNTIME
+	default n
+	help
+	  Say Y here if you need AVM USB power management
+
 config USB_DEFAULT_PERSIST
 	bool "Enable USB persist by default"
 	default y

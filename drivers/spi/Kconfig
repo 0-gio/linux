@@ -35,6 +35,13 @@ config SPI_DEBUG
 	  Say "yes" to enable debug messaging (like dev_dbg and pr_debug),
 	  sysfs, and debugfs support in SPI controller and protocol drivers.
 
+config GEN3_SPI
+        bool "Intel Media SOC SPI support"
+        depends on X86_PUMA6
+        default y
+        help
+          This option enables Intel Media SOC SPI support.
+
 #
 # MASTER side ... talking to discrete SPI slave chips including microcontrollers
 #
@@ -73,6 +80,13 @@ config SPI_ATMEL
 	help
 	  This selects a driver for the Atmel SPI Controller, present on
 	  many AT32 (AVR32) and AT91 (ARM) chips.
+
+config SPI_CE5XX_SPI_FLASH
+	tristate "CE5XX SPI FLASH"
+	depends on GEN3_SPI
+	default y
+	help
+	  This selects a driver for CE5XX Serial Flash controler
 
 config SPI_BCM2835
 	tristate "BCM2835 SPI controller"
@@ -360,12 +374,24 @@ config SPI_PXA2XX
 	depends on (ARCH_PXA || PCI || ACPI)
 	select PXA_SSP if ARCH_PXA
 	help
-	  This enables using a PXA2xx or Sodaville SSP port as a SPI master
+	  This enables using a PXA2xx or Intel CE4100/CE4200/CE5300 port as a SPI master
 	  controller. The driver can be configured to use any SSP port and
 	  additional documentation can be found a Documentation/spi/pxa2xx.
 
 config SPI_PXA2XX_PCI
-	def_tristate SPI_PXA2XX && PCI
+	tristate "Intel CE SPI PCI adapter"
+	depends on SPI_PXA2XX && PCI
+	---help---
+	  This driver supports the Intel CE SPI master controller
+	  The driver turns a PXA2xx synchronous serial port into
+	  a SPI master controller.
+	  see (Documentation/spi/spi-summary) for more information
+
+config SPI_CE5XX_SPI_SLAVE
+	tristate "CE5XX SPI SLAVE"
+	depends on GEN3_SPI
+	help
+	  This selects a driver for CE5XX SPI Slave controler, it is emudulated into a spi device
 
 config SPI_RSPI
 	tristate "Renesas RSPI controller"

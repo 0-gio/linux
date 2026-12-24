@@ -1016,7 +1016,8 @@ static int acm_probe(struct usb_interface *intf,
 		}
 	}
 
-	while (buflen > 0) {
+	/* == 20180119 AVM/VGJ cdc parse security ported from cdc_ncm driver ==*/
+	while ((buflen > 0) && (buffer[0] > 2) && (buffer[0] <= buflen)) {
 		if (buffer[1] != USB_DT_CS_INTERFACE) {
 			dev_err(&intf->dev, "skipping garbage\n");
 			goto next_desc;

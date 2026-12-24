@@ -166,4 +166,10 @@ source "drivers/reset/Kconfig"
 
 source "drivers/fmc/Kconfig"
 
+source "drivers/mrpc/Kconfig"
+
+source "drivers/avm-prom/Kconfig"
+
+source "drivers/avm-hw-config/Kconfig"
+
 endmenu

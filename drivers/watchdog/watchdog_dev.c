@@ -44,8 +44,10 @@
 
 #include "watchdog_core.h"
 
+#if !IS_ENABLED(CONFIG_AVM_WATCHDOG)
 /* the dev_t structure to store the dynamically allocated watchdog devices */
 static dev_t watchdog_devt;
+#endif
 /* the watchdog device behind /dev/watchdog */
 static struct watchdog_device *old_wdd;
 
@@ -59,7 +61,7 @@ static struct watchdog_device *old_wdd;
  *	We only ping when the watchdog device is running.
  */
 
-static int watchdog_ping(struct watchdog_device *wddev)
+int watchdog_ping(struct watchdog_device *wddev)
 {
 	int err = 0;
 
@@ -82,6 +84,7 @@ out_ping:
 	mutex_unlock(&wddev->lock);
 	return err;
 }
+EXPORT_SYMBOL(watchdog_ping);
 
 /*
  *	watchdog_start: wrapper to start the watchdog.
@@ -92,7 +95,7 @@ out_ping:
  *	failure.
  */
 
-static int watchdog_start(struct watchdog_device *wddev)
+int watchdog_start(struct watchdog_device *wddev)
 {
 	int err = 0;
 
@@ -114,6 +117,7 @@ out_start:
 	mutex_unlock(&wddev->lock);
 	return err;
 }
+EXPORT_SYMBOL(watchdog_start);
 
 /*
  *	watchdog_stop: wrapper to stop the watchdog.
@@ -125,7 +129,7 @@ out_start:
  *	If the 'nowayout' feature was set, the watchdog cannot be stopped.
  */
 
-static int watchdog_stop(struct watchdog_device *wddev)
+int watchdog_stop(struct watchdog_device *wddev)
 {
 	int err = 0;
 
@@ -153,6 +157,7 @@ out_stop:
 	mutex_unlock(&wddev->lock);
 	return err;
 }
+EXPORT_SYMBOL(watchdog_stop);
 
 /*
  *	watchdog_get_status: wrapper to get the watchdog status
@@ -505,6 +510,7 @@ static const struct file_operations watchdog_fops = {
 	.release	= watchdog_release,
 };
 
+#if !IS_ENABLED(CONFIG_AVM_WATCHDOG)
 static struct miscdevice watchdog_miscdev = {
 	.minor		= WATCHDOG_MINOR,
 	.name		= "watchdog",
@@ -602,3 +608,27 @@ void __exit watchdog_dev_exit(void)
 {
 	unregister_chrdev_region(watchdog_devt, MAX_DOGS);
 }
+
+#else /* if CONFIG_AVM_WATCHDOG */
+
+int watchdog_dev_register(struct watchdog_device *watchdog)
+{
+	pr_info("AVM driver enabled, not creating device file for %s\n",
+			watchdog->info->identity);
+
+	return 0;
+}
+
+int watchdog_dev_unregister(struct watchdog_device *watchdog)
+{
+	return 0;
+}
+
+int __init watchdog_dev_init(void)
+{
+	return 0;
+}
+
+void __exit watchdog_dev_exit(void)
+{ }
+#endif

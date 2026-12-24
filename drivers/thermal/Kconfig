@@ -201,4 +201,23 @@ depends on PLAT_SAMSUNG
 source "drivers/thermal/samsung/Kconfig"
 endmenu
 
+config PUMA_THERMAL_USE_IOSF_PRIMARY
+   tristate "Puma Thermal driver to use IOSF primary"
+   depends on PUMA_THERMAL
+   depends on PCI
+   default y
+   help
+      This option enables IOSF primary thermal register access support for 
+      Puma. 
+
+config PUMA_THERMAL
+	bool "PUMA thermal management"
+	depends on THERMAL
+	depends on X86_PUMA7
+	default y
+	help
+	  Adds PUMA thermal management implementation according to the thermal
+	  management framework. A thermal zone with several trip points will be
+	  created.
+
 endif

@@ -587,11 +587,12 @@ static inline int nlmsg_multicast(struct sock *sk, struct sk_buff *skb,
  * @skb: netlink message as socket buffer
  * @portid: netlink portid of the destination socket
  */
-static inline int nlmsg_unicast(struct sock *sk, struct sk_buff *skb, u32 portid)
+static inline int nlmsg_unicast(struct sock *sk, struct sk_buff *skb,
+					u32 portid, gfp_t allocation)
 {
 	int err;
 
-	err = netlink_unicast(sk, skb, portid, MSG_DONTWAIT);
+	err = netlink_unicast(sk, skb, portid, MSG_DONTWAIT, allocation);
 	if (err > 0)
 		err = 0;
 

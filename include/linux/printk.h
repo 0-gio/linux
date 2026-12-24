@@ -6,6 +6,10 @@
 #include <linux/kern_levels.h>
 #include <linux/linkage.h>
 
+#if IS_ENABLED(CONFIG_AVM_KERNEL)
+#include <linux/avm_printk.h>
+#endif
+
 extern const char linux_banner[];
 extern const char linux_proc_banner[];
 
@@ -92,7 +96,7 @@ struct va_format {
  * gcc's format and side-effect checking.
  */
 static inline __printf(1, 2)
-int no_printk(const char *fmt, ...)
+int no_printk(const char *fmt __maybe_unused, ...)
 {
 	return 0;
 }

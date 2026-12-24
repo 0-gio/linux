@@ -23,6 +23,10 @@
 
 #include "cpuidle.h"
 
+#if defined(CONFIG_AVM_POWER)
+#include <linux/avm_power.h>
+#endif
+
 DEFINE_PER_CPU(struct cpuidle_device *, cpuidle_devices);
 DEFINE_PER_CPU(struct cpuidle_device, cpuidle_dev);
 
@@ -80,9 +84,14 @@ int cpuidle_enter_state(struct cpuidle_device *dev, struct cpuidle_driver *drv,
 	s64 diff;
 
 	time_start = ktime_get();
-
+#if defined(CONFIG_AVM_POWER)
+	avm_cpu_wait_start();
+#endif
 	entered_state = target_state->enter(dev, drv, index);
-
+#if defined(CONFIG_AVM_POWER)
+	avm_cpu_wait_end();
+	avm_cpu_wait_info();
+#endif
 	time_end = ktime_get();
 
 	local_irq_enable();

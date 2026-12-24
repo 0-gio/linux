@@ -55,8 +55,6 @@
  * also linked into the probe response struct.
  */
 
-#define IEEE80211_SCAN_RESULT_EXPIRE	(30 * HZ)
-
 static void bss_free(struct cfg80211_internal_bss *bss)
 {
 	struct cfg80211_bss_ies *ies;
@@ -336,7 +334,7 @@ void cfg80211_bss_age(struct cfg80211_registered_device *dev,
 
 void cfg80211_bss_expire(struct cfg80211_registered_device *dev)
 {
-	__cfg80211_bss_expire(dev, jiffies - IEEE80211_SCAN_RESULT_EXPIRE);
+	__cfg80211_bss_expire(dev, jiffies - dev->scan_expire_time);
 }
 
 const u8 *cfg80211_find_ie(u8 eid, const u8 *ies, int len)
@@ -541,7 +539,7 @@ struct cfg80211_bss *cfg80211_get_bss(struct wiphy *wiphy,
 		if (channel && bss->pub.channel != channel)
 			continue;
 		/* Don't get expired BSS structs */
-		if (time_after(now, bss->ts + IEEE80211_SCAN_RESULT_EXPIRE) &&
+		if (time_after(now, bss->ts + dev->scan_expire_time) &&
 		    !atomic_read(&bss->hold))
 			continue;
 		if (is_bss(&bss->pub, bssid, ssid, ssid_len)) {
@@ -1046,6 +1044,22 @@ void cfg80211_unlink_bss(struct wiphy *wiphy, struct cfg80211_bss *pub)
 	spin_unlock_bh(&dev->bss_lock);
 }
 EXPORT_SYMBOL(cfg80211_unlink_bss);
+
+void cfg80211_set_scan_expire_time(struct wiphy *wiphy, unsigned long time)
+{
+	struct cfg80211_registered_device *dev = wiphy_to_dev(wiphy);
+
+	dev->scan_expire_time = time;
+}
+EXPORT_SYMBOL(cfg80211_set_scan_expire_time);
+
+u32 cfg80211_get_scan_expire_time(struct wiphy *wiphy)
+{
+	struct cfg80211_registered_device *dev = wiphy_to_dev(wiphy);
+
+	return dev->scan_expire_time;
+}
+EXPORT_SYMBOL(cfg80211_get_scan_expire_time);
 
 #ifdef CONFIG_CFG80211_WEXT
 static struct cfg80211_registered_device *

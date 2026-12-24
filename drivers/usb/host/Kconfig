@@ -84,6 +84,15 @@ config USB_EHCI_TT_NEWSCHED
 
 	  If unsure, say Y.
 
+config GEN3_USB
+        bool "Intel Media SOC Gen3 USB support"
+        depends on X86_PUMA6
+        depends on USB_EHCI_HCD
+        default y
+        ---help---
+          This option enables Intel Media SOC Gen3 USB support.
+          It makes ISO-IN transfers work well, like audio capture.
+
 config USB_FSL_MPH_DR_OF
 	tristate
 

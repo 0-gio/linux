@@ -157,6 +157,14 @@ ieee80211_bss_info_update(struct ieee80211_local *local,
 				&sband->bitrates[rx_status->rate_idx];
 	}
 
+	if (elems->vendor_vht && (!elems->parse_error ||
+			!(bss->valid_data & IEEE80211_BSS_VALID_VENDOR_VHT))) {
+		bss->vendor_vht = elems->vendor_vht;
+		bss->vendor_vht_len = elems->vendor_vht_len;
+		if (!elems->parse_error)
+			bss->valid_data |= IEEE80211_BSS_VALID_VENDOR_VHT;
+	}
+
 	return bss;
 }
 
@@ -383,6 +391,17 @@ static int ieee80211_start_sw_scan(struct ieee80211_local *local)
 
 	return 0;
 }
+
+void ieee80211_drv_start_sw_scan(struct ieee80211_hw *hw)
+{
+	struct ieee80211_local *local = hw_to_local(hw);
+	test_and_clear_bit(SCAN_HW_SCANNING, &local->scanning);
+	__set_bit(SCAN_SW_SCANNING, &local->scanning);
+	/* TODO: check remain on channel (scan for current channel requested) */
+	
+	ieee80211_start_sw_scan(local);
+}
+EXPORT_SYMBOL(ieee80211_drv_start_sw_scan);
 
 static bool ieee80211_can_scan(struct ieee80211_local *local,
 			       struct ieee80211_sub_if_data *sdata)

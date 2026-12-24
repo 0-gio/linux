@@ -109,6 +109,9 @@
 #include <linux/kmemleak.h>
 #endif
 #include <net/secure_seq.h>
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+#include <linux/ti_hil.h>
+#endif
 
 #define RT_FL_TOS(oldflp4) \
 	((oldflp4)->flowi4_tos & (IPTOS_RT_MASK | RTO_ONLINK))
@@ -1516,6 +1519,10 @@ static void ip_handle_martian_source(struct net_device *dev,
 				     __be32 saddr)
 {
 	RT_CACHE_STAT_INC(in_martian_src);
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Create a NULL PP device to drop all dropped martian packets before they reach the host */
+    ti_hil_pp_event (IP_DISCARD_MARTIAN_PKT_IPV4, (void *)skb);
+#endif //CONFIG_TI_PACKET_PROCESSOR
 #ifdef CONFIG_IP_ROUTE_VERBOSE
 	if (IN_DEV_LOG_MARTIANS(in_dev) && net_ratelimit()) {
 		/*
@@ -1853,6 +1860,10 @@ no_route:
 	 */
 martian_destination:
 	RT_CACHE_STAT_INC(in_martian_dst);
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Create a NULL PP device, to drop all dropped martian dst packets before they reach the host */
+    ti_hil_pp_event (IP_DISCARD_MARTIAN_PKT_IPV4, (void *)skb);
+#endif //CONFIG_TI_PACKET_PROCESSOR
 #ifdef CONFIG_IP_ROUTE_VERBOSE
 	if (IN_DEV_LOG_MARTIANS(in_dev))
 		net_warn_ratelimited("martian destination %pI4 from %pI4, dev %s\n",
@@ -2725,8 +2736,9 @@ static __net_exit void sysctl_route_net_exit(struct net *net)
 
 	tbl = net->ipv4.route_hdr->ctl_table_arg;
 	unregister_net_sysctl_table(net->ipv4.route_hdr);
-	BUG_ON(tbl == ipv4_route_flush_table);
-	kfree(tbl);
+
+	if (tbl != ipv4_route_flush_table)
+		kfree(tbl);
 }
 
 static __net_initdata struct pernet_operations sysctl_route_ops = {

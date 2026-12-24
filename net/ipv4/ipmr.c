@@ -139,6 +139,11 @@ static void mroute_netlink_event(struct mr_table *mrt, struct mfc_cache *mfc,
 static void mroute_clean_tables(struct mr_table *mrt, bool all);
 static void ipmr_expire_process(unsigned long arg);
 
+#if IS_ENABLED(CONFIG_LANTIQ_MCAST_HELPER)
+void (*five_tuple_info_ptr)(struct sk_buff *skb, char iface_name[20]) = NULL;
+EXPORT_SYMBOL(five_tuple_info_ptr);
+#endif
+
 #ifdef CONFIG_IP_MROUTE_MULTIPLE_TABLES
 #define ipmr_for_each_table(mrt, net) \
 	list_for_each_entry_rcu(mrt, &net->ipv4.mr_tables, list)
@@ -981,6 +986,13 @@ static int ipmr_cache_report(struct mr_table *mrt,
 #endif
 	{
 
+#if IS_ENABLED(CONFIG_LANTIQ_MCAST_HELPER)
+	/* Send five tuple info to mcast helper */
+	if(ip_hdr(pkt)->protocol == 17)
+		if(five_tuple_info_ptr != NULL)
+			five_tuple_info_ptr(pkt, mrt->vif_table[vifi].dev->name);
+#endif
+	
 	/* Copy the IP header */
 
 	skb_set_network_header(skb, skb->len);
@@ -1014,7 +1026,6 @@ static int ipmr_cache_report(struct mr_table *mrt,
 	ret = sock_queue_rcv_skb(mroute_sk, skb);
 	rcu_read_unlock();
 	if (ret < 0) {
-		net_warn_ratelimited("mroute: pending queue full, dropping entries\n");
 		kfree_skb(skb);
 	}
 
@@ -1167,7 +1178,6 @@ static int ipmr_mfc_add(struct net *net, struct mr_table *mrt,
 		c->mfc_flags |= MFC_STATIC;
 
 	list_add_rcu(&c->list, &mrt->mfc_cache_array[line]);
-
 	/*
 	 *	Check to see if we resolved a queued list. If so we
 	 *	need to send on the frames and tidy up.

@@ -13,6 +13,7 @@
 #include <linux/device.h>
 #include <linux/cdev.h>
 #include <uapi/linux/watchdog.h>
+#include <linux/notifier.h>
 
 struct watchdog_ops;
 struct watchdog_device;
@@ -136,7 +137,20 @@ static inline void *watchdog_get_drvdata(struct watchdog_device *wdd)
 	return wdd->driver_data;
 }
 
+/* AVM: Need these for ar7wdt_shim driver */
+int watchdog_start(struct watchdog_device *wddev);
+int watchdog_stop(struct watchdog_device *wddev);
+int watchdog_ping(struct watchdog_device *wddev);
+
 /* drivers/watchdog/watchdog_core.c */
+
+/* AVM: Notifier hooks for ar7wdt_shim driver */
+enum watchdog_notifier_action {
+	WATCHDOG_NOTIFY_ADD_DEVICE,
+	WATCHDOG_NOTIFY_DEL_DEVICE,
+};
+int watchdog_register_notifier(struct notifier_block *nb);
+
 extern int watchdog_init_timeout(struct watchdog_device *wdd,
 				  unsigned int timeout_parm, struct device *dev);
 extern int watchdog_register_device(struct watchdog_device *);

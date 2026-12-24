@@ -510,7 +510,7 @@ struct ip6_create_arg {
 
 void ip6_frag_init(struct inet_frag_queue *q, void *a);
 bool ip6_frag_match(struct inet_frag_queue *q, void *a);
-
+int ip6_fragment(struct sk_buff *skb, int (*output)(struct sk_buff *));
 /*
  *	Equivalent of ipv4 struct ip
  */

@@ -7,7 +7,11 @@
 #include <linux/export.h>
 #include <net/scm.h>
 #include <uapi/linux/netlink.h>
+#include <stdarg.h>
 
+#define COUNT_PARMS2(_1, _2, _, ...) _
+#define COUNT_PARMS(...) \
+	COUNT_PARMS2(__VA_ARGS__, 2, 1)
 struct net;
 
 static inline struct nlmsghdr *nlmsg_hdr(const struct sk_buff *skb)
@@ -68,7 +72,18 @@ extern void netlink_ack(struct sk_buff *in_skb, struct nlmsghdr *nlh, int err);
 extern int netlink_has_listeners(struct sock *sk, unsigned int group);
 extern struct sk_buff *netlink_alloc_skb(struct sock *ssk, unsigned int size,
 					 u32 dst_portid, gfp_t gfp_mask);
-extern int netlink_unicast(struct sock *ssk, struct sk_buff *skb, __u32 portid, int nonblock);
+
+/* Preprocessor based overload of netlink_unicast() due to incompatible changes
+ * in Intel's Puma 7 SDK (AVM, JZ-36233).
+ * Make 'nonblock' also variadic because C complains when there is no additional
+ * argument. */
+#define netlink_unicast(ssk, skb, portid, ...) \
+	netlink_unicast_overload(COUNT_PARMS(__VA_ARGS__), ssk, skb, portid, \
+				 __VA_ARGS__)
+
+extern int netlink_unicast_overload(int arguments, struct sock *ssk,
+				    struct sk_buff *skb, __u32 portid, ...);
+
 extern int netlink_broadcast(struct sock *ssk, struct sk_buff *skb, __u32 portid,
 			     __u32 group, gfp_t allocation);
 extern int netlink_broadcast_filtered(struct sock *ssk, struct sk_buff *skb,

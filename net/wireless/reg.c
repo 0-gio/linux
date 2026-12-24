@@ -102,6 +102,7 @@ static struct device_type reg_device_type = {
  * (protected by RTNL, can be read under RCU)
  */
 const struct ieee80211_regdomain __rcu *cfg80211_regdomain;
+EXPORT_SYMBOL(cfg80211_regdomain);
 
 /*
  * Number of devices that registered to the core
@@ -1370,8 +1371,9 @@ get_reg_request_treatment(struct wiphy *wiphy,
 		if (reg_request_cell_base(lr))
 			return REG_REQ_IGNORE;
 
+		/* Don't do intersection between mac80211 and cfg80211 regdom */
 		if (lr->initiator == NL80211_REGDOM_SET_BY_COUNTRY_IE)
-			return REG_REQ_INTERSECT;
+			return REG_REQ_OK;
 		/*
 		 * If the user knows better the user should set the regdom
 		 * to their country before the IE is picked up
@@ -1438,7 +1440,6 @@ __regulatory_hint(struct wiphy *wiphy,
 	struct regulatory_request *lr;
 
 	treatment = get_reg_request_treatment(wiphy, pending_request);
-
 	switch (treatment) {
 	case REG_REQ_INTERSECT:
 		if (pending_request->initiator ==
