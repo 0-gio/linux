@@ -309,6 +309,13 @@ struct tcp_splice_state {
 	unsigned int flags;
 };
 
+#ifdef CONFIG_IP_NF_LFP
+extern unsigned int  lfp_ip;
+extern int lfp_add_port(unsigned int port);
+extern int lfp_del_port(unsigned int port);
+extern int lfp_query_port(unsigned int port);
+#endif
+
 /*
  * Pressure flag: try to collapse.
  * Technical note: it is used by multiple contexts non atomically.
@@ -1602,6 +1609,21 @@ int tcp_recvmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 
 		if (skb)
 			available = TCP_SKB_CB(skb)->seq + skb->len - (*seq);
+#if defined (CONFIG_SPLICE_NET_SUPPORT)
+		if (msg->msg_flags & MSG_KERNSPACE) {
+			if ((available >= target) &&
+			   (len > sysctl_tcp_dma_copybreak) && !(flags & MSG_PEEK) &&
+			   !sysctl_tcp_low_latency &&
+			   net_dma_find_channel()) {
+				preempt_enable_no_resched();
+				tp->ucopy.pinned_list =
+					dma_pin_kernel_iovec_pages(msg->msg_iov, len);
+			} else {
+				preempt_enable_no_resched();
+			}
+		}
+	}	
+#else
 		if ((available < target) &&
 		    (len > sysctl_tcp_dma_copybreak) && !(flags & MSG_PEEK) &&
 		    !sysctl_tcp_low_latency &&
@@ -1613,6 +1635,7 @@ int tcp_recvmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 			preempt_enable_no_resched();
 		}
 	}
+#endif
 #endif
 
 	do {
@@ -1669,6 +1692,11 @@ int tcp_recvmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 				break;
 
 			if (sk->sk_err) {
+#if defined (CONFIG_SPLICE_NET_SUPPORT)
+				if ((msg->msg_flags & MSG_KERNSPACE) &&
+					ECONNRESET == sk->sk_err )
+					printk("connection reset by peer.\n");
+#endif
 				copied = sock_error(sk);
 				break;
 			}
@@ -1853,8 +1881,13 @@ do_prequeue:
 			} else
 #endif
 			{
-				err = skb_copy_datagram_iovec(skb, offset,
-						msg->msg_iov, used);
+#if defined (CONFIG_SPLICE_NET_SUPPORT)
+				if (msg->msg_flags & MSG_KERNSPACE)
+					err = skb_copy_datagram_iovec_kernel(skb, offset, msg->msg_iov, used);
+				else
+#endif
+					err = skb_copy_datagram_iovec(skb, offset,
+							msg->msg_iov, used);
 				if (err) {
 					/* Exception. Bailout! */
 					if (!copied)
@@ -1920,7 +1953,12 @@ skip_copy:
 	tp->ucopy.dma_chan = NULL;
 
 	if (tp->ucopy.pinned_list) {
-		dma_unpin_iovec_pages(tp->ucopy.pinned_list);
+#if defined (CONFIG_SPLICE_NET_SUPPORT)
+		if (msg->msg_flags & MSG_KERNSPACE)
+			dma_unpin_kernel_iovec_pages(tp->ucopy.pinned_list);
+		else
+#endif
+			dma_unpin_iovec_pages(tp->ucopy.pinned_list);
 		tp->ucopy.pinned_list = NULL;
 	}
 #endif
@@ -2061,6 +2099,10 @@ void tcp_close(struct sock *sk, long timeout)
 	struct sk_buff *skb;
 	int data_was_unread = 0;
 	int state;
+#ifdef CONFIG_IP_NF_LFP
+	struct inet_sock *inet = inet_sk(sk);
+	unsigned int port = 0;
+#endif
 
 	lock_sock(sk);
 	sk->sk_shutdown = SHUTDOWN_MASK;
@@ -2208,6 +2250,18 @@ adjudge_to_death:
 					LINUX_MIB_TCPABORTONMEMORY);
 		}
 	}
+
+#ifdef CONFIG_IP_NF_LFP
+	if (lfp_ip) {
+		if (inet->inet_saddr == lfp_ip)
+			port = ntohs(inet->inet_sport);
+		else if (inet->inet_daddr == lfp_ip)
+			port = ntohs(inet->inet_dport);
+
+		if (port)
+			lfp_del_port(port);
+	}
+#endif
 
 	if (sk->sk_state == TCP_CLOSE) {
 		struct request_sock *req = tcp_sk(sk)->fastopen_rsk;
@@ -2371,10 +2425,12 @@ static int tcp_repair_options_est(struct tcp_sock *tp,
 static int do_tcp_setsockopt(struct sock *sk, int level,
 		int optname, char __user *optval, unsigned int optlen)
 {
+	struct inet_sock *inet = inet_sk(sk);
 	struct tcp_sock *tp = tcp_sk(sk);
 	struct inet_connection_sock *icsk = inet_csk(sk);
 	int val;
 	int err = 0;
+	unsigned int port = 0;
 
 	/* These are data/string values, all the others are ints */
 	switch (optname) {
@@ -2631,6 +2687,25 @@ static int do_tcp_setsockopt(struct sock *sk, int level,
 		else
 			tp->tsoffset = val - tcp_time_stamp;
 		break;
+#ifdef CONFIG_IP_NF_LFP
+	case TCP_LFP:
+		if (!lfp_ip)
+			break;
+
+		if (lfp_ip == inet->inet_saddr)
+			port = ntohs(inet->inet_sport);
+		else if (lfp_ip == inet->inet_daddr)
+			port = ntohs(inet->inet_dport);
+
+		if (!port)
+			break;
+
+		if (val)
+			lfp_add_port(port);
+		else
+			lfp_del_port(port);
+		break;
+#endif
 	default:
 		err = -ENOPROTOOPT;
 		break;
@@ -2737,6 +2812,10 @@ static int do_tcp_getsockopt(struct sock *sk, int level,
 {
 	struct inet_connection_sock *icsk = inet_csk(sk);
 	struct tcp_sock *tp = tcp_sk(sk);
+#ifdef CONFIG_IP_NF_LFP
+	struct inet_sock *inet = inet_sk(sk);
+	unsigned int port = 0;
+#endif
 	int val, len;
 
 	if (get_user(len, optlen))
@@ -2847,6 +2926,16 @@ static int do_tcp_getsockopt(struct sock *sk, int level,
 	case TCP_TIMESTAMP:
 		val = tcp_time_stamp + tp->tsoffset;
 		break;
+#ifdef CONFIG_IP_NF_LFP
+	case TCP_LFP:
+		val = 0;
+		if (lfp_ip == inet->inet_saddr)
+			port = ntohs(inet->inet_sport);
+		else if (lfp_ip == inet->inet_daddr)
+			port = ntohs(inet->inet_dport);
+		if (port && lfp_query_port(port) == 1)
+			val = 1;
+#endif
 	default:
 		return -ENOPROTOOPT;
 	}
