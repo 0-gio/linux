@@ -62,5 +62,434 @@ config ISDN_DRV_AVMB1_C4
 	  Enable support for the AVM C4/C2 PCI cards.
 	  These cards handle 4/2 BRI ISDN lines (8/4 channels).
 
+#
+# AR7 ISDN-TE driver (based on FCCLASSIC)
+#
+
+config ISDN_CAPI_FCCLASSIC
+    tristate "AVM ISDN TE driver (based on fcclassic)"
+    depends on CAPI_AVM
+    select FCCLASSIC_BLK
+    select FCCLASSIC_E1
+    select FCCLASSIC_STACK
+    select FCCLASSIC_ISDN_AB
+
+config FCCLASSIC_BLK
+    tristate "AVM ISDN TE driver (hardware interfacing part)"
+    depends on ISDN_CAPI_FCCLASSIC
+    
+config FCCLASSIC_E1
+    tristate "AVM ISDN TE driver (layer 1 part)"
+    depends on ISDN_CAPI_FCCLASSIC
+    
+config FCCLASSIC_STACK
+    tristate "AVM ISDN TE driver (protocol stack)"
+    depends on ISDN_CAPI_FCCLASSIC
+    
+config FCCLASSIC_ISDN_AB
+    tristate "AVM ISDN TE driver (telephony part)"
+    depends on ISDN_CAPI_FCCLASSIC
+    
+config FCCLASSIC_DEBUG
+    bool "AVM ISDN TE driver debug"
+    depends on ISDN_CAPI_FCCLASSIC
+    
+config FCCLASSIC_NO_BCHANNEL
+    bool "AVM ISDN TE driver without B-Channels support"
+    depends on ISDN_CAPI_FCCLASSIC
+    
+config FCCLASSIC_FAX
+    bool "AVM ISDN TE driver with FAX support"
+    depends on ISDN_CAPI_FCCLASSIC && !FCCLASSIC_NO_BCHANNEL
+    
+config FCCLASSIC_COMPRESS
+    bool "AVM ISDN TE driver with Compression support"
+    depends on ISDN_CAPI_FCCLASSIC && !FCCLASSIC_NO_BCHANNEL
+    
+config FCCLASSIC_MODEM
+    bool "AVM ISDN TE driver with MODEM support"
+    depends on ISDN_CAPI_FCCLASSIC && !FCCLASSIC_NO_BCHANNEL
+    
+config FCCLASSIC_DTMF
+    bool "AVM ISDN TE driver with DTMF support"
+    depends on ISDN_CAPI_FCCLASSIC && !FCCLASSIC_NO_BCHANNEL
+
+config FCCLASSIC_PLC
+    bool "AVM ISDN TE driver with PLC support"
+    depends on ISDN_CAPI_FCCLASSIC && !FCCLASSIC_NO_BCHANNEL
+    
+config FCCLASSIC_VCTRLS
+    bool "AVM ISDN TE driver virtual controller support"
+    depends on ISDN_CAPI_FCCLASSIC
+    
+config FCCLASSIC_VCTRLS_NUMBER
+    int "AVM ISDN TE driver, number of virtual controllers"
+    depends on ISDN_CAPI_FCCLASSIC && FCCLASSIC_VCTRLS
+    default 1
+
+config FCCLASSIC_FRITZX
+    bool "AVM ISDN TE driver with FRITZX controller support"
+    depends on ISDN_CAPI_FCCLASSIC
+    
+#
+# AR7 ISDN-NT driver 
+#
+
+config ISDN_CAPI_ISDN_NT
+    tristate "AVM ISDN NT driver (ubik based)"
+    depends on CAPI_AVM
+    select ISDN_NT_BLK
+    select ISDN_NT_E1
+    select ISDN_NT_STACK
+    select ISDN_NT_ISDN_AB
+
+config ISDN_NT_BLK
+    tristate "AVM ISDN NT driver (hardware interfacing part)"
+    depends on ISDN_CAPI_ISDN_NT
+    
+config ISDN_NT_E1
+    tristate "AVM ISDN NT driver (layer 1 part)"
+    depends on ISDN_CAPI_ISDN_NT
+    
+config ISDN_NT_STACK
+    tristate "AVM ISDN NT driver (protocol stack)"
+    depends on ISDN_CAPI_ISDN_NT
+    
+config ISDN_NT_ISDN_AB
+    tristate "AVM ISDN NT driver (telephony part)"
+    depends on ISDN_CAPI_ISDN_NT
+    
+config ISDN_NT_DEBUG
+    bool "AVM ISDN NT driver debug"
+    depends on ISDN_CAPI_ISDN_NT
+    
+config ISDN_NT_NO_BCHANNEL
+    bool "AVM ISDN NT driver without B-Channels support"
+    depends on ISDN_CAPI_ISDN_NT
+    
+config ISDN_NT_FAX
+    bool "AVM ISDN NT driver with FAX support"
+    depends on ISDN_CAPI_ISDN_NT && !ISDN_NT_NO_BCHANNEL
+    
+config ISDN_NT_COMPRESS
+    bool "AVM ISDN NT driver with Compression support"
+    depends on ISDN_CAPI_ISDN_NT && !ISDN_NT_NO_BCHANNEL
+    
+config ISDN_NT_MODEM
+    bool "AVM ISDN NT driver with MODEM support"
+    depends on ISDN_CAPI_ISDN_NT && !ISDN_NT_NO_BCHANNEL
+    
+config ISDN_NT_DTMF
+    bool "AVM ISDN NT driver with DTMF support"
+    depends on ISDN_CAPI_ISDN_NT && !ISDN_NT_NO_BCHANNEL
+    
+config ISDN_NT_PLC
+    bool "AVM ISDN NT driver with PLC support"
+    depends on ISDN_CAPI_ISDN_NT && !ISDN_NT_NO_BCHANNEL
+
+config ISDN_NT_VCTRLS
+    bool "AVM ISDN NT driver virtual controller support"
+    depends on ISDN_CAPI_ISDN_NT
+    
+config ISDN_NT_VCTRLS_NUMBER
+    int "AVM ISDN NT driver, number of virtual controllers"
+    depends on ISDN_CAPI_ISDN_NT && ISDN_NT_VCTRLS
+    default 1
+
+config ISDN_NT_FRITZX
+    bool "AVM ISDN NT driver with FRITZX controller support"
+    depends on ISDN_CAPI_ISDN_NT
+    
+#
+# AR7 ISDN-MICRO driver 
+#
+
+config ISDN_CAPI_ISDN_MICRO
+    tristate "AVM ISDN MICRO driver (5010)"
+    depends on CAPI_AVM
+    select ISDN_MICRO_BLK
+    select ISDN_MICRO_E1
+    select ISDN_MICRO_STACK
+    select ISDN_MICRO_ISDN_AB
+
+config ISDN_MICRO_BLK
+    tristate "AVM ISDN MICRO driver (hardware interfacing part)"
+    depends on ISDN_CAPI_ISDN_MICRO
+    
+config ISDN_MICRO_E1
+    tristate "AVM ISDN MICRO driver (layer 1 part)"
+    depends on ISDN_CAPI_ISDN_MICRO
+    
+config ISDN_MICRO_STACK
+    tristate "AVM ISDN MICRO driver (protocol stack)"
+    depends on ISDN_CAPI_ISDN_MICRO
+    
+config ISDN_MICRO_ISDN_AB
+    tristate "AVM ISDN MICRO driver (telephony part)"
+    depends on ISDN_CAPI_ISDN_MICRO
+    
+config ISDN_MICRO_DEBUG
+    bool "AVM ISDN MICRO driver debug"
+    depends on ISDN_CAPI_ISDN_MICRO
+    
+config ISDN_MICRO_NO_BCHANNEL
+    bool "AVM ISDN MICRO driver without B-Channels support"
+    depends on ISDN_CAPI_ISDN_MICRO
+    
+config ISDN_MICRO_FAX
+    bool "AVM ISDN MICRO driver with FAX support"
+    depends on ISDN_CAPI_ISDN_MICRO && !ISDN_MICRO_NO_BCHANNEL
+    
+config ISDN_MICRO_COMPRESS
+    bool "AVM ISDN MICRO driver with Compression support"
+    depends on ISDN_CAPI_ISDN_MICRO && !ISDN_MICRO_NO_BCHANNEL
+    
+config ISDN_MICRO_MODEM
+    bool "AVM ISDN MICRO driver with MODEM support"
+    depends on ISDN_CAPI_ISDN_MICRO && !ISDN_MICRO_NO_BCHANNEL
+    
+config ISDN_MICRO_DTMF
+    bool "AVM ISDN MICRO driver with DTMF support"
+    depends on ISDN_CAPI_ISDN_MICRO && !ISDN_MICRO_NO_BCHANNEL
+
+config ISDN_MICRO_PLC
+    bool "AVM ISDN MICRO driver with PLC support"
+    depends on ISDN_CAPI_ISDN_MICRO && !ISDN_MICRO_NO_BCHANNEL
+    
+config ISDN_MICRO_VCTRLS
+    bool "AVM ISDN MICRO driver virtual controller support"
+    depends on ISDN_CAPI_ISDN_MICRO
+    
+config ISDN_MICRO_VCTRLS_NUMBER
+    int "AVM ISDN MICRO driver, number of virtual controllers"
+    depends on ISDN_CAPI_ISDN_MICRO && ISDN_MICRO_VCTRLS
+    default 1
+
+config ISDN_MICRO_FRITZX
+    bool "AVM ISDN MICRO driver with FRITZX controller support"
+    depends on ISDN_CAPI_ISDN_MICRO
+    
+#
+# AR7 ISDN-NT-MICRO driver 
+#
+
+config ISDN_CAPI_ISDN_NT_MICRO
+    tristate "AVM ISDN NT MICRO driver"
+    depends on CAPI_AVM
+    select ISDN_NT_MICRO_BLK
+    select ISDN_NT_MICRO_E1
+    select ISDN_NT_MICRO_STACK
+    select ISDN_NT_MICRO_ISDN_AB
+
+config ISDN_NT_MICRO_BLK
+    tristate "AVM ISDN NT MICRO driver (hardware interfacing part)"
+    depends on ISDN_CAPI_ISDN_NT_MICRO
+    
+config ISDN_NT_MICRO_E1
+    tristate "AVM ISDN NT MICRO driver (layer 1 part)"
+    depends on ISDN_CAPI_ISDN_NT_MICRO
+    
+config ISDN_NT_MICRO_STACK
+    tristate "AVM ISDN NT MICRO driver (protocol stack)"
+    depends on ISDN_CAPI_ISDN_NT_MICRO
+    
+config ISDN_NT_MICRO_ISDN_AB
+    tristate "AVM ISDN NT MICRO driver (telephony part)"
+    depends on ISDN_CAPI_ISDN_NT_MICRO
+    
+config ISDN_NT_MICRO_DEBUG
+    bool "AVM ISDN NT MICRO driver debug"
+    depends on ISDN_CAPI_ISDN_NT_MICRO
+    
+config ISDN_NT_MICRO_NO_BCHANNEL
+    bool "AVM ISDN NT MICRO driver without B-Channels support"
+    depends on ISDN_CAPI_ISDN_NT_MICRO
+    
+config ISDN_NT_MICRO_FAX
+    bool "AVM ISDN NT MICRO driver with FAX support"
+    depends on ISDN_CAPI_ISDN_NT_MICRO && !ISDN_NT_MICRO_NO_BCHANNEL
+    
+config ISDN_NT_MICRO_COMPRESS
+    bool "AVM ISDN NT MICRO driver with Compression support"
+    depends on ISDN_CAPI_ISDN_NT_MICRO && !ISDN_NT_MICRO_NO_BCHANNEL
+    
+config ISDN_NT_MICRO_MODEM
+    bool "AVM ISDN NT MICRO driver with MODEM support"
+    depends on ISDN_CAPI_ISDN_NT_MICRO && !ISDN_NT_MICRO_NO_BCHANNEL
+    
+config ISDN_NT_MICRO_DTMF
+    bool "AVM ISDN NT MICRO driver with DTMF support"
+    depends on ISDN_CAPI_ISDN_NT_MICRO && !ISDN_NT_MICRO_NO_BCHANNEL
+
+config ISDN_NT_MICRO_PLC
+    bool "AVM ISDN NT MICRO driver with PLC support"
+    depends on ISDN_CAPI_ISDN_NT_MICRO && !ISDN_NT_MICRO_NO_BCHANNEL
+    
+config ISDN_NT_MICRO_VCTRLS
+    bool "AVM ISDN NT MICRO driver virtual controller support"
+    depends on ISDN_CAPI_ISDN_NT_MICRO
+    
+config ISDN_NT_MICRO_VCTRLS_NUMBER
+    int "AVM ISDN NT MICRO driver, number of virtual controllers"
+    depends on ISDN_CAPI_ISDN_NT_MICRO && ISDN_NT_MICRO_VCTRLS
+    default 1
+
+config ISDN_NT_MICRO_FRITZX
+    bool "AVM ISDN NT MICRO driver with FRITZX controller support"
+    depends on ISDN_CAPI_ISDN_NT_MICRO
+    
+#
+# AR7 ISDN-NT-DECT driver 
+#
+
+config ISDN_CAPI_ISDN_NT_DECT
+    tristate "AVM ISDN NT DECT driver"
+    depends on CAPI_AVM
+    select ISDN_NT_DECT_BLK
+    select ISDN_NT_DECT_E1
+    select ISDN_NT_DECT_STACK
+    select ISDN_NT_DECT_ISDN_AB
+
+config ISDN_NT_DECT_BLK
+    tristate "AVM ISDN NT DECT driver (hardware interfacing part)"
+    depends on ISDN_CAPI_ISDN_NT_DECT
+    
+config ISDN_NT_DECT_E1
+    tristate "AVM ISDN NT DECT driver (layer 1 part)"
+    depends on ISDN_CAPI_ISDN_NT_DECT
+    
+config ISDN_NT_DECT_STACK
+    tristate "AVM ISDN NT DECT driver (protocol stack)"
+    depends on ISDN_CAPI_ISDN_NT_DECT
+    
+config ISDN_NT_DECT_ISDN_AB
+    tristate "AVM ISDN NT DECT driver (telephony part)"
+    depends on ISDN_CAPI_ISDN_NT_DECT
+    
+config ISDN_NT_DECT_DEBUG
+    bool "AVM ISDN NT DECT driver debug"
+    depends on ISDN_CAPI_ISDN_NT_DECT
+    
+config ISDN_NT_DECT_NO_BCHANNEL
+    bool "AVM ISDN NT DECT driver without B-Channels support"
+    depends on ISDN_CAPI_ISDN_NT_DECT
+    
+config ISDN_NT_DECT_FAX
+    bool "AVM ISDN NT DECT driver with FAX support"
+    depends on ISDN_CAPI_ISDN_NT_DECT && !ISDN_NT_DECT_NO_BCHANNEL
+    
+config ISDN_NT_DECT_COMPRESS
+    bool "AVM ISDN NT DECT driver with Compression support"
+    depends on ISDN_CAPI_ISDN_NT_DECT && !ISDN_NT_DECT_NO_BCHANNEL
+    
+config ISDN_NT_DECT_MODEM
+    bool "AVM ISDN NT DECT driver with MODEM support"
+    depends on ISDN_CAPI_ISDN_NT_DECT && !ISDN_NT_DECT_NO_BCHANNEL
+    
+config ISDN_NT_DECT_DTMF
+    bool "AVM ISDN NT DECT driver with DTMF support"
+    depends on ISDN_CAPI_ISDN_NT_DECT && !ISDN_NT_DECT_NO_BCHANNEL
+
+config ISDN_NT_DECT_PLC
+    bool "AVM ISDN NT DECT driver with PLC support"
+    depends on ISDN_CAPI_ISDN_NT_DECT && !ISDN_NT_DECT_NO_BCHANNEL
+    
+config ISDN_NT_DECT_VCTRLS
+    bool "AVM ISDN NT DECT driver virtual controller support"
+    depends on ISDN_CAPI_ISDN_NT_DECT
+    
+config ISDN_NT_DECT_VCTRLS_NUMBER
+    int "AVM ISDN NT DECT driver, number of virtual controllers"
+    depends on ISDN_CAPI_ISDN_NT_DECT && ISDN_NT_DECT_VCTRLS
+    default 1
+
+config ISDN_NT_DECT_FRITZX
+    bool "AVM ISDN NT DECT driver with FRITZX controller support"
+    depends on ISDN_CAPI_ISDN_NT_DECT
+    
+#
+# AR7 ISDN-NT-MICRO driver 
+#
+
+config ISDN_CAPI_ISDN_PROFI
+    tristate "AVM ISDN PROFI driver"
+    depends on CAPI_AVM
+    select ISDN_PROFI_BLK
+    select ISDN_PROFI_E1
+    select ISDN_PROFI_STACK
+    select ISDN_PROFI_ISDN_AB
+
+config ISDN_PROFI_BLK
+    tristate "AVM ISDN PROFI driver (hardware interfacing part)"
+    depends on ISDN_CAPI_ISDN_PROFI
+    
+config ISDN_PROFI_E1
+    tristate "AVM ISDN PROFI driver (layer 1 part)"
+    depends on ISDN_CAPI_ISDN_PROFI
+    
+config ISDN_PROFI_STACK
+    tristate "AVM ISDN PROFI driver (protocol stack)"
+    depends on ISDN_CAPI_ISDN_PROFI
+    
+config ISDN_PROFI_ISDN_AB
+    tristate "AVM ISDN PROFI driver (telephony part)"
+    depends on ISDN_CAPI_ISDN_PROFI
+    
+config ISDN_PROFI_DEBUG
+    bool "AVM ISDN PROFI driver debug"
+    depends on ISDN_CAPI_ISDN_PROFI
+    
+config ISDN_PROFI_NO_BCHANNEL
+    bool "AVM ISDN PROFI driver without B-Channels support"
+    depends on ISDN_CAPI_ISDN_PROFI
+    
+config ISDN_PROFI_FAX
+    bool "AVM ISDN PROFI driver with FAX support"
+    depends on ISDN_CAPI_ISDN_PROFI && !ISDN_PROFI_NO_BCHANNEL
+    
+config ISDN_PROFI_COMPRESS
+    bool "AVM ISDN PROFI driver with Compression support"
+    depends on ISDN_CAPI_ISDN_PROFI && !ISDN_PROFI_NO_BCHANNEL
+    
+config ISDN_PROFI_MODEM
+    bool "AVM ISDN PROFI driver with MODEM support"
+    depends on ISDN_CAPI_ISDN_PROFI && !ISDN_PROFI_NO_BCHANNEL
+    
+config ISDN_PROFI_DTMF
+    bool "AVM ISDN PROFI driver with DTMF support"
+    depends on ISDN_CAPI_ISDN_PROFI && !ISDN_PROFI_NO_BCHANNEL
+
+config ISDN_PROFI_PLC
+    bool "AVM ISDN PROFI driver with PLC support"
+    depends on ISDN_CAPI_ISDN_PROFI && !ISDN_PROFI_NO_BCHANNEL
+    
+config ISDN_PROFI_VCTRLS
+    bool "AVM ISDN PROFI driver virtual controller support"
+    depends on ISDN_CAPI_ISDN_PROFI
+    
+config ISDN_PROFI_VCTRLS_NUMBER
+    int "AVM ISDN PROFI driver, number of virtual controllers"
+    depends on ISDN_CAPI_ISDN_PROFI && ISDN_PROFI_VCTRLS
+    default 1
+
+config ISDN_PROFI_NT_COUNT
+    int "AVM ISDN PROFI driver, number of ISDN NT controllers"
+    depends on ISDN_CAPI_ISDN_PROFI && ISDN_PROFI_VCTRLS
+    default 1
+
+config ISDN_PROFI_TE_COUNT
+    int "AVM ISDN PROFI driver, number of ISDN TE controllers"
+    depends on ISDN_CAPI_ISDN_PROFI && ISDN_PROFI_VCTRLS
+    default 1
+
+config ISDN_PROFI_VOIP_COUNT
+    int "AVM ISDN PROFI driver, number of VOIP controllers"
+    depends on ISDN_CAPI_ISDN_PROFI && ISDN_PROFI_VCTRLS
+    default 1
+
+config ISDN_PROFI_FRITZX
+    bool "AVM ISDN PROFI driver with FRITZX controller support"
+    depends on ISDN_CAPI_ISDN_PROFI
+    
 endmenu
 
