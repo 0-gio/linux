@@ -198,7 +198,7 @@ static inline pte_t pfn_pte(unsigned long pfn, pgprot_t prot)
 
 #define pte_page(x)		pfn_to_page(pte_pfn(x))
 
-#if defined(CONFIG_CPU_R3K_TLB)
+#if defined(CONFIG_CPU_R3K_TLB) || defined(CONFIG_CPU_RLX)
 
 /* Swap entries must have VALID bit cleared. */
 #define __swp_type(x)			(((x).val >> 10) & 0x1f)

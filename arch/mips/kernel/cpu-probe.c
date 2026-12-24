@@ -6,6 +6,9 @@
  * Copyright (C) 1994 - 2006 Ralf Baechle
  * Copyright (C) 2003, 2004  Maciej W. Rozycki
  * Copyright (C) 2001, 2004, 2011, 2012	 MIPS Technologies, Inc.
+ *
+ * Modified for RLX Processors
+ * Copyright (C) 2008-2012 Tony Wu (tonywu@realtek.com)
  */
 #include <linux/init.h>
 #include <linux/kernel.h>
@@ -306,6 +309,9 @@ static unsigned int calculate_ftlb_probability(struct cpuinfo_mips *c)
 static int set_ftlb_enable(struct cpuinfo_mips *c, enum ftlb_flags flags)
 {
 	unsigned int config;
+
+	if (!cpu_has_ftlb)
+		return 1;
 
 	/* It's implementation dependent how the FTLB can be enabled */
 	switch (c->cputype) {
@@ -783,7 +789,9 @@ static void decode_configs(struct cpuinfo_mips *c)
 	/* configure the FTLB write probability */
 	set_ftlb_enable(c, (mips_ftlb_disabled ? 0 : FTLB_EN) | FTLB_SET_PROB);
 
+#ifdef CONFIG_HARDWARE_WATCHPOINTS
 	mips_probe_watch_registers(c);
+#endif
 
 #ifndef CONFIG_MIPS_CPS
 	if (cpu_has_mips_r2_r6) {
@@ -1792,6 +1800,7 @@ static inline void cpu_probe_loongson(struct cpuinfo_mips *c, unsigned int cpu)
 static inline void cpu_probe_loongson(struct cpuinfo_mips *c, unsigned int cpu) { }
 #endif
 
+#ifdef CONFIG_MACH_INGENIC_SOC
 static inline void cpu_probe_ingenic(struct cpuinfo_mips *c, unsigned int cpu)
 {
 	decode_configs(c);
@@ -1876,6 +1885,9 @@ static inline void cpu_probe_ingenic(struct cpuinfo_mips *c, unsigned int cpu)
 		break;
 	}
 }
+#else
+static inline void cpu_probe_ingenic(struct cpuinfo_mips *c, unsigned int cpu) { }
+#endif
 
 static inline void cpu_probe_netlogic(struct cpuinfo_mips *c, int cpu)
 {
@@ -1958,6 +1970,44 @@ static inline void cpu_probe_netlogic(struct cpuinfo_mips *c, int cpu)
 	c->kscratch_mask = 0xf;
 }
 
+static inline void cpu_probe_taroko(struct cpuinfo_mips *c, unsigned int cpu)
+{
+	c->options = MIPS_CPU_TLB | MIPS_CPU_3K_CACHE;
+	c->tlbsize = cpu_tlb_entry;  /* defined in bspcpu.h */
+	c->processor_id = read_c0_prid();
+
+#ifdef CONFIG_MIPS_FP_SUPPORT
+	c->fpu_id = cpu_get_fpu_id();
+	c->options |= MIPS_CPU_FPU;
+	c->options |= MIPS_CPU_32FPR;
+#else
+	c->fpu_id = FPIR_IMP_NONE;
+	c->options |= MIPS_CPU_NOFPUEX;
+#endif
+
+#ifdef CONFIG_HARDWARE_WATCHPOINTS
+	c->options |= MIPS_CPU_WATCH;
+	mips_probe_watch_registers(c);
+	c->watch_reg_use_cnt = c->watch_reg_count / 2;
+#endif
+
+	__cpu_name[cpu] = "Taroko";
+	set_elf_platform(cpu, "Taroko");
+
+#ifdef CONFIG_CPU_RLX4281
+	c->cputype = CPU_RLX4281;
+#endif
+#ifdef CONFIG_CPU_RLX5281
+	c->cputype = CPU_RLX5281;
+#endif
+#ifdef CONFIG_CPU_RLX4181
+	c->cputype = CPU_RLX4181;
+#endif
+#ifdef CONFIG_CPU_RLX5181
+	c->cputype = CPU_RLX5181;
+#endif
+}
+
 #ifdef CONFIG_64BIT
 /* For use by uaccess.h */
 u64 __ua_limit;
@@ -1990,7 +2040,10 @@ void cpu_probe(void)
 	c->processor_id = read_c0_prid();
 	switch (c->processor_id & PRID_COMP_MASK) {
 	case PRID_COMP_LEGACY:
-		cpu_probe_legacy(c, cpu);
+		if (IS_ENABLED(CONFIG_CPU_RLX))
+			cpu_probe_taroko(c, cpu);
+		else
+			cpu_probe_legacy(c, cpu);
 		break;
 	case PRID_COMP_MIPS:
 		cpu_probe_mips(c, cpu);
@@ -2046,10 +2099,10 @@ void cpu_probe(void)
 			c->options |= MIPS_CPU_RIXIEX;
 	}
 
-	if (mips_fpu_disabled)
+	if (!cpu_has_fpu || mips_fpu_disabled)
 		c->options &= ~MIPS_CPU_FPU;
 
-	if (mips_dsp_disabled)
+	if (!cpu_has_dsp || mips_dsp_disabled)
 		c->ases &= ~(MIPS_ASE_DSP | MIPS_ASE_DSP2P);
 
 	if (mips_htw_disabled) {
@@ -2058,7 +2111,7 @@ void cpu_probe(void)
 			       ~(1 << MIPS_PWCTL_PWEN_SHIFT));
 	}
 
-	if (c->options & MIPS_CPU_FPU)
+	if (cpu_has_fpu && c->options & MIPS_CPU_FPU)
 		cpu_set_fpu_opts(c);
 	else
 		cpu_set_nofpu_opts(c);

@@ -112,6 +112,11 @@ core-y += arch/riscv/
 libs-y += arch/riscv/lib/
 libs-$(CONFIG_EFI_STUB) += $(objtree)/drivers/firmware/efi/libstub/lib.a
 
+# Board Makefile
+ifeq ($(CONFIG_SHEIPA),y)
+include $(srctree)/arch/riscv/bsp/Makefile
+endif
+
 PHONY += vdso_install
 vdso_install:
 	$(Q)$(MAKE) $(build)=arch/riscv/kernel/vdso $@

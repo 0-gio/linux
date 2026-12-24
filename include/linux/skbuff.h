@@ -41,6 +41,12 @@
 #include <linux/netfilter/nf_conntrack_common.h>
 #endif
 
+#if defined(CONFIG_RTK_L34_FLEETCONNTRACK_ENABLE)
+#include "../../drivers/net/ethernet/realtek/rtl86900/FleetConntrackDriver/rtk_fc_skb.h"
+#endif
+#if defined(CONFIG_RTL_ETH_RECYCLED_SKB)
+#include "../../drivers/net/ethernet/realtek/rtl86900/nicPool/re_recycleconf.h"	
+#endif
 /* The interface for checksum offload between the stack and networking drivers
  * is as follows...
  *
@@ -225,7 +231,13 @@
 /* Maximum value in skb->csum_level */
 #define SKB_MAX_CSUM_LEVEL	3
 
+#ifdef CONFIG_ARCH_CORTINA
+#include <soc/cortina/ca_offload_info.h>
+/* QM requests 128-byte alignment */
+#define SKB_DATA_ALIGN(X)	ALIGN(X, 1<<7)
+#else
 #define SKB_DATA_ALIGN(X)	ALIGN(X, SMP_CACHE_BYTES)
+#endif
 #define SKB_WITH_OVERHEAD(X)	\
 	((X) - SKB_DATA_ALIGN(sizeof(struct skb_shared_info)))
 #define SKB_MAX_ORDER(X, ORDER) \
@@ -925,6 +937,77 @@ struct sk_buff {
 	/* only useable after checking ->active_extensions != 0 */
 	struct skb_ext		*extensions;
 #endif
+	/* ===Realtek private fields start===*/
+	__u32 			__private_header_start[0];
+
+//#if defined( CONFIG_RTL_HARDWARE_MULTICAST) || defined(CONFIG_RTL865X_LANPORT_RESTRICTION) ||defined(CONFIG_RTL_QOS_VLANID_SUPPORT)||defined (CONFIG_RTL_VLAN_8021Q)
+	__u16			srcPort;
+	__u16			srcVlanId:12;
+//#endif
+
+#if defined(CONFIG_RTL_ETH_RECYCLED_SKB)
+	__u16			recyclable:2;			//bit 1:recycle queue, bit 2:recycle critical queue
+	__u16			prepared_recycle:1;		//1: ready to free, 0:not yet
+#ifdef RTL_LL_LINK_LIST_RECYCLE_SKB
+	struct llist_node recy_llnode;	
+#endif
+#endif
+
+#if defined(CONFIG_RTK_SKB_MARK2)
+	union {
+		__u64		mark2;
+		__u64		reserved_tailroom2;
+	};
+#endif
+
+#ifdef CONFIG_RTK_CONTROL_PACKET_PROTECTION
+	__u32			internal_priority;
+#endif
+
+	struct net_device		*from_dev;				/* Device we arrived on */
+
+#if defined(CONFIG_RTL8192CD) || defined(CONFIG_RTL8192CD_MODULE) || defined(CONFIG_RTL8852AE_BACKPORTS)
+	/*This field is only needed by RtL8190 Driver.FIX ME!!!*/
+        unsigned char   __unused;
+#endif
+
+#if defined(CONFIG_RTK_L34_ENABLE)
+	__u8				fwd_drop;				/* 1: dropped by fwdEngine, 0:normal case */
+#endif
+
+#if defined(CONFIG_CTC_AWIFI_KERNEL_JITUAN)
+	__u32			usr_define;	/* Bit 0 : awifi purpose */
+#endif
+
+#if defined(CONFIG_RTL_SMUX_DEV)
+#ifndef SMUX_MAX_TAGS
+#define SMUX_MAX_TAGS 4
+#endif
+	__u8			smux_filter_pkt;
+	__s8			reserv_vlan_count;
+	__s8			original_vlan_count; //0: initial, -1: untagged, 1~n: valid n VLAN headers
+	__u32			reserv_vlan_header[SMUX_MAX_TAGS];
+	__u32			original_vlan_header[SMUX_MAX_TAGS];
+#endif
+
+#if defined(CONFIG_RTK_L34_FLEETCONNTRACK_ENABLE)
+	rtk_fc_ingress_data_t fcIngressData;
+	__u32 stat_ip;
+#endif
+
+	/* private data used in Cortina NI driver */
+#ifdef CONFIG_ARCH_CORTINA
+	__u8			is_from_l3qm;
+	__u8			fbm_pool_id;
+#ifdef CONFIG_CORTINA_KERNEL_HOOK
+#define IFNAMSIZ	16
+	__u16 			vid;
+	__u8 			br_member_dev_name[IFNAMSIZ+1];
+#endif
+#endif
+
+	__u32 			__private_header_end[0];
+	/* ===Realtek private fields End===*/
 };
 
 #ifdef __KERNEL__
@@ -2728,7 +2811,11 @@ static inline int pskb_network_may_pull(struct sk_buff *skb, unsigned int len)
  * NET_IP_ALIGN(2) + ethernet_header(14) + IP_header(20/40) + ports(8)
  */
 #ifndef NET_SKB_PAD
+#if defined(CONFIG_ARCH_CORTINA) || defined(CONFIG_RTK_SOC_RTL8198D)
+#define NET_SKB_PAD     max(32, 1<<7)
+#else
 #define NET_SKB_PAD	max(32, L1_CACHE_BYTES)
+#endif
 #endif
 
 int ___pskb_trim(struct sk_buff *skb, unsigned int len);

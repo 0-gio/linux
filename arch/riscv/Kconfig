@@ -207,12 +207,14 @@ config LOCKDEP_SUPPORT
 	def_bool y
 
 source "arch/riscv/Kconfig.socs"
+source "arch/riscv/Kconfig.formosa"
 
 menu "Platform type"
 
 choice
 	prompt "Base ISA"
-	default ARCH_RV64I
+	default ARCH_RV64I if SOC_ENABLE_64BIT
+	default ARCH_RV32I if SOC_ENABLE_32BIT
 	help
 	  This selects the base ISA that this kernel will target and must match
 	  the target platform.
@@ -277,6 +279,7 @@ endchoice
 
 config SMP
 	bool "Symmetric Multi-Processing"
+	depends on SYS_SUPPORTS_SMP
 	help
 	  This enables support for systems with more than one CPU.  If
 	  you say N here, the kernel will run on single and
@@ -287,6 +290,9 @@ config SMP
 	  here.
 
 	  If you don't know what to do here, say N.
+
+config SYS_SUPPORTS_SMP
+	bool
 
 config NR_CPUS
 	int "Maximum number of CPUs (2-32)"

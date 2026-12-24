@@ -153,6 +153,9 @@
 #define SIOCSHWTSTAMP	0x89b0		/* set and get config		*/
 #define SIOCGHWTSTAMP	0x89b1		/* get config			*/
 
+//realtek
+#define SIOCETHTEST     0x89b2
+#define SIOCSPEEDTEST     0x89ba
 /* Device private ioctl calls */
 
 /*

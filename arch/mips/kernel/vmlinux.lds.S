@@ -86,6 +86,33 @@ SECTIONS
 	_sdata = .;			/* Start of data section */
 	RO_DATA(4096)
 
+	. = ALIGN(4);
+	.nand_spif_probe_func : {
+		LS_start_of_nand_spif_probe_func = .;
+		*(.nand_spif_probe_func);
+		LS_end_of_nand_spif_probe_func = .;
+	}
+
+	. = ALIGN(4);
+	.snaf_init_rest_func : {
+		LS_start_of_snaf_init_rest_func = .;
+		KEEP(*(.snaf_init_rest_func));
+		LS_end_of_snaf_init_rest_func = .;
+	}
+
+	.onfi_probe_func : {
+		LS_start_of_nand_onfi_probe_func = .;
+		*(.onfi_probe_func);
+		LS_end_of_nand_onfi_probe_func = .;
+	}
+
+	.nor_spif_probe_func : {
+	 LS_start_of_nor_spif_probe_func = .;
+	 *(.nor_spif_probe_func);
+	 LS_end_of_nor_spif_probe_func = .;
+	}
+
+
 	/* writeable */
 	.data : {	/* Data */
 		. = . + DATAOFFSET;		/* for CONFIG_MAPPED_KERNEL */

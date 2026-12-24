@@ -24,5 +24,9 @@ config MTD_SPI_NOR_USE_4K_SECTORS
 	  4096 B erase size (e.g. UBIFS requires 15 KiB as a minimum).
 
 source "drivers/mtd/spi-nor/controllers/Kconfig"
+config MTD_NOR_SPIF_G3
+		bool "NOR SPI flash controller Gen. 3"
+		select MTD_CMDLINE_PARTS
+		select MTD_PHYSMAP
 
 endif # MTD_SPI_NOR

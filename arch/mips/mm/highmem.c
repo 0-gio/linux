@@ -26,9 +26,8 @@ void *kmap_atomic_high_prot(struct page *page, pgprot_t prot)
 	type = kmap_atomic_idx_push();
 	idx = type + KM_TYPE_NR*smp_processor_id();
 	vaddr = __fix_to_virt(FIX_KMAP_BEGIN + idx);
-#ifdef CONFIG_DEBUG_HIGHMEM
-	BUG_ON(!pte_none(*(kmap_pte - idx)));
-#endif
+	if (IS_ENABLED(CONFIG_DEBUG_HIGHMEM))
+		BUG_ON(!pte_none(*(kmap_pte - idx)));
 	set_pte(kmap_pte-idx, mk_pte(page, prot));
 	local_flush_tlb_one((unsigned long)vaddr);
 
@@ -39,14 +38,12 @@ EXPORT_SYMBOL(kmap_atomic_high_prot);
 void kunmap_atomic_high(void *kvaddr)
 {
 	unsigned long vaddr = (unsigned long) kvaddr & PAGE_MASK;
-	int type __maybe_unused;
 
 	if (vaddr < FIXADDR_START)
 		return;
 
-	type = kmap_atomic_idx();
-#ifdef CONFIG_DEBUG_HIGHMEM
-	{
+	if (IS_ENABLED(CONFIG_DEBUG_HIGHMEM)) {
+		int type = kmap_atomic_idx();
 		int idx = type + KM_TYPE_NR * smp_processor_id();
 
 		BUG_ON(vaddr != __fix_to_virt(FIX_KMAP_BEGIN + idx));
@@ -58,7 +55,7 @@ void kunmap_atomic_high(void *kvaddr)
 		pte_clear(&init_mm, vaddr, kmap_pte-idx);
 		local_flush_tlb_one(vaddr);
 	}
-#endif
+
 	kmap_atomic_idx_pop();
 }
 EXPORT_SYMBOL(kunmap_atomic_high);

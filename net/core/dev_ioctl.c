@@ -308,6 +308,12 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 		    cmd == SIOCBRDELIF ||
 		    cmd == SIOCSHWTSTAMP ||
 		    cmd == SIOCGHWTSTAMP ||
+		/* Realtek start*/
+                    cmd == SIOCETHTEST  ||
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+		    cmd == SIOCSPEEDTEST ||
+#endif
+		/* Realtek end*/
 		    cmd == SIOCWANDEV) {
 			err = dev_do_ioctl(dev, ifr, cmd);
 		} else
@@ -471,6 +477,12 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr, bool *need_c
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
 	case SIOCSHWTSTAMP:
+/*Realtek start*/
+        case SIOCETHTEST:
+#ifdef CONFIG_RTK_HOST_SPEEDUP
+        case SIOCSPEEDTEST:
+#endif
+/*Realtek end*/
 		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
 			return -EPERM;
 		fallthrough;
@@ -482,6 +494,12 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr, bool *need_c
 		rtnl_unlock();
 		if (need_copyout)
 			*need_copyout = false;
+#if 0//def CONFIG_RTK_HOST_SPEEDUP
+                if (!ret && (cmd == SIOCSPEEDTEST)) {
+                        if (copy_to_user(arg, &ifr, sizeof(struct ifreq)))
+                                ret = -EFAULT;
+                }
+#endif
 		return ret;
 
 	case SIOCGIFMEM:

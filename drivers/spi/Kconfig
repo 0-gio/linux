@@ -281,6 +281,11 @@ config SPI_DW_BT1_DIRMAP
 
 endif
 
+config SPI_SHEIPA
+	bool "Realtek SHEIPA SPI Controller"
+	help
+	  This is the driver for the SHEIPA SPI Controller.
+
 config SPI_DLN2
        tristate "Diolan DLN-2 USB SPI adapter"
        depends on MFD_DLN2

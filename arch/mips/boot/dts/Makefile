@@ -15,5 +15,9 @@ subdir-$(CONFIG_MACH_PIC32)		+= pic32
 subdir-$(CONFIG_ATH79)			+= qca
 subdir-$(CONFIG_RALINK)			+= ralink
 subdir-$(CONFIG_FIT_IMAGE_FDT_XILFPGA)	+= xilfpga
+subdir-$(CONFIG_RTK_MIPS)		+= realtek
+ifneq ($(wildcard $(srctree)/arch/mips/bsp/dts/Makefile),)
+subdir-y	+= ../../bsp/dts
+endif
 
 obj-$(CONFIG_BUILTIN_DTB)	:= $(addsuffix /, $(subdir-y))

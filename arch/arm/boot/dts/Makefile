@@ -5,6 +5,12 @@ dtb-$(CONFIG_MACH_ARTPEC6) += \
 	artpec6-devboard.dtb
 dtb-$(CONFIG_MACH_ASM9260) += \
 	alphascale-asm9260-devkit.dtb
+
+# include board specific dts makefile
+ifeq ($(CONFIG_ARCH_SHEIPA)$(CONFIG_ARCH_SHEIPA_M),y)
+-include $(srctree)/arch/arm/bsp/Makefile.dts
+endif
+
 # Keep at91 dtb files sorted alphabetically for each SoC
 dtb-$(CONFIG_SOC_AT91RM9200) += \
 	at91rm9200ek.dtb \

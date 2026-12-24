@@ -30,3 +30,6 @@ subdir-y += ti
 subdir-y += toshiba
 subdir-y += xilinx
 subdir-y += zte
+ifneq ($(wildcard $(srctree)/arch/arm64/bsp/dts/Makefile),)
+subdir-y += ../../bsp/dts
+endif

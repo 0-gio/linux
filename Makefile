@@ -255,6 +255,20 @@ VPATH		:= $(srctree)
 
 export building_out_of_srctree srctree objtree VPATH
 
+# Unconditionally include Realtek's SDK configuration file
+include $(srctree)/.config_rtk
+
+# Define some (multiple redundant) path variables for Realtek SDK compliance
+export DIR_LINUX  := $(srctree)
+export KERNEL_DIR := $(srctree)
+export KDIR       := $(srctree)
+ifeq ($(ROOTDIR),)
+export ROOTDIR    := $(srctree)/rtk_sdk
+export NETDIR     := $(srctree)/drivers/net/ethernet/realtek
+export APOLLODIR  := $(NETDIR)/rtl86900
+export SDKDIR     := $(APOLLODIR)/sdk
+endif
+
 # To make sure we do not include .config for any of the *config targets
 # catch them early, and hand them over to scripts/kconfig/Makefile
 # It is allowed to specify more targets when calling make, including
@@ -374,7 +388,8 @@ include scripts/subarch.include
 # Alternatively CROSS_COMPILE can be set in the environment.
 # Default value for CROSS_COMPILE is not to prefix executables
 # Note: Some architectures assign CROSS_COMPILE in their arch/*/Makefile
-ARCH		?= $(SUBARCH)
+VAR_ARCH	?= mips
+ARCH		?= $(VAR_ARCH)
 
 # Architecture as present in compile.h
 UTS_MACHINE 	:= $(ARCH)
@@ -410,9 +425,12 @@ export KBUILD_DEFCONFIG := defconfig
 # SHELL used by kbuild
 CONFIG_SHELL := sh
 
+TMPHOST      := $(shell uname | tr '[:upper:]' '[:lower:]')
+ifneq ($(TMPHOST),darwin)
 HOST_LFS_CFLAGS := $(shell getconf LFS_CFLAGS 2>/dev/null)
 HOST_LFS_LDFLAGS := $(shell getconf LFS_LDFLAGS 2>/dev/null)
 HOST_LFS_LIBS := $(shell getconf LFS_LIBS 2>/dev/null)
+endif
 
 ifneq ($(LLVM),)
 HOSTCC	= clang
@@ -428,6 +446,9 @@ export KBUILD_USERLDFLAGS :=
 
 KBUILD_HOSTCFLAGS   := $(KBUILD_USERCFLAGS) $(HOST_LFS_CFLAGS) $(HOSTCFLAGS)
 KBUILD_HOSTCXXFLAGS := -Wall -O2 $(HOST_LFS_CFLAGS) $(HOSTCXXFLAGS)
+ifeq ($(TMPHOST),darwin)
+KBUILD_HOSTCFLAGS   += -fno-omit-frame-pointer
+endif
 KBUILD_HOSTLDFLAGS  := $(HOST_LFS_LDFLAGS) $(HOSTLDFLAGS)
 KBUILD_HOSTLDLIBS   := $(HOST_LFS_LIBS) $(HOSTLDLIBS)
 
@@ -490,6 +511,7 @@ USERINCLUDE    := \
 		-I$(objtree)/arch/$(SRCARCH)/include/generated/uapi \
 		-I$(srctree)/include/uapi \
 		-I$(objtree)/include/generated/uapi \
+		$(USERINCLUDE_AVM_SUBPROJECTS) \
                 -include $(srctree)/include/linux/kconfig.h
 
 # Use LINUXINCLUDE when you must reference the include/ directory.
@@ -499,7 +521,15 @@ LINUXINCLUDE    := \
 		-I$(objtree)/arch/$(SRCARCH)/include/generated \
 		$(if $(building_out_of_srctree),-I$(srctree)/include) \
 		-I$(objtree)/include \
+		$(LINUXINCLUDE_AVM_SUBPROJECTS) \
 		$(USERINCLUDE)
+
+#RTK hacking for MIPS ARCH
+LINUXINCLUDE += -Iinclude/soc
+LINUXINCLUDE += -include $(srctree)/rtk_sdk/autoconf.h
+ifeq ($(CONFIG_PRODUCT),luna)
+LINUXINCLUDE += -include $(srctree)/include/soc/luna_cfg.h
+endif
 
 KBUILD_AFLAGS   := -D__ASSEMBLY__ -fno-PIE
 KBUILD_CFLAGS   := -Wall -Wundef -Werror=strict-prototypes -Wno-trigraphs \
@@ -981,10 +1011,10 @@ KBUILD_CFLAGS  += -fno-stack-check
 KBUILD_CFLAGS   += $(call cc-option,-fconserve-stack)
 
 # Prohibit date/time macros, which would make the build non-deterministic
-KBUILD_CFLAGS   += -Werror=date-time
+#KBUILD_CFLAGS   += -Werror=date-time
 
 # enforce correct pointer usage
-KBUILD_CFLAGS   += $(call cc-option,-Werror=incompatible-pointer-types)
+#KBUILD_CFLAGS   += $(call cc-option,-Werror=incompatible-pointer-types)
 
 # Require designated initializers for all marked structures
 KBUILD_CFLAGS   += $(call cc-option,-Werror=designated-init)
@@ -1189,7 +1219,9 @@ endif
 KBUILD_VMLINUX_OBJS += $(patsubst %/,%/built-in.a, $(drivers-y))
 
 export KBUILD_VMLINUX_OBJS KBUILD_VMLINUX_LIBS
+ifndef KBUILD_LDS
 export KBUILD_LDS          := arch/$(SRCARCH)/kernel/vmlinux.lds
+endif
 # used by scripts/Makefile.package
 export KBUILD_ALLDIRS := $(sort $(filter-out arch/%,$(vmlinux-alldirs)) LICENSES arch include scripts tools)
 
@@ -1360,6 +1392,7 @@ headers: $(version_h) scripts_unifdef uapi-asm-generic archheaders archscripts
 	  $(error Headers not exportable for the $(SRCARCH) architecture))
 	$(Q)$(MAKE) $(hdr-inst)=include/uapi
 	$(Q)$(MAKE) $(hdr-inst)=arch/$(SRCARCH)/include/uapi
+	$(Q)$(MAKE) lisi-headers
 
 # Deprecated. It is no-op now.
 PHONY += headers_check
@@ -1985,6 +2018,8 @@ quiet_cmd_rmfiles = $(if $(wildcard $(rm-files)),CLEAN   $(wildcard $(rm-files))
 existing-targets := $(wildcard $(sort $(targets)))
 
 -include $(foreach f,$(existing-targets),$(dir $(f)).$(notdir $(f)).cmd)
+
+-include $(srctree)/avm/make/generated/linux.make
 
 endif # config-build
 endif # mixed-build

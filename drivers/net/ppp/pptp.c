@@ -326,6 +326,10 @@ static int pptp_rcv_core(struct sock *sk, struct sk_buff *skb)
 				(PPP_PROTOCOL(payload) == PPP_LCP) &&
 				((payload[4] == PPP_LCP_ECHOREQ) || (payload[4] == PPP_LCP_ECHOREP)))
 			goto allow_packet;
+#ifdef CONFIG_RTK_L34_FLEETCONNTRACK_ENABLE
+		if ((payload[0] == PPP_ALLSTATIONS) && (payload[1] == PPP_UI))
+			goto allow_packet;
+#endif
 	} else {
 		opt->seq_recv = seq;
 allow_packet:

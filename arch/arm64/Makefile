@@ -134,6 +134,11 @@ endif
 # Default value
 head-y		:= arch/arm64/kernel/head.o
 
+# Board Makefile
+ifeq ($(CONFIG_ARCH_SHEIPA),y)
+include $(srctree)/arch/arm64/bsp/Makefile
+endif
+
 ifeq ($(CONFIG_KASAN_SW_TAGS), y)
 KASAN_SHADOW_SCALE_SHIFT := 4
 else

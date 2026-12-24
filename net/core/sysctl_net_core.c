@@ -383,6 +383,22 @@ static struct ctl_table net_core_table[] = {
 		.mode		= 0444,
 		.proc_handler	= proc_do_rss_key,
 	},
+#ifdef CONFIG_RTK_CONTROL_PACKET_PROTECTION
+	{
+		.procname	= "netdev_hi_priomask",
+		.data		= &netdev_hi_priomask,
+		.maxlen 	= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec
+	},
+	{
+		.procname	= "netdev_hi_ov_counter",
+		.data		= &ov_counter,
+		.maxlen 	= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec
+	},
+#endif
 #ifdef CONFIG_BPF_JIT
 	{
 		.procname	= "bpf_jit_enable",

@@ -495,6 +495,12 @@ config GPIO_REG
 	  A 32-bit single register GPIO fixed in/out implementation.  This
 	  can be used to represent any register as a set of GPIO signals.
 
+config GPIO_RTK_SOC
+	bool "Realtek SOC GPIO controller"
+	depends on RTL8686
+	help
+	  Say yes here to support Realtek SOC GPIOs.
+
 config GPIO_SAMA5D2_PIOBU
 	tristate "SAMA5D2 PIOBU GPIO support"
 	depends on MFD_SYSCON

@@ -48,4 +48,10 @@ config SOC_KENDRYTE_K210_DTB_BUILTIN
 	  This option should be selected if no bootloader is being used.
 	  If unsure, say Y.
 
+config SOC_SHEIPA
+	bool "Realtek Sheipa SoCs"
+	default y if SHEIPA
+	help
+	  This enables support for Sheipa SoC platform hardware.
+
 endmenu

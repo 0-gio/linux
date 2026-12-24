@@ -81,6 +81,12 @@
 #include "datagram.h"
 #include "sock_destructor.h"
 
+#ifdef CONFIG_RTL865X_ETH_PRIV_SKB
+extern int is_rtl865x_eth_priv_buf(unsigned char *head);
+extern void free_rtl865x_eth_priv_buf(unsigned char *head);
+extern int is_rtl865x_critical_eth_priv_buf(unsigned char *head);
+extern void free_rtl865x_critical_eth_priv_buf(unsigned char *head);
+#endif
 struct kmem_cache *skbuff_head_cache __ro_after_init;
 static struct kmem_cache *skbuff_fclone_cache __ro_after_init;
 #ifdef CONFIG_SKB_EXTENSIONS
@@ -225,6 +231,10 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	 * the tail pointer in struct sk_buff!
 	 */
 	memset(skb, 0, offsetof(struct sk_buff, tail));
+#if 1 //clear RTK private header
+	memset(&skb->__private_header_start, 0, offsetof(struct sk_buff, __private_header_end) -
+											offsetof(struct sk_buff, __private_header_start));
+#endif
 	/* Account for allocated memory : skb + skb->head */
 	skb->truesize = SKB_TRUESIZE(size);
 	skb->pfmemalloc = pfmemalloc;
@@ -262,6 +272,134 @@ nodata:
 	goto out;
 }
 EXPORT_SYMBOL(__alloc_skb);
+
+
+#if defined(CONFIG_RTL865X_ETH_PRIV_SKB) || defined(CONFIG_RTL_ETH_RECYCLED_SKB)
+#ifndef RTL_PRIV_DATA_SIZE
+#define RTL_PRIV_DATA_SIZE	128
+#endif
+
+struct sk_buff *dev_alloc_8190_skb(unsigned char *data, int size)
+{
+    struct sk_buff *skb;
+	struct skb_shared_info *shinfo;
+
+ 	struct kmem_cache *cache;
+ 	cache = skbuff_head_cache;
+	/* Get the HEAD */
+    skb = kmem_cache_alloc(cache, GFP_ATOMIC & ~__GFP_DMA);
+    if (!skb)
+            goto out;
+
+    memset(skb, 0, offsetof(struct sk_buff, tail));
+#if 1 //clear RTK private header
+	memset(&skb->__private_header_start, 0, offsetof(struct sk_buff, __private_header_end) -
+										offsetof(struct sk_buff, __private_header_start));
+#endif
+    atomic_set(&skb->users, 1);
+    skb->head = data;
+    skb->data = data;
+    skb->tail = data;
+
+	size = SKB_DATA_ALIGN(size+RTL_PRIV_DATA_SIZE+NET_SKB_PAD);
+
+    skb->end  = data + size;
+    skb->end = ((unsigned long)skb->end + SMP_CACHE_BYTES - 1) & ~(SMP_CACHE_BYTES - 1);
+    skb->truesize = size + sizeof(struct sk_buff);
+
+    /* make sure we initialize shinfo sequentially */
+    shinfo = skb_shinfo(skb);
+	memset(shinfo, 0, offsetof(struct skb_shared_info, dataref));
+    atomic_set(&shinfo->dataref, 1);
+
+#ifdef CONFIG_RTK_VOIP_VLAN_ID
+    skb->rx_vlan = 0;
+    skb->rx_wlan = 0;
+    skb->priority = 0;
+#endif
+
+#if defined(CONFIG_RTL_ISP_MULTI_WAN_SUPPORT)
+	skb->from_dev = NULL;
+	skb->vlan_member = 0;
+#endif
+
+#if defined(CONFIG_RTL_IP_POLICY_ROUTING_SUPPORT)
+	skb->switch_port = NULL;
+#endif
+
+#if defined(CONFIG_RTL_CUSTOM_PASSTHRU) && defined (CONFIG_RTL_VLAN_8021Q) && defined(CONFIG_RTL_8021Q_VLAN_SUPPORT_SRC_TAG)
+	skb->passThruFlag = 0;
+#endif
+
+//#if defined(CONFIG_RTL_HARDWARE_MULTICAST) ||defined(CONFIG_RTL_QOS_VLANID_SUPPORT)||defined (CONFIG_RTL_VLAN_8021Q)
+	skb->srcPort=0xFFFF;
+	skb->srcVlanId=0;
+//#endif
+
+#if	defined(CONFIG_RTL_QOS_8021P_SUPPORT)
+	skb->srcVlanPriority=0;
+#endif
+
+#if defined(CONFIG_RTL_DSCP_IPTABLE_CHECK)			
+	skb->original_dscp=0;
+ #endif
+
+ #if defined(CONFIG_RTL_VLANPRI_IPTABLE_CHECK)
+ 	skb->original_vlanpri=0;
+ #endif
+
+#if defined(CONFIG_NETFILTER_XT_MATCH_PHYPORT) || defined(CONFIG_RTL_FAST_FILTER) || defined(CONFIG_RTL_QOS_PATCH) || defined(CONFIG_RTK_VOIP_QOS)|| defined(CONFIG_RTK_VLAN_WAN_TAG_SUPPORT) ||defined(CONFIG_RTL_MAC_FILTER_CARE_INPORT) ||defined(CONFIG_RTL_HW_QOS_SUPPORT_WLAN) || defined(CONFIG_RTL_DNS_TRAP) || defined(CONFIG_RTL_NIC_QUEUE)|| defined(CONFIG_RTL_CUSTOM_PASSTHRU)
+	skb->srcPhyPort=0xFF;
+	skb->dstPhyPort=0xFF;
+#endif
+
+#if defined(CONFIG_RTK_VLAN_SUPPORT)
+	skb->tag.v = 0;
+#if defined(CONFIG_RTK_BRIDGE_VLAN_SUPPORT)
+	skb->src_info = NULL;
+#endif
+#endif
+
+#if defined(CONFIG_RTL_VLAN_PASSTHROUGH_SUPPORT)
+	memset(skb->vlan_passthrough_saved_tag, 0, 4);
+#endif
+
+#if defined(CONFIG_RTL_VLAN_8021Q)
+	memset(skb->linux_vlan_src_tag, 0, 4);
+#endif
+
+#if defined(CONFIG_RTL_DNS_TRAP) || defined(CONFIG_RTL_HTTP_REDIRECT)
+	skb->dns_trap=0;
+	skb->http_redirect=0;
+	skb->is_dns_pkt = 0;
+#endif
+
+#if defined (CONFIG_RTL_LOCAL_PUBLIC)
+	skb->srcLocalPublicIp=0;
+	skb->fromLocalPublic=0;
+	skb->toLocalPublic=0;
+#endif
+
+#if defined(CONFIG_RTL_HW_QOS_SUPPORT) && defined(CONFIG_RTL_SW_QUEUE_DECISION_PRIORITY)
+	skb->decision_bitmap = 0;
+	memset(skb->mark_ext, 0, sizeof(skb->mark_ext));
+#endif
+#if defined(CONFIG_RTL_IPTABLES_FAST_PATH)
+	skb->inDev=NULL;
+#endif
+
+#ifdef CONFIG_RTK_VOIP_VLAN_ID
+	skb_reserve(skb, RTL_PRIV_DATA_SIZE+4); // for VLAN TAG insertion
+#else
+	skb_reserve(skb, RTL_PRIV_DATA_SIZE);
+#endif
+
+        return skb;
+
+out:
+        return NULL;
+}
+#endif // CONFIG_RTL8190_PRIV_SKB
 
 /* Caller must provide SKB that is memset cleared */
 static struct sk_buff *__build_skb_around(struct sk_buff *skb,
@@ -320,6 +458,10 @@ struct sk_buff *__build_skb(void *data, unsigned int frag_size)
 		return NULL;
 
 	memset(skb, 0, offsetof(struct sk_buff, tail));
+#if 1 //clear RTK private header
+	memset(&skb->__private_header_start, 0, offsetof(struct sk_buff, __private_header_end) -
+											offsetof(struct sk_buff, __private_header_start));
+#endif
 
 	return __build_skb_around(skb, data, frag_size);
 }
@@ -442,7 +584,8 @@ struct sk_buff *__netdev_alloc_skb(struct net_device *dev, unsigned int len,
 	/* If requested length is either too small or too big,
 	 * we use kmalloc() for skb->head allocation.
 	 */
-	if (len <= SKB_WITH_OVERHEAD(1024) ||
+	if (IS_ENABLED(CONFIG_SKB_FRAG_DISABLED) ||
+	    len <= SKB_WITH_OVERHEAD(1024) ||
 	    len > SKB_WITH_OVERHEAD(PAGE_SIZE) ||
 	    (gfp_mask & (__GFP_DIRECT_RECLAIM | GFP_DMA))) {
 		skb = __alloc_skb(len, gfp_mask, SKB_ALLOC_RX, NUMA_NO_NODE);
@@ -600,6 +743,22 @@ static void skb_free_head(struct sk_buff *skb)
 {
 	unsigned char *head = skb->head;
 
+#if defined(CONFIG_RTL865X_ETH_PRIV_SKB) && !defined(CONFIG_RTL_ETH_RECYCLED_SKB)
+	if (is_rtl865x_eth_priv_buf(skb->head)) {
+		free_rtl865x_eth_priv_buf(skb->head);
+	}
+	else if(is_rtl865x_critical_eth_priv_buf(skb->head)) {
+		free_rtl865x_critical_eth_priv_buf(skb->head);
+	}
+	else
+#endif
+#ifdef CONFIG_RTL8190_PRIV_SKB
+	if (is_rtl8190_priv_buf(skb->head))
+	{
+		free_rtl8190_priv_buf(skb->head);
+	}
+	else
+#endif
 	if (skb->head_frag)
 		skb_free_frag(head);
 	else
@@ -954,6 +1113,11 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	memcpy(&new->headers_start, &old->headers_start,
 	       offsetof(struct sk_buff, headers_end) -
 	       offsetof(struct sk_buff, headers_start));
+#if 1 //copy RTK private header
+	memcpy(&new->__private_header_start, &old->__private_header_start,
+		   offsetof(struct sk_buff, __private_header_end) -
+		   offsetof(struct sk_buff, __private_header_start));
+#endif
 	CHECK_SKB_FIELD(protocol);
 	CHECK_SKB_FIELD(csum);
 	CHECK_SKB_FIELD(hash);
@@ -5393,7 +5557,13 @@ void skb_scrub_packet(struct sk_buff *skb, bool xnet)
 		return;
 
 	skb->mark = 0;
+#ifdef CONFIG_RTK_SKB_MARK2
+	skb->mark2 = 0;
+#endif
 	skb->tstamp = 0;
+#ifdef CONFIG_RTK_SKB_MARK2
+	skb->mark2 = 0;
+#endif
 }
 EXPORT_SYMBOL_GPL(skb_scrub_packet);
 
