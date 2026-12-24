@@ -156,6 +156,14 @@ struct xhci_hcd_mtk {
 	struct regmap *uwk;
 	u32 uwk_reg_base;
 	u32 uwk_vers;
+	bool p0_speed_fixup;
+
+#if defined(CONFIG_USB_XHCI_MTK_DEBUGFS) || defined(CONFIG_USB_XHCI_MTK_DEBUGFS_MODULE)
+	int     test_mode;
+	size_t  hqa_size;
+	u32     hqa_pos;
+	char   *hqa_buf;
+#endif
 };
 
 static inline struct xhci_hcd_mtk *hcd_to_mtk(struct usb_hcd *hcd)

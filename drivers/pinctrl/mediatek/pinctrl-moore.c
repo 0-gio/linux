@@ -516,7 +516,8 @@ static int mtk_build_gpiochip(struct mtk_pinctrl *hw, struct device_node *np)
 	chip->set		= mtk_gpio_set;
 	chip->to_irq		= mtk_gpio_to_irq,
 	chip->set_config	= mtk_gpio_set_config,
-	chip->base		= -1;
+	//chip->base		= -1;
+	chip->base		= 0;
 	chip->ngpio		= hw->soc->npins;
 	chip->of_node		= np;
 	chip->of_gpio_n_cells	= 2;
