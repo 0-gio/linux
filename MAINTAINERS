@@ -124,6 +124,13 @@ Maintainers List (try to look for most precise areas first)
 
 		-----------------------------------
 
+SKB RECYCLER SUPPORT
+M:	Casey Chen <kexinc@codeaurora.org>
+S:	Maintained
+F:	net/core/skbuff_recycle.*
+F:	net/core/skbuff_debug.*
+F:	net/core/skbuff_notifier.*
+
 3C59X NETWORK DRIVER
 M:	Steffen Klassert <klassert@mathematik.tu-chemnitz.de>
 L:	netdev@vger.kernel.org
@@ -1413,6 +1420,10 @@ F:	drivers/tty/serial/msm_serial.c
 F:	drivers/*/pm8???-*
 F:	drivers/mfd/ssbi.c
 F:	drivers/firmware/qcom_scm.c
+F:	drivers/clk/qcom/
+F:	Documentation/devicetree/bindings/clock/qcom*
+F:	Documentation/devicetree/bindings/net/qcom*
+F:	Documentation/devicetree/bindings/net/qca-edma.txt
 T:	git git://git.kernel.org/pub/scm/linux/kernel/git/galak/linux-qcom.git
 
 ARM/RADISYS ENP2611 MACHINE SUPPORT
@@ -2255,6 +2266,7 @@ W:	http://sourceforge.net/projects/bonding/
 S:	Supported
 F:	drivers/net/bonding/
 F:	include/uapi/linux/if_bonding.h
+F:	include/net/bond_l2da.h
 
 BPF (Safe dynamic programs and tools)
 M:	Alexei Starovoitov <ast@kernel.org>
@@ -4204,6 +4216,7 @@ S:	Maintained
 F:	include/linux/phy.h
 F:	include/linux/phy_fixed.h
 F:	drivers/net/phy/
+F:	drivers/net/phy/mdio-qca.c
 F:	Documentation/networking/phy.txt
 F:	drivers/of/of_mdio.c
 F:	drivers/of/of_net.c
@@ -4879,6 +4892,11 @@ Q:	http://patchwork.linuxtv.org/project/linux-media/list/
 T:	git git://linuxtv.org/anttip/media_tree.git
 S:	Maintained
 F:	drivers/media/usb/hackrf/
+
+GPIOMMC DRIVER
+P:	Michael Buesch
+M:	mb@bu3sch.de
+S:	Maintained
 
 HARDWARE MONITORING
 M:	Jean Delvare <jdelvare@suse.com>
@@ -8211,6 +8229,13 @@ L:	linux-pci@vger.kernel.org
 S:	Maintained
 F:	drivers/pci/host/*designware*
 
+PCI DRIVER FOR SYNOPSYS PROTOTYPING DEVICE
+M:	Joao Pinto <jpinto@synopsys.com>
+L:	linux-pci@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/pci/designware-pcie.txt
+F:	drivers/pci/host/pcie-designware-plat.c
+
 PCI DRIVER FOR GENERIC OF HOSTS
 M:	Will Deacon <will.deacon@arm.com>
 L:	linux-pci@vger.kernel.org
@@ -8247,6 +8272,13 @@ L:	linux-pci@vger.kernel.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/pci/hisilicon-pcie.txt
 F:	drivers/pci/host/pcie-hisi.c
+
+PCIE DRIVER FOR QUALCOMM MSM
+M:     Stanimir Varbanov <svarbanov@mm-sol.com>
+L:     linux-pci@vger.kernel.org
+L:     linux-arm-msm@vger.kernel.org
+S:     Maintained
+F:     drivers/pci/host/*qcom*
 
 PCMCIA SUBSYSTEM
 P:	Linux PCMCIA Team
