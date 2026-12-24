@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+/ {
+	compatible = "qcom,ipq5018";
+
+	/delete-node/ qseecom;
+
+	/* AVM: It is a reference point to the boot shared memory (from SBL to Kernel).
+	 * Boot shared memory is declared in 'boot_ram_init.c' file of SBL.
+	 * `sbl_version` declares the oldest version of the SBL that writes a usable imem cookie.
+	 */
+	avm_boot_shared_imem {
+		base_reg = <0x08600000>;
+	};
+
+	chosen {
+		bootargs-append = " cryptomgr.notests";
+	};
+
+	avm-module-mem {
+		compatible = "avm,module-mem";
+		whitelist = "pcmlink", "avm_dect", "capi_codec", "isdn_fbox_fon5", "krtp", "ulpcmlink", "nlaudio";
+	};
+
+
+	soc {
+		avm-scm {
+			compatible = "avm,scm";
+		};
+
+		pinctrl@1000000 {
+			audio_mclk_pins: audio_mclk_pins {
+				audio_rxmclk {
+					pins = "gpio23";
+					function = "gpio";
+					output-low;
+					drive-strength = <2>;
+					bias-disable;
+				};
+
+				audio_txmclk {
+					pins = "gpio27";
+					function = "gpio";
+					output-low;
+					drive-strength = <2>;
+					bias-disable;
+				};
+			};
+
+			audio_pins: audio_pinmux {
+				mux_1 {
+					pins = "gpio24";
+					function = "audio_rxbclk";
+					drive-strength = <8>;
+					bias-pull-down;
+				};
+
+				mux_2 {
+					pins = "gpio25";
+					function = "audio_rxfsync";
+					drive-strength = <8>;
+					bias-pull-down;
+				};
+
+				mux_3 {
+					pins = "gpio26";
+					function = "audio_rxd";
+					drive-strength = <8>;
+					bias-pull-down;
+				};
+
+				mux_5 {
+					pins = "gpio28";
+					function = "audio_txbclk";
+					drive-strength = <8>;
+					bias-pull-down;
+				};
+
+				mux_6 {
+					pins = "gpio29";
+					function = "audio_txfsync";
+					drive-strength = <8>;
+					bias-pull-down;
+				};
+
+				mux_7 {
+					pins = "gpio30";
+					function = "audio_txd";
+					drive-strength = <8>;
+					bias-pull-down;
+				};
+			};
+		};
+
+		audio_mclk: audio_mclk {
+			compatible = "avm,gpio-aggregator";
+			status = "disabled";
+			pinctrl-names = "default";
+			pinctrl-0 = <&audio_mclk_pins>;
+
+			gpios = <&tlmm 23 GPIO_ACTIVE_HIGH>,
+			        <&tlmm 27 GPIO_ACTIVE_HIGH>;
+			gpio-line-names = "rxmclk_disabled", "txmclk_disabled";
+		};
+
+		pcm_avm: pcm_avm@0xA3C0000 {
+			compatible = "qca,ipq5018-lpass-pcm_avm";
+			status = "disabled";
+			reg =  <0xA3C0000 0x23014>;
+
+			pinctrl-0 = <&audio_pins>;
+			pinctrl-names = "default";
+			interrupts = <GIC_SPI 27 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "out0";
+		};
+	};
+};
+
+&msm_imem {
+	tz-log-buf-addr@720 {
+		compatible = "qcom,msm-imem-tz-log-buf-addr";
+		reg = <0x720 4>;
+	};
+
+	tz-last-log-buf-addr@724 {
+		compatible = "qcom,msm-imem-tz-last-log-buf-addr";
+		reg = <0x724 4>;
+	};
+};
+
+&scm_restart_reason {
+       compatible = "qti,scm_restart_reason";
+       no-reset-reason;
+       dload_status = <1>;
+       dload_sec_status = <1>;
+       dload_panic = <1>;
+};

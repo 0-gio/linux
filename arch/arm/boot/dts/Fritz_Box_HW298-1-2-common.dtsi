@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+/ {
+	model = "FRITZ!Box 5690";
+
+	soc {
+		pinctrl@1000000 {
+			/* ina2xx pins*/
+			ina2xx_i2c_pins: ina2xx-i2c-pins {
+				pins = "gpio43", "gpio45"; /* SCL, SDA */
+				function = "blsp2_i2c0";
+				drive-strength = <8>;
+				bias-disable;
+			};
+
+			/* ina2xx alert pin */
+			ina2xx_alert_pin: ina2xx-alert-pin {
+				pins = "gpio24";
+				drive-strength = <8>;
+				bias-disable;
+			};
+
+			avm_led_pins: avm_led_pins {
+				/delete-node/ mux;
+				mux {
+					pins = "gpio0", "gpio2", "gpio3", "gpio4", "gpio6", "gpio7", "gpio23", "gpio34", "gpio50";
+					function = "gpio";
+					drive-strength = <2>;
+					bias-disable;
+				};
+			};
+		};
+
+		/* BLSP3 which is configured from spi to i2c */
+		i2c_2: i2c@78b7000 {
+			compatible = "qcom,i2c-qup-v2.2.1";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			reg = <0x078b7000 0x600>;
+			interrupts = <GIC_SPI 294 IRQ_TYPE_LEVEL_HIGH>;
+			clock-frequency  = <400000>;
+			clocks = <&gcc GCC_BLSP1_QUP3_I2C_APPS_CLK>,
+				<&gcc GCC_BLSP1_AHB_CLK>;
+			clock-names = "core", "iface";
+			dmas = <&blsp_dma 8>, <&blsp_dma 9>;
+			dma-names = "tx", "rx";
+
+			pinctrl-0 = <&ina2xx_i2c_pins>;
+			pinctrl-names = "default";
+			status = "ok";
+
+			ina236@40 {
+				compatible = "ti,ina236";
+				reg = <0x40>;
+				pinctrl-0 = <&ina2xx_alert_pin>;
+				pinctrl-names = "default";
+				shunt-resistor = <15000>;
+				interrupts-extended = <&tlmm 24 IRQ_TYPE_EDGE_FALLING>;
+				interrupt-names = "alert";
+				alert-type = <12>; /* bus undervoltage */
+				alert-limit = <10800>; /* 10,8V */
+			};
+		};
+	};
+
+	avm-hui {
+		box-power@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 4 GPIO_ACTIVE_HIGH>;
+			location = <1>;
+		};
+
+		box-wlan@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 3 GPIO_ACTIVE_HIGH>;
+			location = <2>;
+		};
+
+		box-fon-dect@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 6 GPIO_ACTIVE_HIGH>;
+			location = <3>;
+		};
+
+		connect@0 {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 0 GPIO_ACTIVE_HIGH>;
+			location = <4>;
+		};
+
+		box_info: info {
+			compatible = "avm,hui-generic-led-gpio";
+			gpios = <&tlmm 7 GPIO_ACTIVE_HIGH>,
+					<&tlmm 2 GPIO_ACTIVE_HIGH>;
+			location = <5>;
+			colors {
+					normal = <0x00>, <0xFF>, <0x00>;
+					error  = <0xFF>, <0x00>, <0x00>;
+			};
+		};
+	};
+};
+
+&wifi0 {
+	qcom,board_id = <0x16>;
+};
