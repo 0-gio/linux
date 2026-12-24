@@ -26,6 +26,9 @@
 #include <linux/uaccess.h>
 #include <linux/ioport.h>
 #include <net/addrconf.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include	<asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include <asm/page.h>		/* for PAGE_SIZE */
 #include <asm/div64.h>
@@ -436,7 +439,11 @@ char *symbol_string(char *buf, char *end, void *ptr,
 	if (ext == 'B')
 		sprint_backtrace(sym, value);
 	else if (ext != 'f' && ext != 's')
+#if defined(CONFIG_AVM_ENHANCED)
+		print_memory_classifier(sym, sizeof(sym), value, 1);
+#else
 		sprint_symbol(sym, value);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	else
 		kallsyms_lookup(value, NULL, NULL, NULL, sym);
 

@@ -1016,11 +1016,11 @@ static inline int file_check_writeable(struct file *f)
 	return -EINVAL;
 }
 #else /* !CONFIG_DEBUG_WRITECOUNT */
-static inline void file_take_write(struct file *filp) {}
-static inline void file_release_write(struct file *filp) {}
-static inline void file_reset_write(struct file *filp) {}
-static inline void file_check_state(struct file *filp) {}
-static inline int file_check_writeable(struct file *filp)
+static inline void file_take_write(struct file *filp __attribute__((unused))) {}
+static inline void file_release_write(struct file *filp __attribute__((unused))) {}
+static inline void file_reset_write(struct file *filp __attribute__((unused))) {}
+static inline void file_check_state(struct file *filp __attribute__((unused))) {}
+static inline int file_check_writeable(struct file *filp __attribute__((unused)))
 {
 	return 0;
 }
@@ -2209,11 +2209,11 @@ static inline void i_readcount_inc(struct inode *inode)
 	atomic_inc(&inode->i_readcount);
 }
 #else
-static inline void i_readcount_dec(struct inode *inode)
+static inline void i_readcount_dec(struct inode *inode __attribute__((unused)))
 {
 	return;
 }
-static inline void i_readcount_inc(struct inode *inode)
+static inline void i_readcount_inc(struct inode *inode __attribute__((unused)))
 {
 	return;
 }
@@ -2224,6 +2224,7 @@ extern struct file *create_write_pipe(int flags);
 extern void free_write_pipe(struct file *);
 
 extern int kernel_read(struct file *, loff_t, char *, unsigned long);
+extern ssize_t kernel_write(struct file *, const char *, size_t, loff_t);
 extern struct file * open_exec(const char *);
  
 /* fs/dcache.c -- generic fs support functions */
@@ -2340,7 +2341,7 @@ extern ssize_t xip_file_write(struct file *filp, const char __user *buf,
 			      size_t len, loff_t *ppos);
 extern int xip_truncate_page(struct address_space *mapping, loff_t from);
 #else
-static inline int xip_truncate_page(struct address_space *mapping, loff_t from)
+static inline int xip_truncate_page(struct address_space *mapping __attribute__((unused)), loff_t from __attribute__((unused)))
 {
 	return 0;
 }
@@ -2548,7 +2549,7 @@ static const struct file_operations __fops = {				\
 };
 
 static inline void __attribute__((format(printf, 1, 2)))
-__simple_attr_check_format(const char *fmt, ...)
+__simple_attr_check_format(const char *fmt __attribute__((unused)), ...)
 {
 	/* don't do anything, just let the compiler check the arguments; */
 }

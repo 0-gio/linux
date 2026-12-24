@@ -592,6 +592,137 @@ config TELCLOCK
 	  /sys/devices/platform/telco_clock, with a number of files for
 	  controlling the behavior of this hardware.
 
+source "drivers/char/tffs/Kconfig"
+
+config AVM_NET_TRACE
+	bool "AVM net trace"
+	default y
+	help
+	  This driver provides tracing of network packets in pcap format.
+
+config AVM_CRASHPANIC_LOG_SINK
+    bool "Sink(Receiver) of Remote-Panic/Crash Log"
+    depends on AVM_EVENTNODE_PUMA6
+    default n
+    help
+      Send Panic/Crash-Log over Remote-Event-Interface
+
+config AVM_PUSH_BUTTON
+	bool "Push button support"
+    depends on AVM_EVENT
+	default n
+	help
+	  This driver provides push button support.
+
+config AVM_PUSH_BUTTON_TIME_1
+    int "Time to start push button event 2 [ms]"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON
+	default 2000
+
+config AVM_PUSH_BUTTON_TIME_2
+    int "Time to start push button event 3 [ms]"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON
+	default 6000
+
+config AVM_PUSH_BUTTON_GPIO 
+	int "Push button GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON
+	default 8
+	help
+	  This is the GPIO for avm event push button support
+
+config AVM_PUSH_BUTTON2
+	bool "second Push button support"
+    depends on AVM_EVENT
+	default n
+	help
+	  This driver provides push button support.
+
+config AVM_PUSH_BUTTON2_GPIO 
+	int "second Push button GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON && AVM_PUSH_BUTTON2
+	default 6
+	help
+	  This is the GPIO for avm event push button support
+
+config AVM_PUSH_BUTTON3
+	bool "Switch support"
+    depends on AVM_EVENT
+	default n
+	help
+	  This driver provides switch support.
+
+config AVM_PUSH_BUTTON3_GPIO 
+	int "Switch GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON && AVM_PUSH_BUTTON3
+	default 6
+	help
+	  This is the GPIO for avm event switch support
+
+config AVM_PUSH_BUTTON4
+	bool "4th Push button support"
+    depends on AVM_EVENT
+	default n
+	help
+	  This driver provides 4th Push button support.
+
+config AVM_PUSH_BUTTON4_GPIO 
+	int "4th Push button GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON && AVM_PUSH_BUTTON4
+	default 31
+	help
+	  This is the GPIO for avm event 4th Push button support
+
+config AVM_PUSH_BUTTON5
+	bool "5th Push button support"
+    depends on AVM_EVENT
+	default n
+	help
+	  This driver provides 5th Push button support.
+
+config AVM_PUSH_BUTTON5_GPIO 
+	int "5th Push button GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON && AVM_PUSH_BUTTON5
+	default 31
+	help
+	  This is the GPIO for avm event 5th Push button support
+
+config AVM_NET_TRACE
+        bool "AVM net trace"
+        default y
+        help
+          This driver provides tracing of network packets in pcap format.
+
+source "drivers/char/avm_new/Kconfig"
+
+config AVM_POWER
+	bool "AVM power managment support"
+	default y
+	help
+	  This driver provides power managment functions for AVMs own drivers.
+	  
+config AVM_POWERMETER
+	bool "AVM powermeter support"
+    depends on AVM_POWER
+	default y
+	help
+	  This driver provides power managment ressource info function for AVMs own drivers.
+
+config AVM_POWER_REMOTE_SOURCE
+	bool "Powermanagment Remote-Source"
+    depends on AVM_POWER && AVM_EVENTNODE_PUMA6
+	default y
+	help
+	  This powermanager service send messages to other cpu
+
+config AVM_POWER_REMOTE_SINK
+	bool "Powermanagment Remote-Sink"
+    depends on AVM_POWER && AVM_EVENTNODE_PUMA6
+	default y
+	help
+	  This powermanager service receive messages from other cpu
+
+
 config DEVPORT
 	bool
 	depends on !M68K

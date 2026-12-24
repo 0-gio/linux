@@ -827,7 +827,7 @@ static void __init version_sysfs_builtin(void)
 {
 	const struct module_version_attribute *vattr;
 	struct module_kobject *mk;
-	int err;
+	int err __maybe_unused;
 
 	for (vattr = __start___modver; vattr < __stop___modver; vattr++) {
 		mk = locate_module_kobject(vattr->module_name);

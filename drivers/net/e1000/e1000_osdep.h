@@ -46,7 +46,7 @@
 	((void __iomem *)phys_to_virt(GBE_CONFIG_RAM_BASE))
 
 #define GBE_CONFIG_FLASH_WRITE(base, offset, count, data) \
-	(iowrite16_rep(base + offset, data, count))
+	(iowrite16_rep(base + (offset << 1), data, count))
 
 #define GBE_CONFIG_FLASH_READ(base, offset, count, data) \
 	(ioread16_rep(base + (offset << 1), data, count))

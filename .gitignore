@@ -78,3 +78,14 @@ GTAGS
 *.orig
 *~
 \#*#
+
+# AVM subprojects
+/drivers/char/avm_net_trace/
+/drivers/char/avm_new/
+/drivers/char/avm_power/
+/drivers/char/tffs/
+/drivers/isdn/capi_oslib/
+/drivers/net/avm_cpmac/
+/fs/antfs/
+/kernel/rte/
+/net/avm_pa/

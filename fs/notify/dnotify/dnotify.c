@@ -88,15 +88,12 @@ static int dnotify_handle_event(struct fsnotify_group *group,
 				struct fsnotify_event *event)
 {
 	struct dnotify_mark *dn_mark;
-	struct inode *to_tell;
 	struct dnotify_struct *dn;
 	struct dnotify_struct **prev;
 	struct fown_struct *fown;
 	__u32 test_mask = event->mask & ~FS_EVENT_ON_CHILD;
 
 	BUG_ON(vfsmount_mark);
-
-	to_tell = event->to_tell;
 
 	dn_mark = container_of(inode_mark, struct dnotify_mark, fsn_mark);
 

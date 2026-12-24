@@ -319,7 +319,6 @@ static void rx_complete(struct usb_ep *ep, struct usb_request *req)
 			skb2->protocol = eth_type_trans(skb2, dev->net);
 			dev->net->stats.rx_packets++;
 			dev->net->stats.rx_bytes += skb2->len;
-
 			/* no buffer copies needed, unless hardware can't
 			 * use skb buffers.
 			 */
@@ -676,7 +675,6 @@ static int eth_stop(struct net_device *net)
 	spin_lock_irqsave(&dev->lock, flags);
 	if (dev->port_usb) {
 		struct gether	*link = dev->port_usb;
-
 		if (link->close)
 			link->close(link);
 

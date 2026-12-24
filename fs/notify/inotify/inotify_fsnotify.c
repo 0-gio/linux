@@ -95,7 +95,6 @@ static int inotify_handle_event(struct fsnotify_group *group,
 				struct fsnotify_event *event)
 {
 	struct inotify_inode_mark *i_mark;
-	struct inode *to_tell;
 	struct inotify_event_private_data *event_priv;
 	struct fsnotify_event_private_data *fsn_event_priv;
 	struct fsnotify_event *added_event;
@@ -105,8 +104,6 @@ static int inotify_handle_event(struct fsnotify_group *group,
 
 	pr_debug("%s: group=%p event=%p to_tell=%p mask=%x\n", __func__, group,
 		 event, event->to_tell, event->mask);
-
-	to_tell = event->to_tell;
 
 	i_mark = container_of(inode_mark, struct inotify_inode_mark,
 			      fsn_mark);

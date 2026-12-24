@@ -196,7 +196,7 @@ void release_vm86_irqs(struct task_struct *);
 #define handle_vm86_fault(a, b)
 #define release_vm86_irqs(a)
 
-static inline int handle_vm86_trap(struct kernel_vm86_regs *a, long b, int c)
+static inline int handle_vm86_trap(struct kernel_vm86_regs *a __attribute__((unused)), long b __attribute__((unused)), int c __attribute__((unused)))
 {
 	return 0;
 }

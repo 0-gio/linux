@@ -161,7 +161,7 @@ static int acpi_bind_one(struct device *dev, acpi_handle handle)
 
 	status = acpi_bus_get_device(handle, &acpi_dev);
 	if (!ACPI_FAILURE(status)) {
-		int ret;
+		int ret __maybe_unused;
 
 		ret = sysfs_create_link(&dev->kobj, &acpi_dev->dev.kobj,
 				"firmware_node");

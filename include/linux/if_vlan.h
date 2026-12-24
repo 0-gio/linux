@@ -113,6 +113,7 @@ static inline void vlan_group_set_device(struct vlan_group *vg,
 
 #define vlan_tx_tag_present(__skb)	((__skb)->vlan_tci & VLAN_TAG_PRESENT)
 #define vlan_tx_tag_get(__skb)		((__skb)->vlan_tci & ~VLAN_TAG_PRESENT)
+#define vlan_tx_tag_get_id(__skb)	((__skb)->vlan_tci & VLAN_VID_MASK)
 
 #if defined(CONFIG_VLAN_8021Q) || defined(CONFIG_VLAN_8021Q_MODULE)
 /* Must be invoked with rcu_read_lock or with RTNL. */
@@ -411,5 +412,12 @@ struct vlan_ioctl_args {
 
 	short vlan_qos;   
 };
+
+#ifndef __KERNEL__
+#include <stdint.h>
+#endif
+
+#define AVM_REGISTER_VLAN_DEVICE
+int avm_register_vlan_device(struct net_device *real_dev, uint16_t vlan_id, const char *name, struct net_device **vlan_dev);
 
 #endif /* !(_LINUX_IF_VLAN_H_) */

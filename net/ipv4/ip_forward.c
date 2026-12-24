@@ -38,6 +38,7 @@
 #include <linux/route.h>
 #include <net/route.h>
 #include <net/xfrm.h>
+#include <avm/pa/avm_pa.h>
 
 static int ip_forward_finish(struct sk_buff *skb)
 {
@@ -47,6 +48,12 @@ static int ip_forward_finish(struct sk_buff *skb)
 
 	if (unlikely(opt->optlen))
 		ip_forward_options(skb);
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	skb->pp_packet_info.flags |= TI_HIL_PACKET_FLAG_PP_SESSION_ROUTED;
+#endif
+
+	avm_pa_mark_routed(skb);
 
 	return dst_output(skb);
 }

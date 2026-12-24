@@ -17,6 +17,7 @@ header-y += netfilter_ipv4/
 header-y += netfilter_ipv6/
 header-y += usb/
 header-y += wimax/
+header-y += mmc/
 
 objhdr-y += version.h
 
@@ -80,6 +81,7 @@ header-y += bsg.h
 header-y += can.h
 header-y += capability.h
 header-y += capi.h
+header-y += cat_l2switch_netdev.h
 header-y += cciss_defs.h
 header-y += cciss_ioctl.h
 header-y += cdk.h
@@ -296,7 +298,6 @@ header-y += pkt_sched.h
 header-y += pktcdvd.h
 header-y += pmu.h
 header-y += poll.h
-header-y += posix_types.h
 header-y += ppdev.h
 header-y += ppp-comp.h
 header-y += ppp_defs.h
@@ -359,6 +360,10 @@ header-y += timex.h
 header-y += tiocl.h
 header-y += tipc.h
 header-y += tipc_config.h
+header-y += ti_hil.h
+header-y += ti_pp_path.h
+header-y += ti_ppm.h
+header-y += ti_wilink_st.h
 header-y += toshiba.h
 header-y += tty.h
 header-y += types.h
@@ -396,3 +401,46 @@ header-y += wireless.h
 header-y += x25.h
 header-y += xattr.h
 header-y += xfrm.h
+
+# AVM specific header files to be installed
+header-y += autoconf.h
+header-y += kconfig.h
+
+# avm_labile_headers contains header files that might not exist
+avm_labile_headers += ar7wdt.h
+avm_labile_headers += avm_debug.h
+avm_labile_headers += avm_event.h
+avm_labile_headers += avm_hw_config.h
+avm_labile_headers += avm_kernel_config.h
+avm_labile_headers += avm_led_event.h
+avm_labile_headers += avm_net_trace.h
+avm_labile_headers += avm_net_trace_ioctl.h
+avm_labile_headers += avm_pa.h
+avm_labile_headers += avm_pa_hw.h
+avm_labile_headers += avm_pa_ifx_multiplexer.h
+avm_labile_headers += avm_pa_intern.h
+avm_labile_headers += avm_power.h
+avm_labile_headers += avm_proc.h
+avm_labile_headers += avm_profile.h
+avm_labile_headers += avmnet.h
+avm_labile_headers += capi_oslib.h
+avm_labile_headers += capidef.h
+avm_labile_headers += codec_dsp.h
+avm_labile_headers += import_rtp.h
+avm_labile_headers += new_capi.h
+avm_labile_headers += pcmlink_audio.h
+avm_labile_headers += pcmlink_ul.h
+avm_labile_headers += pcmroute.h
+avm_labile_headers += rprot_nettty.h
+avm_labile_headers += rtp_fastpath.h
+avm_labile_headers += simple_proc.h
+avm_labile_headers += tffs.h
+avm_labile_headers += zugriff.h
+
+# avm_labile_headers contains header files that might not exist
+# Check existence of avm_labile_headers ('wildcard' functions requires complete
+# path, 'header-y' forbids absolute path names).
+header-y += $(patsubst $(srctree)/include/linux/%,%,\
+  $(wildcard \
+   $(addprefix $(srctree)/include/linux/,\
+    $(avm_labile_headers))))

@@ -17,14 +17,14 @@
 
 struct page;
 
-static inline void clear_user_page(void *page, unsigned long vaddr,
-				   struct page *pg)
+static inline void clear_user_page(void *page, unsigned long vaddr __attribute__((unused)),
+				   struct page *pg __attribute__((unused)))
 {
 	clear_page(page);
 }
 
-static inline void copy_user_page(void *to, void *from, unsigned long vaddr,
-				  struct page *topage)
+static inline void copy_user_page(void *to, void *from, unsigned long vaddr __attribute__((unused)),
+				  struct page *topage __attribute__((unused)))
 {
 	copy_page(to, from);
 }

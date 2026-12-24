@@ -157,14 +157,14 @@ extern void
 print_cfs_rq(struct seq_file *m, int cpu, struct cfs_rq *cfs_rq);
 #else
 static inline void
-proc_sched_show_task(struct task_struct *p, struct seq_file *m)
+proc_sched_show_task(struct task_struct *p __attribute__((unused)), struct seq_file *m __attribute__((unused)))
 {
 }
-static inline void proc_sched_set_task(struct task_struct *p)
+static inline void proc_sched_set_task(struct task_struct *p __attribute__((unused)))
 {
 }
 static inline void
-print_cfs_rq(struct seq_file *m, int cpu, struct cfs_rq *cfs_rq)
+print_cfs_rq(struct seq_file *m __attribute__((unused)), int cpu __attribute__((unused)), struct cfs_rq *cfs_rq __attribute__((unused)))
 {
 }
 #endif
@@ -275,7 +275,7 @@ extern cpumask_var_t nohz_cpu_mask;
 extern void select_nohz_load_balancer(int stop_tick);
 extern int get_nohz_timer_target(void);
 #else
-static inline void select_nohz_load_balancer(int stop_tick) { }
+static inline void select_nohz_load_balancer(int stop_tick __attribute__((unused))) { }
 #endif
 
 /*
@@ -527,6 +527,7 @@ struct signal_struct {
 	atomic_t		sigcnt;
 	atomic_t		live;
 	int			nr_threads;
+	struct list_head	thread_head;
 
 	wait_queue_head_t	wait_chldexit;	/* for wait4() */
 
@@ -1017,8 +1018,8 @@ unsigned long default_scale_smt_power(struct sched_domain *sd, int cpu);
 struct sched_domain_attr;
 
 static inline void
-partition_sched_domains(int ndoms_new, cpumask_var_t doms_new[],
-			struct sched_domain_attr *dattr_new)
+partition_sched_domains(int ndoms_new __attribute__((unused)), cpumask_var_t doms_new[] __attribute__((unused)),
+			struct sched_domain_attr *dattr_new __attribute__((unused)))
 {
 }
 #endif	/* !CONFIG_SMP */
@@ -1030,7 +1031,7 @@ struct io_context;			/* See blkdev.h */
 #ifdef ARCH_HAS_PREFETCH_SWITCH_STACK
 extern void prefetch_stack(struct task_struct *t);
 #else
-static inline void prefetch_stack(struct task_struct *t) { }
+static inline void prefetch_stack(struct task_struct *t __attribute__((unused))) { }
 #endif
 
 struct audit_context;		/* See audit.c */
@@ -1308,6 +1309,7 @@ struct task_struct {
 	/* PID/PID hash table linkage. */
 	struct pid_link pids[PIDTYPE_MAX];
 	struct list_head thread_group;
+	struct list_head thread_node;
 
 	struct completion *vfork_done;		/* for vfork() */
 	int __user *set_child_tid;		/* CLONE_CHILD_SETTID */
@@ -1508,6 +1510,8 @@ struct task_struct {
 	unsigned long default_timer_slack_ns;
 
 	struct list_head	*scm_work_list;
+
+	__u32 netmark; /* AVM calle, generic network mark */
 #ifdef CONFIG_FUNCTION_GRAPH_TRACER
 	/* Index of current stored address in ret_stack */
 	int curr_ret_stack;
@@ -1804,7 +1808,7 @@ static inline void rcu_copy_process(struct task_struct *p)
 
 #else
 
-static inline void rcu_copy_process(struct task_struct *p)
+static inline void rcu_copy_process(struct task_struct *p __attribute__((unused)))
 {
 }
 
@@ -1814,7 +1818,7 @@ static inline void rcu_copy_process(struct task_struct *p)
 extern int set_cpus_allowed_ptr(struct task_struct *p,
 				const struct cpumask *new_mask);
 #else
-static inline int set_cpus_allowed_ptr(struct task_struct *p,
+static inline int set_cpus_allowed_ptr(struct task_struct *p __attribute__((unused)),
 				       const struct cpumask *new_mask)
 {
 	if (!cpumask_test_cpu(0, new_mask))
@@ -1858,7 +1862,7 @@ static inline void sched_clock_idle_sleep_event(void)
 {
 }
 
-static inline void sched_clock_idle_wakeup_event(u64 delta_ns)
+static inline void sched_clock_idle_wakeup_event(u64 delta_ns __attribute__((unused)))
 {
 }
 #else
@@ -1911,7 +1915,7 @@ static inline void idle_task_exit(void) {}
 #if defined(CONFIG_NO_HZ) && defined(CONFIG_SMP)
 extern void wake_up_idle_cpu(int cpu);
 #else
-static inline void wake_up_idle_cpu(int cpu) { }
+static inline void wake_up_idle_cpu(int cpu __attribute__((unused))) { }
 #endif
 
 extern unsigned int sysctl_sched_latency;
@@ -1968,10 +1972,10 @@ extern void proc_sched_autogroup_show_task(struct task_struct *p, struct seq_fil
 extern int proc_sched_autogroup_set_nice(struct task_struct *p, int *nice);
 #endif
 #else
-static inline void sched_autogroup_create_attach(struct task_struct *p) { }
-static inline void sched_autogroup_detach(struct task_struct *p) { }
-static inline void sched_autogroup_fork(struct signal_struct *sig) { }
-static inline void sched_autogroup_exit(struct signal_struct *sig) { }
+static inline void sched_autogroup_create_attach(struct task_struct *p __attribute__((unused))) { }
+static inline void sched_autogroup_detach(struct task_struct *p __attribute__((unused))) { }
+static inline void sched_autogroup_fork(struct signal_struct *sig __attribute__((unused))) { }
+static inline void sched_autogroup_exit(struct signal_struct *sig __attribute__((unused))) { }
 #endif
 
 #ifdef CONFIG_RT_MUTEXES
@@ -2068,7 +2072,7 @@ extern void wake_up_new_task(struct task_struct *tsk,
 #ifdef CONFIG_SMP
  extern void kick_process(struct task_struct *tsk);
 #else
- static inline void kick_process(struct task_struct *tsk) { }
+ static inline void kick_process(struct task_struct *tsk __attribute__((unused))) { }
 #endif
 extern void sched_fork(struct task_struct *p, int clone_flags);
 extern void sched_dead(struct task_struct *p);
@@ -2197,8 +2201,8 @@ extern char *get_task_comm(char *to, struct task_struct *tsk);
 #ifdef CONFIG_SMP
 extern unsigned long wait_task_inactive(struct task_struct *, long match_state);
 #else
-static inline unsigned long wait_task_inactive(struct task_struct *p,
-					       long match_state)
+static inline unsigned long wait_task_inactive(struct task_struct *p __attribute__((unused)),
+					       long match_state __attribute__((unused)))
 {
 	return 1;
 }
@@ -2221,6 +2225,16 @@ extern bool current_is_single_threaded(void);
 
 #define while_each_thread(g, t) \
 	while ((t = next_thread(t)) != g)
+
+#define __for_each_thread(signal, t)	\
+	list_for_each_entry_rcu(t, &(signal)->thread_head, thread_node)
+
+#define for_each_thread(p, t)		\
+	__for_each_thread((p)->signal, t)
+
+/* Careful: this is a double loop, 'break' won't work as expected. */
+#define for_each_process_thread(p, t)	\
+	for_each_process(p) for_each_thread(p, t)
 
 static inline int get_nr_threads(struct task_struct *tsk)
 {
@@ -2460,7 +2474,7 @@ extern int __cond_resched_softirq(void);
  * task waiting?: (technically does not depend on CONFIG_PREEMPT,
  * but a general need for low latency)
  */
-static inline int spin_needbreak(spinlock_t *lock)
+static inline int spin_needbreak(spinlock_t *lock __attribute__((unused)))
 {
 #ifdef CONFIG_PREEMPT
 	return spin_is_contended(lock);
@@ -2505,12 +2519,12 @@ extern void set_task_cpu(struct task_struct *p, unsigned int cpu);
 
 #else
 
-static inline unsigned int task_cpu(const struct task_struct *p)
+static inline unsigned int task_cpu(const struct task_struct *p __attribute__((unused)))
 {
 	return 0;
 }
 
-static inline void set_task_cpu(struct task_struct *p, unsigned int cpu)
+static inline void set_task_cpu(struct task_struct *p __attribute__((unused)), unsigned int cpu __attribute__((unused)))
 {
 }
 
@@ -2567,19 +2581,19 @@ static inline void inc_syscw(struct task_struct *tsk)
 	tsk->ioac.syscw++;
 }
 #else
-static inline void add_rchar(struct task_struct *tsk, ssize_t amt)
+    static inline void add_rchar(struct task_struct *tsk __attribute__((unused)), ssize_t amt __attribute__((unused)))
 {
 }
 
-static inline void add_wchar(struct task_struct *tsk, ssize_t amt)
+static inline void add_wchar(struct task_struct *tsk __attribute__((unused)), ssize_t amt __attribute__((unused)))
 {
 }
 
-static inline void inc_syscr(struct task_struct *tsk)
+static inline void inc_syscr(struct task_struct *tsk __attribute__((unused)))
 {
 }
 
-static inline void inc_syscw(struct task_struct *tsk)
+static inline void inc_syscw(struct task_struct *tsk __attribute__((unused)))
 {
 }
 #endif
@@ -2592,11 +2606,11 @@ static inline void inc_syscw(struct task_struct *tsk)
 extern void mm_update_next_owner(struct mm_struct *mm);
 extern void mm_init_owner(struct mm_struct *mm, struct task_struct *p);
 #else
-static inline void mm_update_next_owner(struct mm_struct *mm)
+static inline void mm_update_next_owner(struct mm_struct *mm __attribute__((unused)))
 {
 }
 
-static inline void mm_init_owner(struct mm_struct *mm, struct task_struct *p)
+static inline void mm_init_owner(struct mm_struct *mm __attribute__((unused)), struct task_struct *p __attribute__((unused)))
 {
 }
 #endif /* CONFIG_MM_OWNER */

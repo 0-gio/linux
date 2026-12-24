@@ -1,5 +1,5 @@
 config WIRELESS_EXT
-	bool
+	bool "Wireless extension support"
 
 config WEXT_CORE
 	def_bool y

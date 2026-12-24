@@ -534,7 +534,7 @@ struct dev_power_domain {
 extern int sysdev_suspend(pm_message_t state);
 extern int sysdev_resume(void);
 #else
-static inline int sysdev_suspend(pm_message_t state) { return 0; }
+static inline int sysdev_suspend(pm_message_t state __attribute__((unused))) { return 0; }
 static inline int sysdev_resume(void) { return 0; }
 #endif
 

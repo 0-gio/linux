@@ -178,4 +178,10 @@ config HAVE_ARCH_JUMP_LABEL
 config HAVE_ARCH_MUTEX_CPU_RELAX
 	bool
 
+config DOCSIS_MODEM
+	bool "Docsis-Modem"
+	default n
+	help
+    advanced model of FRITZ!OS on puma6
+
 source "kernel/gcov/Kconfig"

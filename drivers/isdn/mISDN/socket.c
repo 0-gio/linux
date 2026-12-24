@@ -452,7 +452,8 @@ static int data_sock_getsockopt(struct socket *sock, int level, int optname,
 	char __user *optval, int __user *optlen)
 {
 	struct sock *sk = sock->sk;
-	int len, opt;
+	int len __maybe_unused;
+	int opt;
 
 	if (get_user(len, optlen))
 		return -EFAULT;

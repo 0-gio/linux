@@ -17,6 +17,7 @@
 #include <linux/if_bridge.h>
 #include <linux/rtnetlink.h>
 #include <linux/spinlock.h>
+#include <avm/pa/avm_pa.h>
 
 #include "br_private.h"
 
@@ -159,6 +160,31 @@ static ssize_t store_hairpin_mode(struct net_bridge_port *p, unsigned long v)
 static BRPORT_ATTR(hairpin_mode, S_IRUGO | S_IWUSR,
 		   show_hairpin_mode, store_hairpin_mode);
 
+static ssize_t show_isolated_mode(struct net_bridge_port *p, char *buf)
+{
+	return sprintf(buf, "%d\n", (p->flags & BR_ISOLATED) != 0);
+}
+static ssize_t store_isolated_mode(struct net_bridge_port *p, unsigned long v)
+{
+	if (v)
+		p->flags |= BR_ISOLATED;
+	else
+		p->flags &= ~BR_ISOLATED;
+
+	{
+		struct avm_pa_dev_info *devinfo = AVM_PA_DEVINFO(p->dev);
+
+		if (devinfo->pid_handle)
+			avm_pa_flush_sessions_for_pid(devinfo->pid_handle);
+		if (devinfo->vpid_handle)
+			avm_pa_flush_sessions_for_vpid(devinfo->vpid_handle);
+	}
+
+	return 0;
+}
+static BRPORT_ATTR(isolated, S_IRUGO | S_IWUSR,
+		   show_isolated_mode, store_isolated_mode);
+
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 static ssize_t show_multicast_router(struct net_bridge_port *p, char *buf)
 {
@@ -194,6 +220,7 @@ static struct brport_attribute *brport_attrs[] = {
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	&brport_attr_multicast_router,
 #endif
+	&brport_attr_isolated,
 	NULL
 };
 

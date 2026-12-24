@@ -51,12 +51,12 @@ do {					\
        *(cond_var) = 0;			\
 } while (0)
 
-static inline int jump_label_apply_nops(struct module *mod)
+static inline int jump_label_apply_nops(struct module *mod __attribute__((unused)))
 {
 	return 0;
 }
 
-static inline int jump_label_text_reserved(void *start, void *end)
+static inline int jump_label_text_reserved(void *start __attribute__((unused)), void *end __attribute__((unused)))
 {
 	return 0;
 }

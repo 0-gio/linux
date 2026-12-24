@@ -12,7 +12,7 @@ static inline int is_vm_hugetlb_page(struct vm_area_struct *vma)
 
 #else
 
-static inline int is_vm_hugetlb_page(struct vm_area_struct *vma)
+static inline int is_vm_hugetlb_page(struct vm_area_struct *vma __attribute__ ((unused)))
 {
 	return 0;
 }

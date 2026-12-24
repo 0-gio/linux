@@ -3,7 +3,7 @@
  * drivers and users.
  *
  * Copyright © 1999-2010 David Woodhouse <dwmw2@infradead.org>
- * Copyright © 2006      Red Hat UK Limited 
+ * Copyright © 2006      Red Hat UK Limited
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -250,6 +250,47 @@ static ssize_t mtd_name_show(struct device *dev,
 }
 static DEVICE_ATTR(name, S_IRUGO, mtd_name_show, NULL);
 
+static ssize_t mtd_ecc_stats_corrected_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct mtd_info *mtd = dev_get_drvdata(dev);
+	struct mtd_ecc_stats *ecc_stats = &mtd->ecc_stats;
+
+	return snprintf(buf, PAGE_SIZE, "%u\n", ecc_stats->corrected);
+}
+static DEVICE_ATTR(corrected_bits, S_IRUGO,
+		   mtd_ecc_stats_corrected_show, NULL);
+
+static ssize_t mtd_ecc_stats_errors_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct mtd_info *mtd = dev_get_drvdata(dev);
+	struct mtd_ecc_stats *ecc_stats = &mtd->ecc_stats;
+
+	return snprintf(buf, PAGE_SIZE, "%u\n", ecc_stats->failed);
+}
+static DEVICE_ATTR(ecc_failures, S_IRUGO, mtd_ecc_stats_errors_show, NULL);
+
+static ssize_t mtd_badblocks_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct mtd_info *mtd = dev_get_drvdata(dev);
+	struct mtd_ecc_stats *ecc_stats = &mtd->ecc_stats;
+
+	return snprintf(buf, PAGE_SIZE, "%u\n", ecc_stats->badblocks);
+}
+static DEVICE_ATTR(bad_blocks, S_IRUGO, mtd_badblocks_show, NULL);
+
+static ssize_t mtd_bbtblocks_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct mtd_info *mtd = dev_get_drvdata(dev);
+	struct mtd_ecc_stats *ecc_stats = &mtd->ecc_stats;
+
+	return snprintf(buf, PAGE_SIZE, "%u\n", ecc_stats->bbtblocks);
+}
+static DEVICE_ATTR(bbt_blocks, S_IRUGO, mtd_bbtblocks_show, NULL);
+
 static struct attribute *mtd_attrs[] = {
 	&dev_attr_type.attr,
 	&dev_attr_flags.attr,
@@ -260,6 +301,10 @@ static struct attribute *mtd_attrs[] = {
 	&dev_attr_oobsize.attr,
 	&dev_attr_numeraseregions.attr,
 	&dev_attr_name.attr,
+	&dev_attr_corrected_bits.attr,
+	&dev_attr_ecc_failures.attr,
+	&dev_attr_bad_blocks.attr,
+	&dev_attr_bbt_blocks.attr,
 	NULL,
 };
 
@@ -360,7 +405,7 @@ int add_mtd_device(struct mtd_info *mtd)
 			      MTD_DEVT(i) + 1,
 			      NULL, "mtd%dro", i);
 
-	DEBUG(0, "mtd: Giving out device %d to %s\n", i, mtd->name);
+	pr_debug("mtd: Giving out device %d to %s\n", i, mtd->name);
 	/* No need to get a refcount on the module containing
 	   the notifier, since we hold the mtd_table_mutex */
 	list_for_each_entry(not, &mtd_notifiers, list)
@@ -663,6 +708,244 @@ static inline int mtd_proc_info(char *buf, struct mtd_info *this)
 		       this->erasesize, this->name);
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static struct semaphore erase_lock_sema;
+
+static void mtd_erase_block_done(struct erase_info *self) {
+    up(&erase_lock_sema);
+
+    if(self->fail_addr != MTD_FAIL_ADDR_UNKNOWN) {
+        printk("[MTD%d]: callback erase failed\n", self->mtd->index);
+    }
+}
+
+static int mtd_erase_block(struct mtd_info *mtd, unsigned int addr, unsigned int len, unsigned int force) {
+    static struct erase_info erase;
+    memset(&erase, 0, sizeof(erase));
+	erase.mtd = mtd;
+	erase.addr = addr;
+	erase.len = len;
+	erase.retries = 1;
+	erase.callback = mtd_erase_block_done;
+
+    if (force) {
+        erase.priv = 1;         /*--- signal force to mtd->erase ---*/
+    }
+
+    if(mtd->erase(mtd, &erase)) {
+        printk("[MTD%d]: setup erase failed\n", mtd->index);
+        return -EFAULT;
+    }
+
+    if(down_interruptible(&erase_lock_sema)) {
+        printk("[MTD%d]: wait for erase failed\n", mtd->index);
+        return -EFAULT;
+    }
+
+    return erase.fail_addr == MTD_FAIL_ADDR_UNKNOWN ?  -EFAULT : 0;
+}
+
+static void mtd_read_block(struct mtd_info *mtd, unsigned int addr, unsigned int len, char *buf) {
+    size_t retlen;
+
+    if(mtd->read(mtd, addr, len, &retlen, buf)) {
+        printk(KERN_ERR "[MTD%d]: setup read failed\n", mtd->index);
+        return;
+    }
+    printk(KERN_ERR "[%s] %d, %d %d\n", __FUNCTION__, addr, len, retlen);
+}
+
+static void mtd_write_block(struct mtd_info *mtd, unsigned int addr, unsigned int len, char *buf) {
+    size_t retlen;
+
+    if(mtd->write(mtd, addr, len, &retlen, (const u_char*)buf)) {
+        printk(KERN_ERR "[MTD%d]: setup write failed\n", mtd->index);
+        printk(KERN_ERR "[%s] %d, %d %d\n", __FUNCTION__, addr, len, retlen);
+        return;
+    }
+    printk(KERN_ERR "[%s] %d, %d %d\n", __FUNCTION__, addr, len, retlen);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int mtd_write_proc (struct file *file, const char *buf,
+					 unsigned long count, void *data)
+{
+    int blocknr, mtd_nr;
+    char *s, *ss, *end;
+    struct mtd_info *mtd;
+    if((s = strstr(buf, "mtd")) != NULL) {
+//        u_int32_t mtd_size;
+        u_int32_t mtd_erasesize;
+        u_int32_t mtd_blockcount;
+
+        mtd_nr = simple_strtoul(s + sizeof("mtd"), &end, 0);
+
+        /*----------------------------------------------------------------------------------*\
+        \*----------------------------------------------------------------------------------*/
+        mtd = get_mtd_device(NULL, mtd_nr);
+        if(IS_ERR_OR_NULL(mtd)) {
+            printk(KERN_ERR "[MTD]: mtd %d ist no valid MTD\n", mtd_nr);
+            return count;
+        }
+        /*----------------------------------------------------------------------------------*\
+        \*----------------------------------------------------------------------------------*/
+//        mtd_size = mtd->size;
+        mtd_erasesize = mtd->erasesize;
+        mtd_blockcount = (uint32_t)mtd->size / mtd->erasesize;
+
+        printk(KERN_ERR "[MTD%d]: name = \"%s\"\n", mtd_nr, mtd->name);
+
+        sema_init (&erase_lock_sema, 1);
+        /*----------------------------------------------------------------------------------*\
+        \*----------------------------------------------------------------------------------*/
+        if((ss = strstr(s, "erase"))) {
+            unsigned int force = 0;
+            printk(KERN_ERR "[MTD%d]: erase: mtd size 0x%llx block size 0x%x erase block count 0x%x\n",
+                    mtd_nr,
+                    mtd->size,
+                    mtd->erasesize,
+                    (uint32_t)mtd->size / mtd->erasesize);
+            if((s = strstr(ss, "all"))) {
+                if ((ss = strstr(s, "force"))) 
+                    force = 1;
+                printk(KERN_ERR "[MTD%d]: erase all blocks.\n", mtd_nr);
+                for(blocknr = 0 ; blocknr < mtd_blockcount ; blocknr++) {
+                    printk(KERN_ERR "[MTD%d]: erase block %d(0x%x) from %d(0x%x)\n", mtd_nr, blocknr, blocknr, mtd_blockcount, mtd_blockcount);
+                    mtd_erase_block(mtd, mtd_erasesize * blocknr, mtd_erasesize, force);
+                }
+            } else {
+                blocknr = simple_strtoul(ss + sizeof("erase"), &end, 0);
+                printk(KERN_ERR "[MTD%d]: erase block %d(0x%x)\n", mtd_nr, blocknr, blocknr);
+                mtd_erase_block(mtd, mtd_erasesize * blocknr, mtd_erasesize, force);
+            }
+            return count;
+        } else if((ss = strstr(s, "write_pattern"))) {
+            static char my_buf[2112];
+            int i;
+            for(i = 0; i < 2112; i++)
+                my_buf[i] = i&0xFF;
+            printk(KERN_ERR "[MTD%d]: write_pattern: mtd size 0x%llx block size 0x%x erase block count 0x%x\n",
+                    mtd_nr,
+                    mtd->size,
+                    mtd->erasesize,
+                    (uint32_t)mtd->size / mtd->erasesize);
+            if((s = strstr(ss, "all"))) {
+                printk(KERN_ERR "[MTD%d]: write pattern to all blocks.\n", mtd_nr);
+                for(blocknr = 0 ; blocknr < mtd_blockcount ; blocknr++) {
+                    printk(KERN_ERR "[MTD%d]: write pattern to block %d(0x%x) from %d(0x%x)\n", mtd_nr, blocknr, blocknr, mtd_blockcount, mtd_blockcount);
+                    mtd_write_block(mtd, mtd_erasesize * blocknr, 2112, my_buf);
+                }
+            } else {
+                blocknr = simple_strtoul(ss + sizeof("write_pattern"), &end, 0);
+                printk(KERN_ERR "[MTD%d]: write pattern to block %d(0x%x)\n", mtd_nr, blocknr, blocknr);
+                mtd_write_block(mtd, mtd_erasesize * blocknr, 2112, my_buf);
+            }
+            return count;
+        } else if((ss = strstr(s, "verify_pattern"))) {
+            static char my_buf[2112];
+            int i;
+            printk(KERN_ERR "[MTD%d]: verify_pattern: mtd size 0x%llx block size 0x%x erase block count 0x%x\n",
+                    mtd_nr,
+                    mtd->size,
+                    mtd->erasesize,
+                    (uint32_t)mtd->size / mtd->erasesize);
+            if((s = strstr(ss, "all"))) {
+                printk(KERN_ERR "[MTD%d]: verify pattern of all blocks.\n", mtd_nr);
+                for(blocknr = 0 ; blocknr < mtd_blockcount ; blocknr++) {
+                    printk(KERN_ERR "[MTD%d]: verify pattern of block %d(0x%x) from %d(0x%x)\n", mtd_nr, blocknr, blocknr, mtd_blockcount, mtd_blockcount);
+                    mtd_read_block(mtd, mtd_erasesize * blocknr, 2112, my_buf);
+                    for(i = 0; i < 2112; i++) {
+                        char comp1, comp2;
+                        comp1 = (my_buf[i])&0xFF;
+                        comp2 = (char)(i&0xFF);
+                        if(comp1 != comp2) {
+                            printk("err %04d:%04d %02x (exp %02x)\n", blocknr, i, my_buf[i]&0xFF, i&0xFF);
+                        }
+                    }
+                }
+            } else {
+                blocknr = simple_strtoul(ss + sizeof("verify_pattern"), &end, 0);
+                printk(KERN_ERR "[MTD%d]: verify pattern of block %d(0x%x)\n", mtd_nr, blocknr, blocknr);
+                mtd_read_block(mtd, mtd_erasesize * blocknr, 2112, my_buf);
+                for(i = 0; i < 2112; i++) {
+                    char comp1, comp2;
+                    comp1 = (my_buf[i])&0xFF;
+                    comp2 = (char)(i&0xFF);
+                    if(comp1 != comp2) {
+                        printk("err %04d:%04d %02x (exp %02x)\n", blocknr, i, my_buf[i]&0xFF, i&0xFF);
+                    }
+                }
+            }
+            return count;
+        } else if((ss = strstr(s, "write"))) {
+            static char my_buf[2112];
+            int i, block_no, page_no, offset;
+            for(i = 0; i < 2112; i++) {
+                my_buf[i] = i & 0xFF;
+            }
+
+            /*--- printk(KERN_ERR "1: %s\n", ss); ---*/
+            block_no = simple_strtoul( ss + sizeof("write"), &end, 0);
+
+            /*--- printk(KERN_ERR "2: %s\n", end + 1); ---*/
+            page_no  = simple_strtoul(end + 1, &end, 0);
+
+            /*--- printk(KERN_ERR "3: %s\n", end + 1); ---*/
+            offset   = simple_strtoul(end + 1, &end, 0);
+
+            while(*end == ' ') {
+                end++;
+            }
+            memcpy(my_buf, end, count + (end - buf));
+
+            /*--- printk(KERN_ERR "%d, %d, %d, '%s'\n", block_no, page_no, offset, end); ---*/
+
+            mtd_write_block(mtd, mtd_erasesize * block_no + page_no * 2112 + offset, count + (end - buf), my_buf);
+
+            return count;
+        } else if((ss = strstr(s, "read"))) {
+            static char my_buf[2112];
+            int i, block_no, page_no, offset, len;
+            for(i = 0; i < 2112; i++) {
+                my_buf[i] = i & 0xFF;
+            }
+
+            /*--- printk(KERN_ERR "1: %s\n", ss); ---*/
+            block_no = simple_strtoul( ss + sizeof("read"), &end, 0);
+
+            /*--- printk(KERN_ERR "2: %s\n", end + 1); ---*/
+            page_no  = simple_strtoul(end + 1, &end, 0);
+
+            /*--- printk(KERN_ERR "3: %s\n", end + 1); ---*/
+            offset   = simple_strtoul(end + 1, &end, 0);
+
+            /*--- printk(KERN_ERR "4: %s\n", end + 1); ---*/
+            len   = simple_strtoul(end + 1, &end, 0);
+
+            /*--- printk(KERN_ERR "%d, %d, %d, %d\n", block_no, page_no, offset, len); ---*/
+
+            mtd_read_block(mtd, mtd_erasesize * block_no + page_no * 2112 + offset, len, my_buf);
+
+            for(i = 0; i < len; i++) {
+                printk("%02x ", my_buf[i] & 0xFF);
+                if(!(len%10))
+                    printk("\n");
+            }
+            printk("\n");
+
+            return count;
+        }
+    }
+
+    printk(KERN_ERR "[MTD]: mtd <number> erase <block>|all\n");
+    printk(KERN_ERR "[MTD]: mtd <number> write <block> <page> <offset> <DATA>\n");
+    printk(KERN_ERR "[MTD]: mtd <number> read <block> <page> <offset> <len>\n");
+	return count;
+}
+
 static int mtd_read_proc (char *page, char **start, off_t off, int count,
 			  int *eof, void *data_unused)
 {
@@ -734,8 +1017,10 @@ static int __init init_mtd(void)
 		goto err_bdi3;
 
 #ifdef CONFIG_PROC_FS
-	if ((proc_mtd = create_proc_entry( "mtd", 0, NULL )))
+	if ((proc_mtd = create_proc_entry( "mtd", 0, NULL ))){
 		proc_mtd->read_proc = mtd_read_proc;
+		proc_mtd->write_proc = mtd_write_proc;
+    }
 #endif /* CONFIG_PROC_FS */
 	return 0;
 

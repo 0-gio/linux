@@ -42,7 +42,10 @@ void get_vmalloc_info(struct vmalloc_info *vmi)
 				continue;
 			if (addr >= VMALLOC_END)
 				break;
-
+#if defined(CONFIG_AVM_ENHANCED)
+			/*--- no ioremap and so on ... ---*/
+			if(vma->flags & VM_ALLOC)
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 			vmi->used += vma->size;
 
 			free_area_size = addr - prev_end;
@@ -58,3 +61,16 @@ void get_vmalloc_info(struct vmalloc_info *vmi)
 		read_unlock(&vmlist_lock);
 	}
 }
+#if defined(CONFIG_AVM_ENHANCED) 
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+unsigned int get_used_vmalloc_mem(void) {
+    struct vmalloc_info vmi;
+    unsigned long flags;
+
+	local_irq_save(flags);
+    get_vmalloc_info(&vmi);
+	local_irq_restore(flags);
+    return vmi.used;
+}
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/

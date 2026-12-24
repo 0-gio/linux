@@ -1,3 +1,8 @@
+/********************************************************************
+ * Includes Intel Corporation's changes/modifications dated: 03/2013.
+ * Changed/modified portions - Copyright(c) 2011,2013 Intel Corporation. 
+ ********************************************************************/
+
 #ifndef BLK_INTERNAL_H
 #define BLK_INTERNAL_H
 

@@ -156,7 +156,7 @@ static inline void *radix_tree_deref_slot(void **pslot)
  * must hold the tree lock to prevent parallel updates.
  */
 static inline void *radix_tree_deref_slot_protected(void **pslot,
-							spinlock_t *treelock)
+							spinlock_t *treelock __attribute__((unused)))
 {
 	return rcu_dereference_protected(*pslot, lockdep_is_held(treelock));
 }

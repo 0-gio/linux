@@ -44,3 +44,6 @@ obj-$(CONFIG_PCH_PHUB)		+= pch_phub.o
 obj-y				+= ti-st/
 obj-$(CONFIG_AB8500_PWM)	+= ab8500-pwm.o
 obj-y				+= lis3lv02d/
+obj-$(CONFIG_CE_MAILBOX) += ce_mailbox.o
+obj-$(CONFIG_ARCH_GEN3)  += punit_access.o
+obj-$(CONFIG_ARCH_GEN3)  += punit_reboot_sync.o

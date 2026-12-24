@@ -167,6 +167,12 @@ static unsigned long unflatten_dt_node(struct boot_param_header *blob,
 	}
 	*p += 4;
 	pathp = (char *)*p;
+
+	/* The AVM Urlader on puma6 generates an illegal root node with a
+	 * non-empty name '/'.  Fix that. */
+	if (!fpsize && !strcmp(pathp, "/"))
+		*pathp = 0;
+
 	l = allocl = strlen(pathp) + 1;
 	*p = ALIGN(*p + l, 4);
 

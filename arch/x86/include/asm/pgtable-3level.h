@@ -51,7 +51,7 @@ static inline void native_set_pud(pud_t *pudp, pud_t pud)
  * entry, so clear the bottom half first and enforce ordering with a compiler
  * barrier.
  */
-static inline void native_pte_clear(struct mm_struct *mm, unsigned long addr,
+static inline void native_pte_clear(struct mm_struct *mm __attribute__((unused)), unsigned long addr __attribute__((unused)),
 				    pte_t *ptep)
 {
 	ptep->pte_low = 0;

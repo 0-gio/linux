@@ -70,6 +70,10 @@
 #include <linux/ethtool.h>
 #include <linux/if_vlan.h>
 
+#if defined(CONFIG_AVM_CPMAC)
+#include <avm/net/net.h>
+#endif
+
 #define BAR_0		0
 #define BAR_1		1
 #define BAR_5		5
@@ -150,6 +154,8 @@ struct e1000_buffer {
 	unsigned long time_stamp;
 	u16 length;
 	u16 next_to_watch;
+	unsigned int segs;
+	unsigned int bytecount;
 	u16 mapped_as_page;
 };
 
@@ -199,8 +205,13 @@ struct e1000_rx_ring {
 };
 
 #define E1000_DESC_UNUSED(R)						\
-	((((R)->next_to_clean > (R)->next_to_use)			\
-	  ? 0 : (R)->count) + (R)->next_to_clean - (R)->next_to_use - 1)
+({									\
+	unsigned int clean, use;					\
+	clean = (R)->next_to_clean; 					\
+	smp_rmb();							\
+	use = (R)->next_to_use;						\
+	(clean > use ? 0 : (R)->count) + clean - use - 1;		\
+})
 
 #define E1000_RX_DESC_EXT(R, i)						\
 	(&(((union e1000_rx_desc_extended *)((R).desc))[i]))

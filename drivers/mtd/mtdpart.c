@@ -754,3 +754,19 @@ int mtd_is_partition(struct mtd_info *mtd)
 	return ispart;
 }
 EXPORT_SYMBOL_GPL(mtd_is_partition);
+
+// AVM/TKL: needed for setting up panic mode
+#define IS_PART(mtd) (mtd->read == part_read)
+struct mtd_info *get_mtd_part_master(struct mtd_info *mtd)
+{
+    struct mtd_info *master = NULL;
+    struct mtd_part *part;
+
+    if(IS_PART(mtd)){
+        part = PART(mtd);
+        master = part->master;
+    }
+
+    return master;
+}
+EXPORT_SYMBOL(get_mtd_part_master);

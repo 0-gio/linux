@@ -12,6 +12,7 @@
  * about using the kobject interface.
  */
 
+#include <linux/sched.h>
 #include <linux/kobject.h>
 #include <linux/string.h>
 #include <linux/module.h>
@@ -281,8 +282,8 @@ void kobject_init(struct kobject *kobj, struct kobj_type *ktype)
 	}
 	if (kobj->state_initialized) {
 		/* do not error out as sometimes we can recover */
-		printk(KERN_ERR "kobject (%p): tried to init an initialized "
-		       "object, something is seriously wrong.\n", kobj);
+		printk(KERN_ERR "kobject (%p) '%s': tried to init an initialized "
+		       "object, something is seriously wrong.\n", kobj, kobject_name(kobj));
 		dump_stack();
 	}
 

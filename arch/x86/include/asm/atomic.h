@@ -269,6 +269,48 @@ static inline int atomic_dec_if_positive(atomic_t *v)
 	return dec;
 }
 
+/*
+ *  return the incremented value if value < max_value
+ *  if incremented value == max_value so do not write and return -1
+ */
+static inline int atomic_inc_with_max_return(atomic_t * v, unsigned int max_value) {
+	int c, old, add;
+	c = atomic_read(v);
+	for (;;) {
+		add = c + 1;
+		if (unlikely(add >= max_value)) {
+            add = -1;
+			break;
+        }
+		old = atomic_cmpxchg((v), c, add);
+		if (likely(old == c)) {
+			break;
+        }
+		c = old;
+	}
+	return add;
+}
+
+/*
+ *  return the incremented value if value < max_value
+ *  if incremented value == max_value so write and return zero 
+ */
+static inline int atomic_inc_with_wrap_return(atomic_t * v, unsigned int max_value) {
+	int c, old, add;
+	c = atomic_read(v);
+	for (;;) {
+		add = c + 1;
+		if (unlikely(add >= max_value)) {
+            add = 0;
+        }
+		old = atomic_cmpxchg((v), c, add);
+		if (likely(old == c)) {
+			break;
+        }
+		c = old;
+	}
+	return add;
+}
 /**
  * atomic_inc_short - increment of a short integer
  * @v: pointer to type int
@@ -312,6 +354,10 @@ static inline void atomic_or_long(unsigned long *v1, unsigned long v2)
 #define smp_mb__after_atomic_dec()	barrier()
 #define smp_mb__before_atomic_inc()	barrier()
 #define smp_mb__after_atomic_inc()	barrier()
+
+/* Atomic operations are already serializing on x86 */
+#define smp_mb__before_atomic()	barrier()
+#define smp_mb__after_atomic()	barrier()
 
 #ifdef CONFIG_X86_32
 # include "atomic64_32.h"

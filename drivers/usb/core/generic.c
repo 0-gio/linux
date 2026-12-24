@@ -20,6 +20,10 @@
 #include <linux/usb.h>
 #include <linux/usb/hcd.h>
 #include "usb.h"
+#ifdef CONFIG_AVM_POWERMETER
+#include <avm/power/power.h>
+#include <linux/avm_hw_config.h>
+#endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
 static inline const char *plural(int n)
 {
@@ -102,6 +106,23 @@ int usb_choose_configuration(struct usb_device *udev)
 			continue;
 		}
 
+#if defined(CONFIG_AVM_POWERMETER)
+		if (udev->level == 1) {
+			unsigned nextmA = (c->desc.bMaxPower * 2);
+			/* A device should display at least 100 mA in AVM_POWERMETER */
+			if (nextmA < 100) {
+				nextmA = 100;
+			}
+
+			{
+				unsigned avm_powerdevice;
+				avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				printk (KERN_INFO "Bus#%u config: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+				PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+			}
+		}
+#endif // CONFIG_AVM_POWERMETER
+
 		/* When the first config's first interface is one of Microsoft's
 		 * pet nonstandard Ethernet-over-USB protocols, ignore it unless
 		 * this kernel has enabled the necessary host side driver.
@@ -164,6 +185,10 @@ static int generic_probe(struct usb_device *udev)
 		;		/* Don't configure if the device is owned */
 	else if (udev->authorized == 0)
 		dev_err(&udev->dev, "Device is not authorized for usage\n");
+#if 1 /* == 20101129 AVM/WK Extension  == */
+	else if (udev->noprobe)
+		dev_err(&udev->dev, "Probing is disabled for this device\n");
+#endif
 	else {
 		c = usb_choose_configuration(udev);
 		if (c >= 0) {

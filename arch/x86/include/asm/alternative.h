@@ -155,8 +155,8 @@ struct paravirt_patch_site;
 void apply_paravirt(struct paravirt_patch_site *start,
 		    struct paravirt_patch_site *end);
 #else
-static inline void apply_paravirt(struct paravirt_patch_site *start,
-				  struct paravirt_patch_site *end)
+static inline void apply_paravirt(struct paravirt_patch_site *start __attribute__((unused)),
+				  struct paravirt_patch_site *end __attribute__((unused)))
 {}
 #define __parainstructions	NULL
 #define __parainstructions_end	NULL

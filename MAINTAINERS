@@ -1345,6 +1345,14 @@ S:	Maintained
 F:	drivers/auxdisplay/
 F:	include/linux/cfag12864b.h
 
+AVM PUMA CONFIGS AND BUILD SYSTEM SUPPORT
+M:	CoreDev Puma Team <fritzbox_info@avm.de>
+S:	Supported
+F:	avm/conf/
+F:	avm/make/
+F:	GNUmakefile
+F:	.kernelvariables
+
 AVR32 ARCHITECTURE
 M:	Hans-Christian Egtvedt <hans-christian.egtvedt@atmel.com>
 W:	http://www.atmel.com/products/AVR32/
