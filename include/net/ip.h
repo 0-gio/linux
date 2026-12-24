@@ -88,6 +88,8 @@ extern struct ip_ra_chain __rcu *ip_ra_chain;
 
 #define IP_FRAG_TIME	(30 * HZ)		/* fragment lifetime	*/
 
+#define WAN_IFNAME "br-wan"
+
 struct msghdr;
 struct net_device;
 struct packet_type;
@@ -239,6 +241,9 @@ static inline int inet_is_local_reserved_port(struct net *net, int port)
 	return 0;
 }
 #endif
+
+/* From ip_forward.c */
+extern int sysctl_ip_use_legacy_tos;
 
 /* From inetpeer.c */
 extern int inet_peer_threshold;

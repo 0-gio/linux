@@ -6,6 +6,18 @@
 #include <linux/in6.h>
 #include <asm/byteorder.h>
 
+#ifndef IPV6_EXPORT_NDISC_MOBIT
+#define IPV6_EXPORT_NDISC_MOBIT
+#endif
+
+#ifndef IPV6_EXPORT_DEFAULT_GATEWAY
+#define IPV6_EXPORT_DEFAULT_GATEWAY
+#endif
+
+#ifndef IPV6_EXPORT_ADDRCONF_SEND_RS
+#define IPV6_EXPORT_ADDRCONF_SEND_RS
+#endif
+
 /* The latest drafts declared increase in minimal mtu up to 1280. */
 
 #define IPV6_MIN_MTU	1280
@@ -129,7 +141,7 @@ struct ipv6hdr {
 
 	struct	in6_addr	saddr;
 	struct	in6_addr	daddr;
-};
+} __attribute__((packed, aligned(2)));
 
 
 /* index values for the variables in ipv6_devconf */
@@ -174,6 +186,10 @@ enum {
 	DEVCONF_USE_OIF_ADDRS_ONLY,
 	DEVCONF_ACCEPT_RA_MIN_HOP_LIMIT,
 	DEVCONF_IGNORE_ROUTES_WITH_LINKDOWN,
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+    DEVCONF_NDISC_MBIT,
+    DEVCONF_NDISC_OBIT,
+#endif	
 	DEVCONF_MAX
 };
 

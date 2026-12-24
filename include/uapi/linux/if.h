@@ -129,6 +129,34 @@ enum net_device_flags {
 
 #define IFF_VOLATILE	(IFF_LOOPBACK|IFF_POINTOPOINT|IFF_BROADCAST|IFF_ECHO|\
 		IFF_MASTER|IFF_SLAVE|IFF_RUNNING|IFF_LOWER_UP|IFF_DORMANT)
+//#if defined(CONFIG_TP_WAN_DETECTION)
+/* add by wanghao for WAN detection */
+#define IFF_WAN_FORWARD_FLAG 0x200000
+#define IFF_WAN_DEV	0x400000
+#define IFF_WAN_BRIDGE_PORT 0x800000
+#define IFF_WAN_DHCP_DEV 0x1000000
+#define IFF_WAN_PPPOE_DEV 0x2000000
+#define IFF_WANV6_DEV 0x4000000
+#define IFF_RCV_OUTSIDE_DHCP_PKG_DEV 0x2000000 /* device which receive the dhcp
+					        * offer or ack package form the
+					        * outside device */
+
+/*add for ipv6 server detection*/
+#define IFF_INDICATE_DEV0 0x04000000 /*indicate dev, CONFIG_TP_WAN_DETECT_DEV0 */
+#define IFF_INDICATE_DEV1 0x08000000 /*indicate dev, CONFIG_TP_WAN_DETECT_DEV1 */
+#define IFF_INDICATE_DEV2 0x10000000 /*indicate dev, CONFIG_TP_WAN_DETECT_DEV2 */
+#define IFF_INDICATE_DEV3 0x20000000 /*indicate dev, CONFIG_TP_WAN_DETECT_DEV3 */
+
+#define IFF_INDICATE_DEV_MASK 0x3c000000
+
+#define IFF_STA_DEV       0x40000000
+/* add end  */
+//#endif /* CONFIG_TP_WAN_DETECTION */
+
+#if defined(CONFIG_TP_EXT_SWITCH)
+#define IFF_TP_EXT_SWITCH_DEV       0x00010000
+#define IFF_TP_EXT_SWITCH_IDX_MASK  (0xff)
+#endif /* CONFIG_TP_EXT_SWITCH */
 
 #define IF_GET_IFACE	0x0001		/* for querying only */
 #define IF_GET_PROTO	0x0002

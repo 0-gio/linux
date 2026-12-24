@@ -51,6 +51,9 @@ static struct tipc_media * const media_info_array[] = {
 #ifdef CONFIG_TIPC_MEDIA_UDP
 	&udp_media_info,
 #endif
+#ifdef CONFIG_TIPC_MEDIA_DECO
+    &deco_media_info,
+#endif
 	NULL
 };
 

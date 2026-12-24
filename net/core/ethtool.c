@@ -73,6 +73,7 @@ static const char netdev_features_strings[NETDEV_FEATURE_COUNT][ETH_GSTRING_LEN]
 	[NETIF_F_LLTX_BIT] =             "tx-lockless",
 	[NETIF_F_NETNS_LOCAL_BIT] =      "netns-local",
 	[NETIF_F_GRO_BIT] =              "rx-gro",
+	[NETIF_F_GRO_HW_BIT] =           "rx-gro-hw",
 	[NETIF_F_LRO_BIT] =              "rx-lro",
 
 	[NETIF_F_TSO_BIT] =              "tx-tcp-segmentation",
@@ -352,8 +353,17 @@ static int __ethtool_set_flags(struct net_device *dev, u32 data)
 	return 0;
 }
 
+#ifdef CONFIG_TP_EXT_SWITCH
+int (*tp_ext_switch_ethtool_get_settings)(struct net_device *, struct ethtool_cmd *) = NULL;
+EXPORT_SYMBOL(tp_ext_switch_ethtool_get_settings);
+#endif /* CONFIG_TP_EXT_SWITCH */
+
 int __ethtool_get_settings(struct net_device *dev, struct ethtool_cmd *cmd)
 {
+#ifdef CONFIG_TP_EXT_SWITCH
+	int ret = 0;
+#endif
+
 	ASSERT_RTNL();
 
 	if (!dev->ethtool_ops->get_settings)
@@ -361,7 +371,24 @@ int __ethtool_get_settings(struct net_device *dev, struct ethtool_cmd *cmd)
 
 	memset(cmd, 0, sizeof(struct ethtool_cmd));
 	cmd->cmd = ETHTOOL_GSET;
+
+#ifdef CONFIG_TP_EXT_SWITCH
+	if((ret = dev->ethtool_ops->get_settings(dev, cmd)))
+	{
+		return ret;
+	}
+	
+	if(tp_ext_switch_ethtool_get_settings)
+	{
+		/* overridge settings, link speed, duplex, etc.  */
+		ret = tp_ext_switch_ethtool_get_settings(dev, cmd);
+	}
+	
+	return ret;
+#else
 	return dev->ethtool_ops->get_settings(dev, cmd);
+#endif /* CONFIG_TP_EXT_SWITCH */
+
 }
 EXPORT_SYMBOL(__ethtool_get_settings);
 
