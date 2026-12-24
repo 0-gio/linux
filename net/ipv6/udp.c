@@ -53,6 +53,8 @@
 #include <trace/events/skb.h>
 #include "udp_impl.h"
 
+#include <avm/pa/avm_pa.h>
+
 static u32 udp6_ehashfn(const struct net *net,
 			const struct in6_addr *laddr,
 			const u16 lport,
@@ -114,8 +116,12 @@ static u32 udp6_portaddr_hash(const struct net *net,
 		hash = jhash_1word(0, mix);
 	else if (ipv6_addr_v4mapped(addr6))
 		hash = jhash_1word((__force u32)addr6->s6_addr32[3], mix);
-	else
-		hash = jhash2((__force u32 *)addr6->s6_addr32, 4, mix);
+	else {
+		struct in6_addr aligned_copy;
+
+		ipv6_addr_copy(&aligned_copy, addr6);
+		hash = jhash2((__force u32 *)aligned_copy.s6_addr32, 4, mix);
+	}
 
 	return hash ^ port;
 }
@@ -375,6 +381,7 @@ static struct sock *__udp6_lib_lookup_skb(struct sk_buff *skb,
 	sk = skb_steal_sock(skb);
 	if (unlikely(sk))
 		return sk;
+
 	return __udp6_lib_lookup(dev_net(skb_dst(skb)->dev), &iph->saddr, sport,
 				 &iph->daddr, dport, inet6_iif(skb),
 				 udptable);
@@ -485,7 +492,7 @@ try_again:
 					       &sin6->sin6_addr);
 			sin6->sin6_scope_id = 0;
 		} else {
-			sin6->sin6_addr = ipv6_hdr(skb)->saddr;
+			ipv6_addr_copy(&sin6->sin6_addr, &ipv6_hdr(skb)->saddr);
 			sin6->sin6_scope_id =
 				ipv6_iface_scope_id(&sin6->sin6_addr,
 						    inet6_iif(skb));
@@ -628,11 +635,14 @@ EXPORT_SYMBOL(udpv6_encap_enable);
 int udpv6_queue_rcv_skb(struct sock *sk, struct sk_buff *skb)
 {
 	struct udp_sock *up = udp_sk(sk);
+	struct net *net = dev_net(skb->dev);
 	int rc;
 	int is_udplite = IS_UDPLITE(sk);
 
 	if (!xfrm6_policy_check(sk, XFRM_POLICY_IN, skb))
 		goto drop;
+
+	avm_pa_add_local_session(AVM_PA_NET_IP6_DEVINFO(net), skb, sk);
 
 	if (static_key_false(&udpv6_encap_needed) && up->encap_type) {
 		int (*encap_rcv)(struct sock *sk, struct sk_buff *skb);
@@ -1247,6 +1257,7 @@ do_udp_sendmsg:
 		fl6.flowi6_oif = np->sticky_pktinfo.ipi6_ifindex;
 
 	fl6.flowi6_mark = sk->sk_mark;
+	fl6.flowi6_uid = sk->sk_uid;
 
 	if (msg->msg_controllen) {
 		opt = &opt_space;
