@@ -187,3 +187,8 @@ obj-$(CONFIG_GNSS)		+= gnss/
 obj-$(CONFIG_INTERCONNECT)	+= interconnect/
 obj-$(CONFIG_COUNTER)		+= counter/
 obj-$(CONFIG_MOST)		+= most/
+obj-$(CONFIG_MRPC)		+= mrpc/
+
+# AVM extensions
+obj-$(CONFIG_AVM_PROM_ENVIRONMENT) += avm-prom/
+obj-$(CONFIG_AVM_HW_CONFIG)	+= avm-hw-config/
