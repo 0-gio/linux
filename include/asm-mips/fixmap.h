@@ -95,7 +95,9 @@ static inline unsigned long fix_to_virt(const unsigned int idx)
 	 * If it doesn't get removed, the linker will complain
 	 * loudly with a reasonably clear error message..
 	 */
+#   if (__end_of_fixed_addresses > 0)
 	if (idx >= __end_of_fixed_addresses)
+#   endif /*--- #if (__end_of_fixed_addresses != 0) ---*/
 		__this_fixmap_does_not_exist();
 
         return __fix_to_virt(idx);

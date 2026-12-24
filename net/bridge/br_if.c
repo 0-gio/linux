@@ -79,8 +79,8 @@ static void destroy_nbp(struct net_bridge_port *p)
 {
 	struct net_device *dev = p->dev;
 
-	dev->br_port = NULL;
 	p->br = NULL;
+	p->dev->br_port = NULL;
 	p->dev = NULL;
 	dev_put(dev);
 
@@ -100,6 +100,7 @@ static void del_nbp(struct net_bridge_port *p)
 	struct net_bridge *br = p->br;
 	struct net_device *dev = p->dev;
 
+	dev->br_port = NULL;
 	dev_set_promiscuity(dev, -1);
 
 	spin_lock_bh(&br->lock);
@@ -365,7 +366,8 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 		list_add_rcu(&p->list, &br->port_list);
 
 		spin_lock_bh(&br->lock);
-		br_stp_recalculate_bridge_id(br);
+		if (!br->automatic_mac_disabled) br_stp_recalculate_bridge_id(br);
+		br_features_recompute(br);
 		if ((br->dev->flags & IFF_UP) 
 		    && (dev->flags & IFF_UP) && netif_carrier_ok(dev))
 			br_stp_enable_port(p);
@@ -389,7 +391,13 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	del_nbp(p);
 
 	spin_lock_bh(&br->lock);
-	br_stp_recalculate_bridge_id(br);
+    if (!br->automatic_mac_disabled) br_stp_recalculate_bridge_id(br);
+    else {
+      /* AVM: be sure that the bridge id is still in the fdb */
+      /* note the the port in the fdb-entry will not be overwritten wi
+th 0, if the entry exists */
+      br_fdb_insert(br, 0, br->bridge_id.addr);
+    }
 	br_features_recompute(br);
 	spin_unlock_bh(&br->lock);
 
