@@ -21,7 +21,7 @@
 
 #include "irq-gic-common.h"
 
-static DEFINE_RAW_SPINLOCK(irq_controller_lock);
+DEFINE_RAW_SPINLOCK(irq_controller_lock); /* AVM: Make public, used by fiq OS */
 
 static const struct gic_kvm_info *gic_kvm_info;
 

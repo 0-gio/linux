@@ -571,14 +571,14 @@ static inline void clear_tlb_flush_pending(struct mm_struct *mm)
 	mm->tlb_flush_pending = false;
 }
 #else
-static inline bool mm_tlb_flush_pending(struct mm_struct *mm)
+static inline bool mm_tlb_flush_pending(struct mm_struct *mm __maybe_unused)
 {
 	return false;
 }
-static inline void set_tlb_flush_pending(struct mm_struct *mm)
+static inline void set_tlb_flush_pending(struct mm_struct *mm __maybe_unused)
 {
 }
-static inline void clear_tlb_flush_pending(struct mm_struct *mm)
+static inline void clear_tlb_flush_pending(struct mm_struct *mm __maybe_unused)
 {
 }
 #endif

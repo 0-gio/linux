@@ -25,6 +25,10 @@
  *					Relax this requirement to work with older peers.
  *
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
 
 #include <asm/uaccess.h>
 #include <linux/types.h>

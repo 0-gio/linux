@@ -102,11 +102,11 @@ static inline int percpu_counter_init(struct percpu_counter *fbc, s64 amount,
 	return 0;
 }
 
-static inline void percpu_counter_destroy(struct percpu_counter *fbc)
+static inline void percpu_counter_destroy(struct percpu_counter *fbc __maybe_unused)
 {
 }
 
-static inline void percpu_counter_set(struct percpu_counter *fbc, s64 amount)
+static inline void percpu_counter_set(struct percpu_counter *fbc, s64 amount __maybe_unused)
 {
 	fbc->count = amount;
 }
@@ -136,7 +136,7 @@ percpu_counter_add(struct percpu_counter *fbc, s64 amount)
 }
 
 static inline void
-__percpu_counter_add(struct percpu_counter *fbc, s64 amount, s32 batch)
+__percpu_counter_add(struct percpu_counter *fbc, s64 amount, s32 batch __maybe_unused)
 {
 	percpu_counter_add(fbc, amount);
 }
@@ -165,7 +165,7 @@ static inline s64 percpu_counter_sum(struct percpu_counter *fbc)
 	return percpu_counter_read(fbc);
 }
 
-static inline int percpu_counter_initialized(struct percpu_counter *fbc)
+static inline int percpu_counter_initialized(struct percpu_counter *fbc __maybe_unused)
 {
 	return 1;
 }

@@ -470,7 +470,7 @@ static inline void init_rcu_head_on_stack(struct rcu_head *head)
 {
 }
 
-static inline void destroy_rcu_head_on_stack(struct rcu_head *head)
+static inline void destroy_rcu_head_on_stack(struct rcu_head *head __maybe_unused)
 {
 }
 #endif	/* #else !CONFIG_DEBUG_OBJECTS_RCU_HEAD */
@@ -1125,7 +1125,7 @@ static inline bool rcu_is_nocb_cpu(int cpu) { return true; }
 #elif defined(CONFIG_RCU_NOCB_CPU)
 bool rcu_is_nocb_cpu(int cpu);
 #else
-static inline bool rcu_is_nocb_cpu(int cpu) { return false; }
+static inline bool rcu_is_nocb_cpu(int cpu __maybe_unused) { return false; }
 #endif
 
 

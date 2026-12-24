@@ -1,3 +1,8 @@
+#
+# Includes Intel Corporation's changes dated: 2017,2019.
+# Changed portions - Copyright 2017-2019, Intel Corporation.
+#
+
 config ARCH
 	string
 	option env="ARCH"
@@ -1537,6 +1542,14 @@ config PCSPKR_PLATFORM
           This option allows to disable the internal PC-Speaker
           support, saving some memory.
 
+config FULL_PANIC
+	bool "Full panic reporting data"
+	default y
+	help
+	  This includes text descriptions of panics in addition to stack dumps.
+	  Disabling compiles out the explanations for panics, saving
+	  string space. Use with caution.
+
 config BASE_FULL
 	default y
 	bool "Enable full-sized data structures for core" if EXPERT
@@ -1933,6 +1946,13 @@ config MODULE_FORCE_LOAD
 	  --force).  Forced module loading sets the 'F' (forced) taint flag and
 	  is usually a really bad idea.
 
+config INTEL_DEBUG_MODULES
+	bool "Add debug information about loaded modules"
+	default n
+	help
+	    Select this option to get information about start/end address of
+	    module on crash or while loading
+
 config MODULE_UNLOAD
 	bool "Module unloading"
 	help
@@ -2105,6 +2125,14 @@ config TRIM_UNUSED_KSYMS
 
 endif # MODULES
 
+config INTEL_MOUNT_EXEC_DISABLED
+	bool "Restrict mounts to with noexec flag only if /proc/sys/kernel/mount_exec_disabled is true"
+	depends on SYSCTL
+	default n
+	help
+	  This option adds the MS_NOEXEC flag when mounting a new filesystem.
+	  Do not allow programs to be executed from this filesystem.
+
 config MODULES_TREE_LOOKUP
 	def_bool y
 	depends on PERF_EVENTS || TRACING
@@ -2136,3 +2164,4 @@ config ASN1
 	  functions to call on what tags.
 
 source "kernel/Kconfig.locks"
+source "kernel/Kconfig.avm"
