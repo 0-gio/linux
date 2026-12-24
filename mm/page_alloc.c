@@ -2213,9 +2213,10 @@ __alloc_pages_slowpath(gfp_t gfp_mask, unsigned int order,
 	 * allowed per node queues are empty and that nodes are
 	 * over allocated.
 	 */
-	if (NUMA_BUILD && (gfp_mask & GFP_THISNODE) == GFP_THISNODE)
+	if (NUMA_BUILD && (gfp_mask & GFP_THISNODE) == GFP_THISNODE) {
+        printk("%s[%d]: nopage\n", __func__, __LINE__);
 		goto nopage;
-
+    }
 restart:
 	if (!(gfp_mask & __GFP_NO_KSWAPD))
 		wake_all_kswapd(order, zonelist, high_zoneidx,
@@ -2254,17 +2255,24 @@ rebalance:
 	}
 
 	/* Atomic allocations - we can't balance anything */
-	if (!wait)
+	if (!wait) {
+        if (printk_ratelimit()) {
+            printk("%s[%d]: nopage\n", __func__, __LINE__);
+        }
 		goto nopage;
+    }
 
 	/* Avoid recursion of direct reclaim */
-	if (current->flags & PF_MEMALLOC)
+	if (current->flags & PF_MEMALLOC) {
+        printk("%s[%d]: nopage\n", __func__, __LINE__);
 		goto nopage;
+    }
 
 	/* Avoid allocations with no watermarks from looping endlessly */
-	if (test_thread_flag(TIF_MEMDIE) && !(gfp_mask & __GFP_NOFAIL))
+	if (test_thread_flag(TIF_MEMDIE) && !(gfp_mask & __GFP_NOFAIL)) {
+        printk("%s[%d]: nopage\n", __func__, __LINE__);
 		goto nopage;
-
+    }
 	/*
 	 * Try direct compaction. The first pass is asynchronous. Subsequent
 	 * attempts after direct reclaim are synchronous
@@ -2286,9 +2294,10 @@ rebalance:
 	 * has requested the system not be heavily disrupted, fail the
 	 * allocation now instead of entering direct reclaim
 	 */
-	if (deferred_compaction && (gfp_mask & __GFP_NO_KSWAPD))
+	if (deferred_compaction && (gfp_mask & __GFP_NO_KSWAPD)) {
+        printk("%s[%d]: nopage\n", __func__, __LINE__);
 		goto nopage;
-
+    }
 	/* Try direct reclaim and then allocating */
 	page = __alloc_pages_direct_reclaim(gfp_mask, order,
 					zonelist, high_zoneidx,
@@ -2304,8 +2313,10 @@ rebalance:
 	 */
 	if (!did_some_progress) {
 		if ((gfp_mask & __GFP_FS) && !(gfp_mask & __GFP_NORETRY)) {
-			if (oom_killer_disabled)
+			if (oom_killer_disabled) {
+                printk("%s[%d]: nopage\n", __func__, __LINE__);
 				goto nopage;
+            }
 			page = __alloc_pages_may_oom(gfp_mask, order,
 					zonelist, high_zoneidx,
 					nodemask, preferred_zone,
@@ -2320,15 +2331,19 @@ rebalance:
 				 * is being made, there are no other options and
 				 * retrying is unlikely to help.
 				 */
-				if (order > PAGE_ALLOC_COSTLY_ORDER)
+				if (order > PAGE_ALLOC_COSTLY_ORDER) {
+                    printk("%s[%d]: nopage\n", __func__, __LINE__);
 					goto nopage;
+                }
 				/*
 				 * The oom killer is not called for lowmem
 				 * allocations to prevent needlessly killing
 				 * innocent tasks.
 				 */
-				if (high_zoneidx < ZONE_NORMAL)
+				if (high_zoneidx < ZONE_NORMAL) {
+                    printk("%s[%d]: nopage\n", __func__, __LINE__);
 					goto nopage;
+                }
 			}
 
 			goto restart;
@@ -2357,6 +2372,8 @@ rebalance:
 					&did_some_progress);
 		if (page)
 			goto got_pg;
+        else
+            printk("%s[%d]: nopage after __alloc_pages_direct_compact\n", __func__, __LINE__);
 	}
 
 nopage:

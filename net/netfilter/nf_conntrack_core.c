@@ -179,8 +179,23 @@ static void
 clean_from_lists(struct nf_conn *ct)
 {
 	pr_debug("clean_from_lists(%p)\n", ct);
-	hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode);
-	hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_REPLY].hnnode);
+	if (LIST_POISON2 == ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode.pprev)
+	{
+		printk("double delete ct [%x], skip0\n", (int32_t)ct);
+	}
+	else
+	{
+			hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode);
+	}
+	if (LIST_POISON2 == ct->tuplehash[IP_CT_DIR_REPLY].hnnode.pprev)
+	{
+		printk("double delete ct [%x], skip1\n", (int32_t)ct);
+	}
+	else
+	{
+		hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_REPLY].hnnode);
+	}
+
 
 	/* Destroy all pending expectations */
 	nf_ct_remove_expectations(ct);
@@ -723,6 +738,9 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 	/* Don't set timer yet: wait for confirmation */
 	setup_timer(&ct->timeout, death_by_timeout, (unsigned long)ct);
 	write_pnet(&ct->ct_net, net);
+#ifdef CONFIG_ATHRS17_HNAT
+	ct->in_hnat = 0;
+#endif
 #ifdef CONFIG_NF_CONNTRACK_ZONES
 	if (zone) {
 		struct nf_conntrack_zone *nf_ct_zone;
@@ -799,6 +817,13 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 		pr_debug("init conntrack: can't track with proto module\n");
 		return NULL;
 	}
+
+#ifdef CONFIG_ATHRS17_HNAT
+	if (skb_has_frag_list(skb) || skb_shinfo(skb)->nr_frags) {
+		//printk("fragment\n");
+		ct->in_hnat = -1;
+	}
+#endif
 
 	nf_ct_acct_ext_add(ct, GFP_ATOMIC);
 	nf_ct_tstamp_ext_add(ct, GFP_ATOMIC);
@@ -887,6 +912,14 @@ resolve_normal_ct(struct net *net, struct nf_conn *tmpl,
 			return (void *)h;
 	}
 	ct = nf_ct_tuplehash_to_ctrack(h);
+
+#ifdef CONFIG_ATHRS17_HNAT
+		if (skb_has_frag_list(skb) || skb_shinfo(skb)->nr_frags) {
+			if (ct->in_hnat !=1)
+				ct->in_hnat = -1;
+		}
+#endif
+
 
 	/* It exists; we have (non-exclusive) reference. */
 	if (NF_CT_DIRECTION(h) == IP_CT_DIR_REPLY) {
@@ -1205,6 +1238,10 @@ get_next_corpse(struct net *net, int (*iter)(struct nf_conn *i, void *data),
 	for (; *bucket < net->ct.htable_size; (*bucket)++) {
 		hlist_nulls_for_each_entry(h, n, &net->ct.hash[*bucket], hnnode) {
 			ct = nf_ct_tuplehash_to_ctrack(h);
+#ifdef CONFIG_ATHRS17_HNAT
+			if (ct->in_hnat == 1)
+				continue;
+#endif
 			if (iter(ct, data))
 				goto found;
 		}

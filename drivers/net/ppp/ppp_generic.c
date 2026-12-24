@@ -703,10 +703,9 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			val &= 0xffff;
 		}
 		vj = slhc_init(val2+1, val+1);
-		if (!vj) {
-			netdev_err(ppp->dev,
-				   "PPP: no memory (VJ compressor)\n");
-			err = -ENOMEM;
+
+		if (IS_ERR(vj)) {
+			err = PTR_ERR(vj);
 			break;
 		}
 		ppp_lock(ppp);
@@ -1600,7 +1599,8 @@ ppp_input(struct ppp_channel *chan, struct sk_buff *skb)
 	}
 
 	proto = PPP_PROTO(skb);
-	if (!pch->ppp || proto >= 0xc000 || proto == PPP_CCPFRAG) {
+#define TP_PPP_PADT 0x11a7
+	if (!pch->ppp || proto >= 0xc000 || proto == PPP_CCPFRAG || proto == TP_PPP_PADT) {
 		/* put it on the channel queue */
 		skb_queue_tail(&pch->file.rq, skb);
 		/* drop old frames if queue too long */
@@ -1681,7 +1681,13 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 	 */
 	if (ppp->rc_state && (ppp->rstate & SC_DECOMP_RUN) &&
 	    (ppp->rstate & (SC_DC_FERROR | SC_DC_ERROR)) == 0)
+	{
 		skb = ppp_decompress_frame(ppp, skb);
+
+		if (!skb)
+			goto err;
+
+	}
 
 	if (ppp->flags & SC_MUST_COMP && ppp->rstate & SC_DC_FERROR)
 		goto err;
@@ -1848,10 +1854,16 @@ ppp_decompress_frame(struct ppp *ppp, struct sk_buff *skb)
 			if (len == DECOMP_FATALERROR)
 				ppp->rstate |= SC_DC_FERROR;
 			kfree_skb(ns);
+
+			if (len == DECOMP_DROP_PKT)
+			{
+				return NULL;
+			}
+			
 			goto err;
 		}
 
-		kfree_skb(skb);
+		consume_skb(skb);
 		skb = ns;
 		skb_put(skb, len);
 		skb_pull(skb, 2);	/* pull off the A/C bytes */

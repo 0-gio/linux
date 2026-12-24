@@ -172,7 +172,7 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.accept_redirects	= 1,
 	.autoconf		= 1,
 	.force_mld_version	= 0,
-	.dad_transmits		= 1,
+	.dad_transmits		= 3,
 	.rtr_solicits		= MAX_RTR_SOLICITATIONS,
 	.rtr_solicit_interval	= RTR_SOLICITATION_INTERVAL,
 	.rtr_solicit_delay	= MAX_RTR_SOLICITATION_DELAY,
@@ -197,6 +197,7 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
+	.default_gateway = "",
 };
 
 static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
@@ -206,7 +207,7 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.accept_ra		= 1,
 	.accept_redirects	= 1,
 	.autoconf		= 1,
-	.dad_transmits		= 1,
+	.dad_transmits		= 3,
 	.rtr_solicits		= MAX_RTR_SOLICITATIONS,
 	.rtr_solicit_interval	= RTR_SOLICITATION_INTERVAL,
 	.rtr_solicit_delay	= MAX_RTR_SOLICITATION_DELAY,
@@ -231,6 +232,11 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
+	/*  by Huangwenzhong, 03Apr14 */
+#if 1
+	.slaac_addr = "",
+#endif
+	.default_gateway = "",
 };
 
 /* IPv6 Wildcard Address and Loopback Address defined by RFC2553 */
@@ -1956,6 +1962,12 @@ ok:
 				in6_dev_put(in6_dev);
 				return;
 			}
+
+			/*  by Huangwenzhong, 03Apr14 */
+#if 1
+			sprintf(in6_dev->cnf.slaac_addr, "%pI6 %d %pI6", &addr, pinfo->prefix_len, &(pinfo->prefix));
+#endif
+			/* end */
 
 			update_lft = create = 1;
 			ifp->cstamp = jiffies;
@@ -4587,6 +4599,23 @@ static struct addrconf_sysctl_table
 			.maxlen         = sizeof(int),
 			.mode           = 0644,
 			.proc_handler   = proc_dointvec
+		},
+#if 1	/*  by Huangwenzhong, 03Apr14 */
+		{
+			//.ctl_name =	CTL_UNNUMBERED,
+			.procname	=	"slaac_addr",
+			.data		=	&ipv6_devconf.slaac_addr,
+			.maxlen 	=	128,
+			.mode		=	0644,
+			.proc_handler	=	proc_dostring,
+		},
+#endif
+		{
+			.procname	=	"default_gateway",
+			.data		=	&ipv6_devconf.default_gateway,
+			.maxlen 	=	128,
+			.mode		=	0644,
+			.proc_handler	=	proc_dostring,
 		},
 		{
 			/* sentinel */

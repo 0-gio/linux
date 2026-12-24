@@ -228,6 +228,18 @@ struct ag71xx {
 #endif
 };
 
+#if defined(CONFIG_ATHRS17_HEADER_EN)
+typedef struct {
+	uint16_t ver:2;
+	uint16_t pri:3;
+	uint16_t type:5;
+	uint16_t rev:2;
+	uint16_t with_tag:1;
+	uint16_t sport:3;
+	uint16_t vid;
+} aos_header_t;
+#endif
+
 extern struct ethtool_ops ag71xx_ethtool_ops;
 void ag71xx_link_adjust(struct ag71xx *ag);
 
@@ -294,6 +306,7 @@ static inline struct ag71xx_platform_data *ag71xx_get_pdata(struct ag71xx *ag)
 #define AG71XX_CFG_3_HD_VAL	0x00f00040
 #define AG71XX_FIFO_TH_HD_HALF_VAL	0x00880060
 #define AG71XX_FIFO_TH_HD_FULL_VAL	0x01d80160
+#define AG71XX_REG_DMA_FIFO_THRESH      0x1a4
 
 #define MAC_CFG1_TXE		BIT(0)	/* Tx Enable */
 #define MAC_CFG1_STX		BIT(1)	/* Synchronize Tx Enable */

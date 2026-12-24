@@ -209,13 +209,51 @@ EXPORT_SYMBOL(local_bh_enable_ip);
 #define MAX_SOFTIRQ_TIME  msecs_to_jiffies(2)
 #define MAX_SOFTIRQ_RESTART 10
 
+#define CONFIG_SOFTIRQ_DYNAMIC_TUNNING y
+/* add by wanghao  */
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+
+static int maxSoftirqRestart = MAX_SOFTIRQ_RESTART;
+static unsigned long maxSoftirqTime = 0;
+static int currentLevel = 0;
+
+struct softirqLevel
+{
+	int loop;
+	unsigned long time;//unit:ms
+};
+
+struct softirqLevel level[] = {
+	{10,  1},
+	//{50,  0},
+	{10,  0},
+	{8,  0},
+	{7,  0},
+	{4,  0},
+	//{2,  0},
+	//{1,  0},
+	{NULL, NULL}
+};
+#endif
+/* add end  */
+
+
+
 asmlinkage void __do_softirq(void)
 {
 	struct softirq_action *h;
 	__u32 pending;
-	unsigned long end = jiffies + MAX_SOFTIRQ_TIME;
-	int cpu;
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+	int max_restart = maxSoftirqRestart;
+#else
 	int max_restart = MAX_SOFTIRQ_RESTART;
+#endif
+	int cpu;
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+	unsigned long end = jiffies + maxSoftirqTime;
+#else
+    unsigned long end = jiffies + MAX_SOFTIRQ_TIME;
+#endif
 
 	pending = local_softirq_pending();
 	account_system_vtime(current);
@@ -277,10 +315,50 @@ restart:
 
 #ifndef __ARCH_HAS_DO_SOFTIRQ
 
+/* add by wanghao  */
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+#define MAX_SOFTIRQ_HANDLE_TIME		msecs_to_jiffies(500)
+#define MAX_HIGH_LOAD_COUNT			1
+#define MAX_LOW_LOAD_COUNT			3
+#define HIGH_LOAD_THRESHOLD			85//scheduler will tell us this value now.
+#define LOAD_COUNT_TIME				msecs_to_jiffies(200)
+#define MAX_LOAD						100
+#define LOAD_INTERVAL					20
+#define printErr(fmt, args...) printk("\033[1m[ %s ] %03d: "fmt"\033[0m", __FUNCTION__, __LINE__, ##args)
+#define printWar(fmt, args...) printk("\033[4m[ %s ] %03d: "fmt"\033[0m", __FUNCTION__, __LINE__, ##args)
+
+static unsigned long softirqTime = 0;
+static unsigned long loadCountTime = 0;
+static int highLoadCount = 0;
+static int lowLoadCount = 0;
+
+/*static unsigned int netrxCounter = 0;
+static unsigned int taskletCounter = 0;
+static unsigned int timerCounter = 0;
+static unsigned int nettxCounter = 0;
+static unsigned int blockCounter = 0;
+static unsigned int blockpollCounter = 0;
+static unsigned int schedCounter = 0;
+static unsigned int hrtimerCounter = 0;
+static unsigned int rcuCounter = 0;*/
+
+static unsigned long testJiffies = 0;
+
+unsigned long loadReserved = 0;
+#endif
+/* add end  */
+
 asmlinkage void do_softirq(void)
 {
 	__u32 pending;
 	unsigned long flags;
+
+	/* add by wanghao  */
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+	unsigned long jiffiesCounter = 0;
+	unsigned long softirqJiffies = 0;
+#endif
+	/* add end  */
 
 	if (in_interrupt())
 		return;
@@ -290,7 +368,142 @@ asmlinkage void do_softirq(void)
 	pending = local_softirq_pending();
 
 	if (pending)
+	{
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+		jiffiesCounter = jiffies;
+#endif
 		__do_softirq();
+	/* add by wanghao  */
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+		testJiffies += jiffies - jiffiesCounter;
+		if (time_after_eq(jiffies, softirqTime))
+		{
+			softirqJiffies = testJiffies * 100 / MAX_SOFTIRQ_HANDLE_TIME;//t'/T
+			if (softirqJiffies > (MAX_LOAD - loadReserved))//HIGH_LOAD_THRESHOLD)
+			{
+				lowLoadCount = 0;
+				if (time_after(jiffies, loadCountTime))
+				{
+					highLoadCount++;
+					loadCountTime = jiffies + LOAD_COUNT_TIME;
+				}
+				/* pull level  */
+				if (highLoadCount >= MAX_HIGH_LOAD_COUNT)
+				{
+					highLoadCount = 0;
+					if (maxSoftirqRestart > 1)
+					{
+						//maxSoftirqRestart = maxSoftirqRestart / 2;
+						maxSoftirqRestart = 1;//maxSoftirqRestart ? maxSoftirqRestart : 1;
+						printWar("decrease softirq level!	%d %d %d\n", maxSoftirqRestart, maxSoftirqTime, loadReserved);
+					}
+					/*if (level[currentLevel + 1].loop != NULL)
+					{
+						currentLevel++;
+						maxSoftirqRestart = level[currentLevel].loop;
+						maxSoftirqTime = level[currentLevel].time ? MAX_SOFTIRQ_TIME : 0;
+						printWar("decrease softirq level!	%d %d index=%d\n", maxSoftirqRestart, maxSoftirqTime, currentLevel);
+					}*/
+				}
+				/*if (printk_ratelimit())
+				{
+					printk("ksoftirq is high loading...time last %d	highLoadCount is %d\n", softirqTime - jiffies, highLoadCount);
+				}*/
+			}
+			else if (softirqJiffies < (MAX_LOAD - LOAD_INTERVAL - loadReserved))
+			{
+				highLoadCount = 0;
+				if (time_after(jiffies, loadCountTime))
+				{
+					lowLoadCount++;
+					loadCountTime = jiffies + LOAD_COUNT_TIME;
+				}
+				/* push level  */
+				if (lowLoadCount >= MAX_LOW_LOAD_COUNT)
+				{
+					lowLoadCount = 0;
+					if (maxSoftirqRestart < MAX_SOFTIRQ_RESTART)
+					{
+						maxSoftirqRestart = maxSoftirqRestart + 2;
+						maxSoftirqRestart = maxSoftirqRestart > MAX_SOFTIRQ_RESTART ? MAX_SOFTIRQ_RESTART : maxSoftirqRestart;
+						printWar("increase softirq level!	%d %d %d\n", maxSoftirqRestart, maxSoftirqTime, loadReserved);
+					}
+					/*if (currentLevel > 0)
+					{
+						currentLevel--;
+						maxSoftirqRestart = level[currentLevel].loop;
+						maxSoftirqTime = level[currentLevel].time ? MAX_SOFTIRQ_TIME : 0;
+						printWar("increase softirq level!	%d %d index=%d\n", maxSoftirqRestart, maxSoftirqTime, currentLevel);
+					}*/
+				}
+				/*if (printk_ratelimit())
+				{
+					printk("time cost: %d	lowLoadCount is %d\n", jiffies - softirqTime, lowLoadCount);
+				}*/
+			}
+			softirqTime = jiffies + MAX_SOFTIRQ_HANDLE_TIME;
+			testJiffies = 0;
+			/*if (printk_ratelimit())
+			{
+				printWar("softirqJiffies is %u\n", softirqJiffies);
+			}*/
+		}
+		/*if (printk_ratelimit())
+		{
+			printWar("NET_RX:%u TASKLET:%u TIMER:%u NET_TX:%u BLOCK:%u BLOCK_IOPOLL:%u SCHED:%u HRTIMER:%u RCU:%u\n", 
+				kstat_softirqs_cpu(NET_RX_SOFTIRQ, 0) - netrxCounter, 
+				kstat_softirqs_cpu(TASKLET_SOFTIRQ, 0) - taskletCounter,
+				kstat_softirqs_cpu(TIMER_SOFTIRQ, 0) - timerCounter,
+				kstat_softirqs_cpu(NET_TX_SOFTIRQ, 0) - nettxCounter,
+				kstat_softirqs_cpu(BLOCK_SOFTIRQ, 0) - blockCounter,
+				kstat_softirqs_cpu(BLOCK_IOPOLL_SOFTIRQ, 0) - blockpollCounter,
+				kstat_softirqs_cpu(SCHED_SOFTIRQ, 0) - schedCounter,
+				kstat_softirqs_cpu(HRTIMER_SOFTIRQ, 0) - hrtimerCounter,
+				kstat_softirqs_cpu(RCU_SOFTIRQ, 0) - rcuCounter);
+			netrxCounter = kstat_softirqs_cpu(NET_RX_SOFTIRQ, 0);
+			taskletCounter = kstat_softirqs_cpu(TASKLET_SOFTIRQ, 0);
+			timerCounter = kstat_softirqs_cpu(TIMER_SOFTIRQ, 0);
+			nettxCounter = kstat_softirqs_cpu(NET_TX_SOFTIRQ, 0);
+			blockCounter = kstat_softirqs_cpu(BLOCK_SOFTIRQ, 0);
+			blockpollCounter = kstat_softirqs_cpu(BLOCK_IOPOLL_SOFTIRQ, 0);
+			schedCounter = kstat_softirqs_cpu(SCHED_SOFTIRQ, 0);
+			hrtimerCounter = kstat_softirqs_cpu(HRTIMER_SOFTIRQ, 0);
+			rcuCounter = kstat_softirqs_cpu(RCU_SOFTIRQ, 0);
+		}*/
+#endif
+	}
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+	else
+	{
+		highLoadCount = 0;
+		if (time_after(jiffies, loadCountTime))
+		{
+			lowLoadCount++;
+			loadCountTime = jiffies + LOAD_COUNT_TIME;
+		}
+		/* push level  */
+		if (lowLoadCount >= MAX_LOW_LOAD_COUNT)
+		{
+			lowLoadCount = 0;
+			if (maxSoftirqRestart < MAX_SOFTIRQ_RESTART)
+			{
+				maxSoftirqRestart = maxSoftirqRestart + 1;
+				maxSoftirqRestart = maxSoftirqRestart > MAX_SOFTIRQ_RESTART ? MAX_SOFTIRQ_RESTART : maxSoftirqRestart;
+				printWar("increase softirq level!	%d %d %d\n", maxSoftirqRestart, maxSoftirqTime, loadReserved);
+			}
+			/*if (currentLevel > 0)
+			{
+				currentLevel--;
+				maxSoftirqRestart = level[currentLevel].loop;
+				maxSoftirqTime = level[currentLevel].time ? MAX_SOFTIRQ_TIME : 0;
+				printWar("increase softirq level!	%d %d index=%d\n", maxSoftirqRestart, maxSoftirqTime, currentLevel);
+			}*/
+		}
+		softirqTime = jiffies + MAX_SOFTIRQ_HANDLE_TIME;
+		testJiffies = 0;
+	}
+#endif
+	/* add end  */
 
 	local_irq_restore(flags);
 }
@@ -751,6 +964,14 @@ void __init softirq_init(void)
 
 static int run_ksoftirqd(void * __bind_cpu)
 {
+
+	/* add by wanghao  */
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+	softirqTime = jiffies + MAX_SOFTIRQ_HANDLE_TIME;
+	loadCountTime = jiffies + LOAD_COUNT_TIME;
+#endif
+	/* add end*/
+
 	set_current_state(TASK_INTERRUPTIBLE);
 
 	while (!kthread_should_stop()) {
@@ -865,6 +1086,9 @@ static int __cpuinit cpu_callback(struct notifier_block *nfb,
 	switch (action) {
 	case CPU_UP_PREPARE:
 	case CPU_UP_PREPARE_FROZEN:
+#ifdef CONFIG_SOFTIRQ_DYNAMIC_TUNNING
+		maxSoftirqTime = MAX_SOFTIRQ_TIME;//add by wanghao
+#endif
 		p = kthread_create_on_node(run_ksoftirqd,
 					   hcpu,
 					   cpu_to_node(hotcpu),

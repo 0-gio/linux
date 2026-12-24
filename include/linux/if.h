@@ -82,6 +82,21 @@
 #define IFF_TEAM_PORT	0x40000		/* device used as team port */
 #define IFF_NO_IP_ALIGN	0x80000		/* do not ip-align allocated rx pkts */
 
+#if defined(CONFIG_ATHRS17_HNAT) && defined(CONFIG_ATHRS17_HNAT_WIFI)
+#define IFF_HNAT_WIFI_REDIRECT_PORT 0x100000
+#endif
+
+/* add by wanghao for WAN detection */
+#define IFF_WAN_DEV     0x400000
+#define IFF_WAN_DEV_MASK       0xFF000000     /* check if WAN device */
+//#define IFF_WAN_BRIDGE_PORT 0x800000    /* actually used only for wanDetect, not a flag for if */
+#define IFF_WAN_DHCP_DEV 0x1000000
+#define IFF_WAN_PPPOE_DEV 0x2000000
+#define IFF_RCV_OUTSIDE_DHCP_PKG_DEV 0x800000/* 0x2000000 */ /* device which receive the dhcp
+                                                * offer or ack package form the
+                                                * outside device */
+/* add end  */
+
 #define IF_GET_IFACE	0x0001		/* for querying only */
 #define IF_GET_PROTO	0x0002
 

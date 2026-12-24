@@ -134,6 +134,10 @@ struct nf_conn {
 	struct net *ct_net;
 #endif
 
+#ifdef CONFIG_ATHRS17_HNAT
+	int32_t in_hnat;
+#endif
+
 #if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || \
     defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
 	struct {

@@ -457,6 +457,14 @@ struct sk_buff {
 	__u8			wifi_acked_valid:1;
 	__u8			wifi_acked:1;
 	__u8			fast_forwarded:1;
+#ifdef CONFIG_ATHRS17_HNAT
+	__u8			is_from_eth:1;
+	__u8			is_hnat_frag:1;
+#ifdef CONFIG_ATHRS17_HNAT_WIFI
+	__u8			is_wifi_redirect:1;
+#endif
+
+#endif
 	/* 9/11 bit hole (depending on ndisc_nodetype presence) */
 	kmemcheck_bitfield_end(flags2);
 
@@ -472,8 +480,14 @@ struct sk_buff {
 		__u32		avail_size;
 	};
 
-	__u16			vlan_tci;
+	__u8                         port_num;
 
+	__u8                         filter_flag;
+
+	__u16                       forward_vid;
+
+	__u16			vlan_tci;
+    
 	sk_buff_data_t		transport_header;
 	sk_buff_data_t		network_header;
 	sk_buff_data_t		mac_header;

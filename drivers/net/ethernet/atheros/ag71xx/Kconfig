@@ -45,4 +45,35 @@ config AG71XX_AR8216_SUPPORT
 	  Say 'y' here if you want to enable special support for the
 	  Atheros AR8216 switch found on some boards.
 
+config ATHRS17_HNAT
+	bool "HNAT support for S17"
+	default y
+	help
+	  Say 'y' here if you want to enable HNAT support
+
+config ATHRS17_HNAT_WIFI
+	bool "HNAT WIFI support with one GMAC only"
+	depends on ATHRS17_HNAT
+	default y
+	help
+	  Say 'y' here if you want to enable HNAT WIFI support with one GMAC
+
+config ATHRS17_HNAT_TPLINK_STATIC_ROUTE_TABLE
+	bool "HNAT support for multi route rules"
+	depends on ATHRS17_HNAT
+	default y
+	help
+	  Say 'y' here if you want to enable HNAT support for multi route rules
+
+config ATHRS17_HEADER_EN
+	bool "atheros header support for S17 HNAT"
+	default y
+	help
+	  Say 'y' here if want to enable atheros header for HNAT
+	  
+config SFE_PPP_HEADER
+	bool "kernel support for sfe"
+	default n
+	help
+	  Say 'y' here if want to enable ppp header building for sfe
 endif

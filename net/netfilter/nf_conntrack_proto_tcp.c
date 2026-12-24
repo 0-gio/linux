@@ -30,7 +30,7 @@
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
 /* Do not check the TCP window for incoming packets  */
-int nf_ct_tcp_no_window_check __read_mostly = 0;
+int nf_ct_tcp_no_window_check __read_mostly = 1;
 EXPORT_SYMBOL_GPL(nf_ct_tcp_no_window_check);
 
 /* "Be conservative in what you do,
@@ -999,9 +999,12 @@ static int tcp_packet(struct nf_conn *ct,
 		/* Keep compilers happy. */
 		break;
 	}
-
+#ifdef CONFIG_ATHRS17_HNAT
+	if (0&&(ct->in_hnat != 1) && (!tcp_in_window(ct, &ct->proto.tcp, dir, index, skb, dataoff, th, pf))) {
+#else
 	if (!tcp_in_window(ct, &ct->proto.tcp, dir, index,
 			   skb, dataoff, th, pf)) {
+#endif
 		spin_unlock_bh(&ct->lock);
 		return -NF_ACCEPT;
 	}

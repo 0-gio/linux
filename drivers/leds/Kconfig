@@ -509,4 +509,9 @@ config LEDS_TRIGGER_USBDEV
 	  This allows LEDs to be controlled by the presence/activity of
 	  an USB device. If unsure, say N.
 
+config DECO_LED_GPIO
+	tristate "DECO LED GPIO SUPPORT"
+	help
+	  This allows LEDs to be controlled by sync device
+
 endif # NEW_LEDS

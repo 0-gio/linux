@@ -468,18 +468,17 @@ void __net_exit br_net_exit(struct net *net)
  * NOTE: Return NULL if given dev is not a bridge or the mac has no associated port
  */
 struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr,
-	struct sk_buff *skb, unsigned int cookie)
+								   struct sk_buff *skb, unsigned int cookie)
 {
 	struct net_bridge_fdb_entry *fdbe;
 	struct net_bridge *br;
-	struct net_device *pdev;
+	struct net_device *netdev = NULL;
 
 	/*
 	 * Is this a bridge?
 	 */
-	if (!(dev->priv_flags & IFF_EBRIDGE)) {
+	if (!(dev->priv_flags & IFF_EBRIDGE))
 		return NULL;
-	}
 
 	rcu_read_lock();
 
@@ -495,7 +494,7 @@ struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr,
 					 addr, cookie);
 			if (pdst) {
 				dev_hold(pdst->dev);
-				pdev = pdst->dev;
+				netdev = pdst->dev;
 				goto out;
 			}
 		}
@@ -506,26 +505,19 @@ struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr,
 	 * determine the port to use - fall back to using FDB
 	 */
 
-	/*
-	 * Lookup the fdb entry
-	 */
 	br = netdev_priv(dev);
 
-	fdbe = __br_fdb_get(br, addr);
-	if (!fdbe) {
-		rcu_read_unlock();
-		return NULL;
-	}
-
 	/*
-	 * Get reference to the port dev
+	 * Lookup the fdb entry and get reference to the port dev
 	 */
-	pdev = fdbe->dst->dev;
-	dev_hold(pdev);
+	fdbe = __br_fdb_get(br, addr);
+	if (fdbe && fdbe->dst) {
+		netdev = fdbe->dst->dev; /* port device */
+		dev_hold(netdev);
+	}
 out:
 	rcu_read_unlock();
-
-	return pdev;
+	return netdev;
 }
 EXPORT_SYMBOL_GPL(br_port_dev_get);
 

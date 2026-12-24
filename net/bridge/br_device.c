@@ -32,6 +32,7 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct br_cpu_netstats *brstats = this_cpu_ptr(br->stats);
 	struct net_bridge_port *pdst;
 	br_get_dst_hook_t *get_dst_hook;
+	struct hlist_node *rp;
 
 	rcu_read_lock();
 #ifdef CONFIG_BRIDGE_NETFILTER
@@ -68,10 +69,15 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 			kfree_skb(skb);
 			goto out;
 		}
-
 		mdst = br_mdb_get(br, skb);
 		if (mdst || BR_INPUT_SKB_CB_MROUTERS_ONLY(skb))
-			br_multicast_deliver(mdst, skb);
+		{
+			rp = rcu_dereference(hlist_first_rcu(&br->router_list));
+			if(rp)
+				br_multicast_deliver(mdst, skb);
+			else
+				br_flood_deliver(br, skb);
+		}
 		else
 			br_flood_deliver(br, skb);
 	} else {

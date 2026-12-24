@@ -72,6 +72,12 @@
 #define BOARD_V1                0
 #define BOARD_V2                1
 
+#define AP151_GPIO_LED_RED		1
+#define AP151_GPIO_LED_GREEN	21
+#define AP151_GPIO_LED_BLUE		2
+
+#define AP151_GPIO_BTN_RESET            18
+
 enum GPIO {
         WAN,
         LAN1,
@@ -80,63 +86,100 @@ enum GPIO {
         LAN4
 };
 
-unsigned char ap151_gpios[AP151_MAX_BOARD_VERSION][AP151_MAX_LED_WPS_GPIOS] __initdata = {
-        {AP151_GPIO_LED_WAN, AP151_GPIO_LED_LAN1, AP151_GPIO_LED_LAN2,
-        AP151_GPIO_LED_LAN3, AP151_GPIO_LED_LAN4, AP151_GPIO_BTN_WPS},
-        {AP151_GPIO_LED_WAN_V2, AP151_GPIO_LED_LAN1_V2, AP151_GPIO_LED_LAN2_V2,
-        AP151_GPIO_LED_LAN3_V2, AP151_GPIO_LED_LAN4_V2, AP151_GPIO_BTN_WPS_V2}
-};
+// unsigned char ap151_gpios[AP151_MAX_BOARD_VERSION][AP151_MAX_LED_WPS_GPIOS] __initdata = {
+//         {AP151_GPIO_LED_WAN, AP151_GPIO_LED_LAN1, AP151_GPIO_LED_LAN2,
+//         AP151_GPIO_LED_LAN3, AP151_GPIO_LED_LAN4, AP151_GPIO_BTN_WPS},
+//         {AP151_GPIO_LED_WAN_V2, AP151_GPIO_LED_LAN1_V2, AP151_GPIO_LED_LAN2_V2,
+//         AP151_GPIO_LED_LAN3_V2, AP151_GPIO_LED_LAN4_V2, AP151_GPIO_BTN_WPS_V2}
+// };
+
 
 static struct gpio_led ap151_leds_gpio[] __initdata = {
 	{
-		.name		= "ap151:green:wps",
-		.gpio		= AP151_GPIO_LED_WPS,
-		.active_low	= 1,
+		.name		= "red", 
+		.gpio		= AP151_GPIO_LED_RED,
+		.active_low	= 1,             // default on
+		.default_state = LEDS_GPIO_DEFSTATE_ON,
 	},
 	{
-		.name		= "ap151:green:wlan",
-		.gpio		= AP151_GPIO_LED_WLAN_2G,
+		.name		= "green",
+		.gpio		= AP151_GPIO_LED_GREEN,
 		.active_low	= 1,
-	}
+		.default_state = LEDS_GPIO_DEFSTATE_ON,
+	},
+	{
+		.name		= "blue",
+		.gpio		= AP151_GPIO_LED_BLUE,
+		.active_low	= 1,			// default off
+		.default_state = LEDS_GPIO_DEFSTATE_OFF,
+	},
+#ifdef CONFIG_DECO_LED_GPIO
+	{
+		.name		= "blue_mix",
+		.gpio		= 0,
+		.active_low	= 1,
+		.mixed[0]		= AP151_GPIO_LED_BLUE,
+		.mixed[1]		= AP151_GPIO_LED_GREEN,
+		.mixed[2]		= 0,
+	},
+	{
+		.name		= "yellow_mix",
+		.gpio		= 0,
+		.active_low	= 1,
+		.mixed[0]		= AP151_GPIO_LED_RED,
+		.mixed[1]		= AP151_GPIO_LED_GREEN,
+		.mixed[2]		= 0,
+	},
+	{
+		.name		= "white_mix",
+		.gpio		= 0,
+		.active_low	= 1,
+		.mixed[0]		= AP151_GPIO_LED_RED,
+		.mixed[1]		= AP151_GPIO_LED_GREEN,
+		.mixed[2]		= AP151_GPIO_LED_BLUE,
+	},
+#endif
 };
+
 
 static struct gpio_keys_button ap151_gpio_keys[] __initdata = {
 	{
-		.desc		= "WPS button",
-		.type		= EV_KEY,
-		.code		= KEY_WPS_BUTTON,
-		.debounce_interval = AP151_KEYS_DEBOUNCE_INTERVAL,
-		.gpio		= AP151_GPIO_BTN_WPS,
-		.active_low	= 1,
-	},
+		.desc           = "Reset button",
+        .type           = EV_KEY,
+        .code           = KEY_RESTART,
+        .debounce_interval = AP151_KEYS_DEBOUNCE_INTERVAL,
+        .gpio           = AP151_GPIO_BTN_RESET,
+        .active_low     = 1,
+    },
 };
+
 
 static void __init ap151_gpio_led_setup(int board_version)
 {
-	ath79_gpio_direction_select(ap151_gpios[board_version][WAN], true);
-	ath79_gpio_direction_select(ap151_gpios[board_version][LAN1], true);
-	ath79_gpio_direction_select(ap151_gpios[board_version][LAN2], true);
-	ath79_gpio_direction_select(ap151_gpios[board_version][LAN3], true);
-	ath79_gpio_direction_select(ap151_gpios[board_version][LAN4], true);
+	// ath79_gpio_direction_select(ap151_gpios[board_version][WAN], true);
+	// ath79_gpio_direction_select(ap151_gpios[board_version][LAN1], true);
+	// ath79_gpio_direction_select(ap151_gpios[board_version][LAN2], true);
+	// ath79_gpio_direction_select(ap151_gpios[board_version][LAN3], true);
+	// ath79_gpio_direction_select(ap151_gpios[board_version][LAN4], true);
 
-	/*attach link status to GPIO*/
-	ath79_gpio_output_select(ap151_gpios[board_version][WAN],
-			QCA956X_GPIO_OUT_MUX_LED_LINK5);
-	ath79_gpio_output_select(ap151_gpios[board_version][LAN1],
-			QCA956X_GPIO_OUT_MUX_LED_LINK1);
-	ath79_gpio_output_select(ap151_gpios[board_version][LAN2],
-			QCA956X_GPIO_OUT_MUX_LED_LINK2);
-	ath79_gpio_output_select(ap151_gpios[board_version][LAN3],
-			QCA956X_GPIO_OUT_MUX_LED_LINK3);
-	ath79_gpio_output_select(ap151_gpios[board_version][LAN4],
-			QCA956X_GPIO_OUT_MUX_LED_LINK4);
+	// /*attach link status to GPIO*/
+	// ath79_gpio_output_select(ap151_gpios[board_version][WAN],
+	// 		QCA956X_GPIO_OUT_MUX_LED_LINK5);
+	// ath79_gpio_output_select(ap151_gpios[board_version][LAN1],
+	// 		QCA956X_GPIO_OUT_MUX_LED_LINK1);
+	// ath79_gpio_output_select(ap151_gpios[board_version][LAN2],
+	// 		QCA956X_GPIO_OUT_MUX_LED_LINK2);
+	// ath79_gpio_output_select(ap151_gpios[board_version][LAN3],
+	// 		QCA956X_GPIO_OUT_MUX_LED_LINK3);
+	// ath79_gpio_output_select(ap151_gpios[board_version][LAN4],
+	// 		QCA956X_GPIO_OUT_MUX_LED_LINK4);
 
-	if (board_version == BOARD_V2) {
-		ap151_leds_gpio[0].gpio = AP151_GPIO_LED_SYS_V2;
-		ap151_leds_gpio[0].active_low = 0;
-		ap151_leds_gpio[1].gpio = AP151_GPIO_LED_WLAN_2G_V2;
-		ap151_gpio_keys[0].gpio = AP151_GPIO_BTN_WPS_V2;
-	}
+	// if (board_version == BOARD_V2) {
+	// 	ap151_leds_gpio[0].gpio = AP151_GPIO_LED_SYS_V2;
+	// 	ap151_leds_gpio[0].active_low = 0;
+	// 	ap151_leds_gpio[1].gpio = AP151_GPIO_LED_WLAN_2G_V2;
+	// 	ap151_gpio_keys[0].gpio = AP151_GPIO_BTN_WPS_V2;
+	// }
 
 	ath79_register_leds_gpio(-1, ARRAY_SIZE(ap151_leds_gpio),
 			ap151_leds_gpio);

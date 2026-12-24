@@ -172,6 +172,10 @@ struct ipv6_devconf {
 	__s32		disable_ipv6;
 	__s32		accept_dad;
 	__s32		force_tllao;
+#if 1/*  by Huangwenzhong, 03Apr14 */
+	__u8		slaac_addr[128];
+#endif
+	__u8		default_gateway[128];
 	void		*sysctl;
 };
 
@@ -213,6 +217,8 @@ enum {
 	DEVCONF_DISABLE_IPV6,
 	DEVCONF_ACCEPT_DAD,
 	DEVCONF_FORCE_TLLAO,
+	DEVCONF_SLAAC_ADDR,
+	DEVCONF_DEFAULT_GATEWAY,
 	DEVCONF_MAX
 };
 

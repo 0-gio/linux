@@ -1074,6 +1074,7 @@ static int cascade(struct tvec_base *base, struct tvec *tv, int index)
 	/* cascade all the timers from tv up one level */
 	struct timer_list *timer, *tmp;
 	struct list_head tv_list;
+	unsigned int count = 0;
 
 	list_replace_init(tv->vec + index, &tv_list);
 
@@ -1084,6 +1085,11 @@ static int cascade(struct tvec_base *base, struct tvec *tv, int index)
 	list_for_each_entry_safe(timer, tmp, &tv_list, entry) {
 		BUG_ON(tbase_get_base(timer->base) != base);
 		internal_add_timer(base, timer);
+        count++;
+        if (count > 100000) {
+            printk("timer enter dead loop\n");
+            BUG_ON(count);
+        }
 	}
 
 	return index;

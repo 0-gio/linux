@@ -668,6 +668,10 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	new->rxhash		= old->rxhash;
 	new->ooo_okay		= old->ooo_okay;
 	new->l4_rxhash		= old->l4_rxhash;
+#ifdef CONFIG_ATHRS17_HNAT
+	new->is_from_eth	= old->is_from_eth;
+	new->is_hnat_frag	= old->is_hnat_frag;
+#endif
 #ifdef CONFIG_XFRM
 	new->sp			= secpath_get(old->sp);
 #endif
@@ -694,6 +698,11 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	new->tc_verd		= old->tc_verd;
 #endif
 #endif
+
+	new->port_num             = old->port_num;
+	new->filter_flag              = old->filter_flag;
+	new->forward_vid          = old->forward_vid;
+
 	new->vlan_tci		= old->vlan_tci;
 
 	skb_copy_secmark(new, old);

@@ -21,6 +21,12 @@
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
 
+#ifdef CONFIG_GUEST_SGMAC
+unsigned short master_vid __read_mostly = 0;
+EXPORT_SYMBOL_GPL(master_vid);
+extern unsigned short guest_vid;
+#endif
+
 static int deliver_clone(const struct net_bridge_port *prev,
 			 struct sk_buff *skb,
 			 void (*__packet_hook)(const struct net_bridge_port *p,
@@ -30,8 +36,11 @@ static int deliver_clone(const struct net_bridge_port *prev,
 static inline int should_deliver(const struct net_bridge_port *p,
 				 const struct sk_buff *skb)
 {
-	return (((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
-		p->state == BR_STATE_FORWARDING);
+    return ((skb->dev != p->dev || (p->flags & BR_HAIRPIN_MODE)
+#ifdef CONFIG_GUEST_SGMAC
+        || (guest_vid && guest_vid == vlan_dev_vlan_id(skb->dev))
+#endif
+        ) && p->state == BR_STATE_FORWARDING);
 }
 
 static inline unsigned packet_length(const struct sk_buff *skb)

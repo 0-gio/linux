@@ -139,6 +139,12 @@
 
 #include "net-sysfs.h"
 
+#ifndef CONFIG_GUEST_SGMAC
+/* add by wanghao  */
+#include "../bridge/br_private.h"
+/* add end  */
+#endif
+
 /* Instead of increasing this, you should create a hash table. */
 #define MAX_GRO_SKBS 8
 
@@ -2211,12 +2217,30 @@ static inline int skb_needs_linearize(struct sk_buff *skb,
 				!(features & NETIF_F_SG)));
 }
 
+struct sk_buff * (*wan_detect_xmit)(struct sk_buff *skb) __rcu __read_mostly;
+EXPORT_SYMBOL_GPL(wan_detect_xmit);
+
+#ifdef CONFIG_GUEST_SGMAC
+struct sk_buff * (*guest_network_xmit)(struct sk_buff *skb) __rcu __read_mostly;
+EXPORT_SYMBOL_GPL(guest_network_xmit);
+
+NEIGH_DETECT neigh_detect[2] __read_mostly;
+EXPORT_SYMBOL_GPL(neigh_detect);
+unsigned short guest_vid __read_mostly = 0;
+EXPORT_SYMBOL_GPL(guest_vid);
+#endif
+
 int dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 			struct netdev_queue *txq)
 {
 	const struct net_device_ops *ops = dev->netdev_ops;
 	int rc = NETDEV_TX_OK;
 	unsigned int skb_len;
+	struct sk_buff * (*detect_xmit)(struct sk_buff *skb);
+#ifdef CONFIG_GUEST_SGMAC
+	__u16 vlan_id;
+	struct sk_buff * (*guest_detect_xmit)(struct sk_buff *skb);
+#endif
 
 	if (likely(!skb->next)) {
 		netdev_features_t features;
@@ -2247,6 +2271,18 @@ int dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 			if (unlikely(!skb))
 				goto out;
 
+#ifdef CONFIG_GUEST_SGMAC
+			vlan_id = skb->vlan_tci & 0x0FFF;
+			if(unlikely(guest_vid == vlan_id)) {
+				guest_detect_xmit = rcu_dereference(guest_network_xmit);
+				if (guest_detect_xmit) {
+					skb =  guest_detect_xmit(skb);
+					if(unlikely(!skb))
+						goto out;
+				}
+			}
+#endif
+
 			skb->vlan_tci = 0;
 		}
 
@@ -2272,6 +2308,13 @@ int dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 					goto out_kfree_skb;
 			}
 		}
+                
+                detect_xmit = rcu_dereference(wan_detect_xmit);
+                if (detect_xmit) { //&& skb->port_num
+                    skb = detect_xmit(skb);
+                    if (unlikely(!skb))
+                        goto out;            
+                }
 
 #ifdef CONFIG_ETHERNET_PACKET_MANGLE
 		if (!dev->eth_mangle_tx ||
@@ -3218,6 +3261,19 @@ EXPORT_SYMBOL_GPL(netdev_rx_handler_unregister);
 int (*athrs_fast_nat_recv)(struct sk_buff *skb) __rcu __read_mostly;
 EXPORT_SYMBOL_GPL(athrs_fast_nat_recv);
 
+struct sk_buff * (*wan_detect_recv)(struct sk_buff *skb) __rcu __read_mostly;
+EXPORT_SYMBOL_GPL(wan_detect_recv);
+
+// add by yang taoliu for ipv6 pass through. 15Sep2014
+int ipv6_pass_through_enable = 0;
+EXPORT_SYMBOL_GPL(ipv6_pass_through_enable);
+
+#ifndef CONFIG_GUEST_SGMAC
+/* add by wanghao for debug  */
+#define printWar(fmt, args...) printk("\033[4m[ %s ] %03d: "fmt"\033[0m", __FUNCTION__, __LINE__, ##args)
+#define printErr(fmt, args...) printk("\033[1m[ %s ] %03d: "fmt"\033[0m", __FUNCTION__, __LINE__, ##args)
+/* add end  */
+#endif
 static int __netif_receive_skb(struct sk_buff *skb)
 {
 	struct packet_type *ptype, *pt_prev;
@@ -3227,7 +3283,12 @@ static int __netif_receive_skb(struct sk_buff *skb)
 	bool deliver_exact = false;
 	int ret = NET_RX_DROP;
 	__be16 type;
+#ifndef CONFIG_GUEST_SGMAC
+	unsigned char *pData;
+    unsigned int start = 14;
+#endif
 	int (*fast_recv)(struct sk_buff *skb);
+	struct sk_buff * (*detect_recv)(struct sk_buff *skb);
 
 	net_timestamp_check(!netdev_tstamp_prequeue, skb);
 
@@ -3246,11 +3307,69 @@ static int __netif_receive_skb(struct sk_buff *skb)
 	skb_reset_mac_len(skb);
 
 	rcu_read_lock();
+   
+	detect_recv = rcu_dereference(wan_detect_recv);
+	if (detect_recv) {
+		skb = detect_recv(skb);
+		if (unlikely(!skb)) {
+			goto out;
+                }        
+	}
 
 	pt_prev = NULL;
 
 another_round:
 
+#ifndef CONFIG_GUEST_SGMAC
+	/* add by wanghao  */
+	//if we got a PADO,  DHCP reply or DNS response package here
+	//skb_debugFy(skb);
+	pData = eth_hdr(skb) ? eth_hdr(skb)->h_dest : skb->data;
+    if (pData[12] == 0x81 && pData[13] == 0x00)
+    {
+        start = 14+4;
+     }
+	if ((pData[start - 2] == 0x08 && pData[start - 1] == 0x0) && (pData[start + 20] == 0x00 && pData[start + 20 + 1] == 0x43) && pData[start + 20 + 8] == 0x02)//src port 67 & msg type 0x02 Boot Reply
+	{
+		//skb_debugFy(skb);
+		//printWar("%2.2X %2.2X %2.2X	%2.2X %2.2X %2.2X\n",  pData[start + 58],  pData[start + 59],  pData[start + 60], skb->dev->dev_addr[2], skb->dev->dev_addr[3], skb->dev->dev_addr[4]);
+		if (skb->dev != NULL && (skb->dev->priv_flags & IFF_BRIDGE_PORT))
+		{
+			struct net_bridge_port *br_port = br_port_get_rcu(skb->dev);
+			if (br_port != NULL && br_port->br != NULL && br_port->br->dev != NULL 
+				&& pData[start + 56] == br_port->br->dev->dev_addr[0] 
+				&& pData[start + 57] == br_port->br->dev->dev_addr[1] 
+				&& pData[start + 58] == br_port->br->dev->dev_addr[2] 
+				&& pData[start + 59] == br_port->br->dev->dev_addr[3] 
+				&& pData[start + 60] == br_port->br->dev->dev_addr[4] 
+				&& pData[start + 61] == br_port->br->dev->dev_addr[5])
+			{
+				skb->dev->priv_flags |= IFF_WAN_DEV;
+				skb->dev->priv_flags |= IFF_WAN_DHCP_DEV;
+				//printWar("%s recv a DHCP reply!skb->dev->priv_flags is 0x%x\n", skb->dev->name, skb->dev->priv_flags);
+			}
+		}
+	}
+	else if ((pData[start - 2] == 0x88 && pData[start - 1] == 0x63) && pData[start + 1] == 0x07)//proto type 0x8863 is PPPOED & type 0x07 PADO
+	{
+		//skb_debugFy(skb);
+		if (skb->dev != NULL && !(skb->dev->priv_flags & IFF_EBRIDGE))
+		{
+			skb->dev->priv_flags |= IFF_WAN_DEV;
+			//printWar("%s recv a PADO!skb->dev->priv_flags is 0x%x\n", skb->dev->name, skb->dev->priv_flags);
+		}
+	}
+	else if ((pData[start - 2] == 0x08 && pData[start - 1] == 0x0) && (pData[start + 20] == 0x00 && pData[start + 20 + 1] == 0x35) && (pData[start + 20 + 8 + 2] & 0x80))//src port 53 & flags 0x80 response
+	{
+		//skb_debugFy(skb);
+		if (skb->dev != NULL && !(skb->dev->priv_flags & IFF_EBRIDGE))
+		{
+			skb->dev->priv_flags |= IFF_WAN_DEV;
+			//printWar("%s recv a DNS reponse!skb->dev->priv_flags is 0x%x\n", skb->dev->name, skb->dev->priv_flags);
+		}
+	}
+	/* add end  */
+#endif
 	__this_cpu_inc(softnet_data.processed);
 
 	if (skb->protocol == cpu_to_be16(ETH_P_8021Q)) {
@@ -3306,6 +3425,7 @@ ncls:
 			ret = deliver_skb(skb, pt_prev, orig_dev);
 			pt_prev = NULL;
 		}
+
 		switch (rx_handler(&skb)) {
 		case RX_HANDLER_CONSUMED:
 			goto out;
@@ -4874,6 +4994,46 @@ int dev_set_mac_address(struct net_device *dev, struct sockaddr *sa)
 EXPORT_SYMBOL(dev_set_mac_address);
 
 /*
+ * for WAN detection, interfaces to make priv_flags visible for userspace
+ */
+#define SIOCSIFPRIVFLAGS    SIOCDEVPRIVATE + 0xa
+#define SIOCGIFPRIVFLAGS    SIOCDEVPRIVATE + 0xb
+
+#define ifr_iflags ifr_ifru.ifru_ivalue
+
+unsigned int dev_get_privflags(const struct net_device *dev)
+{
+	return dev->priv_flags;
+}
+
+int dev_change_privflags(struct net_device *dev, unsigned int flags)
+{
+    int old_flags = dev->priv_flags;
+    
+#ifndef CONFIG_GUEST_SGMAC
+    if ((old_flags ^ flags) & IFF_WAN_DEV) {
+        if (old_flags & IFF_WAN_DEV){
+            dev->priv_flags &= ~IFF_WAN_DEV;
+        }
+        else {
+            dev->priv_flags |= IFF_WAN_DEV;
+        }
+    }
+#else
+    if ((old_flags ^ flags) & IFF_WAN_DEV_MASK) {
+        if (old_flags & IFF_WAN_DEV_MASK){
+            dev->priv_flags &= ~IFF_WAN_DEV_MASK;
+        }
+        else {
+            dev->priv_flags |= IFF_WAN_DEV_MASK;
+        }
+    }
+#endif
+
+    return 0;
+}
+
+/*
  *	Perform the SIOCxIFxxx calls, inside rcu_read_lock()
  */
 static int dev_ifsioc_locked(struct net *net, struct ifreq *ifr, unsigned int cmd)
@@ -4885,6 +5045,11 @@ static int dev_ifsioc_locked(struct net *net, struct ifreq *ifr, unsigned int cm
 		return -ENODEV;
 
 	switch (cmd) {
+            /* for WAN detection get priv flags */
+        case SIOCGIFPRIVFLAGS:
+                ifr->ifr_iflags = dev_get_privflags(dev);
+                return 0;
+        
 	case SIOCGIFFLAGS:	/* Get interface flags */
 		ifr->ifr_flags = (short) dev_get_flags(dev);
 		return 0;
@@ -4955,6 +5120,10 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 	ops = dev->netdev_ops;
 
 	switch (cmd) {
+            /* for WAN detection set priv flags */
+        case SIOCSIFPRIVFLAGS:
+            return dev_change_privflags(dev, ifr->ifr_iflags);
+        
 	case SIOCSIFFLAGS:	/* Set interface flags */
 		return dev_change_flags(dev, ifr->ifr_flags);
 
@@ -5106,6 +5275,8 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	 *	- atomic and do not require locking.
 	 *	- return a value
 	 */
+        /* WAN detection */
+        case SIOCGIFPRIVFLAGS:	 
 	case SIOCGIFFLAGS:
 	case SIOCGIFMETRIC:
 	case SIOCGIFMTU:
@@ -5147,6 +5318,8 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	 *	- require strict serialization.
 	 *	- return a value
 	 */
+	/* WAN detection */
+	case SIOCSIFPRIVFLAGS:
 	case SIOCGMIIPHY:
 	case SIOCGMIIREG:
 	case SIOCSIFNAME:

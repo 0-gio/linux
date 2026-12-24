@@ -33,6 +33,10 @@ static void fdb_notify(struct net_bridge *br,
 
 static u32 fdb_salt __read_mostly;
 
+/* Hook for external compat port check */
+br_ports_compatible_hook_t __rcu *br_ports_compatible_hook __read_mostly;
+EXPORT_SYMBOL_GPL(br_ports_compatible_hook);
+
 int __init br_fdb_init(void)
 {
 	br_fdb_cache = kmem_cache_create("bridge_fdb_cache",
@@ -229,6 +233,8 @@ void br_fdb_delete_by_port(struct net_bridge *br,
 	spin_unlock_bh(&br->hash_lock);
 }
 
+EXPORT_SYMBOL_GPL(br_fdb_delete_by_port);
+
 /* No locking or refcounting, assumes caller has rcu_read_lock */
 struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 					  const unsigned char *addr)
@@ -246,6 +252,7 @@ struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 
 	return NULL;
 }
+
 EXPORT_SYMBOL_GPL(__br_fdb_get);
 
 #if IS_ENABLED(CONFIG_ATM_LANE)
@@ -412,11 +419,23 @@ int br_fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 	return ret;
 }
 
+int (*guest_fdb_update)(struct net_bridge_port *source, const unsigned char *addr) __rcu __read_mostly;
+EXPORT_SYMBOL_GPL(guest_fdb_update);
+
 void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		   const unsigned char *addr)
 {
 	struct hlist_head *head = &br->hash[br_mac_hash(addr)];
 	struct net_bridge_fdb_entry *fdb;
+	bool fdb_modified = false;
+	bool fdb_compat = false;
+    
+	int (*guest_fdb_check)(struct net_bridge_port *source, const unsigned char *addr);
+
+	guest_fdb_check = rcu_dereference(guest_fdb_update);
+	if (guest_fdb_check && guest_fdb_check(source, addr)) {
+		return;
+	}
 
 	/* some users want to always flood. */
 	if (hold_time(br) == 0)
@@ -431,14 +450,33 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 	if (likely(fdb)) {
 		/* attempt to update an entry for a local interface */
 		if (unlikely(fdb->is_local)) {
+			fdb_notify(br, fdb, RTM_NEIGHLOOP);
+#ifndef CONFIG_ATHRS17_HNAT_WIFI
 			if (net_ratelimit())
 				br_warn(br, "received packet on %s with "
 					"own address as source address\n",
 					source->dev->name);
+#endif
 		} else {
 			/* fastpath: update of existing entry */
-			fdb->dst = source;
+            if (unlikely(source != fdb->dst)) {
+                br_ports_compatible_hook_t *ports_compatible_hook;
+                ports_compatible_hook = rcu_dereference(br_ports_compatible_hook);
+                if (ports_compatible_hook && ports_compatible_hook(source, fdb->dst))
+                    fdb_compat = true;
+				fdb->dst = source;
+            	fdb_modified = true;
+				/*
+            	atomic_notifier_call_chain(
+            		&br_fdb_update_notifier_list,
+                	0, (void *)addr);
+				*/
+}
 			fdb->updated = jiffies;
+            //if (unlikely(added_by_user))
+                //fdb->added_by_user = 1;
+            if (unlikely(fdb_modified && !fdb_compat))
+                fdb_notify(br, fdb, RTM_UPDATENEIGH);
 		}
 	} else {
 		spin_lock(&br->hash_lock);

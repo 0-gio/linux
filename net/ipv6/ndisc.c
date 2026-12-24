@@ -1171,6 +1171,15 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 		return;
 	}
 
+	/*  by Huangwenzhong, 03Apr14 */
+	/*ignore RA from myself*/
+#if 1
+	if(ipv6_chk_addr(dev_net(skb->dev), &ipv6_hdr(skb)->saddr, NULL, 0)){
+		return;
+	}
+#endif
+	/* end added */
+
 	if (!ndisc_parse_options(opt, optlen, &ndopts)) {
 		ND_PRINTK2(KERN_WARNING
 			   "ICMP6 RA: invalid ND options\n");
@@ -1241,18 +1250,22 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 			ND_PRINTK0(KERN_ERR
 				   "ICMPv6 RA: %s() failed to add default route.\n",
 				   __func__);
-			return;
+			//return;
 		}
+		else {
+			sprintf(in6_dev->cnf.default_gateway, "%pI6", &rt->rt6i_gateway);
+		
 
-		neigh = dst_get_neighbour_noref(&rt->dst);
-		if (neigh == NULL) {
-			ND_PRINTK0(KERN_ERR
-				   "ICMPv6 RA: %s() got default router without neighbour.\n",
-				   __func__);
-			dst_release(&rt->dst);
-			return;
+			neigh = dst_get_neighbour_noref(&rt->dst);
+			if (neigh == NULL) {
+				ND_PRINTK0(KERN_ERR
+					   "ICMPv6 RA: %s() got default router without neighbour.\n",
+					   __func__);
+				dst_release(&rt->dst);
+				return;
+			}
+			neigh->flags |= NTF_ROUTER;
 		}
-		neigh->flags |= NTF_ROUTER;
 	} else if (rt) {
 		rt->rt6i_flags = (rt->rt6i_flags & ~RTF_PREF_MASK) | RTF_PREF(pref);
 	}

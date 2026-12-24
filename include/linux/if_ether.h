@@ -133,6 +133,17 @@ struct ethhdr {
 #ifdef __KERNEL__
 #include <linux/skbuff.h>
 
+#define NEIGH_D_ROUTER 0x0001
+#define NEIGH_AGE_TIME    700
+
+typedef struct __neigh_detect__ {
+    unsigned short neigh_vid;
+    unsigned char neigh_mac[ETH_ALEN];
+    unsigned int flag;
+    unsigned char port_num;
+    unsigned long updated;
+}NEIGH_DETECT;
+
 static inline struct ethhdr *eth_hdr(const struct sk_buff *skb)
 {
 	return (struct ethhdr *)skb_mac_header(skb);

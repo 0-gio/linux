@@ -108,6 +108,9 @@ struct m25p {
 	size_t			max_read_len;
 };
 
+struct mtd_info *mtd_for_flash_chardev;
+EXPORT_SYMBOL_GPL(mtd_for_flash_chardev);
+
 static inline struct m25p *mtd_to_m25p(struct mtd_info *mtd)
 {
 	return container_of(mtd, struct m25p, mtd);
@@ -1109,7 +1112,8 @@ static int __devinit m25p_probe(struct spi_device *spi)
 				flash->mtd.eraseregions[i].erasesize / 1024,
 				flash->mtd.eraseregions[i].numblocks);
 
-
+    
+    mtd_for_flash_chardev = &flash->mtd;
 	/* partitions should match sector boundaries; and it may be good to
 	 * use readonly partitions for writeprotected sectors (BP2..BP0).
 	 */
@@ -1132,6 +1136,8 @@ static int __devexit m25p_remove(struct spi_device *spi)
 		kfree(flash->command);
 		kfree(flash);
 	}
+    
+    mtd_for_flash_chardev = NULL;
 	return 0;
 }
 

@@ -539,8 +539,8 @@ ar8216_read_port_link(struct ar8216_priv *priv, int port,
 	status = priv->chip->read_port_status(priv, port);
 
 	link->aneg = !!(status & AR8216_PORT_STATUS_LINK_AUTO);
-	if (link->aneg || (port != AR8216_PORT_CPU &&
-		port != AR8216_PORT_CPU_DUAL)) {
+	if (link->aneg || (port != AR8216_PORT_CPU /*&&
+		port != AR8216_PORT_CPU_DUAL*/)) {
 		link->link = !!(status & AR8216_PORT_STATUS_LINK_UP);
 		if (!link->link)
 			return;
@@ -1369,7 +1369,7 @@ ar8327_init_globals(struct ar8216_priv *priv)
 	if(chip_is_ar8337(priv)) {
 		ar8216_reg_set(priv, AR8327_REG_PAD5_MODE,
 			AR8327_PAD_RGMII_RXCLK_DELAY_EN);
-
+#if 0
 		ar8216_sw_reg_set(priv, 0x970, 0x1e864443);
 		ar8216_sw_reg_set(priv, 0x974, 0x000001c6);
 		ar8216_sw_reg_set(priv, 0x978, 0x19008643);
@@ -1384,6 +1384,22 @@ ar8327_init_globals(struct ar8216_priv *priv)
 		ar8216_sw_reg_set(priv, 0x99c, 0x000001c6);
 		ar8216_sw_reg_set(priv, 0x9a0, 0x1e864443);
 		ar8216_sw_reg_set(priv, 0x9a4, 0x000001c6);
+#else /*to fix bug 128345, switch lost packets when in heavy traffic test.*/
+        ar8216_sw_reg_set(priv, 0x970, 0x11864200);
+        ar8216_sw_reg_set(priv, 0x974, 0x000001c2);
+        ar8216_sw_reg_set(priv, 0x978, 0x11008642);
+        ar8216_sw_reg_set(priv, 0x97c, 0x000001c2);
+        ar8216_sw_reg_set(priv, 0x980, 0x11008642);
+        ar8216_sw_reg_set(priv, 0x984, 0x000001c2);
+        ar8216_sw_reg_set(priv, 0x988, 0x11008642);
+        ar8216_sw_reg_set(priv, 0x98c, 0x000001c2);
+        ar8216_sw_reg_set(priv, 0x990, 0x11008642);
+        ar8216_sw_reg_set(priv, 0x994, 0x000001c2);
+        ar8216_sw_reg_set(priv, 0x998, 0x11864200);
+        ar8216_sw_reg_set(priv, 0x99c, 0x000001c2);
+        ar8216_sw_reg_set(priv, 0x9a0, 0x11864200);
+        ar8216_sw_reg_set(priv, 0x9a4, 0x000001c2);
+#endif
 
 	}
 
@@ -1401,7 +1417,7 @@ static void
 ar8327_init_cpuport(struct ar8216_priv *priv, int port)
 {
 	struct ar8327_platform_data *pdata;
-	struct ar8327_port_cfg *cfg;
+	struct ar8327_port_cfg *cfg = NULL;
 	u32 t;
 
 	pdata = priv->phy->dev.platform_data;
@@ -2860,18 +2876,24 @@ err_free_priv:
 	return ret;
 }
 
-static int ar8216_get_vlan_dev(struct phy_device *phydev, int vlanID)
+#ifdef CONFIG_GUEST_SGMAC
+extern unsigned short guest_vid;
+#endif
+static int ar8216_get_vlan_dev(struct phy_device *phydev, int idx)
 {
-	struct ar8216_priv *priv = phydev->priv;
-	uint8_t  name[10];
+    struct ar8216_priv *priv = phydev->priv;
+    uint8_t  name[IFNAMSIZ] = {0};
+    u16 vlanID = priv->vlan_id[idx];
 
-	sprintf(name, "%s.%d\0", phydev->attached_dev->name, vlanID);
-	priv->vlan_dev[vlanID] = dev_get_by_name(&init_net, name);
-	if(priv->vlan_dev[vlanID] != NULL){
-		dev_put(priv->vlan_dev[vlanID]);
-		return 1;
-	}
-	return 0;
+    snprintf(name, sizeof(name) - 1, "%s.%d\0", phydev->attached_dev->name, vlanID);
+
+    priv->vlan_dev[idx] = dev_get_by_name(&init_net, name);
+    if(priv->vlan_dev[idx] != NULL){
+        dev_put(priv->vlan_dev[idx]);
+        return 1;
+    }
+
+    return 0;
 }
 
 static int
@@ -2879,9 +2901,10 @@ ar8216_read_status(struct phy_device *phydev)
 {
 	struct ar8216_priv *priv = phydev->priv;
 	struct switch_port_link link;
-	struct switch_dev *dev;
-	int ret;
+	struct switch_dev *dev = NULL;
+	int ret = 0;
 	int i, port_status = 0;
+	int change = 0;
 
 	if (phydev->addr != 0)
 		return genphy_read_status(phydev);
@@ -2892,6 +2915,62 @@ ar8216_read_status(struct phy_device *phydev)
 		if(link.link)
 			port_status |= 1 << i;
 	}
+
+    if (priv->chip_ver == AR8XXX_VER_AR8337)
+    {
+        change = (priv->old_port_status ^ port_status);
+        if (change) {
+            printk("%s:dev[%s] oldstatus[%d] status[%d]\r\n", __func__, dev->devname, priv->old_port_status, port_status);
+        }
+
+        for(i = 1; i < AR8X16_MAX_VLANS; i++) {
+
+            if(!priv->vlan_table[i])
+                break;
+
+            if(!ar8216_get_vlan_dev(phydev, i))
+                continue;
+            
+            if((port_status & priv->vlan_table[i]) != 0) {
+
+                if(!netif_carrier_ok(priv->vlan_dev[i])) {
+
+                        printk("%s-%d: start netif_carrier_on for dev[%s] vid[%x] i[%d] vlan_table[%d]\r\n", 
+                                __func__, __LINE__, priv->vlan_dev[i]->name, priv->vlan_id[i], i, priv->vlan_table[i]);
+                                                            
+                        netif_carrier_on(priv->vlan_dev[i]);
+                }
+            } 
+            else {
+
+                if(0
+#if defined(CONFIG_ATHRS17_HNAT) && defined(CONFIG_ATHRS17_HNAT_WIFI)
+                    || (priv->vlan_dev[i]->priv_flags & IFF_HNAT_WIFI_REDIRECT_PORT)
+#endif
+#ifdef CONFIG_GUEST_SGMAC
+                    || (priv->vlan_id[i] == guest_vid)
+#endif
+                ) {
+                        
+                        if(!netif_carrier_ok(priv->vlan_dev[i])) {
+                            printk("%s_%d: %s carrier on[HNAT_WIFI_REDIRECT_PORT or guest if]!\n", __FUNCTION__, __LINE__, priv->vlan_dev[i]->name);
+                            netif_carrier_on(priv->vlan_dev[i]);
+                        }
+                }
+                else
+                if(netif_carrier_ok(priv->vlan_dev[i])) {
+
+                        printk("%s-%d: start netif_carrier_off for dev[%s] vid[%x] i[%d] vlan_table[%d]\r\n", 
+                                __func__, __LINE__, priv->vlan_dev[i]->name, priv->vlan_id[i], i, priv->vlan_table[i]);
+
+                        netif_carrier_off(priv->vlan_dev[i]);
+                }
+
+            }
+        }
+		
+    }
+    else {
 
 	if(priv->old_port_status ^ port_status != 0) {
 		for(i = 0; i < AR8X16_MAX_VLANS; i++) {
@@ -2914,6 +2993,8 @@ ar8216_read_status(struct phy_device *phydev)
 			}
 		}
 	}
+    }
+
 	priv->old_port_status = port_status;
 
 	ar8216_read_port_link(priv, phydev->addr, &link);

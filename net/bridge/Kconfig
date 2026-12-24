@@ -45,3 +45,9 @@ config BRIDGE_IGMP_SNOOPING
 	  Say N to exclude this support and reduce the binary size.
 
 	  If unsure, say Y.
+
+config GUEST_SGMAC
+	bool "kernel support for singe gmac guest-network"
+	default n
+	help
+	  Say 'y' here if want to enable single gmac support for guest-network

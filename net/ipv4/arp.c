@@ -119,6 +119,55 @@
 #include <linux/netfilter_arp.h>
 
 /*
+ * Limit the number of replies to bellow arp packets per seconds:
+ * 1. IP conflict garp packets.
+ * When receive such arp packets(in arp_process), we start a timer. The timer 
+ * reset the replay count(int arp_count) every ARP_RESP_INTERVAL. 
+ */
+#include <linux/time.h>
+#include <linux/timer.h>
+#define ARP_COUNT_LIMIT 10			/* Limit in every interval. */
+#define ARP_RESP_INTERVAL (HZ * 2)	/* Interval to reset arp_count. */
+
+static struct timer_list arp_timer;
+static int arp_timer_on = 0;
+static int arp_count = 0;
+
+static void arp_timer_handle(unsigned long data)
+{
+	arp_count = 0;
+	mod_timer(&arp_timer, jiffies + ARP_RESP_INTERVAL);
+}
+
+static void arp_timer_start(void)
+{
+	if(arp_timer_on)
+	{
+		return;
+	}
+
+	init_timer(&arp_timer);
+	arp_timer.function = (void *)arp_timer_handle;
+	arp_timer.expires = jiffies + ARP_COUNT_LIMIT;
+	add_timer(&arp_timer);
+
+	arp_timer_on = 1;
+}
+
+static int ip_belong_to_dev(u32 ip, struct in_device* in_dev)
+{
+	struct in_ifaddr *ifa_list = in_dev->ifa_list;
+	for (;ifa_list != NULL;ifa_list = ifa_list->ifa_next)
+	{
+		if (ifa_list->ifa_address == ip)
+			return 1;
+	}
+	return 0;
+}
+/* End add by ZQQ, 206.11.25*/
+
+
+/*
  *	Interface to generic neighbour cache.
  */
 static u32 arp_hash(const void *pkey, const struct net_device *dev, __u32 *hash_rnd);
@@ -885,6 +934,22 @@ static int arp_process(struct sk_buff *skb)
 		}
 	}
 
+	/* */
+	if (ip_belong_to_dev(sip, in_dev)) 		/* sender ip is our IP */					
+	{
+		arp_timer_start();
+		if (arp_count < ARP_COUNT_LIMIT)
+		{
+			arp_count++;
+			/* reply to this bad boy */
+			arp_send(ARPOP_REPLY, ETH_P_ARP, sip, dev, sip, sha, dev->dev_addr, sha);
+			/* tell everyone I am the owner of this IP */
+			arp_send(ARPOP_REQUEST, ETH_P_ARP, sip, dev, sip, NULL, dev->dev_addr, NULL);
+			goto out;	
+		}
+	}
+	/**/
+	
 	/* Update our ARP tables */
 
 	n = __neigh_lookup(&arp_tbl, &sip, dev, 0);

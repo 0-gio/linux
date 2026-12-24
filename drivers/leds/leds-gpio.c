@@ -25,6 +25,9 @@
 struct gpio_led_data {
 	struct led_classdev cdev;
 	unsigned gpio;
+#ifdef CONFIG_DECO_LED_GPIO
+	unsigned gpios[LED_MAX_CHANNEL_NUM];
+#endif
 	struct work_struct work;
 	u8 new_level;
 	u8 can_sleep;
@@ -44,8 +47,14 @@ static void gpio_led_work(struct work_struct *work)
 						 led_dat->new_level,
 						 NULL, NULL);
 		led_dat->blinking = 0;
-	} else
-		gpio_set_value_cansleep(led_dat->gpio, led_dat->new_level);
+	} else{
+#ifdef CONFIG_DECO_LED_GPIO
+	if (led_dat->gpio > 0)
+#endif
+		{
+			gpio_set_value_cansleep(led_dat->gpio, led_dat->new_level);
+		}
+	}
 }
 
 static void gpio_led_set(struct led_classdev *led_cdev,
@@ -54,6 +63,9 @@ static void gpio_led_set(struct led_classdev *led_cdev,
 	struct gpio_led_data *led_dat =
 		container_of(led_cdev, struct gpio_led_data, cdev);
 	int level;
+#ifdef CONFIG_DECO_LED_GPIO
+	int i;
+#endif
 
 	if (value == LED_OFF)
 		level = 0;
@@ -75,8 +87,26 @@ static void gpio_led_set(struct led_classdev *led_cdev,
 			led_dat->platform_gpio_blink_set(led_dat->gpio, level,
 							 NULL, NULL);
 			led_dat->blinking = 0;
-		} else
-			gpio_set_value(led_dat->gpio, level);
+		} else{
+#ifdef CONFIG_DECO_LED_GPIO
+			if (led_dat->gpio > 0)
+#endif
+			{
+				gpio_set_value(led_dat->gpio, level);
+			}
+#ifdef CONFIG_DECO_LED_GPIO
+			else
+			{
+				for (i = 0; i < LED_MAX_CHANNEL_NUM; ++i)
+				{
+					if(led_dat->gpios[i] > 0)
+					{
+						gpio_set_value(led_dat->gpios[i], level);
+					}
+				}
+			}
+#endif
+		}
 	}
 }
 
@@ -96,24 +126,50 @@ static int __devinit create_gpio_led(const struct gpio_led *template,
 	int (*blink_set)(unsigned, int, unsigned long *, unsigned long *))
 {
 	int ret, state;
+#ifdef CONFIG_DECO_LED_GPIO
+	int i;
+#endif
 
 	led_dat->gpio = -1;
 
 	/* skip leds that aren't available */
-	if (!gpio_is_valid(template->gpio)) {
+#ifdef CONFIG_DECO_LED_GPIO
+	if (template->gpio > 0 && !gpio_is_valid(template->gpio))
+#else
+	if (!gpio_is_valid(template->gpio))
+#endif
+	{
+
 		printk(KERN_INFO "Skipping unavailable LED gpio %d (%s)\n",
 				template->gpio, template->name);
 		return 0;
 	}
 
-	ret = gpio_request(template->gpio, template->name);
-	if (ret < 0)
-		return ret;
+#ifdef CONFIG_DECO_LED_GPIO
+	if (template->gpio > 0)
+#endif
+	{
+		ret = gpio_request(template->gpio, template->name);
+		if (ret < 0)
+			return ret;
+	}
 
 	led_dat->cdev.name = template->name;
 	led_dat->cdev.default_trigger = template->default_trigger;
 	led_dat->gpio = template->gpio;
-	led_dat->can_sleep = gpio_cansleep(template->gpio);
+#ifdef CONFIG_DECO_LED_GPIO
+	for (i = 0; i < LED_MAX_CHANNEL_NUM; ++i)
+	{
+		led_dat->gpios[i] = template->mixed[i];
+	}
+#endif
+
+#ifdef CONFIG_DECO_LED_GPIO
+	if (template->gpio > 0)
+#endif
+	{
+		led_dat->can_sleep = gpio_cansleep(template->gpio);
+	}
 	led_dat->active_low = template->active_low;
 	led_dat->blinking = 0;
 	if (blink_set) {
@@ -121,17 +177,28 @@ static int __devinit create_gpio_led(const struct gpio_led *template,
 		led_dat->cdev.blink_set = gpio_blink_set;
 	}
 	led_dat->cdev.brightness_set = gpio_led_set;
-	if (template->default_state == LEDS_GPIO_DEFSTATE_KEEP)
-		state = !!gpio_get_value_cansleep(led_dat->gpio) ^ led_dat->active_low;
+	if (template->default_state == LEDS_GPIO_DEFSTATE_KEEP){
+#ifdef CONFIG_DECO_LED_GPIO
+		if (template->gpio > 0)
+#endif
+		{
+			state = !!gpio_get_value_cansleep(led_dat->gpio) ^ led_dat->active_low;
+		}
+	}
 	else
 		state = (template->default_state == LEDS_GPIO_DEFSTATE_ON);
 	led_dat->cdev.brightness = state ? LED_FULL : LED_OFF;
 	if (!template->retain_state_suspended)
 		led_dat->cdev.flags |= LED_CORE_SUSPENDRESUME;
 
-	ret = gpio_direction_output(led_dat->gpio, led_dat->active_low ^ state);
-	if (ret < 0)
-		goto err;
+#ifdef CONFIG_DECO_LED_GPIO
+	if (template->gpio > 0)
+#endif
+	{
+		ret = gpio_direction_output(led_dat->gpio, led_dat->active_low ^ state);
+		if (ret < 0)
+			goto err;
+	}
 		
 	INIT_WORK(&led_dat->work, gpio_led_work);
 
@@ -141,17 +208,32 @@ static int __devinit create_gpio_led(const struct gpio_led *template,
 
 	return 0;
 err:
-	gpio_free(led_dat->gpio);
+#ifdef CONFIG_DECO_LED_GPIO
+	if (template->gpio > 0)
+#endif
+	{
+		gpio_free(led_dat->gpio);
+	}
 	return ret;
 }
 
 static void delete_gpio_led(struct gpio_led_data *led)
 {
-	if (!gpio_is_valid(led->gpio))
-		return;
+#ifdef CONFIG_DECO_LED_GPIO
+	if (led->gpio > 0)
+#endif
+	{
+		if (!gpio_is_valid(led->gpio))
+			return;
+	}
 	led_classdev_unregister(&led->cdev);
 	cancel_work_sync(&led->work);
-	gpio_free(led->gpio);
+#ifdef CONFIG_DECO_LED_GPIO
+	if (led->gpio > 0)
+#endif
+	{	
+		gpio_free(led->gpio);
+	}
 }
 
 struct gpio_leds_priv {
@@ -202,7 +284,6 @@ static struct gpio_leds_priv * __devinit gpio_leds_create_of(struct platform_dev
 			else
 				led.default_state = LEDS_GPIO_DEFSTATE_OFF;
 		}
-
 		ret = create_gpio_led(&led, &priv->leds[priv->num_leds++],
 				      &pdev->dev, NULL);
 		if (ret < 0) {

@@ -708,7 +708,10 @@ static void ag71xx_hw_stop(struct ag71xx *ag)
                 value &= (~((1<<2)|(1<<3)));
                 ar8216_phy_write((u32)ag->phy_dev->priv, AR8327_REG_PORT0_STATUS, value);
 	}
-	ag71xx_wr(ag, AG71XX_REG_MAC_CFG1,0x0);
+
+	if(!pdata->is_qca9561)
+		ag71xx_wr(ag, AG71XX_REG_MAC_CFG1,0x0);
+
 	ag71xx_wr(ag, AG71XX_REG_INT_ENABLE, 0);
 	ag71xx_wr(ag, AG71XX_REG_RX_CTRL, 0);
 	ag71xx_wr(ag, AG71XX_REG_TX_CTRL, 0);
@@ -879,7 +882,10 @@ static void ag71xx_hw_start(struct ag71xx *ag)
                 value |= 0xfe;
                 ar8216_phy_write((u32)ag->phy_dev->priv, AR8327_REG_PORT0_STATUS, value);
 	}
-	ag71xx_wr(ag, AG71XX_REG_MAC_CFG1, MAC_CFG1_INIT);
+
+	if(!pdata->is_qca9561)
+		ag71xx_wr(ag, AG71XX_REG_MAC_CFG1, MAC_CFG1_INIT);
+
 }
 
 static void ag71xx_disable_inline_chksum_engine(struct ag71xx *ag)
@@ -947,18 +953,47 @@ void ag71xx_link_adjust(struct ag71xx *ag)
 		return;
 	}
 
-	if (pdata->is_ar91xx)
-		ag71xx_wr(ag, AG71XX_REG_FIFO_CFG3, 0x00780fff);
-	else if (pdata->is_ar724x)
-		ag71xx_wr(ag, AG71XX_REG_FIFO_CFG3, pdata->fifo_cfg3);
-	else
-		ag71xx_wr(ag, AG71XX_REG_FIFO_CFG3, 0x008001ff);
+	if(pdata->is_qca9561) {
+		if (pdata->is_ar91xx)
+			ag71xx_wr(ag, AG71XX_REG_FIFO_CFG3, 0x00780fff);
+		else if (pdata->is_ar724x)
+		{
+	    	ag71xx_wr(ag, AG71XX_REG_MAC_CFG1, MAC_CFG1_INIT);
+			ag71xx_wr(ag, AG71XX_REG_FIFO_CFG3, pdata->fifo_cfg3);
+	    	ag71xx_wr(ag, AG71XX_REG_DMA_FIFO_THRESH ,0x01d80160);
+		}
+		else
+			ag71xx_wr(ag, AG71XX_REG_FIFO_CFG3, 0x008001ff);
 
-	if (ag->gmac_num == 0 && !ag->duplex) {
-		ag71xx_wr(ag, AG71XX_REG_FIFO_CFG3, AG71XX_CFG_3_HD_VAL);
-		ag71xx_wr(ag, AG71XX_REG_FIFO_THRESH, AG71XX_FIFO_TH_HD_HALF_VAL);
-	} else if (ag->gmac_num == 0 && ag->duplex) {
-		ag71xx_wr(ag, AG71XX_REG_FIFO_THRESH, AG71XX_FIFO_TH_HD_FULL_VAL);
+		if(ag->gmac_num == 0 && pdata->is_ar724x) {
+			if (!ag->duplex){
+				/* half duplex */
+				ag71xx_wr(ag, AG71XX_REG_MAC_CFG1, MAC_CFG1_INIT & (~MAC_CFG1_TFC));
+				ag71xx_wr(ag, AG71XX_REG_FIFO_CFG3, 0x00f00040);
+				ag71xx_wr(ag, AG71XX_REG_DMA_FIFO_THRESH, 0x00880060);
+			}else{
+				/* full duplex */
+				ag71xx_wr(ag, AG71XX_REG_MAC_CFG1, MAC_CFG1_INIT & (~MAC_CFG1_RFC));
+			}
+		}
+
+		if(ag->gmac_num == 1 && pdata->is_ar724x) {
+			ag71xx_wr(ag, AG71XX_REG_MAC_CFG1, MAC_CFG1_INIT & (~MAC_CFG1_TFC));
+		}
+	} else {
+		if (pdata->is_ar91xx)
+			ag71xx_wr(ag, AG71XX_REG_FIFO_CFG3, 0x00780fff);
+		else if (pdata->is_ar724x)
+			ag71xx_wr(ag, AG71XX_REG_FIFO_CFG3, pdata->fifo_cfg3);
+		else
+			ag71xx_wr(ag, AG71XX_REG_FIFO_CFG3, 0x008001ff);
+
+		if (ag->gmac_num == 0 && !ag->duplex) {
+			ag71xx_wr(ag, AG71XX_REG_FIFO_CFG3, AG71XX_CFG_3_HD_VAL);
+			ag71xx_wr(ag, AG71XX_REG_FIFO_THRESH, AG71XX_FIFO_TH_HD_HALF_VAL);
+		} else if (ag->gmac_num == 0 && ag->duplex) {
+			ag71xx_wr(ag, AG71XX_REG_FIFO_THRESH, AG71XX_FIFO_TH_HD_FULL_VAL);
+		}
 	}
 #ifndef CONFIG_AG71XX_FULLOFFLOAD_TARGET
 	if (pdata->set_speed)
@@ -1304,6 +1339,16 @@ static bool ag71xx_check_dma_stuck(struct ag71xx *ag, struct net_device *dev)
 	return false;
 }
 
+/* add by wanghao  */
+#ifdef CONFIG_SFE_PPP_HEADER
+int32_t (*sfe_PppoeToWanParsePtr)(struct sk_buff * skb) = NULL;
+EXPORT_SYMBOL(sfe_PppoeToWanParsePtr);
+int32_t (*sfe_PptpToWanParsePtr)(struct sk_buff * skb) = NULL;
+EXPORT_SYMBOL(sfe_PptpToWanParsePtr);
+int32_t (*sfe_L2tpToWanParsePtr)(struct sk_buff * skb) = NULL;
+EXPORT_SYMBOL(sfe_L2tpToWanParsePtr);
+#endif
+
 static int ag71xx_tx_packets(struct ag71xx *ag, struct net_device *dev,
 			     bool is_ar7240)
 {
@@ -1328,6 +1373,25 @@ static int ag71xx_tx_packets(struct ag71xx *ag, struct net_device *dev,
 	 */
 	skb = dirty->skb;
 	desc = dirty->desc;
+
+	/* add by wanghao  */
+#ifdef CONFIG_SFE_PPP_HEADER
+	if (sfe_PppoeToWanParsePtr)
+	{
+		sfe_PppoeToWanParsePtr(skb);
+	}
+	
+	if (sfe_PptpToWanParsePtr)
+	{
+		sfe_PptpToWanParsePtr(skb);
+	}
+
+	if (sfe_L2tpToWanParsePtr)
+	{
+		sfe_L2tpToWanParsePtr(skb);
+	}
+#endif
+	/* add end  */
 
 	do {
 		struct sk_buff *next_skb;
@@ -1398,6 +1462,62 @@ static int ag71xx_tx_packets(struct ag71xx *ag, struct net_device *dev,
 	return sent;
 }
 
+//#define CONFIG_ACTIVE_FLOW_CONTROL
+/* add by wanghao  */
+#ifdef CONFIG_ACTIVE_FLOW_CONTROL
+#define printErr(fmt, args...) printk("\033[1m[ %s ] %03d: "fmt"\033[0m", __FUNCTION__, __LINE__, ##args)
+#define printWar(fmt, args...) printk("\033[4m[ %s ] %03d: "fmt"\033[0m", __FUNCTION__, __LINE__, ##args)
+
+#define DISCARD_CONTINUOUSLY
+//#define DISCARD_INTERVAL
+
+#define INCREASE_DROP_COUNT			6
+#define DECREASE_DROP_COUNT			20
+#define DROP_COUNT_STEP				2
+#define MAX_DROP_COUNT				6//10
+#define RXRING_USAGE					98//20
+#define MIN_DROP_INTERVAL				4
+#define MAX_DROP_INTERVAL				16
+#define DATA_PACKET_LEN				524
+#define RXRING_COUNT_TIME				msecs_to_jiffies(200)
+
+static int pktCountTest = 0;
+static int pktCountTestIn = 0;
+int dropPercent = 15;
+EXPORT_SYMBOL(dropPercent);
+
+static unsigned int dropLock = 1;
+static unsigned int rxRingfullCount = 0;
+static unsigned int rxRingVacantCount = 0;
+static int dropCount = 0;
+//static int dropIntervalCount = 0;
+static int dropInterval = MAX_DROP_INTERVAL;
+
+extern struct task_struct *pppdTask;
+unsigned char forceDropFlag = 0;
+
+
+
+EXPORT_SYMBOL(forceDropFlag);
+
+static unsigned long rxRingCountTime = 0;
+
+extern int get_ring_usage(int mode, int i);
+
+static void skb_debugFy(const struct sk_buff *skb)
+{
+#define NUM2PRINT 50
+	char buf[NUM2PRINT * 3 + 1];	/* 3 chars per byte */
+	int i = 0;
+	for (i = 0; i < skb->len && i < NUM2PRINT; i++) {
+		sprintf(buf + i * 3, "%2.2x ", 0xff & skb->data[i]);
+	}
+	printWar("skb[%p]: %s\n", skb->head, buf);
+}
+#endif
+/* add end  */
+
+
 #ifndef CONFIG_AG71XX_RX_NO_REPLENISH
 static void ag71xx_rx_replenish(struct ag71xx *ag)
 {
@@ -1441,10 +1561,78 @@ static int ag71xx_rx_packets(struct ag71xx *ag, struct net_device *dev, int limi
 #endif
 	int received = 0;
 	struct sk_buff *skb;
+#if defined(CONFIG_ATHRS17_HEADER_EN)
+	uint16_t athr_tag = 0xAAAA;
+	uint8_t header_len = 0;
+	uint8_t athr_tag_offset = ETH_ALEN * 2;
+#endif
 	bool has_ar8216;
 	struct ag71xx_platform_data *pdata = ag71xx_get_pdata(ag);
 
 	has_ar8216 = ag71xx_has_ar8216(ag);
+
+
+		/* add by wanghao for debug  */
+#ifdef CONFIG_ACTIVE_FLOW_CONTROL
+
+		unsigned int pktCount = 0;
+		unsigned int dropIntervalCount = 0;
+
+	if (forceDropFlag == 1)
+	{
+	//#ifdef DISCARD_CONTINUOUSLY
+		dropCount = MAX_DROP_COUNT;
+		if (dropLock == 1)
+		{
+			printWar("Alert, force drop!dropCount increase to %d\n", dropCount);
+		}
+    /*
+	#else ifdef DISCARD_INTERVAL
+		dropInterval = MIN_DROP_INTERVAL;
+		if (dropLock == 1)
+		{
+			printWar("Alert, force drop!dropInterval decrease to %d\n", dropInterval);
+		}
+	#endif
+    */
+        
+		dropLock = 0;
+        rxRingVacantCount = 0;
+	}
+	else
+	{
+		if (time_after(jiffies, rxRingCountTime))
+		{
+			rxRingVacantCount++;
+			rxRingCountTime = jiffies + RXRING_COUNT_TIME;
+		}
+		if (rxRingVacantCount >= DECREASE_DROP_COUNT)
+		{
+			dropLock = 1;
+			rxRingVacantCount = 0;
+        /*
+		#ifdef DISCARD_CONTINUOUSLY
+			if (dropCount > 0)
+			{
+				dropCount -= DROP_COUNT_STEP;
+				printWar("dropCount decrease to %d\n", dropCount);
+			}
+		#else ifdef DISCARD_INTERVAL
+			//dropIntervalCount = 0;
+			if (dropInterval < MAX_DROP_INTERVAL)
+			{
+				dropInterval += DROP_COUNT_STEP;
+				printWar("dropInterval increase to %d\n", dropInterval);
+			}
+		#endif
+        */
+		}
+		
+	}	
+
+#endif
+		/* add end	*/
+
 
 	/*
 	 * Start by looking at the SKB that will be up next.
@@ -1595,8 +1783,141 @@ static int ag71xx_rx_packets(struct ag71xx *ag, struct net_device *dev, int limi
 			}
 		}
 
+/* add by wanghao for debug  */
+#ifdef CONFIG_ACTIVE_FLOW_CONTROL
+	/*if (1)
+	{
+		//drop every pkt for debug
+	}*/
+	#if 0
+	if ((skb->data[24] == 0xc0 && skb->data[25] == 0x21) || (skb->data[28] == 0xc0 && skb->data[29] == 
+	0x21))
+	{
+		skb_debugFy(skb);
+		printWar("limit = %d\n",limit);
+		
+		#if 0
+		if (pppdTask && pppdTask->state != TASK_RUNNING)
+		{
+			//printErr("wake up pppd!\n");
+			wake_up_process(pppdTask);
+		}
+		#endif
+	}
+	#endif
+	if (dropLock == 0)
+	{
+#if 0
+	#ifdef DISCARD_CONTINUOUSLY
+		if (skb->len > DATA_PACKET_LEN && pktCount < dropCount)
+	#else ifdef DISCARD_INTERVAL
+		if (skb->len > DATA_PACKET_LEN && dropIntervalCount++ > dropInterval)
+	#endif
+		{
+			if (printk_ratelimit())
+			{
+				printErr("Drop packet due to shity CPU resource!\n");
+			}
+			dropIntervalCount = 0;
+			pktCount++;
+			
+
+		dev->stats.rx_dropped++;
+		dev_kfree_skb(skb);
+		goto next;
+
+		}
+		/*else if (pktCount >= dropCount)
+		{
+			printErr("drop %d pkts!\n", pktCount);
+		}*/
+#endif
+        if(pktCountTest++ > 100)
+		{
+			pktCountTest = 0;
+			pktCountTestIn = 0;
+		}
+	
+		if (skb->len > DATA_PACKET_LEN)
+		{
+			if(pktCountTestIn < dropPercent) 
+			{
+			#if 1
+				if (printk_ratelimit())
+				{
+					printErr("Drop packet due to shity CPU resource!  dropPercent= %d,pktCountTest = %d\n",dropPercent,pktCountTest);
+				}
+			#endif
+				pktCountTestIn ++;
+				dev->stats.rx_dropped++;
+				dev_kfree_skb(skb);
+				goto next;
+
+		
+			}
+			
+		}
+
+	}
+	
+	/*if (printk_ratelimit())
+	{
+		printErr("%02x %02x\n", rx_skb->data[12], rx_skb->data[13]);
+		skb_debugFy(rx_skb);
+	}*/
+#endif
+/* add end */
+#if 0
+    int idx = 0;
+    unsigned char* skb_data = skb->data;
+    if(skb_data[4] == 0xb7 && skb_data[5] == 0xf8 && skb_data[10] == 0xbb && skb_data[11] == 0x08) {
+        printk("\r\n");
+        for(idx = 0; idx <64; idx++) {
+            printk("%02X-", skb_data[idx]);
+        }
+        printk("\r\n");
+    }
+    skb->port_num = 8;
+#endif
+#if defined(CONFIG_ATHRS17_HEADER_EN)
+		if (*(uint16_t *)&skb->data[athr_tag_offset] == athr_tag) {
+			header_len = 4;
+			memcpy(skb->head, &skb->data[athr_tag_offset + 2], sizeof(aos_header_t));
+			if (! ((((aos_header_t *)skb->head)->type == 0x1) || (((aos_header_t *)skb->head)->type == 0x2))) {	
+				if (((aos_header_t *)skb->head)->with_tag) {
+					((aos_header_t *)skb->head)->vid = 0xfff & *(uint32_t *)&skb->data[athr_tag_offset+header_len];
+				} else {
+					if ((*(uint32_t *)&skb->data[athr_tag_offset+header_len] & 0xFFFF0000) == 0x81000000) {
+						((aos_header_t *)skb->head)->vid = 0xfff & *(uint32_t *)&skb->data[athr_tag_offset+header_len];
+					} else {
+						((aos_header_t *)skb->head)->vid = 0;
+						printk("something is wrong, packet type is %x\n", ((aos_header_t *)skb->head)->type);
+					}
+				}
+			}
+			skb->port_num = ((aos_header_t *)skb->head)->sport;
+		#if defined(CONFIG_ATHRS17_HNAT)
+			if (((aos_header_t *)skb->head)->type == 0x10) {
+				skb->is_hnat_frag = 1;
+			}
+		#ifdef CONFIG_ATHRS17_HNAT_WIFI
+			if (!((aos_header_t *)skb->head)->sport ) {
+				skb->is_wifi_redirect = 1;	// sport = 0, skb is wifi_redirect
+			}	
+
+		#endif
+	
+		#endif
+			memmove(&skb->data[header_len], &skb->data[0], athr_tag_offset);
+			skb_pull(skb, header_len);
+		}
+#endif
+
 		skb->protocol = eth_type_trans(skb, dev);
 		skb_checksum_none_assert(skb);
+#if defined(CONFIG_ATHRS17_HNAT)
+		skb->is_from_eth = 1; 	
+#endif
 		netif_receive_skb(skb);
 
 next:
@@ -1850,6 +2171,11 @@ static int __devinit ag71xx_probe(struct platform_device *pdev)
 	struct ag71xx_desc *ag_stop_desc;
 	struct ag71xx_platform_data *pdata;
 	int err;
+
+		/* add by wanghao  */
+#ifdef CONFIG_ACTIVE_FLOW_CONTROL
+		rxRingCountTime = jiffies + RXRING_COUNT_TIME;
+#endif
 
 	pdata = pdev->dev.platform_data;
 	if (!pdata) {
