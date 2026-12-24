@@ -19,7 +19,7 @@
 
 asmlinkage void sys_sync(void);	/* it's really int */
 
-int panic_timeout;
+int panic_timeout = 5;
 
 struct notifier_block *panic_notifier_list;
 

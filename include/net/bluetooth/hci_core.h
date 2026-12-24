@@ -23,7 +23,7 @@
 */
 
 /* 
- * $Id: hci_core.h,v 1.11 2001/08/05 06:02:15 maxk Exp $ 
+ * $Id: hci_core.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $ 
  */
 
 #ifndef __HCI_CORE_H

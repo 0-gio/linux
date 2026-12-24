@@ -22,7 +22,7 @@
 #define _HOSTS_H
 
 /*
-    $Header: /vger/u4/cvs/linux/drivers/scsi/hosts.h,v 1.6 1997/01/19 23:07:13 davem Exp $
+    $Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/scsi/hosts.h,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $
 */
 
 #include <linux/config.h>

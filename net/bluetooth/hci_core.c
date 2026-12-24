@@ -25,7 +25,7 @@
 /*
  * BlueZ HCI Core.
  *
- * $Id: hci_core.c,v 1.22 2001/08/03 04:19:50 maxk Exp $
+ * $Id: hci_core.c,v 1.1.1.1 2003/06/23 22:18:44 jharrell Exp $
  */
 
 #include <linux/config.h>

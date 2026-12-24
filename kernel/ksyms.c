@@ -48,6 +48,9 @@
 #include <linux/completion.h>
 #include <linux/seq_file.h>
 #include <asm/checksum.h>
+#ifdef CONFIG_ILATENCY
+#include <linux/ilatency.h>
+#endif
 
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
@@ -56,12 +59,16 @@
 #include <linux/kmod.h>
 #endif
 
+#ifdef CONFIG_TI_CUSTOM_SYS_CALLS
+#include <linux/tisyscust.h>
+#endif
+
 extern void set_device_ro(kdev_t dev,int flag);
 
 extern void *sys_call_table;
 
 extern struct timezone sys_tz;
-extern int request_dma(unsigned int dmanr, char * deviceID);
+extern int request_dma(unsigned int dmanr, const char * deviceID);
 extern void free_dma(unsigned int dmanr);
 extern spinlock_t dma_spin_lock;
 
@@ -105,7 +112,14 @@ EXPORT_SYMBOL(kmem_cache_destroy);
 EXPORT_SYMBOL(kmem_cache_shrink);
 EXPORT_SYMBOL(kmem_cache_alloc);
 EXPORT_SYMBOL(kmem_cache_free);
+#if defined (CONFIG_AVM_MEM_MONITORING)
+EXPORT_SYMBOL(kmem_alloc_read_proc);
+EXPORT_SYMBOL(kmem_alloc_notify);
+EXPORT_SYMBOL(kmem_free_notify);
+EXPORT_SYMBOL(kmalloc0);
+#else
 EXPORT_SYMBOL(kmalloc);
+#endif
 EXPORT_SYMBOL(kfree);
 EXPORT_SYMBOL(vfree);
 EXPORT_SYMBOL(__vmalloc);
@@ -205,6 +219,7 @@ EXPORT_SYMBOL(block_write_full_page);
 EXPORT_SYMBOL(block_read_full_page);
 EXPORT_SYMBOL(block_prepare_write);
 EXPORT_SYMBOL(block_sync_page);
+EXPORT_SYMBOL(generic_cont_expand);
 EXPORT_SYMBOL(cont_prepare_write);
 EXPORT_SYMBOL(generic_commit_write);
 EXPORT_SYMBOL(block_truncate_page);
@@ -407,9 +422,11 @@ EXPORT_SYMBOL(brw_kiovec);
 EXPORT_SYMBOL(kiobuf_wait_for_io);
 
 /* dma handling */
+#ifdef CONFIG_GENERIC_ISA_DMA
 EXPORT_SYMBOL(request_dma);
 EXPORT_SYMBOL(free_dma);
 EXPORT_SYMBOL(dma_spin_lock);
+#endif
 #ifdef HAVE_DISABLE_HLT
 EXPORT_SYMBOL(disable_hlt);
 EXPORT_SYMBOL(enable_hlt);
@@ -436,8 +453,21 @@ EXPORT_SYMBOL(sleep_on_timeout);
 EXPORT_SYMBOL(interruptible_sleep_on);
 EXPORT_SYMBOL(interruptible_sleep_on_timeout);
 EXPORT_SYMBOL(schedule);
+#ifdef CONFIG_ILATENCY
+EXPORT_SYMBOL(intr_sti);
+EXPORT_SYMBOL(intr_cli);
+EXPORT_SYMBOL(intr_restore_flags); 
+#endif
+#ifdef CONFIG_PREEMPT
+EXPORT_SYMBOL(preempt_schedule);
+#endif
+#ifdef CONFIG_PREEMPT_TIMES
+EXPORT_SYMBOL(latency_start);
+EXPORT_SYMBOL(latency_end);
+EXPORT_SYMBOL(latency_check);
+#endif
 EXPORT_SYMBOL(schedule_timeout);
-EXPORT_SYMBOL(jiffies);
+EXPORT_SYMBOL(jiffies_64);
 EXPORT_SYMBOL(xtime);
 EXPORT_SYMBOL(do_gettimeofday);
 EXPORT_SYMBOL(do_settimeofday);
@@ -483,6 +513,11 @@ EXPORT_SYMBOL(seq_open);
 EXPORT_SYMBOL(seq_release);
 EXPORT_SYMBOL(seq_read);
 EXPORT_SYMBOL(seq_lseek);
+#if 1 // Olivier : ugly, I know ...
+asmlinkage int sys_socket(int family, int type, int protocol);
+EXPORT_SYMBOL(sys_socket);
+#endif
+
 
 /* Program loader interfaces */
 EXPORT_SYMBOL(setup_arg_pages);
@@ -559,3 +594,9 @@ EXPORT_SYMBOL(init_task_union);
 
 EXPORT_SYMBOL(tasklist_lock);
 EXPORT_SYMBOL(pidhash);
+
+
+#ifdef CONFIG_TI_CUSTOM_SYS_CALLS
+/* TI custom syscall */
+EXPORT_SYMBOL(ti_syscalls);
+#endif

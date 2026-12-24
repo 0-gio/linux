@@ -27,18 +27,24 @@ isdn-objs				+= $(isdn-objs-y)
 
 # Each configuration option enables a list of files.
 
-obj-$(CONFIG_ISDN)			+= isdn.o
+# isdn.o brauchen wir nicht, wenn wir nur CAPI machen
+# obj-$(CONFIG_ISDN)			+= isdn.o
+
 obj-$(CONFIG_ISDN_PPP_BSDCOMP)		+= isdn_bsdcomp.o
 
 # Object files in subdirectories
 
-mod-subdirs				:= avmb1 eicon
+mod-subdirs				:= avmb1 eicon fcclassic
+# mod-subdirs				:= avmb1 eicon 
 subdir-$(CONFIG_ISDN_DIVERSION)		+= divert
 subdir-$(CONFIG_ISDN_DRV_HISAX)		+= hisax
 subdir-$(CONFIG_ISDN_DRV_ICN)		+= icn
 subdir-$(CONFIG_ISDN_DRV_PCBIT)		+= pcbit
 subdir-$(CONFIG_ISDN_DRV_SC)		+= sc
-subdir-$(CONFIG_ISDN_CAPI)		+= avmb1
+subdir-$(CONFIG_ISDN_CAPI)		    += avmb1
+
+subdir-$(CONFIG_ISDN_CAPI_FCCLASSIC)    += fcclassic
+subdir-$(CONFIG_ISDN_CAPI_ISDN_NT)      += isdn-nt
 subdir-$(CONFIG_ISDN_DRV_LOOP)		+= isdnloop
 subdir-$(CONFIG_ISDN_DRV_ACT2000)	+= act2000
 subdir-$(CONFIG_ISDN_DRV_EICON)		+= eicon

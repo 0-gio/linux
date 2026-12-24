@@ -23,7 +23,7 @@
 */
 
 /*
- *  $Id: bluetooth.h,v 1.6 2001/08/03 04:19:49 maxk Exp $
+ *  $Id: bluetooth.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  */
 
 #ifndef __BLUETOOTH_H

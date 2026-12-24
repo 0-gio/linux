@@ -23,7 +23,7 @@
 */
 
 /*
- *  $Id: l2cap.h,v 1.5 2001/06/14 21:28:26 maxk Exp $
+ *  $Id: l2cap.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  */
 
 #ifndef __L2CAP_H

@@ -25,7 +25,7 @@
 /*
  * BlueZ Bluetooth address family and sockets.
  *
- * $Id: af_bluetooth.c,v 1.4 2001/07/05 18:42:44 maxk Exp $
+ * $Id: af_bluetooth.c,v 1.1.1.1 2003/06/23 22:18:44 jharrell Exp $
  */
 #define VERSION "1.1"
 

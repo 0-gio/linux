@@ -25,7 +25,7 @@
 /*
  * BlueZ HCI virtual device driver.
  *
- * $Id: hci_vhci.c,v 1.3 2001/08/03 04:19:50 maxk Exp $ 
+ * $Id: hci_vhci.c,v 1.1.1.1 2003/06/23 22:18:25 jharrell Exp $ 
  */
 #define VERSION "1.0"
 

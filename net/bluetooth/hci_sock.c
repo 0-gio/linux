@@ -25,7 +25,7 @@
 /*
  * BlueZ HCI socket layer.
  *
- * $Id: hci_sock.c,v 1.9 2001/08/05 06:02:16 maxk Exp $
+ * $Id: hci_sock.c,v 1.1.1.1 2003/06/23 22:18:44 jharrell Exp $
  */
 
 #include <linux/config.h>
