@@ -7,6 +7,10 @@
  * Based on code from fs/super.c, copyright Linus Torvalds and others.
  * Heavily rewritten.
  */
+/*
+ * Includes Intel Corporation's changes dated: 2019.
+ * Changed portions - Copyright 2019, Intel Corporation.
+ */
 
 #include <linux/syscalls.h>
 #include <linux/export.h>
@@ -3250,6 +3254,10 @@ static char *copy_mount_string(const void __user *data)
 	return data ? strndup_user(data, PATH_MAX) : NULL;
 }
 
+#ifdef CONFIG_INTEL_MOUNT_EXEC_DISABLED
+int mount_exec_disabled = 0;
+#endif
+
 /*
  * Flags is a 32-bit value that allows up to 31 non-fs dependent flags to
  * be given to the mount() call (ie: read-only, no-dev, no-suid etc).
@@ -3298,6 +3306,12 @@ int path_mount(const char *dev_name, struct path *path,
 		mnt_flags |= MNT_NOSUID;
 	if (flags & MS_NODEV)
 		mnt_flags |= MNT_NODEV;
+#ifdef CONFIG_INTEL_MOUNT_EXEC_DISABLED
+	if (!(flags & MS_NOEXEC) && mount_exec_disabled)
+	{
+		return -EPERM;
+	}
+#endif
 	if (flags & MS_NOEXEC)
 		mnt_flags |= MNT_NOEXEC;
 	if (flags & MS_NOATIME)

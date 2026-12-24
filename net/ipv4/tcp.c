@@ -269,6 +269,8 @@
 #include <linux/static_key.h>
 #include <linux/btf.h>
 
+#include <asm/ioctls.h>
+
 #include <net/icmp.h>
 #include <net/inet_common.h>
 #include <net/tcp.h>
@@ -278,7 +280,6 @@
 #include <net/sock.h>
 
 #include <linux/uaccess.h>
-#include <asm/ioctls.h>
 #include <net/busy_poll.h>
 
 /* Track pending CMSGs. */

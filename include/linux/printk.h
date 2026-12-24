@@ -228,8 +228,9 @@ static inline int printk_ratelimit(void)
 {
 	return 0;
 }
-static inline bool printk_timed_ratelimit(unsigned long *caller_jiffies,
-					  unsigned int interval_msec)
+static inline bool printk_timed_ratelimit(
+			  unsigned long *caller_jiffies,
+			  unsigned int interval_msec)
 {
 	return false;
 }
@@ -709,13 +710,20 @@ extern void print_hex_dump(const char *level, const char *prefix_str,
 			   int prefix_type, int rowsize, int groupsize,
 			   const void *buf, size_t len, bool ascii);
 #else
-static inline void print_hex_dump(const char *level, const char *prefix_str,
-				  int prefix_type, int rowsize, int groupsize,
-				  const void *buf, size_t len, bool ascii)
+static inline void print_hex_dump(const char *level,
+				  const char *prefix_str,
+				  int prefix_type,
+				  int rowsize,
+				  int groupsize,
+				  const void *buf,
+				  size_t len,
+				  bool ascii)
 {
 }
-static inline void print_hex_dump_bytes(const char *prefix_str, int prefix_type,
-					const void *buf, size_t len)
+static inline void print_hex_dump_bytes(const char *prefix_str,
+					int prefix_type,
+					const void *buf,
+					size_t len)
 {
 }
 
