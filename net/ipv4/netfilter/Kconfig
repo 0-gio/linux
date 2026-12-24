@@ -105,6 +105,15 @@ config IP_NF_MATCH_ECN
 	(e.g. when running oldconfig). It selects
 	CONFIG_NETFILTER_XT_MATCH_ECN.
 
+config IP_NF_MATCH_LOG
+	tristate "log match support"
+	depends on NETFILTER_ADVANCED
+	---help---
+	  This option adds a 'log' match, which allows you to record
+	  some info of the packet header to the syslog.
+
+	  To compile it as a module, choose M here.  If unsure, say N.
+
 config IP_NF_MATCH_RPFILTER
 	tristate '"rpfilter" reverse path filter match support'
 	depends on NETFILTER_ADVANCED && (IP_NF_MANGLE || IP_NF_RAW)
@@ -193,6 +202,32 @@ config NF_NAT_IPV4
 
 if NF_NAT_IPV4
 
+config IP_NF_TARGET_DNATP2P
+	tristate "DNATP2P target support"
+	depends on NF_NAT
+	depends on NETFILTER_ADVANCED
+	help
+	  DNATP2P is an implementation for P2P need.
+
+	  To compile it as a module, choose M here.  If unsure, say N.
+
+config IP_NF_TARGET_DNAT_PORT_RANGE_ONE_BY_ONE
+	tristate "DNAT target support port range one-by-one"
+	depends on NF_NAT
+	help
+	  Special mode for DNAT target for port range one-by-one.
+
+	  If unsure, say N.
+
+config IP_NF_TARGET_HAIRPIN
+	tristate "HAIRPIN target support"
+	depends on NF_NAT
+	depends on NETFILTER_ADVANCED
+	help
+	  HAIRPIN is an implementation for P2P need.
+
+	  To compile it as a module, choose M here.  If unsure, say N.
+
 config IP_NF_TARGET_MASQUERADE
 	tristate "MASQUERADE target support"
 	default m if NETFILTER_ADVANCED=n
@@ -224,6 +259,31 @@ config IP_NF_TARGET_REDIRECT
 	CONFIG_NETFILTER_XT_TARGET_REDIRECT.
 
 endif
+
+config IP_NF_TARGET_SNATP2P
+	tristate "SNATP2P target support"
+	depends on NF_NAT
+	depends on NETFILTER_ADVANCED
+	help
+	  SNATP2P is an implementation for P2P need.
+
+	  To compile it as a module, choose M here.  If unsure, say N.
+
+config NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE
+	bool  'Always use only one UDP NAT conntrack for a LAN WAN tuple'
+	depends on NF_CONNTRACK && NF_NAT
+	default n
+	help
+	  This option enforces a LAN WAN tuple to use only one UDP conntrack.
+	  In the NAT `Secured' filtering mode, WAN UDP port is ignored.
+	  In the NAT `Open' filtering mode, both WAN IP and WAN UDP port are ignored.
+
+config NF_NAT_CONENAT_FAST_SEARCH
+	bool  'Used for CONENAT searching used port fastly'
+	depends on NF_CONNTRACK && NF_NAT
+	default n
+	help
+	  This option is used for searching used port fastly by conenat.
 
 config NF_NAT_SNMP_BASIC
 	tristate "Basic SNMP-ALG support"

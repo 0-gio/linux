@@ -50,6 +50,7 @@
 #include <linux/module.h>
 #include <net/netfilter/ipv6/nf_defrag_ipv6.h>
 
+extern unsigned int ipv6_ip6frag_not_check_icmp;
 
 struct nf_ct_frag6_skb_cb
 {
@@ -596,6 +597,11 @@ struct sk_buff *nf_ct_frag6_gather(struct sk_buff *skb, u32 user)
 	skb_set_transport_header(clone, fhoff);
 	hdr = ipv6_hdr(clone);
 	fhdr = (struct frag_hdr *)skb_transport_header(clone);
+
+	if ((ipv6_ip6frag_not_check_icmp == 1) && fhdr->nexthdr == NEXTHDR_ICMP) {
+		pr_debug("Do not check ICMP packets");
+		goto ret_orig;
+	}
 
 	local_bh_disable();
 	inet_frag_evictor(&net->nf_frag.frags, &nf_frags, false);

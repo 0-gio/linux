@@ -230,6 +230,17 @@ static int ip6_frag_queue(struct frag_queue *fq, struct sk_buff *skb,
 
 	ecn = ip6_frag_ecn(ipv6_hdr(skb));
 
+	if (net->ipv6.frags.single_max > 0) {
+		if (fq->fragment_count >= net->ipv6.frags.single_max) {
+			goto err;
+		} else {
+			fq->fragment_count++;
+			if (fq->fragment_count == net->ipv6.frags.single_max) {
+				mod_timer(&fq->q.timer, jiffies + net->ipv6.frags.over_single_max_timeout) ;
+			}
+		}
+	}
+
 	if (skb->ip_summed == CHECKSUM_COMPLETE) {
 		const unsigned char *nh = skb_network_header(skb);
 		skb->csum = csum_sub(skb->csum,
@@ -610,6 +621,20 @@ static struct ctl_table ip6_frags_ns_ctl_table[] = {
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec_jiffies,
 	},
+	{
+		.procname       = "ip6frag_single_max",
+		.data           = &init_net.ipv6.frags.single_max,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec
+	},
+	{
+		.procname       = "ip6frag_over_single_max_timeout",
+		.data           = &init_net.ipv6.frags.over_single_max_timeout,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec_jiffies,
+	},
 	{ }
 };
 
@@ -638,6 +663,8 @@ static int __net_init ip6_frags_ns_sysctl_register(struct net *net)
 		table[0].data = &net->ipv6.frags.high_thresh;
 		table[1].data = &net->ipv6.frags.low_thresh;
 		table[2].data = &net->ipv6.frags.timeout;
+		table[3].data = &net->ipv6.frags.single_max;
+		table[4].data = &net->ipv6.frags.over_single_max_timeout;
 
 		/* Don't export sysctls to unprivileged users */
 		if (net->user_ns != &init_user_ns)
@@ -706,6 +733,8 @@ static int __net_init ipv6_frags_init_net(struct net *net)
 	net->ipv6.frags.high_thresh = IPV6_FRAG_HIGH_THRESH;
 	net->ipv6.frags.low_thresh = IPV6_FRAG_LOW_THRESH;
 	net->ipv6.frags.timeout = IPV6_FRAG_TIMEOUT;
+	net->ipv6.frags.single_max = 0;
+	net->ipv6.frags.over_single_max_timeout = IPV6_FRAG_BEYOND_SINGLE_MAX_TIMEOUT;
 
 	inet_frags_init_net(&net->ipv6.frags);
 

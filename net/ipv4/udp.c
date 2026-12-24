@@ -1701,6 +1701,46 @@ static inline int udp4_csum_init(struct sk_buff *skb, struct udphdr *uh,
 	return 0;
 }
 
+#define SSDP_PORT              1900
+int sysctl_udp_ssdp_deliver_all = 0;
+
+/*
+ * Modified from `__udp4_lib_mcast_deliver` and `__udp4_lib_lookup_skb`,
+ * send SSDP UDP port 1900 packet to all UPnP related sockets.
+ */
+static int udp_v4_ssdp_deliver(struct net *net, struct sk_buff *skb,
+		struct udp_table *udptable)
+{
+	struct sock *sk, *sk_prev;
+	struct hlist_nulls_node *node;
+	unsigned short hnum = ntohs(SSDP_PORT);
+	unsigned int slot = udp_hashfn(net, hnum, udptable->mask);
+	struct udp_hslot *hslot = &udptable->hash[slot];
+
+	sk_prev = NULL;
+	spin_lock(&hslot->lock);
+
+	sk_nulls_for_each_rcu(sk, node, &hslot->head) {
+		if (net_eq(sock_net(sk), net) && sk->sk_hash == SSDP_PORT &&
+				!ipv6_only_sock(sk)) {
+			/* printk("Found a socket %p with SSDP port!\n", sk); */
+
+			if (sk_prev != NULL) {
+				struct sk_buff *nskb = skb_clone(skb, GFP_ATOMIC);
+				if (nskb && udp_queue_rcv_skb(sk_prev, nskb) > 0)
+					kfree_skb(nskb);
+			}
+			sk_prev = sk;
+		}
+	}
+	if (sk_prev == NULL || udp_queue_rcv_skb(sk_prev, skb) > 0)
+		kfree_skb(skb);
+
+	spin_unlock(&hslot->lock);
+
+	return 0;
+}
+
 /*
  *	All we need to do is get the socket, and then do a checksum.
  */
@@ -1759,6 +1799,10 @@ int __udp4_lib_rcv(struct sk_buff *skb, struct udp_table *udptable,
 		if (rt->rt_flags & (RTCF_BROADCAST|RTCF_MULTICAST))
 			return __udp4_lib_mcast_deliver(net, skb, uh,
 					saddr, daddr, udptable);
+
+		if ((uh->dest == __constant_htons(SSDP_PORT))
+				&& (sysctl_udp_ssdp_deliver_all != 0))
+			return udp_v4_ssdp_deliver(net, skb, udptable);
 
 		sk = __udp4_lib_lookup_skb(skb, uh->source, uh->dest, udptable);
 	}

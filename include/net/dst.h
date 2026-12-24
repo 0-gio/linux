@@ -61,6 +61,9 @@ struct dst_entry {
 
 	unsigned short		pending_confirm;
 
+#define DST_FIRST_REDIRECTED    0x10000 /* send the first redirect packet
+					   unconditionally. */
+
 	short			error;
 
 	/* A non-zero value of dst->obsolete forces by-hand validation

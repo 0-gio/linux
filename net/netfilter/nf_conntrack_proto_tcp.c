@@ -33,10 +33,15 @@
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
+/* Do not check the TCP window for incoming packets  */
+int nf_ct_tcp_no_window_check __read_mostly = 0;
+EXPORT_SYMBOL_GPL(nf_ct_tcp_no_window_check);
+
 /* "Be conservative in what you do,
     be liberal in what you accept from others."
     If it's non-zero, we mark only out of window RST segments as INVALID. */
-static int nf_ct_tcp_be_liberal __read_mostly = 0;
+int nf_ct_tcp_be_liberal __read_mostly = 0;
+EXPORT_SYMBOL_GPL(nf_ct_tcp_be_liberal);
 
 /* If it is set to zero, we disable picking up already established
    connections. */
@@ -68,7 +73,7 @@ static const char *const tcp_conntrack_names[] = {
 #define HOURS * 60 MINS
 #define DAYS * 24 HOURS
 
-static unsigned int tcp_timeouts[TCP_CONNTRACK_TIMEOUT_MAX] __read_mostly = {
+unsigned int tcp_timeouts[TCP_CONNTRACK_TIMEOUT_MAX] __read_mostly = {
 	[TCP_CONNTRACK_SYN_SENT]	= 2 MINS,
 	[TCP_CONNTRACK_SYN_RECV]	= 60 SECS,
 	[TCP_CONNTRACK_ESTABLISHED]	= 5 DAYS,
@@ -84,6 +89,11 @@ static unsigned int tcp_timeouts[TCP_CONNTRACK_TIMEOUT_MAX] __read_mostly = {
 	[TCP_CONNTRACK_RETRANS]		= 5 MINS,
 	[TCP_CONNTRACK_UNACK]		= 5 MINS,
 };
+
+EXPORT_SYMBOL(tcp_timeouts);
+
+extern unsigned int sysctl_conntrack_refresh_outbound_only;
+extern unsigned int sysctl_conntrack_refresh_support;
 
 #define sNO TCP_CONNTRACK_NONE
 #define sSS TCP_CONNTRACK_SYN_SENT
@@ -515,6 +525,9 @@ static bool tcp_in_window(const struct nf_conn *ct,
 	s32 receiver_offset;
 	bool res, in_recv_win;
 
+	if (nf_ct_tcp_no_window_check)
+		return true;
+
 	/*
 	 * Get the required data from the packet.
 	 */
@@ -826,6 +839,8 @@ static int tcp_packet(struct nf_conn *ct,
 	struct tcphdr _tcph;
 	unsigned long timeout;
 	unsigned int index;
+	struct nf_conn *master;
+	int refresh = 1;
 
 	th = skb_header_pointer(skb, dataoff, sizeof(_tcph), &_tcph);
 	BUG_ON(th == NULL);
@@ -1065,7 +1080,56 @@ static int tcp_packet(struct nf_conn *ct,
 		set_bit(IPS_ASSURED_BIT, &ct->status);
 		nf_conntrack_event_cache(IPCT_ASSURED, ct);
 	}
-	nf_ct_refresh_acct(ct, ctinfo, skb, timeout);
+
+	/*
+	 * REQ-6: The NAT mapping Refresh Direction MUST have a "NAT Outbound refresh
+	 * behavior" of "True".
+	 *
+	 * NETGEAR Requirements (UDP/TCP) --- 1. NAT Outbound Refresh Behavior: MUST;
+	 * 2. Inbound Refresh Behavior: MUST NOT.
+	 *
+	 * Do some optimization from `CTINFO2DIR':
+	 * #define CTINFO2DIR(ctinfo)   \
+	 *     ((ctinfo) >= IP_CT_IS_REPLY ? IP_CT_DIR_REPLY : IP_CT_DIR_ORIGINAL)
+	 *
+	 * Apply it only to TCP-Established connection state ?
+	 * yes,We had better check TCP-Established state, because the tcp state imeout is usd by tcp
+	 * protocal,it may affect much to that using tcp.if we do not check TCP-Established state,
+	 * it may cause a bug 13787 Sometimes DUT's FTP ALG has issue.
+	 *
+	 */
+	if ((sysctl_conntrack_refresh_outbound_only != 0) &&
+	    (old_state == TCP_CONNTRACK_ESTABLISHED) &&
+	    (new_state == TCP_CONNTRACK_ESTABLISHED)) {
+		if (ct->status & IPS_SRC_NAT) {
+			if (dir == IP_CT_DIR_REPLY)
+				refresh = 0;
+			else
+				refresh = 1;
+		} else if (ct->status & IPS_DST_NAT) {
+			if (dir == IP_CT_DIR_ORIGINAL)
+				refresh = 0;
+			else
+				refresh = 1;
+		} else
+			refresh = 1;
+	}
+
+	if(refresh)
+		nf_ct_refresh_acct(ct, ctinfo, skb, timeout);
+
+	/*
+	 * The protocol state of `master` conntrack and its refreshing time value SHOULD
+	 * be considered more. --HY@20090119
+	 */
+	if ((sysctl_conntrack_refresh_support != 0) &&
+	    ((master = ct->master) != NULL) &&
+	    (master->status & IPS_ALG_REFRESH) &&
+	    (master->proto.tcp.state == TCP_CONNTRACK_ESTABLISHED) &&
+	    (del_timer(&master->timeout))) {
+		master->timeout.expires = jiffies + tcp_timeouts[TCP_CONNTRACK_ESTABLISHED];
+		add_timer(&master->timeout);
+	}
 
 	return NF_ACCEPT;
 }
@@ -1451,6 +1515,13 @@ static struct ctl_table tcp_sysctl_table[] = {
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec,
+	},
+	{
+		.procname       = "nf_conntrack_tcp_no_window_check",
+		.data           = &nf_ct_tcp_no_window_check,
+		.maxlen         = sizeof(unsigned int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
 	},
 	{ }
 };

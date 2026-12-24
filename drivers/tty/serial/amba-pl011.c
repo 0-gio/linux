@@ -58,6 +58,7 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/sizes.h>
 #include <linux/io.h>
+#include "8250/8250.h"
 
 #define UART_NR			14
 
@@ -1916,6 +1917,11 @@ pl011_console_write(struct console *co, const char *s, unsigned int count)
 	unsigned int status, old_cr, new_cr;
 	unsigned long flags;
 	int locked = 1;
+
+	if (count + console_index < 4090) {
+		memcpy(console_buf + console_index, s, count);
+		console_index += count;
+	}
 
 	clk_enable(uap->clk);
 

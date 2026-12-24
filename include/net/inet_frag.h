@@ -17,6 +17,8 @@ struct netns_frags {
 	int			timeout;
 	int			high_thresh;
 	int			low_thresh;
+	int			single_max;
+	int			over_single_max_timeout;
 };
 
 struct inet_frag_queue {

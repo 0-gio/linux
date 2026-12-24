@@ -427,6 +427,7 @@ void transfer_pid(struct task_struct *old, struct task_struct *new,
 	new->pids[type].pid = old->pids[type].pid;
 	hlist_replace_rcu(&old->pids[type].node, &new->pids[type].node);
 }
+EXPORT_SYMBOL(find_task_by_vpid);
 
 struct task_struct *pid_task(struct pid *pid, enum pid_type type)
 {
@@ -452,6 +453,7 @@ struct task_struct *find_task_by_pid_ns(pid_t nr, struct pid_namespace *ns)
 			   " protection");
 	return pid_task(find_pid_ns(nr, ns), PIDTYPE_PID);
 }
+EXPORT_SYMBOL(find_task_by_pid_ns);
 
 struct task_struct *find_task_by_vpid(pid_t vnr)
 {

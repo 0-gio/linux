@@ -14,6 +14,9 @@
 #include <linux/serial_8250.h>
 #include <linux/dmaengine.h>
 
+extern char console_buf[4090];
+extern int console_index;
+
 struct uart_8250_dma {
 	dma_filter_fn		fn;
 	void			*rx_param;

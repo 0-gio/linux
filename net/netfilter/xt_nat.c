@@ -64,11 +64,48 @@ xt_dnat_target_v0(struct sk_buff *skb, const struct xt_action_param *par)
 	enum ip_conntrack_info ctinfo;
 	struct nf_conn *ct;
 
+#ifdef CONFIG_IP_NF_TARGET_DNAT_PORT_RANGE_ONE_BY_ONE
+	const struct nf_nat_ipv4_range *orig_range = &mr->range[0];
+        struct nf_nat_ipv4_multi_range_compat tmp_mr;
+        struct nf_nat_ipv4_multi_range_compat *tmp_mr_ptr;
+        /* Use host order for calculation */
+        u_int16_t add_num, new_port;
+
+        tmp_mr_ptr = &tmp_mr;
+        memcpy(tmp_mr_ptr, mr, sizeof(struct nf_nat_ipv4_multi_range_compat));
+#endif
+
 	ct = nf_ct_get(skb, &ctinfo);
 	NF_CT_ASSERT(ct != NULL &&
 		     (ctinfo == IP_CT_NEW || ctinfo == IP_CT_RELATED));
 
+#ifdef CONFIG_IP_NF_TARGET_DNAT_PORT_RANGE_ONE_BY_ONE
+        if (orig_range->flags & IP_NAT_RANGE_PORT_RANGE_ONE_BY_ONE) {
+                /* Get original port, and calculate num added to make port correspond one by one */
+                add_num = ntohs(ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.u.all) -
+                          ntohs(orig_range->port_forwarding_external_starting_port);
+                new_port = ntohs(orig_range->min.all) + add_num;
+
+                tmp_mr_ptr->range[0].min.all = tmp_mr_ptr->range[0].max.all = htons(new_port);
+		if (net_ratelimit()) {
+			printk("[LAN access from remote] from %u.%u.%u.%u:%u to %u.%u.%u.%u:%u\n",
+				NIPQUAD(ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u3),
+				ntohs(ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u.all),
+				NIPQUAD(orig_range->min_ip), new_port);
+		}
+        }
+
+	xt_nat_convert_range(&range, &tmp_mr_ptr->range[0]);
+#else
 	xt_nat_convert_range(&range, &mr->range[0]);
+#endif
+
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+	/* The session is initiated from outside (WAN), it matches a
+	 * Port Forwarding, or UPnP Port Mapping rule. -- [DNAT]*/
+	ct->status |= IPS_NAT_STATIC_HIGH_PRIORITY;
+#endif
+
 	return nf_nat_setup_info(ct, &range, NF_NAT_MANIP_DST);
 }
 

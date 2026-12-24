@@ -577,3 +577,5 @@ static inline struct i2c_adapter *of_find_i2c_adapter_by_node(struct device_node
 #endif /* CONFIG_OF */
 
 #endif /* _LINUX_I2C_H */
+extern int tlc59208f_config(u8 port_gpio ,u8 port_val);
+extern int tlc59208f_reg_init(char mode1, char mode2, char out0, char out1);

@@ -26,6 +26,7 @@
 #include "bus.h"
 
 #define to_mmc_driver(d)	container_of(d, struct mmc_driver, drv)
+static struct mmc_driver * mmc_test_drv;
 
 static ssize_t type_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
@@ -110,7 +111,9 @@ static int mmc_bus_probe(struct device *dev)
 {
 	struct mmc_driver *drv = to_mmc_driver(dev->driver);
 	struct mmc_card *card = mmc_dev_to_card(dev);
-
+	
+	mmc_test_drv->probe(card);
+	printk("debug mmc_bus_probe\n");
 	return drv->probe(card);
 }
 
@@ -245,6 +248,9 @@ void mmc_unregister_bus(void)
  */
 int mmc_register_driver(struct mmc_driver *drv)
 {
+	printk("debug defined config_mmc_test in mmc_register_driver\n");
+	if(!strcmp(drv->drv.name,"mmc_test"))
+		mmc_test_drv=drv;
 	drv->drv.bus = &mmc_bus_type;
 	return driver_register(&drv->drv);
 }

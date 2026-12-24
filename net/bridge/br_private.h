@@ -19,6 +19,7 @@
 #include <linux/u64_stats_sync.h>
 #include <net/route.h>
 #include <linux/if_vlan.h>
+#include <linux/export.h>
 
 #define BR_HASH_BITS 8
 #define BR_HASH_SIZE (1 << BR_HASH_BITS)
@@ -39,6 +40,7 @@
 /* Path to usermode spanning tree program */
 #define BR_STP_PROG	"/sbin/bridge-stp"
 
+#define BR_ACL_HASH_SIZE 64
 typedef struct bridge_id bridge_id;
 typedef struct mac_addr mac_addr;
 typedef __u16 port_id;
@@ -167,13 +169,6 @@ struct net_bridge_port
 	struct rcu_head			rcu;
 
 	unsigned long 			flags;
-#define BR_HAIRPIN_MODE		0x00000001
-#define BR_BPDU_GUARD           0x00000002
-#define BR_ROOT_BLOCK		0x00000004
-#define BR_MULTICAST_FAST_LEAVE	0x00000008
-#define BR_ADMIN_COST		0x00000010
-#define BR_LEARNING		0x00000020
-#define BR_FLOOD		0x00000040
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	struct bridge_mcast_query	ip4_query;
@@ -294,6 +289,18 @@ struct net_bridge
 	u8				vlan_enabled;
 	struct net_port_vlans __rcu	*vlan_info;
 #endif
+#ifdef CONFIG_BRIDGE_NETGEAR_ACL
+        unsigned char                   acl_enabled; /* 1 if enable, 0 if disable */
+        /*
+         * acl_type
+         * 1 if new device allowed by default (means only block the device in acl_hash),
+         * 0 if new device blocked by default (means only allow the device in acl_hash)
+         */
+        unsigned char                   acl_type;
+        unsigned char                   acl_debug;
+        struct hlist_head               acl_hash[BR_ACL_HASH_SIZE]; /* mac address of the devices that are blocked/allowed*/
+        spinlock_t                      acl_hash_lock;
+#endif
 };
 
 struct br_input_skb_cb {
@@ -302,6 +309,7 @@ struct br_input_skb_cb {
 	int igmp;
 	int mrouters_only;
 #endif
+	bool proxyarp_replied;
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
 	bool vlan_filtered;
 #endif
@@ -370,6 +378,18 @@ static inline void br_netpoll_disable(struct net_bridge_port *p)
 }
 #endif
 
+#ifdef CONFIG_BRIDGE_NETGEAR_ACL
+/* br_acl.c */
+#define ACL_CHECK_SRC  0x01
+#define ACL_CHECK_DST  0x02
+extern void br_acl_init(void);
+extern void br_acl_fini(void);
+extern void br_acl_cleanup(struct net_bridge *br);
+extern int br_acl_insert(struct net_bridge *br, const unsigned char *addr);
+extern int br_acl_should_pass(struct net_bridge *br, struct sk_buff *skb, int type);
+extern void br_acl_debug_onoff(struct net_bridge *br, int onoff);
+#endif
+
 /* br_fdb.c */
 int br_fdb_init(void);
 void br_fdb_fini(void);
@@ -420,6 +440,7 @@ netdev_features_t br_features_recompute(struct net_bridge *br,
 					netdev_features_t features);
 
 /* br_input.c */
+int br_pass_frame_up(struct sk_buff *skb);
 int br_handle_frame_finish(struct sk_buff *skb);
 rx_handler_result_t br_handle_frame(struct sk_buff **pskb);
 
@@ -726,14 +747,28 @@ static inline u16 br_get_pvid(const struct net_port_vlans *v)
 
 /* br_netfilter.c */
 #ifdef CONFIG_BRIDGE_NETFILTER
+extern int brnf_call_ebtables;
 int br_netfilter_init(void);
 void br_netfilter_fini(void);
 void br_netfilter_rtable_init(struct net_bridge *);
+bool br_netfilter_run_hooks(void);
 #else
 #define br_netfilter_init()	(0)
 #define br_netfilter_fini()	do { } while (0)
 #define br_netfilter_rtable_init(x)
+#define br_netfilter_run_hooks()	false
 #endif
+
+static inline int
+BR_HOOK(uint8_t pf, unsigned int hook, struct sk_buff *skb,
+	struct net_device *in, struct net_device *out,
+	int (*okfn)(struct sk_buff *))
+{
+	if (!br_netfilter_run_hooks())
+		return okfn(skb);
+
+	return NF_HOOK(pf, hook, skb, in, out, okfn);
+}
 
 /* br_stp.c */
 void br_log_state(const struct net_bridge_port *p);
@@ -802,5 +837,75 @@ static inline int br_sysfs_renameif(struct net_bridge_port *p) { return 0; }
 static inline int br_sysfs_addbr(struct net_device *dev) { return 0; }
 static inline void br_sysfs_delbr(struct net_device *dev) { return; }
 #endif /* CONFIG_SYSFS */
+
+#ifdef CONFIG_DNI_MCAST_TO_UNICAST
+#define MCAST_ENTRY_SIZE 10
+#define MAX_CLEAN_COUNT 4
+#define MAX_SOURCE_SIZE 8
+#define BR_PROC_MCAST_NAME "mcast"
+#define BR_IGMP_SNOOP_NAME "igmpsnoop"
+#define BR_MCAST_SET_NAME "mcast_set"
+#define MULTICAST_MAC(mac)       ((mac[0]==0x01)&&(mac[1]==0x00)&&(mac[2]==0x5e))
+#define INSERT_TO_TAIL(X, Y, Z)  do{ \
+      Z=X; \
+      while (Z->next)  \
+              Z = Z->next; \
+      Z->next = Y; \
+      } while(0)
+
+struct __mac_cache
+{
+      unsigned char valid;
+      unsigned char count;
+      unsigned char mac[6];
+      unsigned long sip;
+      struct net_device *dev;
+};
+
+struct source_set
+{
+      unsigned short num;
+      unsigned short mode;
+      unsigned long sip[MAX_SOURCE_SIZE];
+};
+
+struct __mgroup_mbr_list
+{
+      unsigned char mac[6];
+      char noused[2]; // just for aligned
+      unsigned long sip;
+      struct source_set set;
+      struct net_device *dev;
+      struct __mgroup_mbr_list *next;
+};
+
+struct __mgroup_list
+{
+      unsigned long gip;
+      struct __mgroup_mbr_list *member;
+      struct __mgroup_list *next;
+};
+extern struct __mac_cache mac_cache[MCAST_ENTRY_SIZE];
+extern int igmp_snoop_enable;
+extern struct __mgroup_list *mhead;
+
+void proc_mcast_entry(char cmd, unsigned long ip ,unsigned long gip);
+int mcast_set_read( char *page, char **start, off_t off,
+                                int count, int *eof, void *data );
+ssize_t mcast_set_write( struct file *filp, const char __user *buff,
+                                         unsigned long len, void *data );
+unsigned long a2n(char *addr);
+#endif
+
+#define __br_get(__hook, __default, __args ...) \
+		(__hook ? (__hook(__args)) : (__default))
+
+static inline void __br_notify(int group, int type, const void *data)
+{
+	br_notify_hook_t *notify_hook = rcu_dereference(br_notify_hook);
+
+	if (notify_hook)
+		notify_hook(group, type, data);
+}
 
 #endif

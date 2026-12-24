@@ -47,6 +47,7 @@
 #include <net/netfilter/nf_conntrack_zones.h>
 #include <net/netfilter/nf_conntrack_timestamp.h>
 #include <net/netfilter/nf_conntrack_timeout.h>
+#include <net/netfilter/nf_conntrack_dscpremark_ext.h>
 #include <net/netfilter/nf_conntrack_labels.h>
 #include <net/netfilter/nf_conntrack_synproxy.h>
 #include <net/netfilter/nf_nat.h>
@@ -62,6 +63,8 @@ EXPORT_SYMBOL_GPL(nfnetlink_parse_nat_setup_hook);
 
 DEFINE_SPINLOCK(nf_conntrack_lock);
 EXPORT_SYMBOL_GPL(nf_conntrack_lock);
+spinlock_t *nf_conntrack_lock_for_conenat;
+EXPORT_SYMBOL(nf_conntrack_lock_for_conenat);
 
 unsigned int nf_conntrack_htable_size __read_mostly;
 EXPORT_SYMBOL_GPL(nf_conntrack_htable_size);
@@ -74,6 +77,111 @@ EXPORT_PER_CPU_SYMBOL(nf_conntrack_untracked);
 
 unsigned int nf_conntrack_hash_rnd __read_mostly;
 EXPORT_SYMBOL_GPL(nf_conntrack_hash_rnd);
+
+extern unsigned int sysctl_nat_filtering_behavior;
+
+#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
+#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
+struct hlist_nulls_head *single_udp_ct_hash;
+EXPORT_SYMBOL(single_udp_ct_hash);
+#endif
+
+#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
+struct hlist_nulls_head *conenat_ct_hash;
+EXPORT_SYMBOL(conenat_ct_hash);
+#endif
+#endif
+
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+static unsigned long *tcp_high_prio_port_table;
+static unsigned long *udp_high_prio_port_table;
+
+#define PORT_TCP        (1 << 0)
+#define PORT_UDP        (1 << 1)
+#define PORT_BOTH       (PORT_TCP | PORT_UDP)
+
+#if 0
+#define NAT_LAN_DEBUGP printk
+#else
+#define NAT_LAN_DEBUGP(format, args...)
+#endif
+
+struct high_port_item
+{
+	char *name;
+
+	__u16 start, end;
+
+	unsigned int proto;
+};
+
+struct high_port_item ports_table[] = {
+	/* The session is initiated from the inside and its destination TCP/UDP
+	 * port number is below 1024 (i.e. 1 ~ 1023). */
+	{ "Well Known Port", 1, 1023, PORT_BOTH },
+
+	{ "PPTP", 1723, 1723, PORT_TCP },
+	{ "L2TP", 1701, 1701, PORT_UDP },
+	{ "H.323",1720, 1720, PORT_TCP },
+	{ "SIP",  5060, 5060, PORT_BOTH },
+	{ "AIM",  5190, 5190, PORT_BOTH },
+
+	{ "NetMeeting", 389, 389, PORT_TCP },
+	{ "NetMeeting", 522, 522, PORT_TCP },
+	{ "NetMeeting", 1503, 1503, PORT_TCP },
+	{ "NetMeeting", 1720, 1720, PORT_TCP },
+	{ "NetMeeting", 1731, 1731, PORT_TCP },
+
+	{ "Yahoo Messenger instant messenging", 5050, 5050, PORT_TCP },
+	{ "Yahoo Messenger voice chat", 5000, 5010, PORT_BOTH },
+	{ "Yahoo Messenger video(Webcams)",     5100, 5100, PORT_BOTH },
+
+	{ "MSN instant messenging", 1863, 1863, PORT_TCP },
+	{ "MSN Whiteboard and Application Sharing", 1503, 1503, PORT_BOTH },
+	{ "MSN voice (computer to phone)", 2001, 2120, PORT_UDP },
+	{ "MSN voice (computer to phone)", 6801, 6801, PORT_UDP },
+	{ "MSN voice (computer to phone)", 6901, 6901, PORT_UDP },
+	{ "MSN file transfers", 6891, 6900, PORT_TCP },
+	{ "MSN voice communications (computer to computer)", 6901, 6901, PORT_BOTH },
+
+	{ "Skype", 80, 80, PORT_TCP },
+	{ "Skype", 443, 443, PORT_TCP },
+
+	{ "Starcraft", 6112, 6112, PORT_BOTH },
+	{ "Kazaa", 1214, 1214, PORT_TCP },
+	{ "Gnutella", 6346, 6347, PORT_BOTH },
+
+	{ "BitTorrent", 6881, 6889, PORT_TCP },
+	{ "BitTorrent", 6969, 6969, PORT_TCP },
+
+	{ "QQ Server", 4000, 4000, PORT_TCP },
+	{ "QQ Client", 8000, 8000, PORT_TCP },
+
+
+	{ NULL, 0, 0, 0 } /* The End! */
+};
+
+static void init_high_prio_tables(void)
+{
+	__u16 port;
+	struct high_port_item *item;
+
+	for (item = &ports_table[0]; item->name != NULL; item++) {
+		NAT_LAN_DEBUGP("Adding high priority port %d~%d %s %s %s\n",
+				item->start,
+				item->end,
+				item->name,
+				item->proto & PORT_TCP ? "TCP" : "",
+				item->proto & PORT_UDP ? "UDP" : "");
+		for (port = item->start; port <= item->end; port++) {
+			if (item->proto & PORT_TCP)
+				__set_bit(port, tcp_high_prio_port_table);
+			if (item->proto & PORT_UDP)
+				__set_bit(port, udp_high_prio_port_table);
+		}
+	}
+}
+#endif
 
 static u32 hash_conntrack_raw(const struct nf_conntrack_tuple *tuple, u16 zone)
 {
@@ -219,6 +327,25 @@ destroy_conntrack(struct nf_conntrack *nfct)
 	 * before connection is in the list, so we need to clean here,
 	 * too. */
 	nf_ct_remove_expectations(ct);
+
+#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
+	if(ct->layer7.app_proto)
+		kfree(ct->layer7.app_proto);
+	if(ct->layer7.app_data)
+		kfree(ct->layer7.app_data);
+#endif
+
+#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
+#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
+	if (ct->sudp_hashnode.pprev)
+		hlist_nulls_del_rcu(&ct->sudp_hashnode);
+#endif
+
+#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
+	if (ct->conenat_hashnode.pprev)
+		hlist_nulls_del_rcu(&ct->conenat_hashnode);
+#endif
+#endif
 
 	/* We overload first tuple to link into unconfirmed or dying list.*/
 	BUG_ON(hlist_nulls_unhashed(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode));
@@ -418,6 +545,307 @@ static void __nf_conntrack_hash_insert(struct nf_conn *ct,
 			   &net->ct.hash[repl_hash]);
 }
 
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+/* Outbound refresh idle time is less than or equal to 10 minutes */
+#define HIGH_PRIO_IDLE_TIME     (10 * 60 * HZ)
+
+#define NAT_SESSION_DIFF_NUM    (50)
+
+#define NAT_LAN_HASH_SIZE       (16)
+#define NAT_LAN_HASH_MASK       (NAT_LAN_HASH_SIZE - 1)
+
+static struct nf_conn_lan *nat_lan_max;
+static struct list_head nat_lans[NAT_LAN_HASH_SIZE];
+static struct kmem_cache *nf_ct_natlan_cachep;
+
+static noinline int early_drop(struct net *net, unsigned int hash);
+
+static inline unsigned int nat_lan_hash(__u32 addr)
+{
+	return ntohl(addr) & NAT_LAN_HASH_MASK;
+}
+
+static int ip_ct_nat_lan_insert(struct nf_conn *ct)
+{
+	__u32 addr;
+	unsigned int hash;
+	struct nf_conn_lan *pos, *lan = NULL;
+
+	addr = (ct->status & IPS_SRC_NAT)
+		? ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u3.ip
+		: ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u3.ip;
+	hash = nat_lan_hash(addr);
+
+	list_for_each_entry(pos, &nat_lans[hash], list) {
+		if (pos->addr == addr) {
+			lan = pos;
+			break;
+		}
+	}
+
+	if (lan == NULL) {
+		lan = kmem_cache_alloc(nf_ct_natlan_cachep, GFP_ATOMIC);
+		if (lan == NULL)
+			return 0;
+
+		lan->addr = addr;
+		lan->count = 0;
+		INIT_LIST_HEAD(&lan->low_prio_lru);
+		INIT_LIST_HEAD(&lan->hig_prio);
+		list_add(&lan->list, &nat_lans[hash]);
+	}
+
+	lan->count++;
+	ct->lan_nat = lan;
+	list_add(&ct->lan_hash, (ct->status & IPS_NAT_STATIC_HIGH_PRIORITY)
+				 ? &lan->hig_prio : &lan->low_prio_lru);
+
+	if ((nat_lan_max == NULL) ||
+	    (nat_lan_max != lan && nat_lan_max->count < lan->count)) {
+		NAT_LAN_DEBUGP("%u.%u.%u.%u has the maximum %d NAT sessions!\n",
+				NIPQUAD(lan->addr), lan->count);
+		nat_lan_max = lan;
+	}
+
+	return 1;
+}
+
+static int nf_ct_nat_lan_destroy(struct nf_conn *ct)
+{
+	struct nf_conn_lan *lan;
+
+	if ((lan = ct->lan_nat) == NULL)
+		return 0;
+
+	list_del(&ct->lan_hash);
+
+	if (--lan->count <= 0) {
+		NAT_LAN_DEBUGP("%u.%u.%u.%u has no LAN sessions.\n",
+				NIPQUAD(lan->addr));
+
+		if (nat_lan_max == lan) {
+			NAT_LAN_DEBUGP("%u.%u.%u.%u is the last NAT LAN host!\n",
+					NIPQUAD(lan->addr));
+			nat_lan_max = NULL;
+		}
+
+		list_del(&lan->list);
+		kmem_cache_free(nf_ct_natlan_cachep, lan);
+	} else if (nat_lan_max == lan) {
+		unsigned int i;
+		struct nf_conn_lan *pos;
+
+		for (i = 0; i < NAT_LAN_HASH_SIZE; i++) {
+			list_for_each_entry(pos, &nat_lans[i], list) {
+				if (pos->count > lan->count) {
+					NAT_LAN_DEBUGP("Hello, %u.%u.%u.%u has the maximum "
+							"NAT sessions now!\n", NIPQUAD(pos->addr));
+					nat_lan_max = pos;
+
+					return 1; /* Two for Loops, just return! */
+				}
+			}
+		}
+	}
+
+	return 1;
+}
+
+/*
+ * The rules below are listed from high priority to low priority
+ * (i.e. rule 1 has the highest priority), and an implementation
+ * has to check the rules one by one, from high priority to low
+ * priority, until an applicable one is found.
+ *
+ * 1. If NumNATSessMAX - NumNATSessNEW >= 50, identify the LRU (least
+ * recently used) low-priority session that belongs to LanIPMAX and
+ * replace it with the new session.
+ *
+ * If rule #1 above cannot be applied, it means either
+ *      NumNATSessMAX - NumNATSessNEW < 50
+ * or
+ *      There is no low-priority session belongs to LanIPMAX (i.e. all
+ * of the LanIPMAX's sessions in the NAT mapping table are with
+ * high-priority)
+ *
+ * Then
+ *
+ * 2. If the new session is a high-priority session, identify the LRU
+ * low-priority session that belongs to LanIPNEW and replace it with
+ * the new session. If there is no low-priority session belonging to
+ * LanIPNEW, then the new session cannot be established.
+ *
+ * 3. If the new session is a low-priority session, the new session
+ * cannot be established.
+ */
+static struct nf_conn *find_lru_low_prio_nat(struct nf_conn_lan *lan)
+{
+	struct nf_conn *pos, *ct;
+	extern unsigned int tcp_timeouts[];
+
+	ct = NULL;
+	list_for_each_entry(pos, &lan->hig_prio, lan_hash) {
+		/*  Only TCP ESTABLISHED timeout(1800) larger than HIGH_PRIO_IDLE_TIME(600)
+		 *  So only check IPPROTO_TCP now.*/
+		if (pos->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum == IPPROTO_TCP) {
+			if ((pos->proto.tcp.state == TCP_CONNTRACK_ESTABLISHED) &&
+			    ((pos->timeout.expires - jiffies) < (tcp_timeouts[TCP_CONNTRACK_ESTABLISHED] - HIGH_PRIO_IDLE_TIME))) {
+				ct = pos;
+				goto ret;
+			}
+		}
+	}
+
+	if (list_empty(&lan->low_prio_lru)) {
+		ct = NULL;
+		goto ret;
+	}
+
+	ct = list_entry(lan->low_prio_lru.prev, struct nf_conn, lan_hash);
+
+ret:
+	if (ct == NULL) {
+		NAT_LAN_DEBUGP("No low priority session for %u.%u.%u.%u!\n",
+				NIPQUAD(lan->addr));
+		return ct;
+	}
+
+	if (unlikely(nf_ct_is_dying(ct) || !atomic_inc_not_zero(&ct->ct_general.use)))
+		ct = NULL;
+
+	return ct;
+}
+
+static struct nf_conn *ip_ct_handle_nat_full(struct nf_conn *ct)
+{
+	int count;
+	__u32 addr;
+	unsigned int hash;
+	struct nf_conn_lan *pos, *lan = NULL;
+	struct nf_conn *found_ct = NULL;
+
+	addr = (ct->status & IPS_SRC_NAT)
+		? ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u3.ip
+		: ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u3.ip;
+	hash = nat_lan_hash(addr);
+
+	list_for_each_entry(pos, &nat_lans[hash], list) {
+		if (pos->addr == addr) {
+			lan = pos;
+			break;
+		}
+	}
+
+	if (nat_lan_max != NULL && nat_lan_max != lan) {
+		count = lan != NULL ? lan->count : 0;
+
+		if ((nat_lan_max->count - count >= NAT_SESSION_DIFF_NUM)) {
+			found_ct = find_lru_low_prio_nat(nat_lan_max);
+			if (found_ct)
+				return found_ct;
+		}
+	}
+
+	if ((lan != NULL) && (ct->status & IPS_NAT_STATIC_HIGH_PRIORITY))
+		found_ct = find_lru_low_prio_nat(lan);
+
+	return found_ct;
+}
+
+static int ip_ct_nat_lan_session(struct nf_conn *ct)
+{
+	int high;
+	struct nf_conntrack_tuple *otuple;
+
+	otuple = &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
+	if (otuple->src.l3num != PF_INET || !(ct->status & IPS_NAT_MASK))
+		return 0;
+
+	if (ct->status & IPS_DST_NAT) {
+		/***********************************************************
+		 * For `REDIRECT` target on `NF_IP_PRE_ROUTING`, It also do
+		 * 'IPS_DST_NAT' to change its destination port, but NOT the
+		 * destination IP address:
+		 *
+		 * O: src=10.0.0.1 dst={@10.0.0.2@} sport=3622 dport=3333
+		 * R: src={@10.0.0.2@} dst=10.0.0.1 sport=80 dport=3622
+		 *
+		 * This conntrack is not be treated as an Internet session.
+		 ************************************************************/
+		if (ct->tuplehash[IP_CT_DIR_REPLY].tuple.src.u3.ip == otuple->dst.u3.ip)
+			return 0;
+
+		/* 1. The session matches a Port Triggering rule. */
+		if (ct->status & IPS_TRIGGER)
+			ct->status |= IPS_NAT_STATIC_HIGH_PRIORITY;
+
+		return 1;
+	}
+
+	/****************************************************************
+	 * 2. The session is initiated from the inside and its layer 4
+	 * protocol (i.e. the protocol above the IP) is not TCP or UDP.
+	 *
+	 * 3. The session is initiated from the inside and its destination
+	 * TCP/UDP port number is below 1024 (i.e. 1 ~ 1023).
+	 *
+	 * 4. The session is initiated from the inside and its destination
+	 * TCP/UDP port number is one of the applications in the table.
+	 ****************************************************************/
+	if (otuple->dst.protonum == IPPROTO_TCP)
+		high = test_bit(ntohs(otuple->dst.u.all), tcp_high_prio_port_table);
+	else if (otuple->dst.protonum == IPPROTO_UDP)
+		high = test_bit(ntohs(otuple->dst.u.all), udp_high_prio_port_table);
+	else
+		high = 1;
+
+	if (high)
+		ct->status |= IPS_NAT_STATIC_HIGH_PRIORITY;
+
+	return 1;
+}
+
+static void ip_ct_lru_low_prio_update(struct nf_conn *ct)
+{
+	struct nf_conn_lan *lan;
+
+	if ((ct->status & IPS_NAT_STATIC_HIGH_PRIORITY) ||
+	    (lan = ct->lan_nat) == NULL)
+		return;
+
+	/* Move to head of low_prio_lru, and it will not be replaced by new session soon.
+	 * As in function find_lru_low_prio_nat(), delete form tail of low_prio_lru (low_prio_lru.prev) */
+	list_move(&ct->lan_hash, &lan->low_prio_lru);
+}
+
+/* nat conntrack management */
+static struct nf_conn *nat_conntrack_management(struct nf_conn *ct)
+{
+	struct nf_conn *found_ct = NULL;
+	struct net *net;
+
+	net = nf_ct_net(ct);
+	if (ip_ct_nat_lan_session(ct)) {
+		if (nf_conntrack_max && 
+		    unlikely(atomic_read(&net->ct.count) >= nf_conntrack_max)) {
+			found_ct = ip_ct_handle_nat_full(ct);
+
+			if (found_ct == NULL) {
+				net_warn_ratelimited("Internet sessions full, dropping packet.\n");
+				return ct;
+			}
+		}
+
+		if (ip_ct_nat_lan_insert(ct)) /* No memory if failed! */
+			atomic_inc(&net->ct.count);
+		else
+			found_ct = ct;
+	}
+
+	return found_ct;
+}
+#endif
+
 int
 nf_conntrack_hash_check_insert(struct nf_conn *ct)
 {
@@ -479,6 +907,125 @@ void nf_conntrack_tmpl_insert(struct net *net, struct nf_conn *tmpl)
 }
 EXPORT_SYMBOL_GPL(nf_conntrack_tmpl_insert);
 
+#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
+#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
+u_int32_t single_udp_hash_conntrack(const struct nf_conntrack_tuple *tuple,
+				    const int nat_filtering_behavior)
+{
+	unsigned int size = nf_conntrack_htable_size;
+	unsigned int rnd = nf_conntrack_hash_rnd;
+	unsigned int n;
+	u_int32_t h;
+
+	if (nat_filtering_behavior) {
+		/* open mode */
+		n = sizeof(tuple->src) / sizeof(u32);
+	} else {
+		/* secured mode */
+		n = (sizeof(tuple->src) + sizeof(tuple->dst.u3)) / sizeof(u32);
+	}
+
+	h = jhash2((u32 *)tuple, n, rnd ^ tuple->dst.protonum);
+
+	return ((u64)h * size) >> 32;
+}
+EXPORT_SYMBOL(single_udp_hash_conntrack);
+
+static inline bool single_udp_hash_tuple_cmp(const struct nf_conntrack_tuple *t1,
+					     const struct nf_conntrack_tuple *t2,
+					     const int nat_filtering_behavior)
+{
+	if (nat_filtering_behavior) {
+		/* open mode */
+		return __nf_ct_tuple_src_equal(t1, t2);
+	} else {
+		/* secured mode */
+		return (__nf_ct_tuple_src_equal(t1, t2) &&
+			__nf_ct_tuple_dst_addr_equal(t1, t2));
+	}
+}
+
+/*  Check single UDP conntrack for all LAN-WAN sessions */
+static struct nf_conn *sudp_conntrack_management(struct nf_conn *ct)
+{
+	struct nf_conn *find_ct = NULL, *tmp;
+	struct nf_conntrack_tuple *sudp_tuple = NULL, *h;
+	struct hlist_nulls_node *n;
+	unsigned int nat_filtering_behavior = sysctl_nat_filtering_behavior;
+	unsigned int single_udp_hash;
+	unsigned int nat_type;
+
+	if (ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum != IPPROTO_UDP)
+		return NULL;
+	
+	if (ct->status & IPS_SRC_NAT) {
+		if (!(ct->status & IPS_DST_NAT)) {
+			sudp_tuple = &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
+			nat_type = 1;
+		}
+	} else if (ct->status & IPS_DST_NAT) {
+		sudp_tuple = &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
+		nat_type = 0;
+	}
+
+	/* Just care SNAT(LAN->WAN) or DNAT(WAN->LAN) sessions */
+	if (sudp_tuple == NULL)
+		return NULL;
+
+	single_udp_hash = single_udp_hash_conntrack(sudp_tuple, nat_filtering_behavior);
+
+	rcu_read_lock();
+	hlist_nulls_for_each_entry_rcu(tmp, n, &single_udp_ct_hash[single_udp_hash], sudp_hashnode) {
+		if ((tmp->status & IPS_SRC_NAT) && (nat_type == 1))
+			h = &tmp->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
+		else if ((tmp->status & IPS_DST_NAT) && (nat_type == 0))
+			h = &tmp->tuplehash[IP_CT_DIR_REPLY].tuple;
+		else
+			continue;
+
+		if (single_udp_hash_tuple_cmp(sudp_tuple, h, nat_filtering_behavior))
+			find_ct = tmp;
+
+		if (find_ct && unlikely(nf_ct_is_dying(find_ct) ||
+		    !atomic_inc_not_zero(&find_ct->ct_general.use)))
+			find_ct = NULL;
+
+		if (find_ct)
+			break;
+	}
+	rcu_read_unlock();
+
+	hlist_nulls_add_head_rcu(&ct->sudp_hashnode, &single_udp_ct_hash[single_udp_hash]);
+
+	return find_ct;
+}
+#endif
+
+#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
+u_int32_t conenat_hash_conntrack(const struct nf_conntrack_tuple *tuple)
+{
+	unsigned int size = nf_conntrack_htable_size;
+	u_int32_t h;
+
+	if (sysctl_nat_filtering_behavior) {
+		/* open mode */
+		h = (__force u32)tuple->dst.u.all;
+
+		return (h % size);
+	} else {
+		/* secured mode */
+		h = jhash_3words((__force u32)tuple->src.u3.ip,
+				 (__force u32)tuple->dst.u.all,
+				 (__force u32)tuple->dst.protonum,
+				 0);
+
+		return ((u64)h * size) >> 32;
+	}
+}
+EXPORT_SYMBOL(conenat_hash_conntrack);
+#endif
+#endif
+
 /* Confirm a connection given skb; places it in hash table */
 int
 __nf_conntrack_confirm(struct sk_buff *skb)
@@ -492,6 +1039,17 @@ __nf_conntrack_confirm(struct sk_buff *skb)
 	enum ip_conntrack_info ctinfo;
 	struct net *net;
 	u16 zone;
+#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
+#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
+	struct nf_conn *sudp_rm_ct = NULL;
+#endif
+#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
+	unsigned int conenat_hash;
+#endif
+#endif
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+	struct nf_conn *drop_ct = NULL;
+#endif
 
 	ct = nf_ct_get(skb, &ctinfo);
 	net = nf_ct_net(ct);
@@ -532,6 +1090,13 @@ __nf_conntrack_confirm(struct sk_buff *skb)
 		return NF_ACCEPT;
 	}
 
+#if defined(CONFIG_IP_NF_TARGET_SNATP2P) || defined(CONFIG_IP_NF_TARGET_SNATP2P_MODULE) || defined(CONFIG_IP_NF_TARGET_HAIRPIN) || defined(CONFIG_IP_NF_TARGET_HAIRPIN_MODULE)
+	if (sysctl_snatp2p_range_port_full_control && (ct->status & IPS_RANGE_PORT_FULL)) {
+		pr_debug("Port conflict, and no port can be chose!\n");
+		goto out;
+	}
+#endif
+
 	/* See if there's one in the list already, including reverse:
 	   NAT could have grabbed it without realizing, since we're
 	   not in the hash.  If there is, we lost race. */
@@ -545,6 +1110,28 @@ __nf_conntrack_confirm(struct sk_buff *skb)
 				      &h->tuple) &&
 		    zone == nf_ct_zone(nf_ct_tuplehash_to_ctrack(h)))
 			goto out;
+
+	/* We just care IPv4 conntrack */
+	if (ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.l3num == PF_INET) {
+#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+		drop_ct = nat_conntrack_management(ct);
+		if (drop_ct == ct)
+			goto out;
+#endif
+#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
+		sudp_rm_ct = sudp_conntrack_management(ct);
+#endif
+#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
+		if (ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum == IPPROTO_UDP) {
+			if (ct->status & IPS_SRC_NAT) {
+				conenat_hash = conenat_hash_conntrack(&ct->tuplehash[IP_CT_DIR_REPLY].tuple);
+				hlist_nulls_add_head_rcu(&ct->conenat_hashnode, &conenat_ct_hash[conenat_hash]);
+			}
+		}
+#endif
+#endif
+	}
 
 	/* Remove from unconfirmed list */
 	hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode);
@@ -573,6 +1160,27 @@ __nf_conntrack_confirm(struct sk_buff *skb)
 	__nf_conntrack_hash_insert(ct, hash, repl_hash);
 	NF_CT_STAT_INC(net, insert);
 	spin_unlock_bh(&nf_conntrack_lock);
+
+#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
+#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+	if (sudp_rm_ct == drop_ct)
+		drop_ct = NULL;
+#endif
+	if (sudp_rm_ct) {
+		if (del_timer(&sudp_rm_ct->timeout))
+			death_by_timeout((unsigned long)sudp_rm_ct);
+		nf_ct_put(sudp_rm_ct);
+	}
+#endif
+#endif
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+	if (drop_ct) {
+		if (del_timer(&drop_ct->timeout))
+			death_by_timeout((unsigned long)drop_ct);
+		nf_ct_put(drop_ct);
+	}
+#endif
 
 	help = nfct_help(ct);
 	if (help && help->helper)
@@ -642,7 +1250,14 @@ static noinline int early_drop(struct net *net, unsigned int hash)
 					 hnnode) {
 			tmp = nf_ct_tuplehash_to_ctrack(h);
 			if (!test_bit(IPS_ASSURED_BIT, &tmp->status))
+#ifdef CONFIG_NF_CONNTRACK_CHECK_TCP_UDP_TIMEOUT_IN_EARLY_DROP
+				if ((nf_ct_protonum(tmp) != IPPROTO_TCP &&
+				     nf_ct_protonum(tmp) != IPPROTO_UDP) ||
+				    !timer_pending(&tmp->timeout))
+#endif
+			{
 				ct = tmp;
+			}
 			cnt++;
 		}
 
@@ -703,6 +1318,7 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 		hash = hash_conntrack_raw(orig, zone);
 	}
 
+#if !defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
 	/* We don't want any race condition at early drop stage */
 	atomic_inc(&net->ct.count);
 
@@ -714,6 +1330,7 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 			return ERR_PTR(-ENOMEM);
 		}
 	}
+#endif
 
 	/*
 	 * Do not use kmem_cache_zalloc(), as this cache uses
@@ -721,7 +1338,9 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 	 */
 	ct = kmem_cache_alloc(net->ct.nf_conntrack_cachep, gfp);
 	if (ct == NULL) {
+#if !defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
 		atomic_dec(&net->ct.count);
+#endif
 		return ERR_PTR(-ENOMEM);
 	}
 	/*
@@ -737,6 +1356,14 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 	ct->tuplehash[IP_CT_DIR_REPLY].tuple = *repl;
 	/* save hash for reusing when confirming */
 	*(unsigned long *)(&ct->tuplehash[IP_CT_DIR_REPLY].hnnode.pprev) = hash;
+#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
+#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
+	ct->sudp_hashnode.pprev = NULL;
+#endif
+#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
+	ct->conenat_hashnode.pprev = NULL;
+#endif
+#endif
 	/* Don't set timer yet: wait for confirmation */
 	setup_timer(&ct->timeout, death_by_timeout, (unsigned long)ct);
 	write_pnet(&ct->ct_net, net);
@@ -758,7 +1385,9 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 
 #ifdef CONFIG_NF_CONNTRACK_ZONES
 out_free:
+#if !defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
 	atomic_dec(&net->ct.count);
+#endif
 	kmem_cache_free(net->ct.nf_conntrack_cachep, ct);
 	return ERR_PTR(-ENOMEM);
 #endif
@@ -782,10 +1411,20 @@ void nf_conntrack_free(struct nf_conn *ct)
 	 */
 	NF_CT_ASSERT(atomic_read(&ct->ct_general.use) == 0);
 
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+	int dec = 0;
+	if (ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.l3num == PF_INET &&
+	    nf_ct_is_confirmed(ct)) {
+		dec = nf_ct_nat_lan_destroy(ct);
+	}
+#endif
 	nf_ct_ext_destroy(ct);
 	nf_ct_ext_free(ct);
 	kmem_cache_free(net->ct.nf_conntrack_cachep, ct);
 	smp_mb__before_atomic_dec();
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+	if (dec)
+#endif
 	atomic_dec(&net->ct.count);
 }
 EXPORT_SYMBOL_GPL(nf_conntrack_free);
@@ -843,6 +1482,7 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 	nf_ct_acct_ext_add(ct, GFP_ATOMIC);
 	nf_ct_tstamp_ext_add(ct, GFP_ATOMIC);
 	nf_ct_labels_ext_add(ct);
+	nf_ct_dscpremark_ext_add(ct, GFP_ATOMIC);
 
 	ecache = tmpl ? nf_ct_ecache_find(tmpl) : NULL;
 	nf_ct_ecache_ext_add(ct, ecache ? ecache->ctmask : 0,
@@ -1126,8 +1766,12 @@ void __nf_ct_refresh_acct(struct nf_conn *ct,
 		/* Only update the timeout if the new timeout is at least
 		   HZ jiffies from the old timeout. Need del_timer for race
 		   avoidance (may already be dying). */
-		if (newtime - ct->timeout.expires >= HZ)
+		if (newtime - ct->timeout.expires >= HZ) {
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+			ip_ct_lru_low_prio_update(ct);
+#endif
 			mod_timer_pending(&ct->timeout, newtime);
+		}
 	}
 
 acct:
@@ -1302,6 +1946,11 @@ static int kill_all(struct nf_conn *i, void *data)
 	return 1;
 }
 
+void do_flush_conntrack_table(void)
+{
+	nf_ct_iterate_cleanup(&init_net, kill_all, NULL, 0, 0);
+}
+
 void nf_ct_free_hashtable(void *hash, unsigned int size)
 {
 	if (is_vmalloc_addr(hash))
@@ -1355,6 +2004,11 @@ void nf_conntrack_cleanup_end(void)
 	RCU_INIT_POINTER(nf_ct_destroy, NULL);
 	while (untrack_refs() > 0)
 		schedule();
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+	kmem_cache_destroy(nf_ct_natlan_cachep);
+	free_pages((unsigned long) tcp_high_prio_port_table, get_order(65536/8));
+	free_pages((unsigned long) udp_high_prio_port_table, get_order(65536/8));
+#endif
 
 #ifdef CONFIG_NF_CONNTRACK_ZONES
 	nf_ct_extend_unregister(&nf_ct_zone_extend);
@@ -1362,6 +2016,7 @@ void nf_conntrack_cleanup_end(void)
 	nf_conntrack_proto_fini();
 	nf_conntrack_seqadj_fini();
 	nf_conntrack_labels_fini();
+	nf_conntrack_dscpremark_ext_fini();
 	nf_conntrack_helper_fini();
 	nf_conntrack_timeout_fini();
 	nf_conntrack_ecache_fini();
@@ -1407,6 +2062,14 @@ i_see_dead_people:
 	}
 
 	list_for_each_entry(net, net_exit_list, exit_list) {
+#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
+#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
+		nf_ct_free_hashtable(single_udp_ct_hash, net->ct.htable_size);
+#endif
+#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
+		nf_ct_free_hashtable(conenat_ct_hash, net->ct.htable_size);
+#endif
+#endif
 		nf_ct_free_hashtable(net->ct.hash, net->ct.htable_size);
 		nf_conntrack_proto_pernet_fini(net);
 		nf_conntrack_helper_pernet_fini(net);
@@ -1534,9 +2197,39 @@ int nf_conntrack_init_start(void)
 	}
 	nf_conntrack_max = max_factor * nf_conntrack_htable_size;
 
+#if defined(CONFIG_NF_CONNTRACK_NAT_MANAGEMENT)
+	int i;
+
+	ret = -ENOMEM;
+
+	nf_ct_natlan_cachep = kmem_cache_create("nf_ct_natlan",
+						sizeof(struct nf_conn_lan),
+						0, 0, NULL);
+	if (!nf_ct_natlan_cachep)
+		goto err_proto;
+
+	tcp_high_prio_port_table = (unsigned long *)
+		__get_free_pages(GFP_KERNEL | __GFP_ZERO, get_order(65536/8));
+	udp_high_prio_port_table = (unsigned long *)
+		__get_free_pages(GFP_KERNEL | __GFP_ZERO, get_order(65536/8));
+
+	if (!tcp_high_prio_port_table || !udp_high_prio_port_table)
+		goto err_proto;
+
+	for (i = 0; i < NAT_LAN_HASH_SIZE; i++)
+		INIT_LIST_HEAD(&nat_lans[i]);
+	init_high_prio_tables();
+
+	printk("NAT Session Management application ports priority table is loaded!\n");
+#endif
+
 	printk(KERN_INFO "nf_conntrack version %s (%u buckets, %d max)\n",
 	       NF_CONNTRACK_VERSION, nf_conntrack_htable_size,
 	       nf_conntrack_max);
+
+	ret = nf_conntrack_dscpremark_ext_init();
+	if (ret < 0)
+		goto err_dscpremark_ext;
 
 	ret = nf_conntrack_expect_init();
 	if (ret < 0)
@@ -1610,6 +2303,8 @@ err_tstamp:
 err_acct:
 	nf_conntrack_expect_fini();
 err_expect:
+	nf_conntrack_dscpremark_ext_fini();
+err_dscpremark_ext:
 	return ret;
 }
 
@@ -1630,6 +2325,8 @@ void nf_conntrack_init_end(void)
 int nf_conntrack_init_net(struct net *net)
 {
 	int ret;
+
+	nf_conntrack_lock_for_conenat = &nf_conntrack_lock;
 
 	atomic_set(&net->ct.count, 0);
 	INIT_HLIST_NULLS_HEAD(&net->ct.unconfirmed, UNCONFIRMED_NULLS_VAL);
@@ -1663,6 +2360,25 @@ int nf_conntrack_init_net(struct net *net)
 		printk(KERN_ERR "Unable to create nf_conntrack_hash\n");
 		goto err_hash;
 	}
+#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
+#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
+	single_udp_ct_hash = nf_ct_alloc_hashtable(&net->ct.htable_size, 1);
+	if (!single_udp_ct_hash) {
+		ret = -ENOMEM;
+		printk(KERN_ERR "Unable to create single udp conntrack hash\n");
+		goto err_single_udp_hash;
+	}
+#endif
+
+#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
+	conenat_ct_hash = nf_ct_alloc_hashtable(&nf_conntrack_htable_size, 1);
+	if (!conenat_ct_hash) {
+		ret = -ENOMEM;
+		printk(KERN_ERR "Unable to create conenat conntrack hash\n");
+		goto err_conenat_hash;
+	}
+#endif
+#endif
 	ret = nf_conntrack_expect_pernet_init(net);
 	if (ret < 0)
 		goto err_expect;
@@ -1681,6 +2397,10 @@ int nf_conntrack_init_net(struct net *net)
 	ret = nf_conntrack_proto_pernet_init(net);
 	if (ret < 0)
 		goto err_proto;
+
+#ifdef CONFIG_NF_CONNTRACK_CHAIN_EVENTS
+	ATOMIC_INIT_NOTIFIER_HEAD(&net->ct.nf_conntrack_chain);
+#endif
 	return 0;
 
 err_proto:
@@ -1694,6 +2414,16 @@ err_tstamp:
 err_acct:
 	nf_conntrack_expect_pernet_fini(net);
 err_expect:
+#if defined(CONFIG_NF_NAT) || defined(CONFIG_NF_NAT_MODULE)
+#if defined(CONFIG_NF_NAT_CONENAT_FAST_SEARCH)
+	nf_ct_free_hashtable(conenat_ct_hash, net->ct.htable_size);
+err_conenat_hash:
+#endif
+#if defined(CONFIG_NF_NAT_SINGLE_UDP_CT_FOR_LAN_WAN_TUPLE)
+	nf_ct_free_hashtable(single_udp_ct_hash, net->ct.htable_size);
+err_single_udp_hash:
+#endif
+#endif
 	nf_ct_free_hashtable(net->ct.hash, net->ct.htable_size);
 err_hash:
 	kmem_cache_destroy(net->ct.nf_conntrack_cachep);
