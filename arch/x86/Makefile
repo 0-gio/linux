@@ -126,6 +126,7 @@ head-y += arch/x86/kernel/head.o
 head-y += arch/x86/kernel/init_task.o
 
 libs-y  += arch/x86/lib/
+libs-$(CONFIG_AVM_ENHANCED)  += arch/x86/avm_enh/
 
 # See arch/x86/Kbuild for content of core part of the kernel
 core-y += arch/x86/
@@ -133,6 +134,7 @@ core-y += arch/x86/
 # drivers-y are linked after core-y
 drivers-$(CONFIG_MATH_EMULATION) += arch/x86/math-emu/
 drivers-$(CONFIG_PCI)            += arch/x86/pci/
+drivers-$(CONFIG_HW_MUTEXES)     += arch/x86/hw_mutex/
 
 # must be linked after kernel/
 drivers-$(CONFIG_OPROFILE) += arch/x86/oprofile/

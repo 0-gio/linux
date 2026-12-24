@@ -2579,6 +2579,7 @@ static void e100_diag_test(struct net_device *netdev,
 
 		/* save speed, duplex & autoneg settings */
 		err = mii_ethtool_gset(&nic->mii, &cmd);
+		WARN_ON(err);
 
 		if (netif_running(netdev))
 			e100_down(nic);
@@ -2588,6 +2589,7 @@ static void e100_diag_test(struct net_device *netdev,
 
 		/* restore speed, duplex & autoneg settings */
 		err = mii_ethtool_sset(&nic->mii, &cmd);
+		WARN_ON(err);
 
 		if (netif_running(netdev))
 			e100_up(nic);

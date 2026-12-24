@@ -637,7 +637,7 @@ __init int e820_search_gap(unsigned long *gapstart, unsigned long *gapsize,
 __init void e820_setup_gap(void)
 {
 	unsigned long gapstart, gapsize;
-	int found;
+	int found __maybe_unused;
 
 	gapstart = 0x10000000;
 	gapsize = 0x400000;

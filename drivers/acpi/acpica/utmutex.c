@@ -287,7 +287,7 @@ acpi_status acpi_ut_acquire_mutex(acpi_mutex_handle mutex_id)
 
 acpi_status acpi_ut_release_mutex(acpi_mutex_handle mutex_id)
 {
-	acpi_thread_id this_thread_id;
+	acpi_thread_id this_thread_id __maybe_unused;
 
 	ACPI_FUNCTION_NAME(ut_release_mutex);
 

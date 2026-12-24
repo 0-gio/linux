@@ -23,17 +23,25 @@
 #include <linux/init.h>
 #include <linux/nmi.h>
 #include <linux/dmi.h>
+#include <linux/time.h>
+#include <asm/cputime.h>
 
 #define PANIC_TIMER_STEP 100
 #define PANIC_BLINK_SPD 18
+#if defined(CONFIG_AVM_WATCHDOG)
+#include <linux/ar7wdt.h>
+#endif
 
-int panic_on_oops;
+#ifdef CONFIG_TFFS_PANIC_LOG
+#include <linux/tffs.h>
+#endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
+int panic_on_oops = 1;
 static unsigned long tainted_mask;
 static int pause_on_oops;
 static int pause_on_oops_flag;
 static DEFINE_SPINLOCK(pause_on_oops_lock);
 
-int panic_timeout;
+int panic_timeout = 5;
 EXPORT_SYMBOL_GPL(panic_timeout);
 
 ATOMIC_NOTIFIER_HEAD(panic_notifier_list);
@@ -64,6 +72,12 @@ NORET_TYPE void panic(const char * fmt, ...)
 	long i, i_next = 0;
 	int state = 0;
 
+#if defined(CONFIG_AVM_WATCHDOG)
+    AVM_WATCHDOG_emergency_retrigger();
+#if defined(CONFIG_VR9) || defined(CONFIG_AR10)
+    *(volatile unsigned int *)(0xbf101000 + 0xF4) = (1<<4);    /*--- disable WATCHDOG-preWarning ---*/
+#endif /*--- #if defined(CONFIG_VR9) ---*/ 
+#endif
 	/*
 	 * It's possible to come here directly from a panic-assertion and
 	 * not have preempt disabled. Some functions called from here want
@@ -73,6 +87,7 @@ NORET_TYPE void panic(const char * fmt, ...)
 
 	console_verbose();
 	bust_spinlocks(1);
+    dump_stack();
 	va_start(args, fmt);
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	va_end(args);

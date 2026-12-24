@@ -457,6 +457,11 @@ int sg_scsi_ioctl(struct request_queue *q, struct gendisk *disk, fmode_t mode,
 	}
 
 	rq = blk_get_request(q, in_len ? WRITE : READ, __GFP_WAIT);
+	/*== 20161124 AVM/WKR don't access empty rq ==*/
+	if (unlikely(!rq)) {
+		kfree (buffer);
+		return -EFAULT;
+	}
 
 	cmdlen = COMMAND_SIZE(opcode);
 
@@ -543,6 +548,11 @@ static int __blk_send_generic(struct request_queue *q, struct gendisk *bd_disk,
 	int err;
 
 	rq = blk_get_request(q, WRITE, __GFP_WAIT);
+	/*== 20161124 AVM/WKR don't access empty rq ==*/
+	if (unlikely(!rq)) {
+		return -EFAULT;
+	}
+
 	rq->cmd_type = REQ_TYPE_BLOCK_PC;
 	rq->timeout = BLK_DEFAULT_SG_TIMEOUT;
 	rq->cmd[0] = cmd;

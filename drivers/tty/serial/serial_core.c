@@ -1633,6 +1633,7 @@ static void uart_line_info(struct seq_file *m, struct uart_driver *drv, int i)
 	char stat_buf[32];
 	unsigned int status;
 	int mmio;
+    int j;
 
 	if (!uport)
 		return;
@@ -1700,6 +1701,14 @@ static void uart_line_info(struct seq_file *m, struct uart_driver *drv, int i)
 		seq_puts(m, stat_buf);
 	}
 	seq_putc(m, '\n');
+    seq_printf(m, "Rx histogram (num of bytes read from fifo): \n");
+    if (uport->irq == 8)
+    {
+        for (j=0;j<16;j++)
+        {
+            seq_printf(m,"%d bytes: %d\n",j+1,uport->histogram_RX_stats[j]);
+        }
+    }
 #undef STATBIT
 #undef INFOBIT
 }
@@ -1929,7 +1938,7 @@ int uart_suspend_port(struct uart_driver *drv, struct uart_port *uport)
 	struct tty_port *port = &state->port;
 	struct device *tty_dev;
 	struct uart_match match = {uport, drv};
-	struct tty_struct *tty;
+	struct tty_struct *tty __maybe_unused;
 
 	mutex_lock(&port->mutex);
 

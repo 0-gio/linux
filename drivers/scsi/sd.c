@@ -2446,12 +2446,10 @@ static void sd_probe_async(void *data, async_cookie_t cookie)
 	struct scsi_device *sdp;
 	struct gendisk *gd;
 	u32 index;
-	struct device *dev;
 
 	sdp = sdkp->device;
 	gd = sdkp->disk;
 	index = sdkp->index;
-	dev = &sdp->sdev_gendev;
 
 	gd->major = sd_major((index & 0xf0) >> 4);
 	gd->first_minor = ((index & 0xf) << 4) | (index & 0xfff00);

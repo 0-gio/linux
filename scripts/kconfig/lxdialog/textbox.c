@@ -320,7 +320,7 @@ static void print_page(WINDOW * win, int height, int width)
  */
 static void print_line(WINDOW * win, int row, int width)
 {
-	int y, x;
+	int y __attribute__((unused)), x __attribute__((unused));
 	char *line;
 
 	line = get_line();

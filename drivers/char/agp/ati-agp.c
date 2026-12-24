@@ -69,7 +69,7 @@ static int ati_create_page_map(struct ati_page_map *page_map)
 		readl(page_map->remapped+i);	/* PCI Posting. */
 	}
 
-	return 0;
+	return err;
 }
 
 
