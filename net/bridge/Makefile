@@ -12,6 +12,8 @@ bridge-$(CONFIG_SYSFS) += br_sysfs_if.o br_sysfs_br.o
 
 bridge-$(CONFIG_IFX_IGMP_SNOOPING) += br_mcast_snooping.o
 
+bridge-$(CONFIG_TP_IGMP_SNOOPING) += br_igmp.o
+
 bridge-$(CONFIG_BRIDGE_NETFILTER) += br_netfilter.o
 
 obj-$(CONFIG_BRIDGE_NF_EBTABLES) += netfilter/

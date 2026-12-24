@@ -1,0 +1,1 @@
+cmd_usr/initramfs_data.cpio := "/bin/bash"  /home/yangxu/tplink/lantiq_lettuce/tpbsp/lantiq/build_dir/linux-ltqcpe_2_6_32_LANTIQ/linux-2.6.32.32/scripts/gen_initramfs_list.sh -o usr/initramfs_data.cpio   -d

@@ -60,7 +60,7 @@ static struct usb_driver usb_serial_driver = {
    via modprobe, and modprobe will load usbserial because the serial
    drivers depend on it.
 */
-
+static ushort maxRSize = 2048, maxWSize = 2048, maxISize = 2048;
 static ushort maxSize = 0;
 static int debug;
 /* initially all NULL */
@@ -944,6 +944,8 @@ int usb_serial_probe(struct usb_interface *interface,
 			goto probe_error;
 		}
 		buffer_size = (endpoint->wMaxPacketSize > maxSize) ? endpoint->wMaxPacketSize : maxSize;
+			if (buffer_size < maxRSize) 
+				buffer_size = maxRSize;
 		port->bulk_in_size = buffer_size;
 		port->bulk_in_endpointAddress = endpoint->bEndpointAddress;
 		port->bulk_in_buffer = kmalloc(buffer_size, GFP_KERNEL);
@@ -972,6 +974,8 @@ int usb_serial_probe(struct usb_interface *interface,
 		if (IS_ERR(port->write_fifo))
 			goto probe_error;
 		buffer_size = le16_to_cpu(endpoint->wMaxPacketSize);
+		if (buffer_size < maxWSize)
+			buffer_size = maxWSize;
 		port->bulk_out_size = buffer_size;
 		port->bulk_out_endpointAddress = endpoint->bEndpointAddress;
 		port->bulk_out_buffer = kmalloc(buffer_size, GFP_KERNEL);
@@ -998,6 +1002,8 @@ int usb_serial_probe(struct usb_interface *interface,
 				goto probe_error;
 			}
 			buffer_size = le16_to_cpu(endpoint->wMaxPacketSize);
+                        if (buffer_size < maxISize) 
+				buffer_size = maxISize; 
 			port->interrupt_in_endpointAddress =
 						endpoint->bEndpointAddress;
 			port->interrupt_in_buffer = kmalloc(buffer_size,

@@ -1,2 +1,1 @@
-obj-$(CONFIG_IFX_OAM) += koam.o
-
+../../../../../target/linux/ltqcpe/files/net/atm/Makefile.ifx

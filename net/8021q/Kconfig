@@ -27,3 +27,17 @@ config VLAN_8021Q_GVRP
 	  automatic propagation of registered VLANs to switches.
 
 	  If unsure, say N.
+
+config LTQ_VLAN_SWITCH_PORT_ISOLATION
+	tristate "Isolate Switch Ports using VLAN"
+	depends on VLAN_8021Q
+	---help---
+		Slect this and you will be able to create
+		802.1Q VLAN interfaces corresponding to each
+		switch port in the stack while allowing the
+		switch to forward traffic between the switch 
+		ports in hardware. Network stack can apply 
+		ingress switch port based classification, 
+		forwarding etc since each port is visible in 
+		stack as a vconfig interface over eth0
+

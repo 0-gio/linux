@@ -1,2 +1,1 @@
-
-obj-$(CONFIG_USB_HOST_IFX)     += host/
+../../../../../target/linux/ltqcpe/files/drivers/usb/Makefile.ifx

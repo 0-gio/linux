@@ -1,4 +1,1 @@
-
-  
-obj-$(CONFIG_IFX_IGMP_PROXY)	+= iproxyd/
-
+../../../../../target/linux/ltqcpe/files/net/ipv4/Makefile.ifx
