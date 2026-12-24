@@ -13,21 +13,76 @@
 #ifndef __QCOM_SCM_H
 #define __QCOM_SCM_H
 
+struct qcom_scm_tcsr_req {
+	u32 mask;
+	u32 status;
+	u16 tcsr_reg;
+	u16 set;
+};
+
+struct log_read {
+	uint32_t log_buf;
+	uint32_t buf_size;
+};
+
+#define TZ_SVC_CRYPTO 10
+#define TZ_SYSCALL_CREATE_CMD_ID(s, f) \
+	((uint32_t)(((s & 0x3ff) << 10) | (f & 0x3ff)))
+#define TZ_CRYPTO_SERVICE_SYM_ID \
+	TZ_SYSCALL_CREATE_CMD_ID(TZ_SVC_CRYPTO, 0x02)
+
+struct scm_cmd_buf_t {
+	uint32_t req_addr;
+	uint32_t req_size;
+	uint32_t resp_addr;
+	uint32_t resp_size;
+};
+
+extern int qcom_scm_tls_hardening(struct scm_cmd_buf_t *scm_cmd_buf,
+							size_t buf_size);
+
+extern int qcom_qfprom_write_version(void *wrip, int size);
+int qcom_qfprom_read_version(uint32_t sw_type, uint32_t value,
+				uint32_t qfprom_ret_ptr);
+extern int qcom_qfprom_show_authenticate(char *buf);
+extern int qcom_sec_upgrade_auth(unsigned int sw_type, unsigned int img_size,
+					 unsigned int load_addr);
+extern bool qcom_scm_sec_auth_available(void);
 extern int qcom_scm_set_cold_boot_addr(void *entry, const cpumask_t *cpus);
 extern int qcom_scm_set_warm_boot_addr(void *entry, const cpumask_t *cpus);
 
-#define QCOM_SCM_HDCP_MAX_REQ_CNT	5
+#define SCM_SVC_INFO                   0x6
+#define SCM_GSBI_ADM_MUX_SEL_CMD       0x5
+extern int qcom_scm_tcsr(u32 svc_id, u32 cmd_id,
+			struct qcom_scm_tcsr_req *tcsr_cmd);
 
-struct qcom_scm_hdcp_req {
-	u32 addr;
-	u32 val;
-};
+#define QCOM_SCM_HDCP_MAX_REQ_CNT	5
 
 extern bool qcom_scm_is_available(void);
 
 extern bool qcom_scm_hdcp_available(void);
-extern int qcom_scm_hdcp_req(struct qcom_scm_hdcp_req *req, u32 req_cnt,
-		u32 *resp);
+
+extern bool qcom_scm_pas_supported(u32 peripheral);
+extern int qcom_scm_pas_init_image(u32 peripheral, const void *metadata,
+		size_t size);
+extern int qcom_scm_pas_mem_setup(u32 peripheral, phys_addr_t addr,
+		phys_addr_t size);
+extern int qcom_scm_pas_auth_and_reset(u32 peripheral);
+extern int qcom_scm_pas_shutdown(u32 peripheral);
+
+#define SCM_SVC_UTIL		0x3
+#define SCM_CMD_SET_REGSAVE 	0x2
+
+extern int qcom_scm_regsave(u32 svc_id, u32 cmd_id, void *,
+						unsigned int size);
+
+#define TZ_INFO_GET_DIAG_ID	0x2
+#define SCM_SVC_INFO		0x6
+#define HVC_INFO_GET_DIAG_ID	0x7
+
+extern int qcom_scm_tz_log(u32 svc_id, u32 cmd_id, void *ker_buf, u32 buf_len);
+extern int qcom_scm_hvc_log(void *ker_buf, u32 buf_len);
+extern int qcom_scm_pshold(void);
 
 #define QCOM_SCM_CPU_PWR_DOWN_L2_ON	0x0
 #define QCOM_SCM_CPU_PWR_DOWN_L2_OFF	0x1
@@ -37,5 +92,31 @@ extern void qcom_scm_cpu_power_down(u32 flags);
 #define QCOM_SCM_VERSION(major, minor) (((major) << 16) | ((minor) & 0xFF))
 
 extern u32 qcom_scm_get_version(void);
+
+extern s32 qcom_scm_pinmux_read(u32 arg1);
+extern s32 qcom_scm_pinmux_write(u32 arg1, u32 arg2);
+
+extern int qcom_scm_cache_dump(u32 cpu);
+extern int qcom_scm_get_cache_dump_size(u32 cmd_id, void *cmd_buf, u32 size);
+extern int qcom_scm_send_cache_dump_addr(u32 cmd_id, void *cmd_buf, u32 size);
+extern int qcom_scm_tzsched(const void *req, size_t req_size,
+				void *resp, size_t resp_size);
+
+
+#ifdef CONFIG_AVM_FASTIRQ
+#define SCM_SVC_AVM         0xA0
+#define SCM_SVC_AVM_WDT_CFG 0xA
+#define SCM_SVC_AVM_WDT_PET 0x9
+#define SCM_SVC_AVM_TZ_LOG_LAST 0xC
+
+int qcom_scm_avm_wdt_config(u32 enable, u32 bark_ms, u32 bite_ms);
+int qcom_scm_avm_wdt_pet(void);
+int qcom_scm_avm_tz_log_last(u32 svc_id, u32 cmd_id, void *ker_buf, u32 buf_len);
+#endif /* CONFIG_AVM_FASTIRQ */
+
+#define QCOM_SCM_SVC_FUSE		0x8
+
+extern int qcom_los_scm_call(struct device *, u32 svc_id, u32 cmd_id,
+		void *cmd_buf, size_t size);
 
 #endif
