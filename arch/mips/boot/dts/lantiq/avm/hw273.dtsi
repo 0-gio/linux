@@ -1,0 +1,104 @@
+#include "prx_common.dtsi"
+
+/ {
+	model = "AVM FRITZ!Box 5530";
+
+	reserved-memory {
+		/delete-node/ ramoops@20020000;
+
+		ramoops@20040000 {
+			compatible = "ramoops";
+			reg = <0x20040000 0x00100000>;
+			record-size = <0x80000>;
+			unbuffered;
+			no-dump-oops;
+		};
+	};
+
+	sfp {
+		compatible = "avm,sfp", "avm,gpio-aggregator";
+
+		gpios = <&gpio0 28 GPIO_ACTIVE_HIGH>,
+			<&gpio0 23 GPIO_ACTIVE_HIGH>,
+			<&gpio0 29 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "mod_present", "rate_sel0", "rate_sel1";
+	};
+
+	isc {
+		compatible = "avm,inter-soc-communication", "avm,gpio-aggregator";
+
+		gpios = <&gpio0 12 GPIO_ACTIVE_HIGH>,
+			<&gpio0 14 GPIO_ACTIVE_HIGH>,
+			<&gpio0 17 GPIO_ACTIVE_HIGH>,
+			<&gpio0 19 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "fm_alive", "modem_rdy", "urlader_rdy", "hk_alive";
+	};
+
+	dt-urlader-env {
+		compatible = "avm,dt-urlader-env";
+
+		avm,urlader-env-names = "HWRevision", "HWSubRevision", "annex",
+					"bootloaderVersion", "maca", "macb",
+					"macdsl", "gpon_serial", "firmware_info";
+	};
+};
+
+&gpio0 {
+	sfp_power {
+		gpio-hog;
+		gpios = <21 0>;
+		output-low;
+		line-name = "sfp_power";
+	};
+};
+
+&cb0phy0 {
+	status = "okay";
+	intel,mode = <1>; /*0-pcie, 1-xpcs*/
+};
+
+&eth {
+	lan1: interface@1 {
+		status = "okay";
+		compatible = "lantiq,xrx500-pdi";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		reg = <1>;
+		intel,dp-dev-port = <3>;
+		intel,dp-port-id = <3>;
+		mac = <&gsw_mac1>;
+		intel,extra-subif = <0>;
+
+		ethernet@0 {
+			compatible = "lantiq,xrx500-pdi-port";
+			reg = <0>;
+			avm,name = "eth0";
+			/* TODO: use a static mac different from maca for
+			 *       non-hgu boxes:
+			 * avm,macname = "...";
+			 */
+		};
+	};
+};
+
+&lan_xpcs0 {
+	status = "okay";
+	xpcs-mode = <0>; /* <0> - 10G_KR_MODE, <1> - 10G_XAUI_MODE, <2> - 1G_XAUI_MODE, <3> - 2P5G_GMII_MODE */
+	xpcs-conn = <0>; /* <0> DISABLE ANEG, <1> MAC-SIDE SGMII, <2> PHY-SIDE SGMII */
+	power-save = <0>;
+};
+
+
+&gsw_core {
+	gsw_mode = <1>; // shortcut qos
+};
+
+/delete-node/ &pinctrl_reserved;
+
+&pinctrl_uart1 {
+	status = "okay";
+};
+
+&asc1 {
+	status = "okay";
+};
