@@ -52,6 +52,13 @@
 #include <asm/div64.h>
 #include "internal.h"
 
+#if defined (CONFIG_PROC_FS)
+/* <<<< 20060608 =OS= -- sync-on-demand status/control */
+
+extern void setup_sod_procfs (void);
+extern void shutdown_sod_procfs (void);
+#endif
+
 #define LOAD_INT(x) ((x) >> FSHIFT)
 #define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
 /*
@@ -636,5 +643,11 @@ void __init proc_misc_init(void)
 		if (entry)
 			entry->proc_fops = &ppc_htab_operations;
 	}
+#endif
+
+#if defined (CONFIG_PROC_FS)
+	/* <<<< 20060608 =OS= -- sync-on-demand status/control */
+	
+	setup_sod_procfs ();
 #endif
 }

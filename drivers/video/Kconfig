@@ -1484,6 +1484,14 @@ config FB_S1D13XXX
 	  working with S1D13806). Product specs at
 	  <http://www.erd.epson.com/vdc/html/legacy_13xxx.htm>
 
+config FB_DAVINCI
+        bool "Davinci Framebuffer support"
+        depends on FB && ARCH_DAVINCI
+        help
+          This is the frame buffer device driver for the DAVINCI graphics
+          hardware found on the TI DAVINCI EVM.  If
+          unsure, say N.
+
 config FB_VIRTUAL
 	tristate "Virtual Frame Buffer support (ONLY FOR TESTING!)"
 	depends on FB
