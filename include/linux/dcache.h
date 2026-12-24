@@ -204,6 +204,7 @@ struct dentry_operations {
 #define DCACHE_COOKIE			0x00002000 /* For use by dcookie subsystem */
 #define DCACHE_FSNOTIFY_PARENT_WATCHED	0x00004000
      /* Parent inode is watched by some fsnotify listener */
+#define DCACHE_FSNOTIFY_PARENT_WATCHED_RECURSIVLY	0x10000000
 
 #define DCACHE_DENTRY_KILLED		0x00008000
 
