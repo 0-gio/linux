@@ -46,6 +46,22 @@
  *
  * 1 NOR Flash with 2 partitions, 1 NAND with one
  * edb7312-nor:256k(ARMboot)ro,-(root);edb7312-nand:-(home)
+ *
+ * ==========================================================================
+ * AVM extensions
+ * --------------
+ *
+ *  A new command line parameter 'mtdparts_ext' was introduced with
+ *  same format as 'mtdparts' above.
+ *
+ *  The semantics of 'mtdparts' force a complete override of previously
+ *  given parameters in case another 'mtdparts' entry is found.
+ *
+ *  All 'mtdparts_ext' entries however are appended.
+ *  When the parser kicks in the first time, the kernel's 'mtdparts'
+ *  is appended to the 'mtdparts_ext' collection, so that the system is fed
+ *  with the complete information.
+ * ==========================================================================
  */
 
 #define pr_fmt(fmt)	"mtd: " fmt
@@ -56,6 +72,11 @@
 #include <linux/mtd/partitions.h>
 #include <linux/module.h>
 #include <linux/err.h>
+
+#ifdef CONFIG_AVM_FIT_IMAGE_FW
+#include <asm/setup.h>
+#include <asm/avm_enh/avm_mtd.h>
+#endif
 
 /* debug macro */
 #if 0
@@ -81,8 +102,15 @@ static struct cmdline_mtd_partition *partitions;
 
 /* the command line passed to mtdpart_setup() */
 static char *mtdparts;
-static char *cmdline;
 static int cmdline_parsed;
+
+#ifdef CONFIG_AVM_FIT_IMAGE_FW
+static char avm_cmdline_mtd_ext[AVM_MAX_CMDLINE_MTD_EXT];
+static int mtdpart_setup_ext(char *s);
+#endif
+static char *cmdline;
+
+
 
 /*
  * Parse one partition definition for an MTD. Since there can be many
@@ -222,6 +250,11 @@ static struct mtd_partition * newpart(char *s,
 static int mtdpart_setup_real(char *s)
 {
 	cmdline_parsed = 1;
+
+#ifdef CONFIG_AVM_FIT_IMAGE_FW
+	mtdpart_setup_ext(s);
+	s = avm_cmdline_mtd_ext;
+#endif
 
 	for( ; s != NULL; )
 	{
@@ -379,7 +412,35 @@ static int __init mtdpart_setup(char *s)
 	return 1;
 }
 
+
+#ifdef CONFIG_AVM_FIT_IMAGE_FW
+static int mtdpart_setup_ext(char *s)
+{
+	size_t len = strlen(avm_cmdline_mtd_ext);
+
+	if (s != NULL) {
+		if (len && (strlen(s) > 0))
+			(void)strlcat(avm_cmdline_mtd_ext, ";",
+						AVM_MAX_CMDLINE_MTD_EXT);
+
+		if (strlcat(avm_cmdline_mtd_ext, s, AVM_MAX_CMDLINE_MTD_EXT)
+			>= AVM_MAX_CMDLINE_MTD_EXT) {
+
+			avm_cmdline_mtd_ext[len] = 0;
+			pr_err("[%s] ERROR: cmdline part \"%s\" dropped!",
+				__func__, s);
+			return 0;
+		}
+	}
+
+	return 1;
+}
+#endif
 __setup("mtdparts=", mtdpart_setup);
+#ifdef CONFIG_AVM_FIT_IMAGE_FW
+__setup("mtdparts_ext=", mtdpart_setup_ext);
+#endif
+
 
 static struct mtd_part_parser cmdline_parser = {
 	.owner = THIS_MODULE,

@@ -28,6 +28,20 @@ fi
 # ignore userspace tools
 ignore="$ignore ( -path ${tree}tools ) -prune -o"
 
+# get all AVM subprojects, with an optional path suffix
+avm_subprojects_path()
+{
+	local suffix="$1"
+	local path
+
+	for subproject in ${AVM_SUBPROJECTS_PATHS}; do
+		path="${tree}${subproject}/${suffix}"
+		if [ -e "${path}" ]; then
+			echo "${path}"
+		fi
+	done
+}
+
 # Find all available archs
 find_all_archs()
 {
@@ -68,8 +82,8 @@ find_arch_include_sources()
 # find sources in include/
 find_include_sources()
 {
-	find ${tree}include $ignore -name config -prune -o -name "$1" \
-		-not -type l -print;
+	find ${tree}include $(avm_subprojects_path include) $ignore \
+		-name config -prune -o -name "$1" -not -type l -print;
 }
 
 # find sources in rest of tree

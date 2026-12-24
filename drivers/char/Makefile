@@ -1,6 +1,10 @@
 #
 # Makefile for the kernel character device drivers.
 #
+obj-$(CONFIG_AVM_POWER)		+= avm_power/
+obj-$(CONFIG_UBIK2)			+= ubik2/
+obj-$(CONFIG_AVM_DECT_IO)	+= dect_io/
+obj-$(CONFIG_AVM_SAMMEL)	+= avm_new/
 
 obj-y				+= mem.o random.o
 obj-$(CONFIG_TTY_PRINTK)	+= ttyprintk.o
@@ -51,6 +55,18 @@ obj-y				+= agp/
 obj-$(CONFIG_PCMCIA)		+= pcmcia/
 
 obj-$(CONFIG_HANGCHECK_TIMER)	+= hangcheck-timer.o
+# AVM SAMMEL Beginn
+obj-$(CONFIG_AVM_SAMMEL)	+= avm_new/
+# AVM SAMMEL Ende
+
+# AVM TFFS Beginn
+obj-$(CONFIG_TFFS)		+= tffs/
+# AVM TFFS Ende
+
+# AVM NET-TRACE Beginn
+obj-$(CONFIG_AVM_NET_TRACE)	+= avm_net_trace/
+#AVM NET-TRACE Ende
+
 obj-$(CONFIG_TCG_TPM)		+= tpm/
 
 obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
@@ -58,5 +74,20 @@ obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
 obj-$(CONFIG_JS_RTC)		+= js-rtc.o
 js-rtc-y = rtc.o
 
+obj-$(CONFIG_MSM_ADSPRPC)	+= adsprpc.o
+ifdef CONFIG_COMPAT
+   obj-$(CONFIG_MSM_ADSPRPC)	+= adsprpc_compat.o
+endif
 obj-$(CONFIG_TILE_SROM)		+= tile-srom.o
+obj-$(CONFIG_DIAG_CHAR)		+= diag/
 obj-$(CONFIG_XILLYBUS)		+= xillybus/
+
+# AVM(begin)
+obj-$(CONFIG_AVM_SAMMEL)	+= avm_new/
+obj-$(CONFIG_TFFS)			+= tffs/
+obj-$(CONFIG_AVM_FLASH_UPDATE)	+= flash_update/
+obj-$(CONFIG_AVM_PIGLET_NOEMIF)	+= Piglet_noemif/
+obj-$(CONFIG_UBIK2)				+= ubik2/
+obj-$(CONFIG_AVM_POWER)         += avm_power/
+obj-$(CONFIG_AVM_DECT_IO)		+= dect_io/
+# AVM(end)

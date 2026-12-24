@@ -23,7 +23,6 @@
 #include <linux/dma-contiguous.h>
 #include <linux/sizes.h>
 #include <linux/stop_machine.h>
-
 #include <asm/cp15.h>
 #include <asm/mach-types.h>
 #include <asm/memblock.h>
@@ -38,6 +37,8 @@
 #include <asm/mach/map.h>
 
 #include "mm.h"
+
+#include <asm/avm_enh/avm_mtd.h>
 
 #ifdef CONFIG_CPU_CP15_MMU
 unsigned long __init __clear_cr(unsigned long mask)
@@ -152,7 +153,8 @@ static void __init zone_sizes_init(unsigned long min, unsigned long max_low,
 	 */
 	zone_size[0] = max_low - min;
 #ifdef CONFIG_HIGHMEM
-	zone_size[ZONE_HIGHMEM] = max_high - max_low;
+	if (max_high >= max_low)
+		zone_size[ZONE_HIGHMEM] = max_high - max_low;
 #endif
 
 	/*
@@ -268,7 +270,9 @@ void __init arm_memblock_init(const struct machine_desc *mdesc)
 	/* reserve any platform specific memblock areas */
 	if (mdesc->reserve)
 		mdesc->reserve();
-
+#ifdef CONFIG_AVM_FIT_IMAGE_FW
+	avm_mtd_remove_and_reserve_mem_area();
+#endif
 	early_init_fdt_reserve_self();
 	early_init_fdt_scan_reserved_mem();
 
@@ -473,6 +477,7 @@ static void __init free_highpages(void)
  */
 void __init mem_init(void)
 {
+
 #ifdef CONFIG_HAVE_TCM
 	/* These pointers are filled in on TCM detection */
 	extern u32 dtcm_end;
@@ -567,6 +572,7 @@ void __init mem_init(void)
 		 */
 		sysctl_overcommit_memory = OVERCOMMIT_ALWAYS;
 	}
+
 }
 
 #ifdef CONFIG_ARM_KERNMEM_PERMS
@@ -748,10 +754,17 @@ void free_tcmmem(void)
 #endif
 }
 
+#if defined(CONFIG_AVM_ENHANCED)
+void __init avm_mtd_cleanup(void);
+#endif
 void free_initmem(void)
 {
 	fix_kernmem_perms();
 	free_tcmmem();
+
+#if defined(CONFIG_AVM_ENHANCED)
+    avm_mtd_cleanup();
+#endif
 
 	poison_init_mem(__init_begin, __init_end - __init_begin);
 	if (!machine_is_integrator() && !machine_is_cintegrator())
@@ -783,3 +796,44 @@ static int __init keepinitrd_setup(char *__unused)
 
 __setup("keepinitrd", keepinitrd_setup);
 #endif
+
+#ifdef CONFIG_QCA_MINIDUMP
+
+/* Get base address of PGD.*/
+void get_pgd_info(uint64_t *pt_start, uint64_t *pt_len)
+{
+	*pt_start = (uintptr_t)swapper_pg_dir;
+	*pt_len = SZ_16K;
+}
+
+/* Get base address of PT and PMD. pmd_offset() gives
+* Page Middle Directory offset. The value at this address
+* corresponds to the base address of the Page Table.
+* pud_offset() gives Page Upper Directory offset. The value
+* at this address corresponds to the base address of
+* Page Middle Directory.
+*/
+
+int get_mmu_info(const void *vmalloc_addr,
+	unsigned long *pt_address, unsigned long *pmd_address)
+{
+	unsigned long addr = (unsigned long) vmalloc_addr;
+	struct page *page = NULL;
+	pgd_t *pgd = pgd_offset_k(addr);
+
+	if (!pgd_none(*pgd)) {
+		pud_t *pud = pud_offset(pgd, addr);
+		if (!pud_none(*pud)) {
+			pmd_t *pmd = pmd_offset(pud, addr);
+			if (!pmd_none(*pmd)) {
+				page = pmd_page(*(pmd));
+				*pmd_address = (unsigned long) pud_val(*pud) & (~(1024 - 1));
+				*pt_address = (unsigned long) pmd_val(*pmd) & (~(1024 - 1));
+				return 0;
+			}
+		}
+	}
+	return -1;
+}
+#endif
+

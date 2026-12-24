@@ -170,6 +170,7 @@ struct ip_reply_arg {
 				/* -1 if not needed */ 
 	int	    bound_dev_if;
 	u8  	    tos;
+	kuid_t	    uid;
 }; 
 
 #define IP_REPLY_ARG_NOSRCCHECK 1
@@ -239,6 +240,9 @@ static inline int inet_is_local_reserved_port(struct net *net, int port)
 	return 0;
 }
 #endif
+
+/* From ip_forward.c */
+extern int sysctl_ip_use_legacy_tos;
 
 /* From inetpeer.c */
 extern int inet_peer_threshold;
