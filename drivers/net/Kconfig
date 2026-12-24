@@ -428,4 +428,7 @@ config FUJITSU_ES
 
 source "drivers/net/hyperv/Kconfig"
 
+source "drivers/net/avm_cpmac/Kconfig"
+source "drivers/net/avm_coredump/Kconfig"
+
 endif # NETDEVICES
