@@ -108,6 +108,13 @@ MODULE_PARM_DESC (ignore_oc, "ignore bogus hardware overcurrent indications");
 #include "ehci.h"
 #include "ehci-dbg.c"
 
+/* ADI's VOX160 USB host controller & Ikanos's iIKF68XX USB host controller 
+ * do not interface with PCI bus 
+ */
+#ifdef CONFIG_MACH_FUSIV
+#undef  CONFIG_PCI
+#endif
+
 /*-------------------------------------------------------------------------*/
 
 /*
@@ -561,11 +568,13 @@ static int ehci_run (struct usb_hcd *hcd)
 	hcd->uses_new_polling = 1;
 	hcd->poll_rh = 0;
 
+#ifndef CONFIG_MACH_FUSIV
 	/* EHCI spec section 4.1 */
 	if ((retval = ehci_reset(ehci)) != 0) {
 		ehci_mem_cleanup(ehci);
 		return retval;
 	}
+#endif
 	ehci_writel(ehci, ehci->periodic_dma, &ehci->regs->frame_list);
 	ehci_writel(ehci, (u32)ehci->async->qh_dma, &ehci->regs->async_next);
 
@@ -1034,6 +1043,16 @@ MODULE_LICENSE ("GPL");
 #ifdef CONFIG_ARCH_IXP4XX
 #include "ehci-ixp4xx.c"
 #define	PLATFORM_DRIVER		ixp4xx_ehci_driver
+#endif
+
+#ifdef CONFIG_FUSIV_VX160
+#include "ehci-vox160.c"
+#define	PLATFORM_DRIVER	        ehci_hcd_vox160_driver	
+#endif
+
+#ifdef CONFIG_FUSIV_VX180
+#include "ehci-ikf68xx.c"
+#define	PLATFORM_DRIVER	        ehci_hcd_ikf68xx_driver	
 #endif
 
 #if !defined(PCI_DRIVER) && !defined(PLATFORM_DRIVER) && \

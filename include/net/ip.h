@@ -54,6 +54,9 @@ struct ipcm_cookie
 {
 	__be32			addr;
 	int			oif;
+#ifdef CONFIG_TI_META_DATA
+    unsigned int        ti_meta_info;
+#endif /* CONFIG_TI_META_DATA */
 	struct ip_options	*opt;
 };
 
@@ -129,7 +132,7 @@ extern int		ip4_datagram_connect(struct sock *sk,
  *      multicast packets.
  */
 
-static inline void ip_tr_mc_map(__be32 addr, char *buf)
+static inline void ip_tr_mc_map(__be32 addr __attribute__((unused)), char *buf)
 {
 	buf[0]=0xC0;
 	buf[1]=0x00;
