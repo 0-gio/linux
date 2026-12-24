@@ -65,6 +65,7 @@
 
 phys_addr_t __fdt_pointer __initdata;
 
+const char *machine_name;
 /*
  * Standard memory resources
  */
@@ -192,7 +193,11 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 			cpu_relax();
 	}
 
-	dump_stack_set_arch_desc("%s (DT)", of_flat_dt_get_machine_name());
+	machine_name = of_flat_dt_get_machine_name();
+         if (machine_name) {
+		dump_stack_set_arch_desc("%s (DT)", machine_name);
+		pr_info("Machine: %s\n", machine_name);
+	}
 }
 
 static void __init request_standard_resources(void)
@@ -324,6 +329,12 @@ void __init setup_arch(char **cmdline_p)
 
 	kasan_init();
 
+#ifdef CONFIG_DUMP_PREV_OOPS_MSG
+	if (memblock_reserve(CONFIG_DUMP_PREV_OOPS_MSG_BUF_ADDR, CONFIG_DUMP_PREV_OOPS_MSG_BUF_LEN))
+		pr_err("!!! failed to reserve OOPS MSG BUF !!!\n");
+	else
+		pr_info("reserve OOPS MSG BUF OK\n");
+#endif
 	request_standard_resources();
 
 	early_ioremap_reset();

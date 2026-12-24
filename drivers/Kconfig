@@ -1,5 +1,7 @@
 menu "Device Drivers"
 
+source "drivers/nvram/Kconfig"
+
 source "drivers/amba/Kconfig"
 
 source "drivers/base/Kconfig"
@@ -53,6 +55,8 @@ source "drivers/input/Kconfig"
 source "drivers/char/Kconfig"
 
 source "drivers/i2c/Kconfig"
+
+source "drivers/slimbus/Kconfig"
 
 source "drivers/spi/Kconfig"
 

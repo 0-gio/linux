@@ -53,6 +53,8 @@ struct gpio_fan_data {
 	bool			pwm_enable;
 	struct gpio_fan_alarm	*alarm;
 	struct work_struct	alarm_work;
+	struct gpio_fan_rpm	*rpm;
+	struct timer_list	rpm_timer;
 };
 
 /*
@@ -124,6 +126,81 @@ static int fan_alarm_init(struct gpio_fan_data *fan_data,
 	return err;
 }
 
+/* RPM GPIO. */
+#define CALC_RPM_INTERVAL	(5 * HZ)
+
+static void rpm_timer_func(unsigned long dev_id)
+{
+	struct gpio_fan_data *fan_data = (struct gpio_fan_data *) dev_id;
+	struct gpio_fan_rpm *rpm = fan_data->rpm;
+	int c;
+	unsigned long dt, ts;
+
+
+	c = atomic_xchg(&rpm->count, 0);
+	dt = jiffies - rpm->t1;
+	rpm->t1 = jiffies;
+	fan_data->speed[fan_data->speed_index].rpm = 30 * c * HZ / dt;
+	ts = jiffies + CALC_RPM_INTERVAL;
+	if (atomic_read(&rpm->agg_times)) {
+		atomic_dec(&rpm->agg_times);
+		ts = jiffies + HZ;
+	}
+	mod_timer(&fan_data->rpm_timer, ts);
+}
+
+static irqreturn_t fan_rpm_irq_handler(int irq, void *dev_id)
+{
+	struct gpio_fan_data *fan_data = dev_id;
+	struct gpio_fan_rpm *rpm = fan_data->rpm;
+
+	BUG_ON(!rpm);
+	atomic_inc(&rpm->count);
+
+	return IRQ_HANDLED;
+}
+
+static int fan_rpm_init(struct gpio_fan_data *fan_data, struct gpio_fan_rpm *rpm)
+{
+	int err;
+	int rpm_irq;
+	struct platform_device *pdev = fan_data->pdev;
+
+	fan_data->rpm = rpm;
+
+	err = devm_gpio_request(&pdev->dev, rpm->gpio, "GPIO fan rpm");
+	if (err)
+		return err;
+
+	err = gpio_direction_input(rpm->gpio);
+	if (err)
+		return err;
+
+	/*
+	 * If the rpm GPIO don't support interrupts, just leave
+	 * without initializing the fail notification support.
+	 */
+	rpm_irq = gpio_to_irq(rpm->gpio);
+	if (rpm_irq < 0)
+		return 0;
+
+	irq_set_irq_type(rpm_irq, IRQ_TYPE_EDGE_RISING);
+	err = devm_request_irq(&pdev->dev, rpm_irq, fan_rpm_irq_handler, IRQF_SHARED, "GPIO fan rpm", fan_data);
+	if (err) {
+		dev_err(&pdev->dev, "Request IRQ%d (GPIO#%d) failed.", rpm_irq, rpm->gpio);
+		goto exit_fan_rpm_init1;
+	}
+
+	setup_timer(&fan_data->rpm_timer, &rpm_timer_func, (unsigned long) fan_data);
+	atomic_set(&rpm->count, 0);
+	rpm->t1 = jiffies;
+	mod_timer(&fan_data->rpm_timer, jiffies + CALC_RPM_INTERVAL);
+
+ exit_fan_rpm_init1:
+
+	return err;
+}
+
 /*
  * Control GPIOs.
  */
@@ -158,6 +235,19 @@ static void set_fan_speed(struct gpio_fan_data *fan_data, int speed_index)
 		return;
 
 	__set_fan_ctrl(fan_data, fan_data->speed[speed_index].ctrl_val);
+
+	/* If FAN state changed, calculate RPM again in 1 second. */
+	if (fan_data->rpm) {
+		struct gpio_fan_rpm *rpm = fan_data->rpm;
+
+		del_timer_sync(&fan_data->rpm_timer);
+		atomic_set(&rpm->count, 0);
+		rpm->t1 = jiffies;
+		if (speed_index) {
+			atomic_set(&rpm->agg_times, 3);
+			mod_timer(&fan_data->rpm_timer, jiffies + HZ);
+		}
+	}
 	fan_data->speed_index = speed_index;
 }
 
@@ -209,6 +299,11 @@ static ssize_t set_pwm(struct device *dev, struct device_attribute *attr,
 		return -EINVAL;
 
 	mutex_lock(&fan_data->lock);
+
+	if (fan_data->rpm) {
+		ret = -EPERM;
+		goto exit_unlock;
+	}
 
 	if (!fan_data->pwm_enable) {
 		ret = -EPERM;
@@ -469,6 +564,23 @@ static int gpio_fan_get_of_pdata(struct device *dev,
 		pdata->alarm = alarm;
 	}
 
+	/* RPM GPIO if one exists */
+	if (of_gpio_named_count(node, "rpm-gpios") > 0) {
+		struct gpio_fan_rpm *rpm;
+		int val;
+		enum of_gpio_flags flags;
+
+		rpm = devm_kzalloc(dev, sizeof(struct gpio_fan_rpm), GFP_KERNEL);
+		if (!rpm)
+			return -ENOMEM;
+
+		val = of_get_named_gpio_flags(node, "rpm-gpios", 0, &flags);
+		if (val < 0)
+			return val;
+		rpm->gpio = val;
+		pdata->rpm = rpm;
+	}
+
 	/* Fill GPIO pin array */
 	pdata->num_ctrl = of_gpio_count(node);
 	if (pdata->num_ctrl <= 0) {
@@ -576,6 +688,13 @@ static int gpio_fan_probe(struct platform_device *pdev)
 			return err;
 	}
 
+	/* Configure RPM GPIO if available. */
+	if (pdata->rpm) {
+		err = fan_rpm_init(fan_data, pdata->rpm);
+		if (err)
+			return err;
+	}
+
 	/* Configure control GPIOs if available. */
 	if (pdata->ctrl && pdata->num_ctrl > 0) {
 		if (!pdata->speed || pdata->num_speed <= 1)
@@ -612,6 +731,13 @@ static int gpio_fan_probe(struct platform_device *pdev)
 static int gpio_fan_remove(struct platform_device *pdev)
 {
 	struct gpio_fan_data *fan_data = platform_get_drvdata(pdev);
+
+	if (!fan_data->rpm) {
+		struct gpio_fan_rpm *rpm = fan_data->rpm;
+
+		del_timer_sync(&fan_data->rpm_timer);
+		devm_free_irq(&pdev->dev, gpio_to_irq(rpm->gpio), fan_data);
+	}
 
 	if (!IS_ERR(fan_data->cdev))
 		thermal_cooling_device_unregister(fan_data->cdev);

@@ -26,6 +26,39 @@
 #include <linux/spi/spi.h>
 #include <linux/spi/flash.h>
 #include <linux/mtd/spi-nor.h>
+#include <asus-firmware.h>
+
+static struct mtd_partition msm_nor_partitions[] = {
+	{
+		name:           "Bootloader",
+		size:           MTD_BOOT_PART_SIZE,
+		offset:         0,
+	}, {
+		name:           "nvram",
+		size:           MTD_CONFIG_PART_SIZE,
+		offset:         MTDPART_OFS_APPEND
+	}, {
+		name:           "Factory",
+		size:           MTD_FACTORY_PART_SIZE,
+		offset:         MTDPART_OFS_APPEND
+	}, {
+		name:           "linux",
+		size:           MTD_KERN_PART_SIZE,
+		offset:         MTDPART_OFS_APPEND,
+	}, {
+		name:           "rootfs",
+		size:           MTD_ROOTFS_PART_SIZE,
+		offset:         MTDPART_OFS_APPEND,
+	}, {
+		name:           "jffs2",
+		size:           MTD_JFFS2_PART_SIZE,
+		offset:         MTDPART_OFS_APPEND,
+	}, {
+		name:           "ALL",
+		size:           MTDPART_SIZ_FULL,
+		offset:         0,
+	}
+};
 
 #define	MAX_CMD_SIZE		6
 struct m25p {
@@ -137,10 +170,15 @@ static int m25p80_read(struct spi_nor *nor, loff_t from, size_t len,
 	flash->command[0] = nor->read_opcode;
 	m25p_addr2cmd(nor, from, flash->command);
 
+	if (dummy == 1)
+		t[0].dummy = true;
+
+	t[0].type = SPI_TRANSFER_FLASH_READ_CMD;
 	t[0].tx_buf = flash->command;
 	t[0].len = m25p_cmdsz(nor) + dummy;
 	spi_message_add_tail(&t[0], &m);
 
+	t[1].type = SPI_TRANSFER_FLASH_READ_DATA;
 	t[1].rx_buf = buf;
 	t[1].rx_nbits = m25p80_rx_nbits(nor);
 	t[1].len = len;
@@ -182,6 +220,24 @@ static int m25p_probe(struct spi_device *spi)
 	enum read_mode mode = SPI_NOR_NORMAL;
 	char *flash_name = NULL;
 	int ret;
+	size_t jffs2_size = MTD_JFFS2_PART_SIZE;
+	struct mtd_partition *parts = msm_nor_partitions;
+	struct flash_platform_data fake_data = {
+		.name = "msm-nor0",
+		.parts = msm_nor_partitions,
+		.nr_parts = ARRAY_SIZE(msm_nor_partitions),
+	};
+	int r;
+	size_t retlen = 0;
+	loff_t offs;
+	image_header_t hdr;
+	version_t *hw = &hdr.u.tail.hw[0];
+	uint32_t rfs_offset = 0;
+	union {
+		uint32_t rfs_offset_net_endian;
+		uint8_t p[4];
+	} u;
+
 
 	data = dev_get_platdata(&spi->dev);
 
@@ -227,11 +283,82 @@ static int m25p_probe(struct spi_device *spi)
 	if (ret)
 		return ret;
 
+	memset(&ppdata, '\0', sizeof(ppdata));
 	ppdata.of_node = spi->dev.of_node;
 
-	return mtd_device_parse_register(&nor->mtd, NULL, &ppdata,
+	pr_debug("mtd .name = %s, .size = 0x%llx (%lldMiB) "
+			".erasesize = 0x%.8x (%uKiB) .numeraseregions = %d\n",
+		flash->mtd.name,
+		(long long)flash->mtd.size, (long long)(flash->mtd.size >> 20),
+		flash->mtd.erasesize, flash->mtd.erasesize / 1024,
+		flash->mtd.numeraseregions);
+
+	if (flash->mtd.numeraseregions)
+		for (i = 0; i < flash->mtd.numeraseregions; i++)
+			pr_debug("mtd.eraseregions[%d] = { .offset = 0x%llx, "
+				".erasesize = 0x%.8x (%uKiB), "
+				".numblocks = %d }\n",
+				i, (long long)flash->mtd.eraseregions[i].offset,
+				flash->mtd.eraseregions[i].erasesize,
+				flash->mtd.eraseregions[i].erasesize / 1024,
+				flash->mtd.eraseregions[i].numblocks);
+
+#if 0
+	/* partitions should match sector boundaries; and it may be good to
+	 * use readonly partitions for writeprotected sectors (BP2..BP0).
+	 */
+	return mtd_device_parse_register(&nor->mtd,
+			data ? data->part_probes : NULL,
+			&ppdata,
 			data ? data->parts : NULL,
 			data ? data->nr_parts : 0);
+#else
+	data = &fake_data;
+	flash->mtd.name = data->name;
+
+	offs = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE;
+	r = mtd_read(&flash->mtd, offs, sizeof(hdr), &retlen, (u_char *)(&hdr));
+
+	/* Looking for rootfilesystem offset */
+	u.rfs_offset_net_endian = 0;
+	for (i = 0; i < (MAX_VER*2); ++i, ++hw) {
+		if (hw->major != ROOTFS_OFFSET_MAGIC || (hw + 1)->minor & 0x3)
+			continue;
+		u.p[1] = hw->minor;
+		hw++;
+		u.p[2] = hw->major;
+		u.p[3] = hw->minor;
+		rfs_offset = ntohl(u.rfs_offset_net_endian);
+	}
+
+	if (flash->mtd.size < 0x800000)
+		jffs2_size = 0;
+
+	parts[2].offset = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE;
+	parts[2].size = MTD_CONFIG_PART_SIZE;
+	parts[3].size = flash->mtd.size - (MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE + jffs2_size);
+	parts[3].offset = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE;
+	parts[4].size = parts[3].size - rfs_offset;
+	parts[4].offset = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE + rfs_offset;
+	parts[4].mask_flags |= MTD_WRITEABLE;
+
+	if (jffs2_size > 0) {
+		parts[5].offset = flash->mtd.size - jffs2_size;
+		parts[5].size = jffs2_size;
+	} else {
+		parts[5].name = parts[6].name;
+		parts[5].size = parts[6].size;
+		parts[5].offset = parts[6].offset;
+	}
+
+	if (flash->mtd.size < 0x800000)
+		data->nr_parts -= 1;
+
+	/* Register the partitions */
+	mtd_device_register(&flash->mtd, parts, ARRAY_SIZE(msm_nor_partitions));
+
+	return 0;
+#endif
 }
 
 
@@ -241,6 +368,14 @@ static int m25p_remove(struct spi_device *spi)
 
 	/* Clean up MTD stuff. */
 	return mtd_device_unregister(&flash->spi_nor.mtd);
+}
+
+static void m25p_shutdown(struct spi_device *spi)
+{
+	struct m25p	*flash = spi_get_drvdata(spi);
+
+	/* Ensure no pending flash operation in progress */
+	spi_nor_wait_till_ready(&flash->spi_nor);
 }
 
 /*
@@ -306,6 +441,7 @@ static struct spi_driver m25p80_driver = {
 	.id_table	= m25p_ids,
 	.probe	= m25p_probe,
 	.remove	= m25p_remove,
+	.shutdown	= m25p_shutdown,
 
 	/* REVISIT: many of these chips have deep power-down modes, which
 	 * should clearly be entered on suspend() to minimize power use.

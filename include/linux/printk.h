@@ -141,6 +141,14 @@ int printk_emit(int facility, int level,
 asmlinkage __printf(1, 2) __cold
 int printk(const char *fmt, ...);
 
+#ifdef CONFIG_DUMP_PREV_OOPS_MSG
+extern int enable_oopsbuf(int onoff);
+extern int __init prepare_and_dump_previous_oops(void);
+#else
+static inline int enable_oopsbuf(int onoff) { return 0; }
+static inline int prepare_and_dump_previous_oops(void) { return 0; }
+#endif
+
 /*
  * Special printk facility for scheduler/timekeeping use only, _DO_NOT_USE_ !
  */
@@ -155,7 +163,9 @@ extern int __printk_ratelimit(const char *func);
 #define printk_ratelimit() __printk_ratelimit(__func__)
 extern bool printk_timed_ratelimit(unsigned long *caller_jiffies,
 				   unsigned int interval_msec);
-
+#ifdef CONFIG_QCA_MINIDUMP
+extern void get_log_buf_info(uint64_t *log_buf, uint64_t *log_buf_len);
+#endif
 extern int printk_delay_msec;
 extern int dmesg_restrict;
 extern int kptr_restrict;

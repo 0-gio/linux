@@ -111,6 +111,8 @@ unsigned int elf_hwcap2 __read_mostly;
 EXPORT_SYMBOL(elf_hwcap2);
 
 
+char* (*arch_read_hardware_id)(void);
+EXPORT_SYMBOL(arch_read_hardware_id);
 #ifdef MULTI_CPU
 struct processor processor __read_mostly;
 #endif
@@ -969,6 +971,11 @@ void __init setup_arch(char **cmdline_p)
 	arm_memblock_init(mdesc);
 
 	paging_init(mdesc);
+
+#ifdef CONFIG_DUMP_PREV_OOPS_MSG
+	memblock_reserve(CONFIG_DUMP_PREV_OOPS_MSG_BUF_ADDR, CONFIG_DUMP_PREV_OOPS_MSG_BUF_LEN);
+#endif
+
 	request_standard_resources(mdesc);
 
 	if (mdesc->restart)
@@ -1135,7 +1142,10 @@ static int c_show(struct seq_file *m, void *v)
 		seq_printf(m, "CPU revision\t: %d\n\n", cpuid & 15);
 	}
 
-	seq_printf(m, "Hardware\t: %s\n", machine_name);
+	if (!arch_read_hardware_id)
+		seq_printf(m, "Hardware\t: %s\n", machine_name);
+	else
+		seq_printf(m, "Hardware\t: %s\n", arch_read_hardware_id());
 	seq_printf(m, "Revision\t: %04x\n", system_rev);
 	seq_printf(m, "Serial\t\t: %s\n", system_serial);
 

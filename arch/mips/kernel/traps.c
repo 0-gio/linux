@@ -378,6 +378,7 @@ void __noreturn die(const char *str, struct pt_regs *regs)
 	static int die_counter;
 	int sig = SIGSEGV;
 
+	enable_oopsbuf(1);
 	oops_enter();
 
 	if (notify_die(DIE_OOPS, str, regs, 0, current->thread.trap_nr,

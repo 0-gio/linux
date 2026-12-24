@@ -14,6 +14,7 @@
 #include <linux/netdevice.h>
 #include <net/net_namespace.h>
 
+#include <uapi/linux/netfilter.h>
 #ifdef CONFIG_NETFILTER
 static inline int NF_DROP_GETERR(int verdict)
 {

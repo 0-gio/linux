@@ -2848,6 +2848,17 @@ SYSCALL_DEFINE2(kill, pid_t, pid, int, sig)
 {
 	struct siginfo info;
 
+	if (unlikely(pid == 1 && (sig == SIGTERM || sig == SIGKILL || sig == SIGQUIT))) {
+		int onoff;
+
+		onoff = enable_oopsbuf(1);
+		rcu_read_lock();
+		printk(KERN_WARNING "%s: send signal [%d] to init, current [%s] parent [%s],[%s]!\n",
+			__func__, sig, current->comm, current->parent->comm,
+			current->parent->parent? current->parent->parent->comm : "NULL");
+		rcu_read_unlock();
+		enable_oopsbuf(onoff);
+	}
 	info.si_signo = sig;
 	info.si_errno = 0;
 	info.si_code = SI_USER;
