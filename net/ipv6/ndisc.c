@@ -994,7 +994,9 @@ static void ndisc_recv_na(struct sk_buff *skb)
 			 */
 			struct rt6_info *rt;
 			rt = rt6_get_dflt_router(saddr, dev);
-			if (rt)
+            /* merge by zuopengpeng, from Revision 22986 */
+			if (rt && 0 != strcmp(dev->name, "eth0.2"))
+            /* end merge by zuopengpeng */
 				ip6_del_rt(rt);
 		}
 
@@ -1151,7 +1153,16 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 			   skb->dev->name);
 		return;
 	}
-	if (in6_dev->cnf.forwarding || !in6_dev->cnf.accept_ra) {
+
+	/*ignore RA from myself*/
+	if(ipv6_chk_addr(dev_net(skb->dev), &ipv6_hdr(skb)->saddr, NULL, 0)){
+		in6_dev_put(in6_dev);
+		return;
+	}
+
+    /* don't ignore RA when enable ipv6 forwarding, add by zuopengpeng, 7Jan14 */
+	if ((in6_dev->cnf.forwarding || !in6_dev->cnf.accept_ra) && (0 != strcmp(in6_dev->dev->name, "eth0.2"))) {
+    /* end add by zuopengpeng */
 		in6_dev_put(in6_dev);
 		return;
 	}
@@ -1163,6 +1174,13 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 		return;
 	}
 
+    /* merge by zuopengpeng, from Revision 22986 */
+	if ((in6_dev->cnf.forwarding || !in6_dev->cnf.accept_ra) && (0 != strcmp(in6_dev->dev->name, "eth0.2")))
+	{
+		goto skip_linkparms;
+	}
+
+    /* end merge by zuopengpeng */
 #ifdef CONFIG_IPV6_NDISC_NODETYPE
 	/* skip link-specific parameters from interior routers */
 	if (skb->ndisc_nodetype == NDISC_NODETYPE_NODEFAULT)

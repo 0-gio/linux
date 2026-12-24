@@ -1,0 +1,1 @@
+cmd_net/netfilter/nf_conntrack_netlink.ko := mips-linux-uclibc-ld -r  -m elf32btsmip  --build-id -o net/netfilter/nf_conntrack_netlink.ko net/netfilter/nf_conntrack_netlink.o net/netfilter/nf_conntrack_netlink.mod.o

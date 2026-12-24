@@ -29,6 +29,17 @@
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
+#ifdef CONFIG_ATHRS17_HNAT
+#define CONFIG_S17_SPI
+#else
+#undef CONFIG_S17_SPI
+#endif
+
+#ifdef CONFIG_S17_SPI
+/* jhung, SPI */
+int sysctl_spi_enable = 0; 
+#endif
+
 /* "Be conservative in what you do,
     be liberal in what you accept from others."
     If it's non-zero, we mark only out of window RST segments as INVALID. */
@@ -70,16 +81,17 @@ static const char *const tcp_conntrack_names[] = {
 static unsigned int nf_ct_tcp_timeout_max_retrans __read_mostly    =   5 MINS;
 static unsigned int nf_ct_tcp_timeout_unacknowledged __read_mostly =   5 MINS;
 
+/* shorten timeout. by HouXB, 24Nov10 */
 static unsigned int tcp_timeouts[TCP_CONNTRACK_MAX] __read_mostly = {
-	[TCP_CONNTRACK_SYN_SENT]	= 2 MINS,
-	[TCP_CONNTRACK_SYN_RECV]	= 60 SECS,
-	[TCP_CONNTRACK_ESTABLISHED]	= 5 DAYS,
-	[TCP_CONNTRACK_FIN_WAIT]	= 2 MINS,
-	[TCP_CONNTRACK_CLOSE_WAIT]	= 60 SECS,
+	[TCP_CONNTRACK_SYN_SENT]	= 30 SECS,
+	[TCP_CONNTRACK_SYN_RECV]	= 30 SECS,
+	[TCP_CONNTRACK_ESTABLISHED]	= 30 MINS,
+	[TCP_CONNTRACK_FIN_WAIT]	= 30 SECS,
+	[TCP_CONNTRACK_CLOSE_WAIT]	= 30 SECS,
 	[TCP_CONNTRACK_LAST_ACK]	= 30 SECS,
-	[TCP_CONNTRACK_TIME_WAIT]	= 2 MINS,
-	[TCP_CONNTRACK_CLOSE]		= 10 SECS,
-	[TCP_CONNTRACK_SYN_SENT2]	= 2 MINS,
+	[TCP_CONNTRACK_TIME_WAIT]	= 30 SECS,
+	[TCP_CONNTRACK_CLOSE]		= 1 SECS,
+	[TCP_CONNTRACK_SYN_SENT2]	= 30 SECS,
 };
 
 #define sNO TCP_CONNTRACK_NONE
@@ -507,6 +519,11 @@ static bool tcp_in_window(const struct nf_conn *ct,
 	const struct nf_conntrack_tuple *tuple = &ct->tuplehash[dir].tuple;
 	__u32 seq, ack, sack, end, win, swin;
 	bool res;
+#ifdef CONFIG_S17_SPI /* jhung, SPI */
+	struct iphdr *iph;
+	struct net_device *dev = skb->dev;
+	iph = ip_hdr(skb);
+#endif
 
 	/*
 	 * Get the required data from the packet.
@@ -705,6 +722,51 @@ static bool tcp_in_window(const struct nf_conn *ct,
 			: "ACK is over the upper bound (ACKed data not seen yet)"
 			: "SEQ is under the lower bound (already ACKed data retransmitted)"
 			: "SEQ is over the upper bound (over the window of the receiver)");
+#ifdef CONFIG_S17_SPI
+		if( dev && (dev->name) && (strcmp(dev->name, "br0") != 0) ){
+#if 0
+			if (!before(sack, receiver->td_end + 1) && \
+				((tcph->fin) || (tcph->ack))) 
+		 	{ /* Chariot start with HNAT, or normal handshake packets */
+		 		res = true;
+			}else if (!before(seq, sender->td_maxend + 1) && \
+				!before(sack, receiver->td_end + 1) && \
+				(tcph->fin) && (tcph->rst)) 
+			{ /* Chariot end with HNAT */
+				res = true;
+			}else 
+#endif			
+			if( ! before(sack, receiver->td_end + 1) || \
+		 		!after(ack, receiver->td_end - MAXACKWINDOW(sender)) )
+		 	{
+		 		if ( net_ratelimit() )
+		 			printk(KERN_NOTICE "Blocked incoming TCP Ack packet from %u.%u.%u.%u:%hu to %u.%u.%u.%u:%hu with unexpected sequence number\n" \
+		 	                	,NIPQUAD(iph->saddr), ntohs(tcph->source), NIPQUAD(iph->daddr), ntohs(tcph->dest));
+				printk("unknown TCP control packets... ");
+				printk("tcp_in_window: I=%i II=%i III=%i IV=%i\n",
+					before(seq, sender->td_maxend + 1),
+					after(end, sender->td_end - receiver->td_maxwin - 1),
+					before(sack, receiver->td_end + 1),
+					after(sack, receiver->td_end - MAXACKWINDOW(sender) - 1));
+
+				printk("syn: %i, fin: %i, ack: %i, rst: %i\n", \
+		 			(tcph->syn ? 1:0), (tcph->fin ? 1:0), (tcph->ack ? 1:0), \
+		 			(tcph->rst ? 1:0) ); 
+			}
+		}
+#if 0
+		printk("other packets... ");
+		printk("tcp_in_window: I=%i II=%i III=%i IV=%i\n",
+			before(seq, sender->td_maxend + 1),
+			after(end, sender->td_end - receiver->td_maxwin - 1),
+			before(sack, receiver->td_end + 1),
+			after(sack, receiver->td_end - MAXACKWINDOW(sender) - 1));
+
+		printk("syn: %i, fin: %i, ack: %i, rst: %i\n", \
+			(tcph->syn ? 1:0), (tcph->fin ? 1:0), (tcph->ack ? 1:0), \
+			(tcph->rst ? 1:0) ); 			
+#endif
+#endif		
 	}
 
 	pr_debug("tcp_in_window: res=%u sender end=%u maxend=%u maxwin=%u "
@@ -842,7 +904,11 @@ static int tcp_packet(struct nf_conn *ct,
 	struct tcphdr _tcph;
 	unsigned long timeout;
 	unsigned int index;
-
+#ifdef CONFIG_S17_SPI
+	struct iphdr *iph;
+	struct net_device *dev = skb->dev;
+	iph = ip_hdr(skb);
+#endif
 	th = skb_header_pointer(skb, dataoff, sizeof(_tcph), &_tcph);
 	BUG_ON(th == NULL);
 
@@ -901,6 +967,28 @@ static int tcp_packet(struct nf_conn *ct,
 		 * If the ignored packet is invalid, the receiver will send
 		 * a RST we'll catch below.
 		 */
+#ifdef CONFIG_S17_SPI
+		if(sysctl_spi_enable){
+			if( (index == TCP_SYNACK_SET) && \
+				(ct->proto.tcp.last_index != TCP_SYN_SET) && \
+		 	        (ntohl(th->ack_seq) != ct->proto.tcp.last_end) && \
+		 	        (dev->name) && \
+		 	        (strcmp(dev->name, "br0") != 0) )
+			{
+		 		if ( net_ratelimit() )
+		 			printk(KERN_NOTICE "Blocked incoming TCP Syn+Ack packet from %u.%u.%u.%u:%hu to %u.%u.%u.%u:%hu with unexpected sequence\n" \
+		 	                     , NIPQUAD(iph->saddr), ntohs(th->source), NIPQUAD(iph->daddr), ntohs(th->dest));
+		 	       	
+		 	       	printk("kill the ct... \n"); 
+		 	       	spin_unlock_bh(&ct->lock);
+		 	       	nf_ct_kill(ct);
+		 	       	
+		 	       	return NF_DROP; 
+			}
+		}
+#endif
+
+#ifndef CONFIG_ATHRS17_HNAT
 		if (index == TCP_SYNACK_SET
 		    && ct->proto.tcp.last_index == TCP_SYN_SET
 		    && ct->proto.tcp.last_dir != dir
@@ -919,6 +1007,7 @@ static int tcp_packet(struct nf_conn *ct,
 			nf_ct_kill(ct);
 			return NF_DROP;
 		}
+#endif
 		ct->proto.tcp.last_index = index;
 		ct->proto.tcp.last_dir = dir;
 		ct->proto.tcp.last_seq = ntohl(th->seq);
@@ -972,12 +1061,29 @@ static int tcp_packet(struct nf_conn *ct,
 		/* Keep compilers happy. */
 		break;
 	}
+#ifdef CONFIG_S17_SPI
+	if (sysctl_spi_enable)
+	{
+#ifdef CONFIG_ATHRS17_HNAT
+		if (nf_athrs17_hnat)
+		{
+			;; /* do nothing */
+		} else
+#endif
+		if (!tcp_in_window(ct, &ct->proto.tcp, dir, index, \
+			skb, dataoff, th, pf)) {
 
+			spin_unlock_bh(&ct->lock);
+			return NF_DROP;
+		}
+	}
+#else	/* do not define SPI */
 	if (!tcp_in_window(ct, &ct->proto.tcp, dir, index,
 			   skb, dataoff, th, pf)) {
 		spin_unlock_bh(&ct->lock);
 		return -NF_ACCEPT;
 	}
+#endif
      in_window:
 	/* From now on we have got in-window packets */
 	ct->proto.tcp.last_index = index;
@@ -1326,6 +1432,16 @@ static struct ctl_table tcp_sysctl_table[] = {
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec,
 	},
+#ifdef CONFIG_S17_SPI
+	{ /* jhung, SPI */
+		.ctl_name	= NET_SPI_ENABLED,
+		.procname	= "spi_enable",
+		.data		= &sysctl_spi_enable,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec
+	},
+#endif
 	{
 		.ctl_name	= 0
 	}
