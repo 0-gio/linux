@@ -24,6 +24,9 @@
 
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_core.h>
+#ifdef CONFIG_LTQ_HANDLE_CONNTRACK_SESSIONS
+#include <net/netfilter/nf_conntrack_session_limit.h>
+#endif
 #include <net/netfilter/nf_conntrack_l3proto.h>
 #include <net/netfilter/nf_conntrack_l4proto.h>
 #include <net/netfilter/nf_conntrack_expect.h>
@@ -231,7 +234,10 @@ static int ct_seq_show(struct seq_file *s, void *v)
 
 	if (ct_show_secctx(s, ct))
 		goto release;
-
+#if defined(CONFIG_NF_CONNTRACK_EXTMARK)
+	if (seq_printf(s, "extmark=%u ", ct->extmark))
+		goto release;
+#endif
 #ifdef CONFIG_NF_CONNTRACK_ZONES
 	if (seq_printf(s, "zone=%u ", nf_ct_zone(ct)))
 		goto release;
@@ -239,6 +245,12 @@ static int ct_seq_show(struct seq_file *s, void *v)
 
 	if (ct_show_delta_time(s, ct))
 		goto release;
+
+#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
+	if(ct->layer7.app_proto &&
+           seq_printf(s, "l7proto=%s ", ct->layer7.app_proto))
+		return -ENOSPC;
+#endif
 
 	if (seq_printf(s, "use=%u\n", atomic_read(&ct->ct_general.use)))
 		goto release;
@@ -262,10 +274,34 @@ static int ct_open(struct inode *inode, struct file *file)
 			sizeof(struct ct_iter_state));
 }
 
+static int kill_all(struct nf_conn *i, void *data)
+{
+    return 1;
+}
+
+static ssize_t ct_file_write(struct file *file, const char __user *buf,
+			     size_t count, loff_t *ppos)
+{
+	struct seq_file *seq = file->private_data;
+	struct net *net = seq_file_net(seq);
+
+	if (count) {
+		char c;
+
+		if (get_user(c, buf))
+			return -EFAULT;
+
+		if (c == 'f')
+			nf_ct_iterate_cleanup(net, kill_all, NULL);
+	}
+	return count;
+}
+
 static const struct file_operations ct_file_ops = {
 	.owner   = THIS_MODULE,
 	.open    = ct_open,
 	.read    = seq_read,
+	.write	 = ct_file_write,
 	.llseek  = seq_lseek,
 	.release = seq_release_net,
 };
@@ -367,7 +403,7 @@ static int nf_conntrack_standalone_init_proc(struct net *net)
 {
 	struct proc_dir_entry *pde;
 
-	pde = proc_create("nf_conntrack", 0440, net->proc_net, &ct_file_ops);
+	pde = proc_create("nf_conntrack", 0660, net->proc_net, &ct_file_ops);
 	if (!pde)
 		goto out_nf_conntrack;
 
@@ -453,6 +489,78 @@ static ctl_table nf_ct_sysctl_table[] = {
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec,
 	},
+#ifdef CONFIG_LTQ_HANDLE_CONNTRACK_SESSIONS
+	{
+		.procname       = "nf_conntrack_default_prio_max",
+		.data           = &nf_conntrack_default_prio_max,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+	{
+		.procname       = "nf_conntrack_default_prio_thresh",
+		.data           = &nf_conntrack_default_prio_thresh,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+	{
+		.procname       = "nf_conntrack_low_prio_max",
+		.data           = &nf_conntrack_low_prio_max,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+	{
+		.procname       = "nf_conntrack_low_prio_thresh",
+		.data           = &nf_conntrack_low_prio_thresh,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+       {
+                .procname       = "nf_conntrack_low_prio_data_rate",
+                .data           = &nf_conntrack_low_prio_data_rate,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec,
+       },
+       {
+                .procname       = "nf_conntrack_default_prio_data_rate",
+                .data           = &nf_conntrack_default_prio_data_rate,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec,
+       },
+       {
+                .procname       = "nf_conntrack_session_limit_enable",
+                .data           = &nf_conntrack_session_limit_enable,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec,
+       },
+       {
+                .procname       = "nf_conntrack_tcp_initial_offset",
+                .data           = &nf_conntrack_tcp_initial_offset,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec,
+       },
+       {
+                .procname       = "nf_conntrack_tcp_steady_offset",
+                .data           = &nf_conntrack_tcp_steady_offset,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec,
+       },
+	   {
+	   			.procname		= "nf_conntrack_sessionmgmt_add_time",
+				.data			= &nf_conntrack_sessionmgmt_add_time,
+	   			.maxlen			= sizeof(int),
+				.mode			= 0644,
+				.proc_handler	= proc_dointvec,
+	   },
+#endif
 	{ }
 };
 

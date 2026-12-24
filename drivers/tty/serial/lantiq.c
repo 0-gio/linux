@@ -18,7 +18,12 @@
  * Copyright (C) 2007 Felix Fietkau <nbd@openwrt.org>
  * Copyright (C) 2007 John Crispin <blogic@openwrt.org>
  * Copyright (C) 2010 Thomas Langer, <thomas.langer@lantiq.com>
+ * Copyright (C) 2013 Xiaogang Huang <xiaogang.huang@lantiq.com>
  */
+
+#if defined(CONFIG_AVM_ENHANCED)
+#define SUPPORT_SYSRQ
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include <linux/slab.h>
 #include <linux/module.h>
@@ -37,8 +42,16 @@
 #include <linux/io.h>
 #include <linux/clk.h>
 #include <linux/gpio.h>
-
+#include <linux/pinctrl/consumer.h>
+#include <linux/err.h>
+#include <linux/delay.h>
 #include <lantiq_soc.h>
+
+#if defined(CONFIG_LTQ_CPU_FREQ) && !defined(CONFIG_SOC_GRX500)
+#include <linux/cpufreq.h>
+#include <cpufreq/ltq_cpufreq.h>
+static enum ltq_cpufreq_state lqasc_pwm_state = LTQ_CPUFREQ_PS_D0;
+#endif /* defined(CONFIG_LTQ_CPU_FREQ) && !defined(CONFIG_SOC_GRX500) */
 
 #define PORT_LTQ_ASC		111
 #define MAXPORTS		2
@@ -62,7 +75,9 @@
 #define LTQ_ASC_RXFCON		0x0040
 #define LTQ_ASC_CON		0x0010
 #define LTQ_ASC_BG		0x0050
-#define LTQ_ASC_IRNREN		0x00F4
+#define LTQ_ASC_FDV		0x0058
+#define LTQ_ASC_IRNEN		0x00F4
+#define LTQ_ASC_IRNCR		0x00F8
 
 #define ASC_IRNREN_TX		0x1
 #define ASC_IRNREN_RX		0x2
@@ -75,6 +90,7 @@
 #define ASCOPT_CSIZE		0x3
 #define TXFIFO_FL		1
 #define RXFIFO_FL		1
+#define ASCCLC_DISR		0x1
 #define ASCCLC_DISS		0x2
 #define ASCCLC_RMCMASK		0x0000FF00
 #define ASCCLC_RMCOFFSET	8
@@ -91,12 +107,30 @@
 #define ASCSTATE_PE		0x00010000
 #define ASCSTATE_FE		0x00020000
 #define ASCSTATE_ROE		0x00080000
+#if defined(CONFIG_AVM_ENHANCED)
+#define ASCSTATE_BE     0x00200000
+#define ASCSTATE_ANY		(ASCSTATE_ROE|ASCSTATE_PE|ASCSTATE_FE|ASCSTATE_BE)
+#else /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 #define ASCSTATE_ANY		(ASCSTATE_ROE|ASCSTATE_PE|ASCSTATE_FE)
+#endif /*--- #else  ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
 #define ASCWHBSTATE_CLRREN	0x00000001
 #define ASCWHBSTATE_SETREN	0x00000002
 #define ASCWHBSTATE_CLRPE	0x00000004
 #define ASCWHBSTATE_CLRFE	0x00000008
+#define ASCWHBSTATE_CLRRUE	0x00000010
 #define ASCWHBSTATE_CLRROE	0x00000020
+#define ASCWHBSTATE_CLRTOE	0x00000040
+#define ASCWHBSTATE_CLRBE	0x00000080
+
+#define ASCWHBSTATE_SETPE	0x00000100
+#define ASCWHBSTATE_SETFE	0x00000200
+#define ASCWHBSTATE_SETRUE	0x00000400
+#define ASCWHBSTATE_SETROE	0x00000800
+#define ASCWHBSTATE_SETTOE	0x00001000
+#define ASCWHBSTATE_SETBE	0x00002000
+#define ASCWHBSTATE_CLRALL	0x000000FC
+
 #define ASCTXFCON_TXFEN		0x0001
 #define ASCTXFCON_TXFFLU	0x0002
 #define ASCTXFCON_TXFITLMASK	0x3F00
@@ -110,10 +144,65 @@
 #define ASCFSTAT_TXFREEMASK	0x3F000000
 #define ASCFSTAT_TXFREEOFF	24
 
-static void lqasc_tx_chars(struct uart_port *port);
+static void lqasc_tx_chars(struct uart_port *port, const bool dummy);
 static struct ltq_uart_port *lqasc_port[MAXPORTS];
+static unsigned int lqasc_tx_block[MAXPORTS] = {0};
 static struct uart_driver lqasc_reg;
-static DEFINE_SPINLOCK(ltq_asc_lock);
+
+#if defined(CONFIG_AVM_ENHANCED)
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static struct _baudrate_lookup {
+	unsigned int baudrate; 
+    unsigned int fpi_clk;
+    unsigned int fdv; 
+    unsigned int reload; 
+    unsigned int access; 
+} baudrate_lookup_table[2] =  {
+    [0] { .baudrate = 115200, .fpi_clk = 200000000, .fdv = 486, .reload = 102 }
+};
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void set_baudrate_lookup(unsigned int baudrate, unsigned int fpi_clk, unsigned int fdv, unsigned reload) {
+    struct _baudrate_lookup *pbl;
+    unsigned int i;
+    unsigned int min_access = UINT_MAX, min_access_idx = 0;
+    for(i = 0; i < ARRAY_SIZE(baudrate_lookup_table); i++) {
+        pbl = &baudrate_lookup_table[i];
+        if(pbl->baudrate == 0) {
+            min_access_idx = i;
+            break;
+        }
+        if(pbl->access < min_access) {
+            min_access = pbl->access;
+            min_access_idx = i;
+        }
+    }
+    pbl = &baudrate_lookup_table[min_access_idx];
+    pbl->baudrate = baudrate;
+    pbl->fpi_clk  = fpi_clk;
+    pbl->fdv      = fdv;
+    pbl->reload   = reload;
+    /*--- printk(KERN_INFO"%s:[%u] baud=%u clk=%u fdv=%u reload=%u\n", __func__, min_access_idx, pbl->baudrate, pbl->fpi_clk, pbl->fdv, pbl->reload); ---*/
+}
+/*--------------------------------------------------------------------------------*\
+ * ret: 0 ok (Werte gefunden)
+\*--------------------------------------------------------------------------------*/
+static int get_baudrate_lookup(unsigned int baudrate, unsigned int fpi_clk, unsigned int *fdv, unsigned *reload) {
+    unsigned int i;
+    for(i = 0; i < ARRAY_SIZE(baudrate_lookup_table); i++) {
+        struct _baudrate_lookup *pbl = &baudrate_lookup_table[i];
+        if((pbl->baudrate == baudrate) && (pbl->fpi_clk == fpi_clk)) {
+            *fdv    = pbl->fdv;
+            *reload = pbl->reload;
+            pbl->access++;
+            /*--- printk(KERN_INFO"%s:[%u] baud=%u clk=%u fdv=%u reload=%u\n", __func__, i, pbl->baudrate, pbl->fpi_clk, pbl->fdv, pbl->reload); ---*/
+            return 0;
+        }
+    }
+    return 1;
+}
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 struct ltq_uart_port {
 	struct uart_port	port;
@@ -124,7 +213,33 @@ struct ltq_uart_port {
 	unsigned int		tx_irq;
 	unsigned int		rx_irq;
 	unsigned int		err_irq;
+	spinlock_t		asc_lock;
+	/*
+	 * Lantiq benutzt nur einen asc_lock, gemeinsam für den RX u. TX Pfad.
+	 * Durch die AVM-Erweiterung sysrq tritt hier ein Reentry-Lock-Problem
+	 * auf (s.u.), deshalb benutzen wir dedizierte Locks für RX u. TX.
+	 *
+	 * lqasc_rx_int->lqasc_rx_chars
+	 *	->uart_handle_sysrq_char->handle_sysrq->printk
+	 *		->..->call_cosole_driver->lqasc_console_puts
+	 */
+#if defined(CONFIG_AVM_ENHANCED)
+	spinlock_t		asc_tx_lock;
+#else
+	#define asc_tx_lock	asc_lock
+#endif
 };
+
+int lqasc_tty_block_tx(const unsigned int line, const unsigned int block)
+{
+	if (line >= MAXPORTS)
+		return -1;
+
+	lqasc_tx_block[line] = block;
+
+	return 0;
+}
+EXPORT_SYMBOL(lqasc_tty_block_tx);
 
 static inline struct
 ltq_uart_port *to_ltq_uart_port(struct uart_port *port)
@@ -142,9 +257,10 @@ static void
 lqasc_start_tx(struct uart_port *port)
 {
 	unsigned long flags;
-	spin_lock_irqsave(&ltq_asc_lock, flags);
-	lqasc_tx_chars(port);
-	spin_unlock_irqrestore(&ltq_asc_lock, flags);
+	struct ltq_uart_port *ltq_port = to_ltq_uart_port(port);
+	spin_lock_irqsave(&ltq_port->asc_tx_lock, flags);
+	lqasc_tx_chars(port, lqasc_tx_block[port->line] ? true : false);
+	spin_unlock_irqrestore(&ltq_port->asc_tx_lock, flags);
 	return;
 }
 
@@ -159,6 +275,10 @@ lqasc_enable_ms(struct uart_port *port)
 {
 }
 
+#if defined(CONFIG_AVM_ENHANCED)
+extern unsigned int avm_console_enabled;
+#endif
+
 static int
 lqasc_rx_chars(struct uart_port *port)
 {
@@ -170,7 +290,7 @@ lqasc_rx_chars(struct uart_port *port)
 		u8 flag = TTY_NORMAL;
 		ch = ltq_r8(port->membase + LTQ_ASC_RBUF);
 		rsr = (ltq_r32(port->membase + LTQ_ASC_STATE)
-			& ASCSTATE_ANY) | UART_DUMMY_UER_RX;
+		       & ASCSTATE_ANY) | UART_DUMMY_UER_RX;
 		tty_flip_buffer_push(tport);
 		port->icount.rx++;
 
@@ -182,18 +302,34 @@ lqasc_rx_chars(struct uart_port *port)
 			if (rsr & ASCSTATE_PE) {
 				port->icount.parity++;
 				ltq_w32_mask(0, ASCWHBSTATE_CLRPE,
-					port->membase + LTQ_ASC_WHBSTATE);
+					     port->membase + LTQ_ASC_WHBSTATE);
 			} else if (rsr & ASCSTATE_FE) {
 				port->icount.frame++;
 				ltq_w32_mask(0, ASCWHBSTATE_CLRFE,
-					port->membase + LTQ_ASC_WHBSTATE);
+					     port->membase + LTQ_ASC_WHBSTATE);
 			}
 			if (rsr & ASCSTATE_ROE) {
 				port->icount.overrun++;
 				ltq_w32_mask(0, ASCWHBSTATE_CLRROE,
-					port->membase + LTQ_ASC_WHBSTATE);
+					     port->membase + LTQ_ASC_WHBSTATE);
 			}
-
+#if defined(CONFIG_AVM_ENHANCED)
+			if (unlikely(rsr & ASCSTATE_BE)) {
+				port->icount.brk++;
+				/*--- printk(KERN_ERR"%s ##%u fifocnt=%d '%c'\n", __func__, port->icount.brk, fifocnt, ch); ---*/
+				ltq_w32_mask(0, ASCWHBSTATE_CLRBE, port->membase + LTQ_ASC_WHBSTATE);
+				/*--- ltq_port->clear_be_in_next_irq = 1; ---*/
+				/*
+				 * We do the SysRQ and SAK checking
+				 * here because otherwise the break
+				 * may get masked by ignore_status_mask
+				 * or read_status_mask.
+				 */
+				if(!uart_handle_break(port)){
+					goto ignore_char;
+				}
+			}
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 			rsr &= port->read_status_mask;
 
 			if (rsr & ASCSTATE_PE)
@@ -201,7 +337,19 @@ lqasc_rx_chars(struct uart_port *port)
 			else if (rsr & ASCSTATE_FE)
 				flag = TTY_FRAME;
 		}
+#if defined(CONFIG_AVM_ENHANCED)
+		if (uart_handle_sysrq_char(port, ch)){
+			/*--- printk(KERN_ERR"%s:'%c'(%x)\n", __func__, ch, ch); ---*/
+			goto ignore_char;
+		}
 
+        if (port->cons->flags & (CON_ENABLED | CON_CONSDEV)) {
+            if (ch == '\r') {
+                avm_console_enabled = 1;
+            }
+        }
+
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 		if ((rsr & port->ignore_status_mask) == 0)
 			tty_insert_flip_char(tport, ch, flag);
 
@@ -213,7 +361,9 @@ lqasc_rx_chars(struct uart_port *port)
 			 */
 			tty_insert_flip_char(tport, 0, TTY_OVERRUN);
 	}
-
+#if defined(CONFIG_AVM_ENHANCED)
+ignore_char:
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	if (ch != 0)
 		tty_flip_buffer_push(tport);
 
@@ -221,7 +371,7 @@ lqasc_rx_chars(struct uart_port *port)
 }
 
 static void
-lqasc_tx_chars(struct uart_port *port)
+lqasc_tx_chars(struct uart_port *port, const bool dummy)
 {
 	struct circ_buf *xmit = &port->state->xmit;
 	if (uart_tx_stopped(port)) {
@@ -230,9 +380,12 @@ lqasc_tx_chars(struct uart_port *port)
 	}
 
 	while (((ltq_r32(port->membase + LTQ_ASC_FSTAT) &
-		ASCFSTAT_TXFREEMASK) >> ASCFSTAT_TXFREEOFF) != 0) {
+		ASCFSTAT_TXFREEMASK) >> ASCFSTAT_TXFREEOFF) != 0 || dummy) {
 		if (port->x_char) {
-			ltq_w8(port->x_char, port->membase + LTQ_ASC_TBUF);
+			if (!dummy)
+				ltq_w8(port->x_char,
+				       port->membase + LTQ_ASC_TBUF);
+
 			port->icount.tx++;
 			port->x_char = 0;
 			continue;
@@ -241,8 +394,9 @@ lqasc_tx_chars(struct uart_port *port)
 		if (uart_circ_empty(xmit))
 			break;
 
-		ltq_w8(port->state->xmit.buf[port->state->xmit.tail],
-			port->membase + LTQ_ASC_TBUF);
+		if (!dummy)
+			ltq_w8(port->state->xmit.buf[port->state->xmit.tail],
+			       port->membase + LTQ_ASC_TBUF);
 		xmit->tail = (xmit->tail + 1) & (UART_XMIT_SIZE - 1);
 		port->icount.tx++;
 	}
@@ -256,9 +410,11 @@ lqasc_tx_int(int irq, void *_port)
 {
 	unsigned long flags;
 	struct uart_port *port = (struct uart_port *)_port;
-	spin_lock_irqsave(&ltq_asc_lock, flags);
+	struct ltq_uart_port *ltq_port = to_ltq_uart_port(port);
+
+	spin_lock_irqsave(&ltq_port->asc_lock, flags);
 	ltq_w32(ASC_IRNCR_TIR, port->membase + LTQ_ASC_IRNCR);
-	spin_unlock_irqrestore(&ltq_asc_lock, flags);
+	spin_unlock_irqrestore(&ltq_port->asc_lock, flags);
 	lqasc_start_tx(port);
 	return IRQ_HANDLED;
 }
@@ -267,24 +423,42 @@ static irqreturn_t
 lqasc_err_int(int irq, void *_port)
 {
 	unsigned long flags;
+	u32 stat;
+
 	struct uart_port *port = (struct uart_port *)_port;
-	spin_lock_irqsave(&ltq_asc_lock, flags);
+	struct ltq_uart_port *ltq_port = to_ltq_uart_port(port);
+
+	spin_lock_irqsave(&ltq_port->asc_lock, flags);
 	/* clear any pending interrupts */
-	ltq_w32_mask(0, ASCWHBSTATE_CLRPE | ASCWHBSTATE_CLRFE |
-		ASCWHBSTATE_CLRROE, port->membase + LTQ_ASC_WHBSTATE);
-	spin_unlock_irqrestore(&ltq_asc_lock, flags);
+	ltq_w32(ASC_IRNCR_EIR, port->membase + LTQ_ASC_IRNCR);
+	stat = ltq_r32(port->membase + LTQ_ASC_STATE);
+	if ((stat & ASCCON_ROEN)) {
+		ltq_w32_mask(0, ASCRXFCON_RXFFLU,
+			port->membase + LTQ_ASC_RXFCON);
+		port->icount.overrun++;
+	}
+	if (stat & ASCCON_TOEN) {
+		ltq_w32_mask(0, ASCTXFCON_TXFFLU,
+			port->membase + LTQ_ASC_TXFCON);
+		port->icount.overrun++;
+	}
+	ltq_w32_mask(0, ASCWHBSTATE_CLRALL, port->membase + LTQ_ASC_WHBSTATE);
+	spin_unlock_irqrestore(&ltq_port->asc_lock, flags);
 	return IRQ_HANDLED;
 }
+
 
 static irqreturn_t
 lqasc_rx_int(int irq, void *_port)
 {
 	unsigned long flags;
 	struct uart_port *port = (struct uart_port *)_port;
-	spin_lock_irqsave(&ltq_asc_lock, flags);
+	struct ltq_uart_port *ltq_port = to_ltq_uart_port(port);
+
+	spin_lock_irqsave(&ltq_port->asc_lock, flags);
 	ltq_w32(ASC_IRNCR_RIR, port->membase + LTQ_ASC_IRNCR);
 	lqasc_rx_chars(port);
-	spin_unlock_irqrestore(&ltq_asc_lock, flags);
+	spin_unlock_irqrestore(&ltq_port->asc_lock, flags);
 	return IRQ_HANDLED;
 }
 
@@ -312,15 +486,75 @@ lqasc_break_ctl(struct uart_port *port, int break_state)
 {
 }
 
+/*--------------------------------------------------------------------------------*\
+ * mbahr: 
+ * Achtung ! Routine braucht sehr lange (bis zu 40ms)  
+ * Deshalb Werte in baudrate_lookup_table merken
+\*--------------------------------------------------------------------------------*/
+static void lqasc_fdv_and_reload_get(struct ltq_uart_port *ltq_port,
+    unsigned int baudrate, unsigned int *fdv, unsigned int *reload)
+{
+    unsigned int fpi_clk = clk_get_rate(ltq_port->fpiclk);
+	unsigned long long baudrate1 = (unsigned long long)baudrate * 8192;
+	unsigned long long baudrate2 = (unsigned long long)baudrate * 1000;
+	unsigned long long fdv_over_bg_fpi;
+	unsigned long long fdv_over_bg;
+	unsigned long long difference;
+	unsigned long long min_difference;
+	unsigned int bg;
+
+#if defined(CONFIG_AVM_ENHANCED) 
+    /*--- speedup this ultra-bruteforce calculation ---*/
+    if(get_baudrate_lookup(baudrate, fpi_clk, fdv, reload) == 0){
+       return;
+    }
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED)  ---*/
+	/* Sanity check first */
+	if (baudrate >= (fpi_clk >> 4)) {
+		pr_err("%s current fpi clock %u can't provide baudrate %u!!!\n",
+			__func__, fpi_clk, baudrate);
+		return;
+	}
+
+	min_difference = UINT_MAX;
+	fdv_over_bg_fpi = baudrate1;
+	for (bg = 1; bg <= 8192; bg++, fdv_over_bg_fpi += baudrate1) {
+		fdv_over_bg = fdv_over_bg_fpi + fpi_clk / 2;
+		do_div(fdv_over_bg, fpi_clk);
+		if (fdv_over_bg <= 512) {
+			difference = fdv_over_bg * fpi_clk * 1000;
+			do_div(difference, 8192 * bg);
+			if (difference < baudrate2)
+				difference = baudrate2 - difference;
+			else
+				difference -= baudrate2;
+			if (difference < min_difference) {
+				*fdv = (unsigned int)fdv_over_bg & 511;
+				*reload = bg - 1;
+				min_difference = difference;
+			}
+			/* Perfect one found */
+			if (min_difference == 0)
+				break;
+		}
+	}
+#if defined(CONFIG_AVM_ENHANCED) 
+    /*--- cache this ultra-bruteforce calculation ---*/
+    set_baudrate_lookup(baudrate, fpi_clk, *fdv, *reload);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED)  ---*/
+
+}
+
 static int
 lqasc_startup(struct uart_port *port)
 {
 	struct ltq_uart_port *ltq_port = to_ltq_uart_port(port);
 	int retval;
-
-	if (ltq_port->clk)
+	unsigned long flags;
+	if (!IS_ERR(ltq_port->clk))
 		clk_enable(ltq_port->clk);
 	port->uartclk = clk_get_rate(ltq_port->fpiclk);
+	spin_lock_irqsave(&ltq_port->asc_lock, flags);
 
 	ltq_w32_mask(ASCCLC_DISS | ASCCLC_RMCMASK, (1 << ASCCLC_RMCOFFSET),
 		port->membase + LTQ_ASC_CLC);
@@ -334,13 +568,16 @@ lqasc_startup(struct uart_port *port)
 		((RXFIFO_FL << ASCRXFCON_RXFITLOFF) & ASCRXFCON_RXFITLMASK)
 		| ASCRXFCON_RXFEN | ASCRXFCON_RXFFLU,
 		port->membase + LTQ_ASC_RXFCON);
+#if defined(CONFIG_AVM_ENHANCED)
+	ltq_w32_mask(0, ASCWHBSTATE_CLRALL, port->membase + LTQ_ASC_WHBSTATE);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	/* make sure other settings are written to hardware before
 	 * setting enable bits
 	 */
-	wmb();
+	smp_wmb();
 	ltq_w32_mask(0, ASCCON_M_8ASYNC | ASCCON_FEN | ASCCON_TOEN |
 		ASCCON_ROEN, port->membase + LTQ_ASC_CON);
-
+	spin_unlock_irqrestore(&ltq_port->asc_lock, flags);
 	retval = request_irq(ltq_port->tx_irq, lqasc_tx_int,
 		0, "asc_tx", port);
 	if (retval) {
@@ -361,9 +598,11 @@ lqasc_startup(struct uart_port *port)
 		pr_err("failed to request lqasc_err_int\n");
 		goto err2;
 	}
-
+	ltq_w32(ASC_IRNCR_RIR | ASC_IRNCR_EIR | ASC_IRNCR_TIR,
+		port->membase + LTQ_ASC_IRNCR);
 	ltq_w32(ASC_IRNREN_RX | ASC_IRNREN_ERR | ASC_IRNREN_TX,
-		port->membase + LTQ_ASC_IRNREN);
+		port->membase + LTQ_ASC_IRNEN);
+
 	return 0;
 
 err2:
@@ -377,16 +616,25 @@ static void
 lqasc_shutdown(struct uart_port *port)
 {
 	struct ltq_uart_port *ltq_port = to_ltq_uart_port(port);
+
+	ltq_w32(0, port->membase + LTQ_ASC_IRNEN);
+
 	free_irq(ltq_port->tx_irq, port);
 	free_irq(ltq_port->rx_irq, port);
 	free_irq(ltq_port->err_irq, port);
 
-	ltq_w32(0, port->membase + LTQ_ASC_CON);
 	ltq_w32_mask(ASCRXFCON_RXFEN, ASCRXFCON_RXFFLU,
 		port->membase + LTQ_ASC_RXFCON);
 	ltq_w32_mask(ASCTXFCON_TXFEN, ASCTXFCON_TXFFLU,
 		port->membase + LTQ_ASC_TXFCON);
-	if (ltq_port->clk)
+
+	while ((ltq_r32(port->membase + LTQ_ASC_FSTAT) & (ASCFSTAT_RXFFLMASK |
+		ASCFSTAT_TXFFLMASK)) != 0)
+		cpu_relax();
+	ltq_w32_mask(ASCCLC_DISR | ASCCLC_RMCMASK, 0,
+		port->membase + LTQ_ASC_CLC);
+	ltq_w32(0, port->membase + LTQ_ASC_CON);
+	if (!IS_ERR(ltq_port->clk))
 		clk_disable(ltq_port->clk);
 }
 
@@ -396,14 +644,15 @@ lqasc_set_termios(struct uart_port *port,
 {
 	unsigned int cflag;
 	unsigned int iflag;
-	unsigned int divisor;
 	unsigned int baud;
 	unsigned int con = 0;
 	unsigned long flags;
+	u32 fdv = 0;
+	u32 reload = 0;
+	struct ltq_uart_port *ltq_port = to_ltq_uart_port(port);
 
 	cflag = new->c_cflag;
 	iflag = new->c_iflag;
-
 	switch (cflag & CSIZE) {
 	case CS7:
 		con = ASCCON_M_7ASYNC;
@@ -412,7 +661,7 @@ lqasc_set_termios(struct uart_port *port,
 	case CS5:
 	case CS6:
 	default:
-		new->c_cflag &= ~ CSIZE;
+		new->c_cflag &= ~CSIZE;
 		new->c_cflag |= CS8;
 		con = ASCCON_M_8ASYNC;
 		break;
@@ -453,35 +702,54 @@ lqasc_set_termios(struct uart_port *port,
 	/* set error signals  - framing, parity  and overrun, enable receiver */
 	con |= ASCCON_FEN | ASCCON_TOEN | ASCCON_ROEN;
 
-	spin_lock_irqsave(&ltq_asc_lock, flags);
+#if defined(CONFIG_AVM_ENHANCED)
+    /*--------------------------------------------------------------------------------*\
+     * mbahr:
+     * Ultra-Long-Lock beim CPU-Frequenz-Wechsel: (trigger-to late)
+     * Brute-Force-lqasc_fdv_and_reload_get() braucht bis zu 40 ms 
+     * -> VOR spin_lock_irqsave() aufrufen !!
+     *  zusaetzlich beschleunigt durch lookup-table
+    \*--------------------------------------------------------------------------------*/
+
+	/* Set baud rate - take a divider of 2 into account */
+	baud = uart_get_baud_rate(port, new, old, 0, port->uartclk / 16);
+	if (baud)
+		lqasc_fdv_and_reload_get(ltq_port, baud, &fdv, &reload);
+
+	spin_lock_irqsave(&ltq_port->asc_lock, flags);
+	/* set up CON */
+	ltq_w32_mask(0, con, port->membase + LTQ_ASC_CON);
+#else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+	spin_lock_irqsave(&ltq_port->asc_lock, flags);
 
 	/* set up CON */
 	ltq_w32_mask(0, con, port->membase + LTQ_ASC_CON);
 
 	/* Set baud rate - take a divider of 2 into account */
 	baud = uart_get_baud_rate(port, new, old, 0, port->uartclk / 16);
-	divisor = uart_get_divisor(port, baud);
-	divisor = divisor / 2 - 1;
-
+	if (baud)
+		lqasc_fdv_and_reload_get(ltq_port, baud, &fdv, &reload);
+#endif /*--- #if !defined(CONFIG_AVM_ENHANCED) ---*/
 	/* disable the baudrate generator */
 	ltq_w32_mask(ASCCON_R, 0, port->membase + LTQ_ASC_CON);
+	smp_wmb();
 
-	/* make sure the fractional divider is off */
-	ltq_w32_mask(ASCCON_FDE, 0, port->membase + LTQ_ASC_CON);
-
-	/* set up to use divisor of 2 */
-	ltq_w32_mask(ASCCON_BRS, 0, port->membase + LTQ_ASC_CON);
+	/* make sure the fractional divider is enabled */
+	ltq_w32_mask(0, ASCCON_FDE, port->membase + LTQ_ASC_CON);
 
 	/* now we can write the new baudrate into the register */
-	ltq_w32(divisor, port->membase + LTQ_ASC_BG);
+	ltq_w32(reload, port->membase + LTQ_ASC_BG);
 
+	/* now we can write the new baudrate into the register */
+	ltq_w32(fdv, port->membase + LTQ_ASC_FDV);
+	smp_wmb();
 	/* turn the baudrate generator back on */
 	ltq_w32_mask(0, ASCCON_R, port->membase + LTQ_ASC_CON);
 
 	/* enable rx */
 	ltq_w32(ASCWHBSTATE_SETREN, port->membase + LTQ_ASC_WHBSTATE);
 
-	spin_unlock_irqrestore(&ltq_asc_lock, flags);
+	spin_unlock_irqrestore(&ltq_port->asc_lock, flags);
 
 	/* Don't rewrite B0 */
 	if (tty_termios_baud_rate(new))
@@ -595,26 +863,31 @@ lqasc_console_putchar(struct uart_port *port, int ch)
 	ltq_w8(ch, port->membase + LTQ_ASC_TBUF);
 }
 
-
-static void
-lqasc_console_write(struct console *co, const char *s, u_int count)
+void lqasc_console_puts(const short index, const char *s, u_int count)
 {
 	struct ltq_uart_port *ltq_port;
 	struct uart_port *port;
 	unsigned long flags;
 
-	if (co->index >= MAXPORTS)
+	if (index >= MAXPORTS)
 		return;
 
-	ltq_port = lqasc_port[co->index];
+	ltq_port = lqasc_port[index];
 	if (!ltq_port)
 		return;
 
 	port = &ltq_port->port;
 
-	spin_lock_irqsave(&ltq_asc_lock, flags);
+	spin_lock_irqsave(&ltq_port->asc_tx_lock, flags);
 	uart_console_write(port, s, count, lqasc_console_putchar);
-	spin_unlock_irqrestore(&ltq_asc_lock, flags);
+	spin_unlock_irqrestore(&ltq_port->asc_tx_lock, flags);
+}
+EXPORT_SYMBOL(lqasc_console_puts);
+
+static void
+lqasc_console_write(struct console *co, const char *s, u_int count)
+{
+	lqasc_console_puts(co->index, s, count);
 }
 
 static int __init
@@ -635,6 +908,9 @@ lqasc_console_setup(struct console *co, char *options)
 		return -ENODEV;
 
 	port = &ltq_port->port;
+
+	if (!IS_ERR(ltq_port->clk))
+		clk_enable(ltq_port->clk);
 
 	port->uartclk = clk_get_rate(ltq_port->fpiclk);
 
@@ -671,6 +947,105 @@ static struct uart_driver lqasc_reg = {
 	.cons =		&lqasc_console,
 };
 
+#if defined(CONFIG_LTQ_CPU_FREQ) && !defined(CONFIG_SOC_GRX500)
+/* Linux CPUFREQ support start */
+static int lqasc_cpufreq_prechange(enum ltq_cpufreq_module module,
+	enum ltq_cpufreq_state newState, enum ltq_cpufreq_state oldState)
+{
+	struct ltq_uart_port *ltq_port;
+	struct uart_port *port;
+
+	ltq_port = lqasc_port[0];
+	port = &ltq_port->port;
+	console_stop(port->cons);
+	return 0;
+}
+
+static int lqasc_cpufreq_postchange(enum ltq_cpufreq_module module,
+	enum ltq_cpufreq_state newState, enum ltq_cpufreq_state oldState)
+{
+	struct ltq_uart_port *ltq_port;
+	struct uart_port *port;
+	struct ktermios *termios;
+	struct tty_struct *tty;
+
+	ltq_port = lqasc_port[0];
+	port = &ltq_port->port;
+	port->uartclk = clk_get_rate(ltq_port->fpiclk);
+
+	if (port->state == NULL)
+		goto exit;
+
+	tty = port->state->port.tty;
+	if (tty == NULL)
+		goto exit;
+
+	termios = &tty->termios;
+	if (termios == NULL) {
+		dev_warn(port->dev, "%s: no termios?\n", __func__);
+		goto exit;
+	}
+
+	lqasc_set_termios(port, termios, NULL);
+
+exit:
+	console_start(port->cons);
+	lqasc_pwm_state = newState;
+	return 0;
+}
+
+/* keep track of frequency transitions */
+static int lqasc_cpufreq_notifier(struct notifier_block *nb, unsigned long val,
+	void *data)
+{
+	struct cpufreq_freqs *freq = data;
+	enum ltq_cpufreq_state new_State, old_State;
+	int ret;
+
+	new_State = ltq_cpufreq_get_ps_from_khz(freq->new);
+	if (new_State == LTQ_CPUFREQ_PS_UNDEF)
+		return NOTIFY_STOP_MASK | (LTQ_CPUFREQ_MODULE_UART<<4);
+	old_State = ltq_cpufreq_get_ps_from_khz(freq->old);
+	if (old_State == LTQ_CPUFREQ_PS_UNDEF)
+		return NOTIFY_STOP_MASK | (LTQ_CPUFREQ_MODULE_UART<<4);
+
+	if (val == CPUFREQ_PRECHANGE) {
+		ret = lqasc_cpufreq_prechange(LTQ_CPUFREQ_MODULE_UART,
+			new_State, old_State);
+		if (ret < 0)
+			return NOTIFY_STOP_MASK | (LTQ_CPUFREQ_MODULE_UART<<4);
+	} else if (val == CPUFREQ_POSTCHANGE) {
+		ret = lqasc_cpufreq_postchange(LTQ_CPUFREQ_MODULE_UART,
+			new_State, old_State);
+		if (ret < 0)
+			return NOTIFY_STOP_MASK | (LTQ_CPUFREQ_MODULE_UART<<4);
+	} else
+		return NOTIFY_OK | (LTQ_CPUFREQ_MODULE_UART<<4);
+	return NOTIFY_OK | (LTQ_CPUFREQ_MODULE_UART<<4);
+}
+
+static int lqasc_cpufreq_state_get(enum ltq_cpufreq_state *pmcuState)
+{
+	if (pmcuState)
+		*pmcuState = lqasc_pwm_state;
+
+	return 0;
+}
+
+static struct notifier_block lqasc_cpufreq_notifier_block = {
+	.notifier_call	= lqasc_cpufreq_notifier
+};
+
+struct ltq_cpufreq_module_info lqasc_cpufreq_module = {
+	.name			= "UART frequency scaling support",
+	.pmcuModule		= LTQ_CPUFREQ_MODULE_UART,
+	.pmcuModuleNr		= 0,
+	.powerFeatureStat	= 1,
+	.ltq_cpufreq_state_get	= lqasc_cpufreq_state_get,
+	.ltq_cpufreq_pwr_feature_switch = NULL,
+};
+#endif /* defined(CONFIG_LTQ_CPU_FREQ) && !defined(CONFIG_SOC_GRX500) */
+
 static int __init
 lqasc_probe(struct platform_device *pdev)
 {
@@ -678,6 +1053,7 @@ lqasc_probe(struct platform_device *pdev)
 	struct ltq_uart_port *ltq_port;
 	struct uart_port *port;
 	struct resource *mmres, irqres[3];
+	struct pinctrl *pinctrl;
 	int line = 0;
 	int ret;
 
@@ -689,9 +1065,11 @@ lqasc_probe(struct platform_device *pdev)
 		return -ENODEV;
 	}
 
-	/* check if this is the console port */
-	if (mmres->start != CPHYSADDR(LTQ_EARLY_ASC))
-		line = 1;
+	line = of_alias_get_id(node, "serial");
+	if (line < 0) {
+		dev_err(&pdev->dev, "failed to get alias id, errno %d\n", line);
+		return line;
+	}
 
 	if (lqasc_port[line]) {
 		dev_err(&pdev->dev, "port %d already allocated\n", line);
@@ -706,7 +1084,7 @@ lqasc_probe(struct platform_device *pdev)
 	port = &ltq_port->port;
 
 	port->iotype	= SERIAL_IO_MEM;
-	port->flags	= ASYNC_BOOT_AUTOCONF | UPF_IOREMAP;
+	port->flags	= UPF_BOOT_AUTOCONF | UPF_IOREMAP;
 	port->ops	= &lqasc_pops;
 	port->fifosize	= 16;
 	port->type	= PORT_LTQ_ASC,
@@ -715,6 +1093,10 @@ lqasc_probe(struct platform_device *pdev)
 	/* unused, just to be backward-compatible */
 	port->irq	= irqres[0].start;
 	port->mapbase	= mmres->start;
+
+	pinctrl = devm_pinctrl_get_select_default(&pdev->dev);
+	if (IS_ERR(pinctrl))
+		dev_warn(&pdev->dev, "pins are not configured from the driver\n");
 
 	ltq_port->fpiclk = clk_get_fpi();
 	if (IS_ERR(ltq_port->fpiclk)) {
@@ -728,12 +1110,25 @@ lqasc_probe(struct platform_device *pdev)
 	ltq_port->tx_irq = irqres[0].start;
 	ltq_port->rx_irq = irqres[1].start;
 	ltq_port->err_irq = irqres[2].start;
+	spin_lock_init(&ltq_port->asc_lock);
+#if defined(CONFIG_AVM_ENHANCED)
+	spin_lock_init(&ltq_port->asc_tx_lock);
+#endif
 
 	lqasc_port[line] = ltq_port;
 	platform_set_drvdata(pdev, ltq_port);
 
 	ret = uart_add_one_port(&lqasc_reg, port);
-
+#if defined(CONFIG_LTQ_CPU_FREQ) && !defined(CONFIG_SOC_GRX500)
+	{
+		struct ltq_cpufreq *lqasc_cpufreq_p;
+		cpufreq_register_notifier(&lqasc_cpufreq_notifier_block,
+			CPUFREQ_TRANSITION_NOTIFIER);
+		lqasc_cpufreq_p = ltq_cpufreq_get();
+		list_add_tail(&lqasc_cpufreq_module.list,
+			&lqasc_cpufreq_p->list_head_module);
+	}
+#endif /* defined(CONFIG_LTQ_CPU_FREQ) && !defined(CONFIG_SOC_GRX500) */
 	return ret;
 }
 
@@ -751,7 +1146,7 @@ static struct platform_driver lqasc_driver = {
 	},
 };
 
-int __init
+static int __init
 init_lqasc(void)
 {
 	int ret;

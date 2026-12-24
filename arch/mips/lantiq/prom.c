@@ -30,6 +30,24 @@ EXPORT_SYMBOL_GPL(ebu_lock);
  */
 static struct ltq_soc_info soc_info;
 
+unsigned int ltq_get_cpu_id(void)
+{
+	return soc_info.partnum;
+}
+EXPORT_SYMBOL(ltq_get_cpu_id);
+
+unsigned int ltq_get_soc_type(void)
+{
+	return soc_info.type;
+}
+EXPORT_SYMBOL(ltq_get_soc_type);
+
+unsigned int ltq_get_soc_rev(void)
+{
+	return soc_info.rev;
+}
+EXPORT_SYMBOL(ltq_get_soc_rev);
+
 const char *get_system_type(void)
 {
 	return soc_info.sys_type;
@@ -57,8 +75,12 @@ static void __init prom_init_cmdline(void)
 	}
 }
 
+extern struct boot_param_header __image_dtb;
+
 void __init plat_mem_setup(void)
 {
+
+
 	ioport_resource.start = IOPORT_RESOURCE_START;
 	ioport_resource.end = IOPORT_RESOURCE_END;
 	iomem_resource.start = IOMEM_RESOURCE_START;
@@ -70,7 +92,7 @@ void __init plat_mem_setup(void)
 	 * Load the builtin devicetree. This causes the chosen node to be
 	 * parsed resulting in our memory appearing
 	 */
-	__dt_setup_arch(&__dtb_start);
+	__dt_setup_arch(&__image_dtb);
 }
 
 void __init device_tree_init(void)
@@ -108,7 +130,6 @@ void __init prom_init(void)
 int __init plat_of_setup(void)
 {
 	static struct of_device_id of_ids[3];
-
 	if (!of_have_populated_dt())
 		panic("device tree not present");
 
@@ -116,7 +137,11 @@ int __init plat_of_setup(void)
 		sizeof(of_ids[0].compatible));
 	strncpy(of_ids[1].compatible, "simple-bus",
 		sizeof(of_ids[1].compatible));
-	return of_platform_populate(NULL, of_ids, NULL, NULL);
+	if (of_platform_populate(NULL, of_ids, NULL, NULL))
+		panic("failed to poplate DT");
+	 /* make sure ithat the reset controller is setup early */
+	ltq_rst_init();
+	return 0;
 }
 
 arch_initcall(plat_of_setup);

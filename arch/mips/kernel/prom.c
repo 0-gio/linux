@@ -25,6 +25,10 @@
 
 static char mips_machine_name[64] = "Unknown";
 
+#ifdef CONFIG_SOC_XWAY
+unsigned long physical_memsize = 0;
+#endif
+
 __init void mips_set_machine_name(const char *name)
 {
 	if (name == NULL)
@@ -47,8 +51,20 @@ int __init early_init_dt_scan_memory_arch(unsigned long node,
 	return early_init_dt_scan_memory(node, uname, depth, data);
 }
 
+int __init early_init_dt_scan_reserved_memory_arch(unsigned long node,
+					  const char *uname, int depth,
+					  void *data)
+{
+	return early_init_dt_scan_reserved_memory(node, uname, depth, data);
+}
+
+
 void __init early_init_dt_add_memory_arch(u64 base, u64 size)
 {
+#ifdef CONFIG_SOC_XWAY
+	physical_memsize = size;
+	printk ("adding memory size:%d from DT\n", (unsigned int)physical_memsize);
+#endif
 	return add_memory_region(base, size, BOOT_MEM_RAM);
 }
 
@@ -92,9 +108,13 @@ void __init early_init_devtree(void *params)
 
 
 	/* Scan memory nodes */
+    pr_err("Scanning for root\n");
 	of_scan_flat_dt(early_init_dt_scan_root, NULL);
-	of_scan_flat_dt(early_init_dt_scan_memory_arch, NULL);
-
+    pr_err("Scanning for memory\n");
+    of_scan_flat_dt(early_init_dt_scan_memory_arch, NULL);
+	/* Scan reserved memory nodes */
+    pr_err("Scanning for reserved memory\n");
+    of_scan_flat_dt(early_init_dt_scan_reserved_memory_arch, NULL);
 	/* try to load the mips machine name */
 	of_scan_flat_dt(early_init_dt_scan_model, NULL);
 }
@@ -102,7 +122,7 @@ void __init early_init_devtree(void *params)
 void __init __dt_setup_arch(struct boot_param_header *bph)
 {
 	if (be32_to_cpu(bph->magic) != OF_DT_HEADER) {
-		pr_err("DTB has bad magic, ignoring builtin OF DTB\n");
+		pr_err("DTB has bad magic, ignoring builtin OF DTB %08x != %08x\n",be32_to_cpu(bph->magic), OF_DT_HEADER );
 
 		return;
 	}

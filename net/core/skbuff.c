@@ -62,6 +62,7 @@
 #include <linux/scatterlist.h>
 #include <linux/errqueue.h>
 #include <linux/prefetch.h>
+#include <linux/if.h>
 
 #include <net/protocol.h>
 #include <net/dst.h>
@@ -72,6 +73,99 @@
 #include <asm/uaccess.h>
 #include <trace/events/skb.h>
 #include <linux/highmem.h>
+#ifdef CONFIG_LTQ_SKB_RECYCLE
+#include <linux/fast_skb.h>
+#endif
+
+#ifdef CONFIG_LTQ_CBM
+#include <net/lantiq_cbm.h>
+#include <net/lantiq_cbm_api.h>
+#endif
+
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+static struct kmem_cache *skbuff_cb_store_cache __read_mostly;
+#endif
+
+#if defined(CONFIG_SKB_FREE_LOG)
+extern void skb_log_add(struct sk_buff *skb);
+#endif
+
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+/* Control buffer save/restore for IMQ devices */
+struct skb_cb_table {
+	char			cb[48] __aligned(8);
+	void			*cb_next;
+	atomic_t		refcnt;
+};
+
+static DEFINE_SPINLOCK(skb_cb_store_lock);
+
+int skb_save_cb(struct sk_buff *skb)
+{
+	struct skb_cb_table *next;
+
+	next = kmem_cache_alloc(skbuff_cb_store_cache, GFP_ATOMIC);
+	if (!next)
+		return -ENOMEM;
+
+	BUILD_BUG_ON(sizeof(skb->cb) != sizeof(next->cb));
+
+	memcpy(next->cb, skb->cb, sizeof(skb->cb));
+	next->cb_next = skb->cb_next;
+
+	atomic_set(&next->refcnt, 1);
+
+	skb->cb_next = next;
+	return 0;
+}
+EXPORT_SYMBOL(skb_save_cb);
+
+int skb_restore_cb(struct sk_buff *skb)
+{
+	struct skb_cb_table *next;
+
+	if (!skb->cb_next)
+		return 0;
+
+	next = skb->cb_next;
+
+	BUILD_BUG_ON(sizeof(skb->cb) != sizeof(next->cb));
+
+	memcpy(skb->cb, next->cb, sizeof(skb->cb));
+	skb->cb_next = next->cb_next;
+
+	spin_lock(&skb_cb_store_lock);
+
+	if (atomic_dec_and_test(&next->refcnt))
+		kmem_cache_free(skbuff_cb_store_cache, next);
+
+	spin_unlock(&skb_cb_store_lock);
+
+	return 0;
+}
+EXPORT_SYMBOL(skb_restore_cb);
+
+static void skb_copy_stored_cb(struct sk_buff *new, const struct sk_buff *__old)
+{
+	struct skb_cb_table *next;
+	struct sk_buff *old;
+
+	if (!__old->cb_next) {
+		new->cb_next = NULL;
+		return;
+	}
+
+	spin_lock(&skb_cb_store_lock);
+
+	old = (struct sk_buff *)__old;
+
+	next = old->cb_next;
+	atomic_inc(&next->refcnt);
+	new->cb_next = next;
+
+	spin_unlock(&skb_cb_store_lock);
+}
+#endif
 
 struct kmem_cache *skbuff_head_cache __read_mostly;
 static struct kmem_cache *skbuff_fclone_cache __read_mostly;
@@ -156,7 +250,7 @@ struct sk_buff *__alloc_skb_head(gfp_t gfp_mask, int node)
 	struct sk_buff *skb;
 
 	/* Get the HEAD */
-	skb = kmem_cache_alloc_node(skbuff_head_cache,
+	skb = kmem_cache_alloc_node(avm_skb_get_cachep(),
 				    gfp_mask & ~__GFP_DMA, node);
 	if (!skb)
 		goto out;
@@ -205,7 +299,7 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	bool pfmemalloc;
 
 	cache = (flags & SKB_ALLOC_FCLONE)
-		? skbuff_fclone_cache : skbuff_head_cache;
+		? skbuff_fclone_cache : avm_skb_get_cachep();
 
 	if (sk_memalloc_socks() && (flags & SKB_ALLOC_RX))
 		gfp_mask |= __GFP_MEMALLOC;
@@ -223,6 +317,7 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	 */
 	size = SKB_DATA_ALIGN(size);
 	size += SKB_DATA_ALIGN(sizeof(struct skb_shared_info));
+
 	data = kmalloc_reserve(size, gfp_mask, node, &pfmemalloc);
 	if (!data)
 		goto nodata;
@@ -232,6 +327,7 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	 */
 	size = SKB_WITH_OVERHEAD(ksize(data));
 	prefetchw(data + size);
+
 
 	/*
 	 * Only clear those fields we need to clear, not those that we will
@@ -273,6 +369,9 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 out:
 	return skb;
 nodata:
+#if defined(CONFIG_SKB_FREE_LOG)
+	skb_log_add(skb);
+#endif
 	kmem_cache_free(cache, skb);
 	skb = NULL;
 	goto out;
@@ -302,7 +401,8 @@ struct sk_buff *build_skb(void *data, unsigned int frag_size)
 	struct sk_buff *skb;
 	unsigned int size = frag_size ? : ksize(data);
 
-	skb = kmem_cache_alloc(skbuff_head_cache, GFP_ATOMIC);
+	/*printk("%s data 0x%x size %d\r\n",__func__, data, frag_size);*/
+	skb = kmem_cache_alloc(avm_skb_get_cachep(), GFP_ATOMIC);
 	if (!skb)
 		return NULL;
 
@@ -311,6 +411,7 @@ struct sk_buff *build_skb(void *data, unsigned int frag_size)
 	memset(skb, 0, offsetof(struct sk_buff, tail));
 	skb->truesize = SKB_TRUESIZE(size);
 	skb->head_frag = frag_size != 0;
+
 	atomic_set(&skb->users, 1);
 	skb->head = data;
 	skb->data = data;
@@ -397,6 +498,63 @@ void *netdev_alloc_frag(unsigned int fragsz)
 	return __netdev_alloc_frag(fragsz, GFP_ATOMIC | __GFP_COLD);
 }
 EXPORT_SYMBOL(netdev_alloc_frag);
+#ifdef CONFIG_LTQ_SKB_RECYCLE
+
+void __init_skb(struct sk_buff *skb)
+{
+    struct skb_shared_info *shinfo;
+	 /*
+	* Only clear those fields we need to clear, not those that we will
+	* actually initialise below. Hence, don't put any more fields after
+	  * the tail pointer in struct sk_buff!
+	  */
+	  memset(skb, 0, offsetof(struct sk_buff, tail));
+	  atomic_set(&skb->users, 1);
+	  #if 0 /* XXX: Need to check ? */
+	  skb->truesize = size + sizeof(struct sk_buff);
+	  atomic_set(&skb->users, 1); /* XXX:Simple assignment fine */
+	  #endif
+	  #if 0
+	  skb->head = data;
+	  #endif
+	  skb->data = skb->head;
+	  #if 0
+	  skb_reset_tail_pointer(skb);
+	  skb->end = skb->tail + size; /* XXX: today exact size, else we may need
+	  change ?*/
+	  #else
+	  skb->tail=0;
+	  #endif	
+	  kmemcheck_annotate_bitfield(skb, flags1);
+	  kmemcheck_annotate_bitfield(skb, flags2);
+	  #ifdef NET_SKBUFF_DATA_USES_OFFSET
+	  #warning i am compiling skb->mac  
+	  skb->mac_header = ~0U;
+	  #endif
+	  /* make sure we initialize shinfo sequentially */
+	  #if 0 /* XXX: should be able to skip most of the below due to free logic ?
+    */
+	  shinfo = skb_shinfo(skb);
+	  atomic_set(&shinfo->dataref, 1);
+	  shinfo->nr_frags  = 0;
+	  shinfo->gso_size = 0;
+	  shinfo->gso_segs = 0;
+	  shinfo->gso_type = 0;
+	  shinfo->ip6_frag_id = 0;
+	  shinfo->tx_flags.flags = 0;
+	  skb_frag_list_init(skb);
+	  
+	  #if 0
+	  memset(&shinfo->hwtstamps, 0, sizeof(shinfo->hwtstamps));
+	  #endif
+	  #else
+      shinfo = skb_shinfo(skb);
+	  atomic_set(&shinfo->dataref, 1);
+	  memset(&shinfo->nr_frags, 0x0, (unsigned char *)&shinfo->hwtstamps - &shinfo->nr_frags + sizeof(shinfo->hwtstamps));
+	  #endif
+	  }
+	  EXPORT_SYMBOL(__init_skb);
+#endif 
 
 /**
  *	__netdev_alloc_skb - allocate an skbuff for rx on a specific device
@@ -443,6 +601,22 @@ struct sk_buff *__netdev_alloc_skb(struct net_device *dev,
 }
 EXPORT_SYMBOL(__netdev_alloc_skb);
 
+struct sk_buff *__netdev_alloc_skb_ip_align(struct net_device *dev,
+		unsigned int length, gfp_t gfp)
+{
+	struct sk_buff *skb = __netdev_alloc_skb(dev, length + NET_IP_ALIGN, gfp);
+
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+	if (dev && (dev->priv_flags & IFF_NO_IP_ALIGN))
+		return skb;
+#endif
+
+	if (NET_IP_ALIGN && skb)
+		skb_reserve(skb, NET_IP_ALIGN);
+	return skb;
+}
+EXPORT_SYMBOL(__netdev_alloc_skb_ip_align);
+
 void skb_add_rx_frag(struct sk_buff *skb, int i, struct page *page, int off,
 		     int size, unsigned int truesize)
 {
@@ -464,7 +638,7 @@ static inline void skb_drop_fraglist(struct sk_buff *skb)
 	skb_drop_list(&skb_shinfo(skb)->frag_list);
 }
 
-static void skb_clone_fraglist(struct sk_buff *skb)
+void skb_clone_fraglist(struct sk_buff *skb)
 {
 	struct sk_buff *list;
 
@@ -474,10 +648,20 @@ static void skb_clone_fraglist(struct sk_buff *skb)
 
 static void skb_free_head(struct sk_buff *skb)
 {
-	if (skb->head_frag)
+	if (skb->head_frag) {
 		put_page(virt_to_head_page(skb->head));
-	else
+	}
+	else {
+#ifdef CONFIG_LTQ_CBM
+		if (!check_ptr_validation((u32)(skb->head))) {
+			kfree(skb->head);
+		} else {
+			cbm_buffer_free(smp_processor_id(),(uint32_t) skb->head, 0);
+		}
+#else
 		kfree(skb->head);
+#endif
+	}
 }
 
 static void skb_release_data(struct sk_buff *skb)
@@ -487,6 +671,9 @@ static void skb_release_data(struct sk_buff *skb)
 			       &skb_shinfo(skb)->dataref)) {
 		if (skb_shinfo(skb)->nr_frags) {
 			int i;
+			#ifdef CONFIG_LTQ_SKB_RECYCLE
+			skb->recycle=0;
+			#endif
 			for (i = 0; i < skb_shinfo(skb)->nr_frags; i++)
 				skb_frag_unref(skb, i);
 		}
@@ -505,9 +692,21 @@ static void skb_release_data(struct sk_buff *skb)
 
 		if (skb_has_frag_list(skb))
 			skb_drop_fraglist(skb);
-
+		#ifdef CONFIG_LTQ_SKB_RECYCLE
+		if(skb->recycle)
+		{
+		skb_recycle_free(skb);
+		}
+		else
+		#endif
 		skb_free_head(skb);
 	}
+	#ifdef CONFIG_LTQ_SKB_RECYCLE
+	else
+	{
+	skb->recycle=0;
+	}
+	#endif
 }
 
 /*
@@ -517,10 +716,20 @@ static void kfree_skbmem(struct sk_buff *skb)
 {
 	struct sk_buff *other;
 	atomic_t *fclone_ref;
-
+    
+#ifdef CONFIG_LTQ_DP_MPE_FASTHOOK_TEST
+	if(ltq_mpe_fasthook_free_fn)
+	{
+		ltq_mpe_fasthook_free_fn(skb);
+	}
+#endif
 	switch (skb->fclone) {
 	case SKB_FCLONE_UNAVAILABLE:
+#if defined(CONFIG_AVM_SKB_CACHE_SPLIT)
+		kfree(skb); /*--- find out your special cachep ---*/
+#else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 		kmem_cache_free(skbuff_head_cache, skb);
+#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
 		break;
 
 	case SKB_FCLONE_ORIG:
@@ -554,8 +763,36 @@ static void skb_release_head_state(struct sk_buff *skb)
 		WARN_ON(in_irq());
 		skb->destructor(skb);
 	}
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	/*
+	 * This should not happen. When it does, avoid memleak by restoring
+	 * the chain of cb-backups.
+	 */
+	while (skb->cb_next != NULL) {
+		if (net_ratelimit())
+			pr_warn("IMQ: kfree_skb: skb->cb_next: %08x\n",
+				(unsigned int)skb->cb_next);
+
+		skb_restore_cb(skb);
+	}
+	/*
+	 * This should not happen either, nf_queue_entry is nullified in
+	 * imq_dev_xmit(). If we have non-NULL nf_queue_entry then we are
+	 * leaking entry pointers, maybe memory. We don't know if this is
+	 * pointer to already freed memory, or should this be freed.
+	 * If this happens we need to add refcounting, etc for nf_queue_entry.
+	 */
+	if (skb->nf_queue_entry && net_ratelimit())
+		pr_warn("%s\n", "IMQ: kfree_skb: skb->nf_queue_entry != NULL");
+#endif
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
 	nf_conntrack_put(skb->nfct);
+#endif
+#if IS_ENABLED(CONFIG_AVM_GENERIC_CONNTRACK)
+	generic_ct_put(skb->generic_ct);
+#endif
+#ifdef NET_SKBUFF_NF_DEFRAG_NEEDED
+	nf_conntrack_put_reasm(skb->nfct_reasm);
 #endif
 #ifdef CONFIG_BRIDGE_NETFILTER
 	nf_bridge_put(skb->nf_bridge);
@@ -588,8 +825,16 @@ static void skb_release_all(struct sk_buff *skb)
 
 void __kfree_skb(struct sk_buff *skb)
 {
+#if defined(CONFIG_SKB_FREE_LOG)
+	skb_log_add(skb);
+#endif
 	skb_release_all(skb);
+	#ifdef CONFIG_LTQ_SKB_RECYCLE
+	if(!skb->recycle)
 	kfree_skbmem(skb);
+	#else 
+	kfree_skbmem(skb);
+	#endif
 }
 EXPORT_SYMBOL(__kfree_skb);
 
@@ -665,10 +910,13 @@ void consume_skb(struct sk_buff *skb)
 }
 EXPORT_SYMBOL(consume_skb);
 
-static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
+void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 {
 	new->tstamp		= old->tstamp;
 	new->dev		= old->dev;
+#if IS_ENABLED(CONFIG_AVM_NET_SKB_INPUT_DEV)
+	new->input_dev	= old->input_dev;
+#endif
 	new->transport_header	= old->transport_header;
 	new->network_header	= old->network_header;
 	new->mac_header		= old->mac_header;
@@ -685,6 +933,13 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	new->sp			= secpath_get(old->sp);
 #endif
 	memcpy(new->cb, old->cb, sizeof(old->cb));
+#ifdef CONFIG_AVM_PA
+	memcpy(&new->avm_pa.pktinfo, &old->avm_pa.pktinfo, sizeof(old->avm_pa.pktinfo));
+#endif
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	new->cb_next = NULL;
+	/*skb_copy_stored_cb(new, old);*/
+#endif
 	new->csum		= old->csum;
 	new->local_df		= old->local_df;
 	new->pkt_type		= old->pkt_type;
@@ -696,11 +951,22 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 #endif
 	new->pfmemalloc		= old->pfmemalloc;
 	new->protocol		= old->protocol;
+#ifdef CONFIG_NETWORK_EXTMARK
+	new->extmark		= old->extmark;
+#endif
 	new->mark		= old->mark;
 	new->skb_iif		= old->skb_iif;
 	__nf_copy(new, old);
 #if IS_ENABLED(CONFIG_NETFILTER_XT_TARGET_TRACE)
 	new->nf_trace		= old->nf_trace;
+#endif
+
+#ifdef CONFIG_LTQ_DP_MPE_FASTHOOK_TEST    
+	new->mpe_skb_info = old->mpe_skb_info;
+	if(new->mpe_skb_info)
+	{
+		new->mpe_skb_info->rx_info->referece_count++;	
+	}    
 #endif
 #ifdef CONFIG_NET_SCHED
 	new->tc_index		= old->tc_index;
@@ -710,6 +976,13 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 #endif
 	new->vlan_proto		= old->vlan_proto;
 	new->vlan_tci		= old->vlan_tci;
+
+#if defined(CONFIG_LTQ_CBM) || IS_ENABLED(CONFIG_DIRECTCONNECT_DP_API)
+	new->DW0		= old->DW0;
+	new->DW1		= old->DW1;
+	new->DW2		= old->DW2;
+	new->DW3		= old->DW3;
+#endif
 
 	skb_copy_secmark(new, old);
 }
@@ -743,7 +1016,6 @@ static struct sk_buff *__skb_clone(struct sk_buff *n, struct sk_buff *skb)
 
 	atomic_inc(&(skb_shinfo(skb)->dataref));
 	skb->cloned = 1;
-
 	return n;
 #undef C
 }
@@ -857,7 +1129,7 @@ struct sk_buff *skb_clone(struct sk_buff *skb, gfp_t gfp_mask)
 		if (skb_pfmemalloc(skb))
 			gfp_mask |= __GFP_MEMALLOC;
 
-		n = kmem_cache_alloc(skbuff_head_cache, gfp_mask);
+		n = kmem_cache_alloc(avm_skb_get_cachep(), gfp_mask);
 		if (!n)
 			return NULL;
 
@@ -900,6 +1172,13 @@ static void copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	skb_shinfo(new)->gso_segs = skb_shinfo(old)->gso_segs;
 	skb_shinfo(new)->gso_type = skb_shinfo(old)->gso_type;
 }
+
+#ifdef CONFIG_LTQ_CBM
+void ltq_copy_skb_header(struct sk_buff *n, const struct sk_buff *skb)
+{
+	copy_skb_header(n, skb);
+}
+#endif
 
 static inline int skb_alloc_rx_flag(const struct sk_buff *skb)
 {
@@ -949,10 +1228,13 @@ struct sk_buff *skb_copy(const struct sk_buff *skb, gfp_t gfp_mask)
 EXPORT_SYMBOL(skb_copy);
 
 /**
- *	__pskb_copy	-	create copy of an sk_buff with private head.
+ *	__pskb_copy_fclone	-  create copy of an sk_buff with private head.
  *	@skb: buffer to copy
  *	@headroom: headroom of new skb
  *	@gfp_mask: allocation priority
+ *	@fclone: if true allocate the copy of the skb from the fclone
+ *	cache instead of the head cache; it is recommended to set this
+ *	to true for the cases where the copy will likely be cloned
  *
  *	Make a copy of both an &sk_buff and part of its data, located
  *	in header. Fragmented data remain shared. This is used when
@@ -962,11 +1244,12 @@ EXPORT_SYMBOL(skb_copy);
  *	The returned buffer has a reference count of 1.
  */
 
-struct sk_buff *__pskb_copy(struct sk_buff *skb, int headroom, gfp_t gfp_mask)
+struct sk_buff *__pskb_copy_fclone(struct sk_buff *skb, int headroom,
+				   gfp_t gfp_mask, bool fclone)
 {
 	unsigned int size = skb_headlen(skb) + headroom;
-	struct sk_buff *n = __alloc_skb(size, gfp_mask,
-					skb_alloc_rx_flag(skb), NUMA_NO_NODE);
+	int flags = skb_alloc_rx_flag(skb) | (fclone ? SKB_ALLOC_FCLONE : 0);
+	struct sk_buff *n = __alloc_skb(size, gfp_mask, flags, NUMA_NO_NODE);
 
 	if (!n)
 		goto out;
@@ -1006,7 +1289,7 @@ struct sk_buff *__pskb_copy(struct sk_buff *skb, int headroom, gfp_t gfp_mask)
 out:
 	return n;
 }
-EXPORT_SYMBOL(__pskb_copy);
+EXPORT_SYMBOL(__pskb_copy_fclone);
 
 /**
  *	pskb_expand_head - reallocate header of &sk_buff
@@ -1046,6 +1329,7 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 	if (!data)
 		goto nodata;
 	size = SKB_WITH_OVERHEAD(ksize(data));
+
 
 	/* Copy only real data... and, alas, header. This should be
 	 * optimized for the cases when header is void.
@@ -1094,6 +1378,7 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 	skb->cloned   = 0;
 	skb->hdr_len  = 0;
 	skb->nohdr    = 0;
+
 	atomic_set(&skb_shinfo(skb)->dataref, 1);
 	return 0;
 
@@ -3055,20 +3340,77 @@ done:
 }
 EXPORT_SYMBOL_GPL(skb_gro_receive);
 
+#if defined(CONFIG_AVM_SKB_CACHE_SPLIT)
+struct kmem_cache *skb_cache_create_per_swirq(const char *tasklet_name) {
+	char cache_name[64];
+	snprintf(cache_name, sizeof(cache_name), "skbuff_hc_%s", tasklet_name);
+	return kmem_cache_create(cache_name,
+					      sizeof(struct sk_buff),
+					      0,
+					      SLAB_HWCACHE_ALIGN|SLAB_PANIC |SLAB_POISON,
+					      NULL);
+}
+#endif/*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
+
 void __init skb_init(void)
 {
 	skbuff_head_cache = kmem_cache_create("skbuff_head_cache",
 					      sizeof(struct sk_buff),
 					      0,
-					      SLAB_HWCACHE_ALIGN|SLAB_PANIC,
+					      SLAB_HWCACHE_ALIGN|SLAB_PANIC
+#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
+						 |SLAB_POISON
+#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
+						  ,
 					      NULL);
+#if defined(CONFIG_SLABTRAP)
+	slabtrap_plant(skbuff_head_cache);
+#endif
 	skbuff_fclone_cache = kmem_cache_create("skbuff_fclone_cache",
 						(2*sizeof(struct sk_buff)) +
 						sizeof(atomic_t),
 						0,
 						SLAB_HWCACHE_ALIGN|SLAB_PANIC,
 						NULL);
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	skbuff_cb_store_cache = kmem_cache_create("skbuff_cb_store_cache",
+						  sizeof(struct skb_cb_table),
+						  0,
+						  SLAB_HWCACHE_ALIGN|SLAB_PANIC,
+						  NULL);
+#endif
+#if IS_ENABLED(CONFIG_AVM_GENERIC_CONNTRACK)
+	generic_ct_init();
+#endif
 }
+
+#ifdef CONFIG_LANTIQ_IPQOS_MARK_SKBPRIO
+
+/*
+ * Function to mark priority based on specific criteria
+ */
+int skb_mark_priority(struct sk_buff *skb)
+{
+        unsigned old_priority=skb->priority;
+        /*
+         * IPQoS in UGW: added copy of nfmark set in classifier to skb->priority to be used in hardware queues
+         */
+        /* nfmark range = 1-8 if QoS is enabled; priority range = 0-7; else preserve original priority */
+#ifdef CONFIG_NETWORK_EXTMARK
+	if(skb->extmark)
+	{
+		unsigned value;
+		GET_DATA_FROM_MARK_OPT(skb->extmark, QUEPRIO_MASK, QUEPRIO_START_BIT_POS, value);
+		if (value)
+			skb->priority = value - 1;
+	}
+#endif
+
+        return (old_priority);
+}
+EXPORT_SYMBOL(skb_mark_priority);
+
+#endif
 
 /**
  *	skb_to_sgvec - Fill a scatter-gather list from a socket buffer
@@ -3391,8 +3733,15 @@ EXPORT_SYMBOL(__skb_warn_lro_forwarding);
 void kfree_skb_partial(struct sk_buff *skb, bool head_stolen)
 {
 	if (head_stolen) {
+#if defined(CONFIG_SKB_FREE_LOG)
+		skb_log_add(skb);
+#endif
 		skb_release_head_state(skb);
+#if defined(CONFIG_AVM_SKB_CACHE_SPLIT)
+		kfree(skb); /*--- find out your special cachep ---*/
+#else/*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
 		kmem_cache_free(skbuff_head_cache, skb);
+#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
 	} else {
 		__kfree_skb(skb);
 	}

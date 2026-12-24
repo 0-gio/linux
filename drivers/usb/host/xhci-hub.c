@@ -25,6 +25,11 @@
 
 #include "xhci.h"
 
+#ifdef CONFIG_GRX5
+/* 20150713 AVM/VGJ USB3 ports switchable */
+extern int usb3port_config;
+#endif
+
 #define	PORT_WAKE_BITS	(PORT_WKOC_E | PORT_WKDISC_E | PORT_WKCONN_E)
 #define	PORT_RWC_BITS	(PORT_CSC | PORT_PEC | PORT_WRC | PORT_OCC | \
 			 PORT_RC | PORT_PLC | PORT_PE)
@@ -68,7 +73,7 @@ static void xhci_common_hub_descriptor(struct xhci_hcd *xhci,
 	temp |= HUB_CHAR_INDV_PORT_OCPM;
 	/* Bits 6:5 - no TTs in root ports */
 	/* Bit  7 - no port indicators */
-	desc->wHubCharacteristics = cpu_to_le16(temp);
+	desc->wHubCharacteristics = cpu_to_le16(temp);//ltq_h: always swap
 }
 
 /* Fill in the USB 2.0 roothub descriptor */
@@ -152,7 +157,7 @@ static void xhci_usb3_hub_descriptor(struct usb_hcd *hcd, struct xhci_hcd *xhci,
 			port_removable |= 1 << (i + 1);
 	}
 
-	desc->u.ss.DeviceRemovable = cpu_to_le16(port_removable);
+	desc->u.ss.DeviceRemovable = cpu_to_le16(port_removable);//ltq_h: always swap
 }
 
 static void xhci_hub_descriptor(struct usb_hcd *hcd, struct xhci_hcd *xhci,
@@ -701,7 +706,7 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 		if (bus_state->port_c_suspend & (1 << wIndex))
 			status |= 1 << USB_PORT_FEAT_C_SUSPEND;
 		xhci_dbg(xhci, "Get port status returned 0x%x\n", status);
-		put_unaligned(cpu_to_le32(status), (__le32 *) buf);
+		put_unaligned(cpu_to_le32(status), (__le32 *) buf);//ltq_h: always swap
 		break;
 	case SetPortFeature:
 		if (wValue == USB_PORT_FEAT_LINK_STATE)
@@ -734,7 +739,7 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			}
 			/* In spec software should not attempt to suspend
 			 * a port unless the port reports that it is in the
-			 * enabled (PED = ‘1’,PLS < ‘3’) state.
+			 * enabled (PED = ????PLS < ???? state.
 			 */
 			temp = xhci_readl(xhci, port_array[wIndex]);
 			if ((temp & PORT_PE) == 0 || (temp & PORT_RESET)
@@ -771,6 +776,14 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			if (link_state == USB_SS_PORT_LS_SS_DISABLED) {
 				xhci_dbg(xhci, "Disable port %d\n", wIndex);
 				temp = xhci_port_state_to_neutral(temp);
+#ifdef CONFIG_GRX5
+				/* 20171025 AVM/WKR GRX: Compliance Mode Port Disable Fix */
+				if ((temp & PORT_PLS_MASK) == USB_SS_PORT_LS_COMP_MOD) {
+					xhci->port_status_comp_disabled |= (1 << wIndex);
+					xhci_err(xhci, "port %d: set port_status_comp_disabled=%x\n",
+							 wIndex, xhci->port_status_comp_disabled);
+				}
+#endif
 				/*
 				 * Clear all change bits, so that we get a new
 				 * connection event.
@@ -787,6 +800,15 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			/* Put link in RxDetect (enable port) */
 			if (link_state == USB_SS_PORT_LS_RX_DETECT) {
 				xhci_dbg(xhci, "Enable port %d\n", wIndex);
+#ifdef CONFIG_GRX5
+				/* 20171025 AVM/WKR GRX: Compliance Mode Port Disable Fix */
+				if ( ((temp & PORT_PLS_MASK) == USB_SS_PORT_LS_SS_DISABLED) &&
+				     (xhci->port_status_comp_disabled & (1 << wIndex))) {
+					xhci_err(xhci, "port %d: skip USB_SS_PORT_LS_RX_DETECT, port_status_comp_disabled=%x\n",
+							 wIndex, xhci->port_status_comp_disabled);
+					break;
+				}
+#endif
 				xhci_set_link_state(xhci, port_array, wIndex,
 						link_state);
 				temp = xhci_readl(xhci, port_array[wIndex]);
@@ -834,8 +856,24 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			 * However, khubd will ignore the roothub events until
 			 * the roothub is registered.
 			 */
-			xhci_writel(xhci, temp | PORT_POWER,
-					port_array[wIndex]);
+			temp |= PORT_POWER;
+
+#ifdef CONFIG_GRX5
+			/* 20150713 AVM/VGJ USB3 ports switchable */
+			if (hcd->speed == HCD_USB3) {
+				const int port_bit =
+					(hcd->self.busnum < 3) ? 1: 2;
+
+				if (!(usb3port_config & port_bit)) {
+					temp &= ~PORT_POWER;
+					pr_info("AVM: disable USB3 bus#%d "
+						"port#%d config=%x\n",
+						hcd->self.busnum, wIndex,
+						usb3port_config);
+				}
+			}
+#endif
+			xhci_writel(xhci, temp, port_array[wIndex]);
 
 			temp = xhci_readl(xhci, port_array[wIndex]);
 			xhci_dbg(xhci, "set port power, actual port %d status  = 0x%x\n", wIndex, temp);
@@ -849,6 +887,29 @@ int xhci_hub_control(struct usb_hcd *hcd, u16 typeReq, u16 wValue,
 			spin_lock_irqsave(&xhci->lock, flags);
 			break;
 		case USB_PORT_FEAT_RESET:
+#ifdef CONFIG_GRX5
+			/* 20171025 AVM/WKR GRX: Compliance Mode Port Disable Fix */
+			if (hcd->speed != HCD_USB3) {
+				struct xhci_hcd	*xhci_usb3 = hcd_to_xhci(xhci->shared_hcd);
+
+				if (xhci_usb3 && (xhci_usb3->port_status_comp_disabled & (1 << wIndex))) {
+					u32 temp_usb3 = xhci_readl(xhci_usb3, xhci_usb3->usb3_ports[wIndex]);
+
+					xhci_err(xhci, "port %d: usb3 port_status_comp_disabled=%x portst=%X\n",
+						wIndex, xhci_usb3->port_status_comp_disabled, temp_usb3);
+					xhci_usb3->port_status_comp_disabled &= ~(1 << wIndex);
+
+					if ((temp_usb3 & PORT_PLS_MASK) == USB_SS_PORT_LS_SS_DISABLED) {
+						xhci_err(xhci, "restoring USB_SS_PORT_LS_RX_DETECT\n");
+						xhci_set_link_state(xhci_usb3, xhci_usb3->usb3_ports, wIndex, USB_SS_PORT_LS_RX_DETECT);
+
+						spin_unlock_irqrestore(&xhci->lock, flags);
+						msleep(20); /* wait device to enter */
+						spin_lock_irqsave(&xhci->lock, flags);
+					}
+				}
+			}
+#endif
 			temp = (temp | PORT_RESET);
 			xhci_writel(xhci, temp, port_array[wIndex]);
 

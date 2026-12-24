@@ -79,9 +79,26 @@
 #include <linux/mroute.h>
 #include <linux/netlink.h>
 #include <linux/tcp.h>
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+  #include <net/ppa_api.h>
+#endif
+
+
+#ifdef CONFIG_MPTCP_FULLMESH_MF
+#include <net/mptcp.h>
+#endif
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
 
 int sysctl_ip_default_ttl __read_mostly = IPDEFTTL;
 EXPORT_SYMBOL(sysctl_ip_default_ttl);
+
+#ifdef CONFIG_BOOST_MARK
+/*Hook to mark skb for device prioritization */
+int32_t (*dev_boost_hook)(struct sk_buff *) = NULL;
+EXPORT_SYMBOL(dev_boost_hook);
+#endif
 
 /* Generate a checksum for an outgoing IP datagram. */
 void ip_send_check(struct iphdr *iph)
@@ -192,6 +209,52 @@ static inline int ip_finish_output2(struct sk_buff *skb)
 		skb = skb2;
 	}
 
+#ifdef CONFIG_BOOST_MARK
+	if(dev_boost_hook != NULL) {
+		dev_boost_hook(skb);
+	}
+#endif
+
+#if !defined(CONFIG_AVM_PA) && (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+#if defined(CONFIG_LTQ_PPA_MPE_IP97)
+    struct iphdr *hdr = ip_hdr(skb);
+    if(hdr->protocol != 50)
+    {
+#endif
+        if ( ppa_hook_session_add_fn != NULL )
+        {
+#if defined(CONFIG_LANTIQ_IPQOS_CLASS_ACCELERATION_DISABLE)
+	   /* check for 13th bit in NFMARK set by IPQOS classifier */
+          /* If this bit is set, dont call PPA session add fn*/
+          bool accel_st;
+#ifdef CONFIG_NETWORK_EXTMARK
+          GET_DATA_FROM_MARK_OPT(skb->extmark, ACCELSEL_MASK, ACCELSEL_START_BIT_POS, accel_st);
+#endif
+          if (accel_st == 0) {
+#endif
+
+            struct nf_conn *ct;
+
+            enum ip_conntrack_info ctinfo;
+            uint32_t flags;
+    
+            ct = nf_ct_get(skb, &ctinfo);
+    
+            flags = 0;  //  post routing
+            flags |= CTINFO2DIR(ctinfo) == IP_CT_DIR_ORIGINAL ? PPA_F_SESSION_ORG_DIR : PPA_F_SESSION_REPLY_DIR;
+    
+            ppa_hook_session_add_fn(skb, ct, flags);
+#if defined(CONFIG_LANTIQ_IPQOS_CLASS_ACCELERATION_DISABLE)
+	   }
+#endif
+
+        }
+#if defined(CONFIG_LTQ_PPA_MPE_IP97)
+    }
+#endif
+	
+#endif
+
 	rcu_read_lock_bh();
 	nexthop = (__force u32) rt_nexthop(rt, ip_hdr(skb)->daddr);
 	neigh = __ipv4_neigh_lookup_noref(dev, nexthop);
@@ -219,7 +282,7 @@ static inline int ip_skb_dst_mtu(struct sk_buff *skb)
 	       skb_dst(skb)->dev->mtu : dst_mtu(skb_dst(skb));
 }
 
-static int ip_finish_output(struct sk_buff *skb)
+static int __ipt_optimized ip_finish_output(struct sk_buff *skb)
 {
 #if defined(CONFIG_NETFILTER) && defined(CONFIG_XFRM)
 	/* Policy lookup after SNAT yielded a new policy */
@@ -228,13 +291,25 @@ static int ip_finish_output(struct sk_buff *skb)
 		return dst_output(skb);
 	}
 #endif
-	if (skb->len > ip_skb_dst_mtu(skb) && !skb_is_gso(skb))
-		return ip_fragment(skb, ip_finish_output2);
+
+#ifdef CONFIG_LANTIQ_IPQOS_MARK_SKBPRIO
+	skb_mark_priority(skb);
+#endif
+
+	if (skb->len > ip_skb_dst_mtu(skb) && !skb_is_gso(skb)){
+		if (skb->dev->type == ARPHRD_TUNNEL6){
+			return ip_finish_output2(skb);
+		}
+		else
+			return ip_fragment(skb, ip_finish_output2);
+	}
 	else
+	{
 		return ip_finish_output2(skb);
+	}
 }
 
-int ip_mc_output(struct sk_buff *skb)
+int __ipt_optimized ip_mc_output(struct sk_buff *skb)
 {
 	struct sock *sk = skb->sk;
 	struct rtable *rt = skb_rtable(skb);
@@ -295,7 +370,7 @@ int ip_mc_output(struct sk_buff *skb)
 			    !(IPCB(skb)->flags & IPSKB_REROUTED));
 }
 
-int ip_output(struct sk_buff *skb)
+int __ipt_optimized ip_output(struct sk_buff *skb)
 {
 	struct net_device *dev = skb_dst(skb)->dev;
 
@@ -332,6 +407,9 @@ int ip_queue_xmit(struct sk_buff *skb, struct flowi *fl)
 	struct rtable *rt;
 	struct iphdr *iph;
 	int res;
+#ifdef CONFIG_MPTCP_FULLMESH_MF
+	struct dst_entry *dst_ent;
+#endif
 
 	/* Skip all of this if the packet is already routed,
 	 * f.e. by something like SCTP.
@@ -399,6 +477,19 @@ packet_routed:
 	skb->priority = sk->sk_priority;
 	skb->mark = sk->sk_mark;
 
+#ifdef CONFIG_MPTCP_FULLMESH_MF
+	dst_ent = &rt->dst;
+	if (sock_flag(sk, SOCK_MPTCP) && dst_ent->dev) {
+		if (dst_ent->dev->flags & IFF_MPMASTER) {
+			if (sysctl_mptcp_fullmesh_tos_primary)
+				iph->tos = sysctl_mptcp_fullmesh_tos_primary;
+		} else {
+			if (sysctl_mptcp_fullmesh_tos_secondary)
+				iph->tos = sysctl_mptcp_fullmesh_tos_secondary;
+		}
+	}
+#endif
+
 	res = ip_local_out(skb);
 	rcu_read_unlock();
 	return res;
@@ -428,6 +519,9 @@ static void ip_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 #ifdef CONFIG_NET_SCHED
 	to->tc_index = from->tc_index;
 #endif
+#ifdef CONFIG_AVM_PA
+	memcpy(&to->avm_pa.pktinfo, &from->avm_pa.pktinfo, sizeof(from->avm_pa.pktinfo));
+#endif
 	nf_copy(to, from);
 #if IS_ENABLED(CONFIG_NETFILTER_XT_TARGET_TRACE)
 	to->nf_trace = from->nf_trace;
@@ -456,6 +550,9 @@ int ip_fragment(struct sk_buff *skb, int (*output)(struct sk_buff *))
 	__be16 not_last_frag;
 	struct rtable *rt = skb_rtable(skb);
 	int err = 0;
+#ifdef CONFIG_LANTIQ_IPQOS_MARK_SKBPRIO
+	__u32 old_priority = skb->priority;
+#endif
 
 	dev = rt->dst.dev;
 
@@ -557,6 +654,9 @@ int ip_fragment(struct sk_buff *skb, int (*output)(struct sk_buff *))
 				ip_send_check(iph);
 			}
 
+#ifdef CONFIG_LANTIQ_IPQOS_MARK_SKBPRIO
+			skb->priority = old_priority;
+#endif
 			err = output(skb);
 
 			if (!err)
@@ -699,6 +799,9 @@ slow_path:
 
 		ip_send_check(iph);
 
+#ifdef CONFIG_LANTIQ_IPQOS_MARK_SKBPRIO
+		skb2->priority = old_priority;
+#endif
 		err = output(skb2);
 		if (err)
 			goto fail;
@@ -1224,7 +1327,7 @@ ssize_t	ip_append_page(struct sock *sk, struct flowi4 *fl4, struct page *page,
 		i = skb_shinfo(skb)->nr_frags;
 		if (len > size)
 			len = size;
-		if (skb_can_coalesce(skb, i, page, offset)) {
+		if (i <= MAX_SKB_FRAGS && skb_can_coalesce(skb, i, page, offset)) {
 			skb_frag_size_add(&skb_shinfo(skb)->frags[i-1], len);
 		} else if (i < MAX_SKB_FRAGS) {
 			get_page(page);
@@ -1425,8 +1528,12 @@ struct sk_buff *ip_make_skb(struct sock *sk,
 	cork.addr = 0;
 	cork.opt = NULL;
 	err = ip_setup_cork(sk, &cork, ipc, rtp);
-	if (err)
+	if (err) {
+		if(err == -EFAULT && cork.opt) {
+			kfree(cork.opt);
+		}
 		return ERR_PTR(err);
+	}
 
 	err = __ip_append_data(sk, fl4, &queue, &cork,
 			       &current->task_frag, getfrag,

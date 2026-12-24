@@ -49,7 +49,7 @@ static void br_message_age_timer_expired(unsigned long arg)
 {
 	struct net_bridge_port *p = (struct net_bridge_port *) arg;
 	struct net_bridge *br = p->br;
-	const bridge_id *id = &p->designated_bridge;
+	const bridge_id *id __maybe_unused = &p->designated_bridge;
 	int was_root;
 
 	if (p->state == BR_STATE_DISABLED)

@@ -95,7 +95,7 @@ do {							\
 							\
 	__mutex_init((mutex), #mutex, &__key);		\
 } while (0)
-static inline void mutex_destroy(struct mutex *lock) {}
+static inline void mutex_destroy(struct mutex *lock __maybe_unused) {}
 #endif
 
 #ifdef CONFIG_DEBUG_LOCK_ALLOC

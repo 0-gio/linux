@@ -14,6 +14,9 @@
  * published by the Free Software Foundation.
  *
  */
+#ifdef CONFIG_LTQ_CPUFREQ_DEBUG
+#define DEBUG
+#endif
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
@@ -69,7 +72,7 @@ static DEFINE_PER_CPU(int, cpufreq_policy_cpu);
 static DEFINE_PER_CPU(struct rw_semaphore, cpu_policy_rwsem);
 
 #define lock_policy_rwsem(mode, cpu)					\
-static int lock_policy_rwsem_##mode(int cpu)				\
+int lock_policy_rwsem_##mode(int cpu)				\
 {									\
 	int policy_cpu = per_cpu(cpufreq_policy_cpu, cpu);		\
 	BUG_ON(policy_cpu == -1);					\
@@ -77,17 +80,19 @@ static int lock_policy_rwsem_##mode(int cpu)				\
 									\
 	return 0;							\
 }
+EXPORT_SYMBOL_GPL(lock_policy_rwsem_write);
 
 lock_policy_rwsem(read, cpu);
 lock_policy_rwsem(write, cpu);
 
 #define unlock_policy_rwsem(mode, cpu)					\
-static void unlock_policy_rwsem_##mode(int cpu)				\
+void unlock_policy_rwsem_##mode(int cpu)				\
 {									\
 	int policy_cpu = per_cpu(cpufreq_policy_cpu, cpu);		\
 	BUG_ON(policy_cpu == -1);					\
 	up_##mode(&per_cpu(cpu_policy_rwsem, policy_cpu));		\
 }
+EXPORT_SYMBOL_GPL(unlock_policy_rwsem_write);
 
 unlock_policy_rwsem(read, cpu);
 unlock_policy_rwsem(write, cpu);
@@ -219,7 +224,8 @@ static void cpufreq_cpu_put_sysfs(struct cpufreq_policy *data)
  * systems as each CPU might be scaled differently. So, use the arch
  * per-CPU loops_per_jiffy value wherever possible.
  */
-#ifndef CONFIG_SMP
+/*#ifndef CONFIG_SMP*/
+#if 0
 static unsigned long l_p_j_ref;
 static unsigned int  l_p_j_ref_freq;
 
@@ -250,17 +256,17 @@ static inline void adjust_jiffies(unsigned long val, struct cpufreq_freqs *ci)
 #endif
 
 
-void __cpufreq_notify_transition(struct cpufreq_policy *policy,
+int __cpufreq_notify_transition(struct cpufreq_policy *policy,
 		struct cpufreq_freqs *freqs, unsigned int state)
 {
+	int ret = -1;
 	BUG_ON(irqs_disabled());
 
 	if (cpufreq_disabled())
-		return;
+		return ret;
 
 	freqs->flags = cpufreq_driver->flags;
-	pr_debug("notification %u of frequency transition to %u kHz\n",
-		state, freqs->new);
+/*--- 	pr_info("notification %u of frequency transition to %u kHz\n", state, freqs->new); ---*/
 
 	switch (state) {
 
@@ -272,14 +278,15 @@ void __cpufreq_notify_transition(struct cpufreq_policy *policy,
 		if (!(cpufreq_driver->flags & CPUFREQ_CONST_LOOPS)) {
 			if ((policy) && (policy->cpu == freqs->cpu) &&
 			    (policy->cur) && (policy->cur != freqs->old)) {
-				pr_debug("Warning: CPU frequency is"
+				pr_info("Warning: CPU frequency is"
 					" %u, cpufreq assumed %u kHz.\n",
 					freqs->old, policy->cur);
 				freqs->old = policy->cur;
 			}
 		}
-		srcu_notifier_call_chain(&cpufreq_transition_notifier_list,
-				CPUFREQ_PRECHANGE, freqs);
+		ret = srcu_notifier_call_chain(
+					&cpufreq_transition_notifier_list,
+					CPUFREQ_PRECHANGE, freqs);
 		adjust_jiffies(CPUFREQ_PRECHANGE, freqs);
 		break;
 
@@ -288,12 +295,20 @@ void __cpufreq_notify_transition(struct cpufreq_policy *policy,
 		pr_debug("FREQ: %lu - CPU: %lu", (unsigned long)freqs->new,
 			(unsigned long)freqs->cpu);
 		trace_cpu_frequency(freqs->new, freqs->cpu);
-		srcu_notifier_call_chain(&cpufreq_transition_notifier_list,
-				CPUFREQ_POSTCHANGE, freqs);
+		ret = srcu_notifier_call_chain(
+					&cpufreq_transition_notifier_list,
+					CPUFREQ_POSTCHANGE, freqs);
 		if (likely(policy) && likely(policy->cpu == freqs->cpu))
 			policy->cur = freqs->new;
 		break;
+
+	case CPUFREQ_NOCHANGE:
+		ret = srcu_notifier_call_chain(
+					&cpufreq_transition_notifier_list,
+					CPUFREQ_NOCHANGE, freqs);
+		break;
 	}
+	return ret;
 }
 /**
  * cpufreq_notify_transition - call notifier chain and adjust_jiffies
@@ -303,13 +318,34 @@ void __cpufreq_notify_transition(struct cpufreq_policy *policy,
  * function. It is called twice on all CPU frequency changes that have
  * external effects.
  */
-void cpufreq_notify_transition(struct cpufreq_policy *policy,
+int cpufreq_notify_transition(struct cpufreq_policy *policy,
 		struct cpufreq_freqs *freqs, unsigned int state)
 {
-	for_each_cpu(freqs->cpu, policy->cpus)
-		__cpufreq_notify_transition(policy, freqs, state);
+	int ret = -1;
+	for_each_cpu(freqs->cpu, policy->cpus) {
+		ret = __cpufreq_notify_transition(policy, freqs, state);
+		if (!ret)
+			break;
+	}
+	return ret;
 }
 EXPORT_SYMBOL_GPL(cpufreq_notify_transition);
+
+/**
+ * cpufreq_notify_transition_once - call notifier chain and adjust_jiffies
+ * on frequency transition.
+ *
+ * This function calls the transition notifiers and the "adjust_jiffies"
+ * function. It is called only for cpu0. This function should be used if the 
+ * cpu clock is always the same for all cpu's. This avoid multiple notifications 
+ * of the registered sub-systems. 
+ */
+int cpufreq_notify_transition_once(struct cpufreq_policy *policy,
+		struct cpufreq_freqs *freqs, unsigned int state)
+{
+	return __cpufreq_notify_transition(policy, freqs, state);
+}
+EXPORT_SYMBOL_GPL(cpufreq_notify_transition_once);
 
 
 
@@ -849,9 +885,9 @@ static int cpufreq_add_policy_cpu(unsigned int cpu, unsigned int sibling,
  *
  * Adds the cpufreq interface for a CPU device.
  *
- * The Oracle says: try running cpufreq registration/unregistration concurrently
- * with with cpu hotplugging and all hell will break loose. Tried to clean this
- * mess up, but more thorough testing is needed. - Mathieu
+ * The Oracle says: try running cpufreq registration/unregistration
+ * concurrently with with cpu hotplugging and all hell will break loose.
+ * Tried to clean this mess up, but more thorough testing is needed. - Mathieu
  */
 static int cpufreq_add_dev(struct device *dev, struct subsys_interface *sif)
 {
@@ -1006,7 +1042,8 @@ static void update_policy_cpu(struct cpufreq_policy *policy, unsigned int cpu)
  * Caller should already have policy_rwsem in write mode for this CPU.
  * This routine frees the rwsem before returning.
  */
-static int __cpufreq_remove_dev(struct device *dev, struct subsys_interface *sif)
+static int __cpufreq_remove_dev(struct device *dev,
+				struct subsys_interface *sif)
 {
 	unsigned int cpu = dev->id, ret, cpus;
 	unsigned long flags;
@@ -1050,6 +1087,10 @@ static int __cpufreq_remove_dev(struct device *dev, struct subsys_interface *sif
 	} else if (cpus > 1) {
 		/* first sibling now owns the new sysfs dir */
 		cpu_dev = get_cpu_device(cpumask_first(data->cpus));
+		if (cpu_dev == NULL) {
+			pr_err("%s: Failed to get cpu_dev", __func__);
+			return -EINVAL;
+		}
 		sysfs_remove_link(&cpu_dev->kobj, "cpufreq");
 		ret = kobject_move(&data->kobj, &cpu_dev->kobj);
 		if (ret) {
@@ -1138,7 +1179,8 @@ static void handle_update(struct work_struct *work)
 }
 
 /**
- *	cpufreq_out_of_sync - If actual and saved CPU frequency differs, we're in deep trouble.
+ *	cpufreq_out_of_sync - If actual and saved CPU frequency differs,
+ *	we're in deep trouble.
  *	@cpu: cpu number
  *	@old_freq: CPU frequency the kernel thinks the CPU runs at
  *	@new_freq: CPU frequency the CPU actually runs at
@@ -1762,13 +1804,15 @@ static int __cpufreq_set_policy(struct cpufreq_policy *data,
 
 			/* start new governor */
 			data->governor = policy->governor;
-			if (!__cpufreq_governor(data, CPUFREQ_GOV_POLICY_INIT)) {
-				if (!__cpufreq_governor(data, CPUFREQ_GOV_START)) {
+			if (!__cpufreq_governor(data,
+						CPUFREQ_GOV_POLICY_INIT)) {
+				if (!__cpufreq_governor(data,
+							CPUFREQ_GOV_START)) {
 					failed = 0;
 				} else {
 					unlock_policy_rwsem_write(policy->cpu);
 					__cpufreq_governor(data,
-							CPUFREQ_GOV_POLICY_EXIT);
+						CPUFREQ_GOV_POLICY_EXIT);
 					lock_policy_rwsem_write(policy->cpu);
 				}
 			}
@@ -1780,7 +1824,7 @@ static int __cpufreq_set_policy(struct cpufreq_policy *data,
 				if (old_gov) {
 					data->governor = old_gov;
 					__cpufreq_governor(data,
-							CPUFREQ_GOV_POLICY_INIT);
+						CPUFREQ_GOV_POLICY_INIT);
 					__cpufreq_governor(data,
 							   CPUFREQ_GOV_START);
 				}
@@ -1879,7 +1923,7 @@ static int __cpuinit cpufreq_cpu_callback(struct notifier_block *nfb,
 }
 
 static struct notifier_block __refdata cpufreq_cpu_notifier = {
-    .notifier_call = cpufreq_cpu_callback,
+	.notifier_call = cpufreq_cpu_callback,
 };
 
 /*********************************************************************
@@ -1999,7 +2043,8 @@ static int __init cpufreq_core_init(void)
 		init_rwsem(&per_cpu(cpu_policy_rwsem, cpu));
 	}
 
-	cpufreq_global_kobject = kobject_create_and_add("cpufreq", &cpu_subsys.dev_root->kobj);
+	cpufreq_global_kobject = kobject_create_and_add("cpufreq",
+						&cpu_subsys.dev_root->kobj);
 	BUG_ON(!cpufreq_global_kobject);
 	register_syscore_ops(&cpufreq_syscore_ops);
 

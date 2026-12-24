@@ -78,11 +78,11 @@ extern void put_seccomp_filter(struct task_struct *tsk);
 extern void get_seccomp_filter(struct task_struct *tsk);
 extern u32 seccomp_bpf_load(int off);
 #else  /* CONFIG_SECCOMP_FILTER */
-static inline void put_seccomp_filter(struct task_struct *tsk)
+static inline void put_seccomp_filter(struct task_struct *tsk __maybe_unused)
 {
 	return;
 }
-static inline void get_seccomp_filter(struct task_struct *tsk)
+static inline void get_seccomp_filter(struct task_struct *tsk __maybe_unused)
 {
 	return;
 }

@@ -276,7 +276,7 @@ extern void nf_unregister_afinfo(const struct nf_afinfo *afinfo);
 extern void (*nf_nat_decode_session_hook)(struct sk_buff *, struct flowi *);
 
 static inline void
-nf_nat_decode_session(struct sk_buff *skb, struct flowi *fl, u_int8_t family)
+nf_nat_decode_session(struct sk_buff *skb __maybe_unused, struct flowi *fl __maybe_unused, u_int8_t family __maybe_unused)
 {
 #ifdef CONFIG_NF_NAT_NEEDED
 	void (*decodefn)(struct sk_buff *, struct flowi *);
@@ -300,15 +300,15 @@ static inline int nf_hook_thresh(u_int8_t pf, unsigned int hook,
 {
 	return okfn(skb);
 }
-static inline int nf_hook(u_int8_t pf, unsigned int hook, struct sk_buff *skb,
-			  struct net_device *indev, struct net_device *outdev,
-			  int (*okfn)(struct sk_buff *))
+static inline int nf_hook(u_int8_t pf __maybe_unused, unsigned int hook __maybe_unused, struct sk_buff *skb __maybe_unused,
+			  struct net_device *indev __maybe_unused, struct net_device *outdev __maybe_unused,
+			  int (*okfn)(struct sk_buff *) __maybe_unused)
 {
 	return 1;
 }
 struct flowi;
 static inline void
-nf_nat_decode_session(struct sk_buff *skb, struct flowi *fl, u_int8_t family)
+nf_nat_decode_session(struct sk_buff *skb __maybe_unused, struct flowi *fl __maybe_unused, u_int8_t family __maybe_unused)
 {
 }
 #endif /*CONFIG_NETFILTER*/
@@ -334,7 +334,7 @@ struct nfq_ct_nat_hook {
 };
 extern struct nfq_ct_nat_hook __rcu *nfq_ct_nat_hook;
 #else
-static inline void nf_ct_attach(struct sk_buff *new, struct sk_buff *skb) {}
+static inline void nf_ct_attach(struct sk_buff *new __maybe_unused, struct sk_buff *skb __maybe_unused) {}
 #endif
 
 #endif /*__LINUX_NETFILTER_H*/

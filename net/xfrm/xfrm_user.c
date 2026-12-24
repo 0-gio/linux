@@ -32,6 +32,12 @@
 #include <linux/in6.h>
 #endif
 
+#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
+  #include <net/ppa_api.h>
+#endif
+
+
+
 static inline int aead_len(struct xfrm_algo_aead *alg)
 {
 	return sizeof(*alg) + ((alg->alg_key_len + 7) / 8);
@@ -694,6 +700,13 @@ static int xfrm_del_sa(struct sk_buff *skb, struct nlmsghdr *nlh,
 	}
 
 	err = xfrm_state_delete(x);
+
+#if defined(CONFIG_LTQ_PPA_MPE_IP97)
+        if ( ppa_hook_session_ipsec_del_fn != NULL )
+        {
+            ppa_hook_session_ipsec_del_fn(x);
+        }
+#endif
 
 	if (err < 0)
 		goto out;

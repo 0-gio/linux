@@ -171,8 +171,7 @@ static inline s64 timekeeping_get_ns(struct timekeeper *tk)
 	/* calculate the delta since the last update_wall_time: */
 	cycle_delta = (cycle_now - clock->cycle_last) & clock->mask;
 
-	nsec = cycle_delta * tk->mult + tk->xtime_nsec;
-	nsec >>= tk->shift;
+	nsec = (cycle_delta * tk->mult + tk->xtime_nsec) >> tk->shift; /*--- https://bugzilla.kernel.org/show_bug.cgi?id=108991 ---*/
 
 	/* If arch requires, add in get_arch_timeoffset() */
 	return nsec + get_arch_timeoffset();
@@ -764,6 +763,33 @@ void __attribute__((weak)) read_boot_clock(struct timespec *ts)
 	ts->tv_sec = 0;
 	ts->tv_nsec = 0;
 }
+
+/**
+ * This function may used in systems where the clock rate of the
+ * current clocksource is changed during runtime. Before this function
+ * is called the cs must be already updated with the new clock rate.
+ * cs_old = clocksource before changing clock rate
+ * cs     = clocksource after updating clock rate
+ */
+ void timekeeping_clocksource_update(struct clocksource *cs, 
+					struct clocksource *cs_old)
+{
+	struct timekeeper *tk = &timekeeper;
+	unsigned long flags;
+	int shift_change;
+	
+	raw_spin_lock_irqsave(&timekeeper_lock, flags);
+	tk_setup_internals(tk, cs);
+	shift_change = cs->shift - cs_old->shift;
+	if (shift_change < 0){
+		tk->xtime_nsec >>= -shift_change;
+	} else {
+		tk->xtime_nsec <<= shift_change;
+	}
+	memcpy(&shadow_timekeeper, &timekeeper, sizeof(timekeeper));
+	raw_spin_unlock_irqrestore(&timekeeper_lock, flags);
+}
+EXPORT_SYMBOL_GPL(timekeeping_clocksource_update);
 
 /*
  * timekeeping_init - Initializes the clocksource and common timekeeping values

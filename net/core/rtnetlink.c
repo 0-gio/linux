@@ -59,17 +59,44 @@ struct rtnl_link {
 	rtnl_dumpit_func	dumpit;
 	rtnl_calcit_func 	calcit;
 };
+#define DEBUG_RTNL_LOCK
+#ifdef DEBUG_RTNL_LOCK
+struct _rtnl_debug {
+	struct task_struct *owner;
+	atomic_t count;
+	unsigned long ra;
+}; 
+static struct _rtnl_debug rtnl_debug;
+struct task_struct *rtnl_debug_is_locked(unsigned int *count, unsigned long *ra) {
+	struct task_struct *owner = rtnl_debug.owner;
+	if(count) *count = atomic_read(&rtnl_debug.count);
+	if(ra)	  *ra	 = rtnl_debug.ra;
+	return rtnl_is_locked() ? owner : NULL;
+}
+#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
 
 static DEFINE_MUTEX(rtnl_mutex);
 
 void rtnl_lock(void)
 {
+#ifdef DEBUG_RTNL_LOCK
+	atomic_inc(&rtnl_debug.count);
+#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
 	mutex_lock(&rtnl_mutex);
+#ifdef DEBUG_RTNL_LOCK
+	rtnl_debug.ra	 = _RET_IP_;
+	rtnl_debug.owner = current;
+#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
 }
 EXPORT_SYMBOL(rtnl_lock);
 
 void __rtnl_unlock(void)
 {
+#ifdef DEBUG_RTNL_LOCK
+	rtnl_debug.owner = NULL;
+	rtnl_debug.ra	 = 0;
+    atomic_dec(&rtnl_debug.count);
+#endif /*--- #ifdef DEBUG_RTNL_LOCK ---*/
 	mutex_unlock(&rtnl_mutex);
 }
 
@@ -82,7 +109,15 @@ EXPORT_SYMBOL(rtnl_unlock);
 
 int rtnl_trylock(void)
 {
-	return mutex_trylock(&rtnl_mutex);
+	int ret = mutex_trylock(&rtnl_mutex);
+#ifdef DEBUG_RTNL_LOCK
+	if(ret) {
+		rtnl_debug.ra	 = _RET_IP_;
+		rtnl_debug.owner = current;
+		atomic_inc(&rtnl_debug.count);
+	}
+#endif/*--- #ifdef DEBUG_RTNL_LOCK ---*/
+	return ret;
 }
 EXPORT_SYMBOL(rtnl_trylock);
 

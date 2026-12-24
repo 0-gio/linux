@@ -48,7 +48,24 @@ extern void __dt_setup_arch(struct boot_param_header *bph);
 static inline void device_tree_init(void) { }
 #endif /* CONFIG_OF */
 
+/* AVM non-dt work-arounds follow */
+
+extern void prom_printf(const char *fmt, ...);
+extern char *prom_getcmdline(void);
+extern char *prom_getenv(char *name);
+
+
+
 extern char *mips_get_machine_name(void);
 extern void mips_set_machine_name(const char *name);
+/* Memory descriptor management. */
+#define PROM_MAX_PMEMBLOCKS    32
+struct prom_pmemblock {
+	unsigned long base; /* Within KSEG0. */
+	unsigned int size;  /* In bytes. */
+	unsigned int type;  /* free or prom memory */
+};
 
+
+#include <asm/prealloc_memory.h>
 #endif /* __ASM_PROM_H */

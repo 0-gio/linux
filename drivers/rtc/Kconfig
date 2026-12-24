@@ -488,6 +488,14 @@ config RTC_DRV_RV3029C2
 	  This driver can also be built as a module. If so, the module
 	  will be called rtc-rv3029c2.
 
+config RTC_DRV_PT7C4338
+    tristate "Pericom Technology Inc. PT7C4338 RTC"
+    help
+      If you say yes here you get support for the Pericom Technology
+      Inc. PT7C4338 RTC chip.
+
+      This driver can also be built as a module. If so, the module
+      will be called rtc-pt7c4338.
 endif # I2C
 
 comment "SPI RTC drivers"
@@ -840,6 +848,14 @@ config RTC_DRV_NUC900
 	help
 	  If you say yes here you get support for the RTC subsystem of the
 	  NUC910/NUC920 used in embedded systems.
+config RTC_DRV_RTC7301
+    tristate "Epson RTC-7301 SF/DG"
+    help
+      If you say Y here you will get support for the
+      Epson RTC-7301 SF/DG RTC chips.
+
+      This driver can also be built as a module. If so, the module
+      will be called rtc-7301.
 
 comment "on-CPU RTC drivers"
 
@@ -1247,6 +1263,11 @@ config RTC_DRV_HID_SENSOR_TIME
 
 	  If this driver is compiled as a module, it will be named
 	  rtc-hid-sensor-time.
-
+config RTC_DRV_AVM_REF_CLOCK
+    tristate "RTC Driver for external Clock source (DECT)"
+    depends on RTC_CLASS || AVM_DECT || ISDN_CAPI
+    default n
+    help
+        Clock source for Calibrate RTC device driver
 
 endif # RTC_CLASS

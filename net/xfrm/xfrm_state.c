@@ -1117,7 +1117,6 @@ out:
 
 	if (to_put)
 		xfrm_state_put(to_put);
-
 	return err;
 }
 EXPORT_SYMBOL(xfrm_state_add);
@@ -1883,8 +1882,9 @@ void xfrm_state_delete_tunnel(struct xfrm_state *x)
 	if (x->tunnel) {
 		struct xfrm_state *t = x->tunnel;
 
-		if (atomic_read(&t->tunnel_users) == 2)
+		if (atomic_read(&t->tunnel_users) == 2) {
 			xfrm_state_delete(t);
+                }
 		atomic_dec(&t->tunnel_users);
 		xfrm_state_put(t);
 		x->tunnel = NULL;

@@ -365,6 +365,12 @@ config REGULATOR_PALMAS
 	  on the muxing. This is handled automatically in the driver by
 	  reading the mux info from OTP.
 
+config REGULATOR_MP8864
+    bool "MPS MP8864 Power regulators"
+    depends on I2C
+    help
+      This driver supports MP8864 voltage regulator chips.
+
 config REGULATOR_TPS51632
 	tristate "TI TPS51632 Power Regulator"
 	depends on I2C
@@ -437,6 +443,14 @@ config REGULATOR_TPS6524X
 	  voltage regulators.  This device is interfaced using a customized
 	  serial interface currently supported on the sequencer serial
 	  port controller.
+
+config REGULATOR_TPS65273
+    tristate "TI TPS65273 Power regulators"
+    depends on I2C
+    help
+      This driver supports TPS65273 voltage regulator chips. TPS65273
+      provides dual synchronous step-down converters with I2C controlled
+      VID and current sharing.
 
 config REGULATOR_TPS6586X
 	tristate "TI TPS6586X Power regulators"

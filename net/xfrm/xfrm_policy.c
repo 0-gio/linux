@@ -1810,7 +1810,7 @@ static void xfrm_policy_queue_process(unsigned long arg)
 			continue;
 		}
 
-		nf_reset(skb);
+		nf_reset_no_generic_ct(skb);
 		skb_dst_drop(skb);
 		skb_dst_set(skb, dst);
 
@@ -2426,6 +2426,14 @@ int __xfrm_policy_check(struct sock *sk, int dir, struct sk_buff *skb,
 		 * some barriers, but at the moment barriers
 		 * are implied between each two transformations.
 		 */
+                 /* Mask for ENC and DNC is 0x30000 */
+	        //printk("\nskb->DW1=0x%x\n",skb->DW1);
+
+#if defined(CONFIG_LTQ_PPA_MPE_IP97)
+		if( (skb->DW1 & 0x30000) ==  0x0)
+		{
+#endif
+	
 		for (i = xfrm_nr-1, k = 0; i >= 0; i--) {
 			k = xfrm_policy_ok(tpp[i], sp, k, family);
 			if (k < 0) {
@@ -2442,6 +2450,9 @@ int __xfrm_policy_check(struct sock *sk, int dir, struct sk_buff *skb,
 			goto reject;
 		}
 
+#if defined(CONFIG_LTQ_PPA_MPE_IP97)
+		}
+#endif
 		xfrm_pols_put(pols, npols);
 		return 1;
 	}

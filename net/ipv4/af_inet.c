@@ -104,6 +104,7 @@
 #include <net/ip_fib.h>
 #include <net/inet_connection_sock.h>
 #include <net/tcp.h>
+#include <net/mptcp.h>
 #include <net/udp.h>
 #include <net/udplite.h>
 #include <net/ping.h>
@@ -119,6 +120,9 @@
 #include <linux/mroute.h>
 #endif
 
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
 
 /* The inetsw table contains everything that inet_create needs to
  * build a new socket.
@@ -149,6 +153,9 @@ void inet_sock_destruct(struct sock *sk)
 		pr_err("Attempt to release alive inet socket %p\n", sk);
 		return;
 	}
+
+	if (sock_flag(sk, SOCK_MPTCP))
+		mptcp_disable_static_key();
 
 	WARN_ON(atomic_read(&sk->sk_rmem_alloc));
 	WARN_ON(atomic_read(&sk->sk_wmem_alloc));
@@ -272,8 +279,7 @@ EXPORT_SYMBOL(build_ehash_secret);
  *	Create an inet socket.
  */
 
-static int inet_create(struct net *net, struct socket *sock, int protocol,
-		       int kern)
+int inet_create(struct net *net, struct socket *sock, int protocol, int kern)
 {
 	struct sock *sk;
 	struct inet_protosw *answer;
@@ -712,6 +718,23 @@ int inet_accept(struct socket *sock, struct socket *newsock, int flags)
 	lock_sock(sk2);
 
 	sock_rps_record_flow(sk2);
+
+	if (sk2->sk_protocol == IPPROTO_TCP && mptcp(tcp_sk(sk2))) {
+		struct sock *sk_it = sk2;
+
+		mptcp_for_each_sk(tcp_sk(sk2)->mpcb, sk_it)
+			sock_rps_record_flow(sk_it);
+
+		if (tcp_sk(sk2)->mpcb->master_sk) {
+			sk_it = tcp_sk(sk2)->mpcb->master_sk;
+
+			write_lock_bh(&sk_it->sk_callback_lock);
+			sk_it->sk_wq = newsock->wq;
+			sk_it->sk_socket = newsock;
+			write_unlock_bh(&sk_it->sk_callback_lock);
+		}
+	}
+
 	WARN_ON(!((1 << sk2->sk_state) &
 		  (TCPF_ESTABLISHED | TCPF_SYN_RECV |
 		  TCPF_CLOSE_WAIT | TCPF_CLOSE)));
@@ -1770,6 +1793,9 @@ static int __init inet_init(void)
 
 	ip_init();
 
+	/* We must initialize MPTCP before TCP. */
+	mptcp_init();
+
 	tcp_v4_init();
 
 	/* Setup TCP slab cache for open requests. */
@@ -1808,8 +1834,30 @@ static int __init inet_init(void)
 
 	ipfrag_init();
 
-	dev_add_pack(&ip_packet_type);
+#ifdef CONFIG_AVM_PA
+	{
+		struct avm_pa_dev_info *devinfo;
+		struct avm_pa_pid_cfg cfg;
+		struct avm_pa_pid_hwinfo hwinfo;
+		snprintf(cfg.name, sizeof(cfg.name), "ipv4");
+		cfg.framing = avm_pa_framing_ptype;
+		cfg.default_mtu = 0xffff;
+		cfg.ptype = &ip_packet_type;
+		devinfo = AVM_PA_PTYPE_DEVINFO(&ip_packet_type);
 
+		if(avm_pa_dev_pid_register(devinfo, &cfg) < 0){
+			printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
+		}
+		else {
+			memset(&hwinfo, 0, sizeof(hwinfo));
+			hwinfo.ppa.local_stack = true;
+			avm_pa_pid_set_hwinfo(devinfo->pid_handle, &hwinfo );
+		}
+
+	}
+#endif
+
+	dev_add_pack(&ip_packet_type);
 	rc = 0;
 out:
 	return rc;

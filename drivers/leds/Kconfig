@@ -479,6 +479,17 @@ config LEDS_BLINKM
 	  This option enables support for the BlinkM RGB LED connected
 	  through I2C. Say Y to enable support for the BlinkM LED.
 
+config LEDS_XRX500
+	bool "LED driver for XRX500 SSO Unit"
+	depends on SOC_GRX500
+	help
+	  This enables support for the Serial Shift Output Controller (SSO) unit found
+	  on XRX500 SoC. The SSO allows the SoC to drive a shift registers cascade,
+	  that can be up to 32 bit. This peripheral is aimed at driving leds.
+	  Some of the gpios/leds can be auto updated by the soc with phy status.
+	  This also acts as a GPIO controller for drivers to drive the shift register
+	  outputs.
+
 comment "LED Triggers"
 source "drivers/leds/trigger/Kconfig"
 

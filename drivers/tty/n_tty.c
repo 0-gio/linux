@@ -2031,6 +2031,15 @@ static ssize_t n_tty_write(struct tty_struct *tty, struct file *file,
 			return retval;
 	}
 
+#if defined(CONFIG_AVM_ENHANCED)
+    if (tty->driver->ops->avm_console_enabled) {
+        if ( ! tty->driver->ops->avm_console_enabled(tty)) {
+            b += nr;
+            goto skip_out;
+        }
+    }
+#endif
+
 	/* Write out any echoed characters that are still pending */
 	process_echoes(tty);
 
@@ -2093,6 +2102,9 @@ static ssize_t n_tty_write(struct tty_struct *tty, struct file *file,
 break_out:
 	__set_current_state(TASK_RUNNING);
 	remove_wait_queue(&tty->write_wait, &wait);
+#if defined(CONFIG_AVM_ENHANCED)
+skip_out:
+#endif
 	if (b - buf != nr && tty->fasync)
 		set_bit(TTY_DO_WRITE_WAKEUP, &tty->flags);
 	return (b - buf) ? b - buf : retval;
@@ -2210,3 +2222,5 @@ void n_tty_inherit_ops(struct tty_ldisc_ops *ops)
 	ops->refcount = ops->flags = 0;
 }
 EXPORT_SYMBOL_GPL(n_tty_inherit_ops);
+
+

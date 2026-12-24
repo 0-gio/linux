@@ -73,6 +73,9 @@
 #include <linux/init_task.h>
 #include <linux/binfmts.h>
 #include <linux/context_tracking.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#include <linux/avm_profile.h>
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 
 #include <asm/switch_to.h>
 #include <asm/tlb.h>
@@ -1899,6 +1902,9 @@ static void finish_task_switch(struct rq *rq, struct task_struct *prev)
 	perf_event_task_sched_in(prev, current);
 	finish_lock_switch(rq, prev);
 	finish_arch_post_lock_switch();
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+	avm_simple_profiling_schedule_begin(current);
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 
 	fire_sched_in_preempt_notifiers(current);
 	if (mm)
@@ -2849,7 +2855,12 @@ static noinline void __schedule_bug(struct task_struct *prev)
 {
 	if (oops_in_progress)
 		return;
-
+#if defined(CONFIG_AVM_ENHANCED)
+    console_verbose();
+#if defined (CONFIG_PRINTK)
+    printk_avm_console_bend(0); /* force serial-output */
+#endif
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	printk(KERN_ERR "BUG: scheduling while atomic: %s/%d/0x%08x\n",
 		prev->comm, prev->pid, preempt_count());
 
@@ -2859,6 +2870,14 @@ static noinline void __schedule_bug(struct task_struct *prev)
 		print_irqtrace_events(prev);
 	dump_stack();
 	add_taint(TAINT_WARN, LOCKDEP_STILL_OK);
+#if defined(CONFIG_AVM_ENHANCED)
+#ifdef CONFIG_SMP
+    /*--- get information about all cpus ! ---*/
+    BUG();
+#else
+    panic("BUG: scheduling while atomic: %s/%d/0x%08x\n", prev->comm, prev->pid, preempt_count());
+#endif
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 }
 
 /*
@@ -3718,6 +3737,7 @@ int can_nice(const struct task_struct *p, const int nice)
 	return (nice_rlim <= task_rlimit(p, RLIMIT_NICE) ||
 		capable(CAP_SYS_NICE));
 }
+EXPORT_SYMBOL_GPL(can_nice);
 
 #ifdef __ARCH_WANT_SYS_NICE
 

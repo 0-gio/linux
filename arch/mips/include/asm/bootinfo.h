@@ -87,6 +87,7 @@ extern unsigned long mips_machtype;
 #define BOOT_MEM_ROM_DATA	2
 #define BOOT_MEM_RESERVED	3
 #define BOOT_MEM_INIT_RAM	4
+#define BOOT_MEM_BOOTLOADER	5
 
 /*
  * A memory map that's built upon what was determined
@@ -98,12 +99,15 @@ struct boot_mem_map {
 		phys_t addr;	/* start of memory segment */
 		phys_t size;	/* size of memory segment */
 		long type;		/* type of memory segment */
+		const char *name;
 	} map[BOOT_MEM_MAP_MAX];
 };
 
 extern struct boot_mem_map boot_mem_map;
 
 extern void add_memory_region(phys_t start, phys_t size, long type);
+extern void add_memory_reserved(phys_t start, phys_t size, const char *name);
+extern const struct boot_mem_map_entry *find_reserved_memory(const char* name);
 extern void detect_memory_region(phys_t start, phys_t sz_min,  phys_t sz_max);
 
 extern void prom_init(void);

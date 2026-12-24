@@ -281,6 +281,13 @@ static int usb_probe_interface(struct device *dev)
 		return error;
 	}
 
+#if 1 /* == 20150902 AVM/WK CHANGESET: noprobe Extension for AURA== */
+	if (udev->noprobe) {
+		dev_err(&intf->dev, "Probing is disabled for this device\n");
+		return error;
+	}
+#endif
+
 	id = usb_match_id(intf, driver->id_table);
 	if (!id)
 		id = usb_match_dynamic_id(intf, driver);
@@ -338,6 +345,10 @@ static int usb_probe_interface(struct device *dev)
 
 	intf->condition = USB_INTERFACE_BOUND;
 
+	/* == 20170208 AVM/VGJ - Inc USB use counter -> prevents suspension
+	 * The interface's driver must dec the counter to allow suspension ==*/	
+	avm_usb_suspend_get_locked(udev);
+
 	/* If the LPM disable succeeded, balance the ref counts. */
 	if (!lpm_disable_error)
 		usb_unlocked_enable_lpm(udev);
@@ -385,10 +396,11 @@ static int usb_unbind_interface(struct device *dev)
 	 */
 	lpm_disable_error = usb_unlocked_disable_lpm(udev);
 
-	/* Terminate all URBs for this interface unless the driver
-	 * supports "soft" unbinding.
+	/*
+	 * Terminate all URBs for this interface unless the driver
+	 * supports "soft" unbinding and the device is still present.
 	 */
-	if (!driver->soft_unbind)
+	if (!driver->soft_unbind || udev->state == USB_STATE_NOTATTACHED)
 		usb_disable_interface(udev, intf, false);
 
 	driver->disconnect(intf);
@@ -418,6 +430,9 @@ static int usb_unbind_interface(struct device *dev)
 	intf->condition = USB_INTERFACE_UNBOUND;
 	intf->needs_remote_wakeup = 0;
 
+	/* == 20170208 AVM/VGJ - Dec USB use counter -> allows suspension ==*/	
+	avm_usb_suspend_put_locked(udev);
+	
 	/* Attempt to re-enable USB3 LPM, if the disable succeeded. */
 	if (!lpm_disable_error)
 		usb_unlocked_enable_lpm(udev);
@@ -480,6 +495,10 @@ int usb_driver_claim_interface(struct usb_driver *driver,
 	iface->needs_binding = 0;
 
 	iface->condition = USB_INTERFACE_BOUND;
+
+	/* == 20170208 AVM/VGJ - Inc USB use counter -> prevents suspension
+	 * The interface's driver must dec the counter to allow suspension ==*/		
+	avm_usb_suspend_get_locked(udev);
 
 	/* Disable LPM until this driver is bound. */
 	lpm_disable_error = usb_unlocked_disable_lpm(udev);

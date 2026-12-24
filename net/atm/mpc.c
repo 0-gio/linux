@@ -602,6 +602,13 @@ non_ip:
 	return mpc->old_ops->ndo_start_xmit(skb, dev);
 }
 
+#if defined(CONFIG_VRX318_DATAPATH) || defined(CONFIG_VRX318_DATAPATH_MODULE) || \
+	defined(CONFIG_VRX518_TC) || defined(CONFIG_VRX518_TC_MODULE)
+extern void (*atm_hook_mpoa_setup)(struct atm_vcc *, int, int, struct net_device *);
+#else
+extern void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int);
+#endif
+
 static int atm_mpoa_vcc_attach(struct atm_vcc *vcc, void __user *arg)
 {
 	int bytes_left;
@@ -644,7 +651,14 @@ static int atm_mpoa_vcc_attach(struct atm_vcc *vcc, void __user *arg)
 
 	vcc->proto_data = mpc->dev;
 	vcc->push = mpc_push;
-
+#if defined(CONFIG_VRX318_DATAPATH) || defined(CONFIG_VRX318_DATAPATH_MODULE) || \
+	defined(CONFIG_VRX518_TC) || defined(CONFIG_VRX518_TC_MODULE)
+	if (atm_hook_mpoa_setup) /* IPoA, LLC */
+		atm_hook_mpoa_setup(vcc, 3, 1, mpc->dev);
+#else
+	if (ppa_hook_mpoa_setup) /* IPoA, LLC */
+		ppa_hook_mpoa_setup(vcc, 3, 1);
+#endif
 	return 0;
 }
 

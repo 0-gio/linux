@@ -34,6 +34,8 @@ obj-$(CONFIG_SPI_FSL_LIB)		+= spi-fsl-lib.o
 obj-$(CONFIG_SPI_FSL_ESPI)		+= spi-fsl-espi.o
 obj-$(CONFIG_SPI_FSL_SPI)		+= spi-fsl-spi.o
 obj-$(CONFIG_SPI_GPIO)			+= spi-gpio.o
+obj-$(CONFIG_SPI_GPIO_OLD)		+= spi_gpio_old.o
+obj-$(CONFIG_SPI_GRX500)		+= spi-grx500.o
 obj-$(CONFIG_SPI_IMX)			+= spi-imx.o
 obj-$(CONFIG_SPI_LM70_LLP)		+= spi-lm70llp.o
 obj-$(CONFIG_SPI_MPC512x_PSC)		+= spi-mpc512x-psc.o
@@ -74,3 +76,11 @@ obj-$(CONFIG_SPI_TOPCLIFF_PCH)		+= spi-topcliff-pch.o
 obj-$(CONFIG_SPI_TXX9)			+= spi-txx9.o
 obj-$(CONFIG_SPI_XCOMM)		+= spi-xcomm.o
 obj-$(CONFIG_SPI_XILINX)		+= spi-xilinx.o
+obj-$(CONFIG_SPI_XWAY)			+= spi-xway.o
+
+obj-$(CONFIG_LANTIQ_SPI)               += ltq_ssc.o
+obj-$(CONFIG_LANTIQ_SPI_FLASH)         += ltq_sflash.o
+
+obj-$(CONFIG_LANTIQ_USIF_SPI)          += lantiq_usif_spi.o
+obj-$(CONFIG_LANTIQ_USIF_SPI_FLASH)    += lantiq_usif_sflash.o
+obj-$(CONFIG_LANTIQ_USIF_AT45_FLASH)   += ltqmips_usif_at45.o

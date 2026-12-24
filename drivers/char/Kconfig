@@ -6,6 +6,12 @@ menu "Character devices"
 
 source "drivers/tty/Kconfig"
 
+config CPULOAD
+	tristate "LTQ cpuload tool support"
+	default n
+	help                                                           
+ 	   cpuload tool give's you vpe wise loading on the system.	
+
 config DEVKMEM
 	bool "/dev/kmem virtual device support"
 	default y
@@ -584,6 +590,15 @@ config DEVPORT
 	depends on ISA || PCI
 	default y
 
+source "drivers/char/tffs/Kconfig"
+
+source "drivers/char/avm_net_trace/Kconfig"
+source "drivers/char/avm_new/Kconfig"
+source "drivers/char/avm_power/Kconfig"
+source "drivers/char/Piglet_noemif/Kconfig"
+source "drivers/char/ubik2/Kconfig"
+source "drivers/char/dect_io/Kconfig"
+
 source "drivers/s390/char/Kconfig"
 
 config MSM_SMD_PKT
@@ -605,5 +620,64 @@ config TILE_SROM
 	  device appear much like a simple EEPROM, and knows
 	  how to partition a single ROM for multiple purposes.
 
-endmenu
+config IFXMIPS_DSL_CPE_MEI
+	bool
+	depends on LTQ_DSL_CPE_MEI_ARX
+	default y
 
+config LTQ_DSL_CPE_MEI_ARX
+	tristate "DSL CPE MEI ARX Low Level Driver"
+	default n
+	---help---
+      This is the DSL low level driver for ARX platforms.
+
+config DSL_MEI_CPE_DRV
+	bool
+	depends on LTQ_DSL_CPE_MEI_VRX
+	default y
+
+config LTQ_DSL_CPE_MEI_VRX
+	tristate "DSL CPE MEI VRX Low Level Driver"
+	default n
+	---help---
+      This is the DSL low level driver for VRX platforms.
+
+config  LTQ_VOIP_TIMER
+	tristate "VoIP Timer Driver"
+	default m
+	---help---
+		Timer Driver used by ifxsip
+config LTQ_TEMP_SENSOR
+        tristate "Thermal Sensor Driver"
+	depends on SOC_XWAY
+        default n
+        ---help---
+          Turn on this option to enable thermal sensor feature.
+config LTQ_RCU
+        tristate "Lantiq reset control unit"
+        depends on SOC_GRX500 || SOC_GRX500_BOOTCORE
+        default y
+        ---help---
+          Turn on this option to enable reset control unit.
+menu "Lantiq reset control unit configure "
+	depends on LTQ_RCU
+config LTQ_RCU_PROC
+        tristate "Lantiq reset control unit proc file system"
+        default n
+        ---help---
+          Turn on this option to enable proc file system of reset control unit.
+endmenu
+config LTQ_SYSTEM_RESET
+        tristate "Lantiq system reset driver"
+		depends on LTQ_RCU && LTQ_ICC
+        default y
+        ---help---
+          Turn on this option to enable sytem reset driver.
+config LTQ_PMINGI
+        tristate "Performance monitor support"
+		default m
+		depends on SOC_GRX500
+		---help---
+		  Performance monitor of Lantiq NGI
+
+endmenu

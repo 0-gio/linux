@@ -20,6 +20,10 @@
 #include <asm/mipsregs.h>
 #include <asm/prefetch.h>
 
+#ifdef CONFIG_SOC_GRX500
+#define ARCH_LOW_ADDRESS_LIMIT MAX_DMA_ADDRESS
+#endif
+
 /*
  * Return current * instruction pointer ("program counter").
  */
@@ -344,11 +348,33 @@ unsigned long get_wchan(struct task_struct *p);
 
 #ifdef CONFIG_CPU_HAS_PREFETCH
 
+#ifdef CONFIG_EVA_2GB
+
+/*
+ * On interAptiv, a prefetch to an address which would ordinarily cause a bus
+ * error can under certain circumstances cause a different VPE to get a bus
+ * error. Lets avoid that!
+ */
+
+#define ARCH_HAS_PREFETCH
+static inline void prefetch(const void *ptr)
+{
+}
+
+#define ARCH_HAS_PREFETCHW
+static inline void prefetchw(const void *ptr)
+{
+}
+
+#else
+
 #define ARCH_HAS_PREFETCH
 #define prefetch(x) __builtin_prefetch((x), 0, 1)
 
 #define ARCH_HAS_PREFETCHW
 #define prefetchw(x) __builtin_prefetch((x), 1, 1)
+
+#endif
 
 /*
  * See Documentation/scheduler/sched-arch.txt; prevents deadlock on SMP

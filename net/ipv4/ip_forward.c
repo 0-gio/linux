@@ -38,6 +38,10 @@
 #include <linux/route.h>
 #include <net/route.h>
 #include <net/xfrm.h>
+ 
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
 
 static bool ip_may_fragment(const struct sk_buff *skb)
 {
@@ -104,7 +108,7 @@ static int ip_forward_finish_gso(struct sk_buff *skb)
 	return ret;
 }
 
-static int ip_forward_finish(struct sk_buff *skb)
+static int __ipt_optimized ip_forward_finish(struct sk_buff *skb)
 {
 	struct ip_options *opt	= &(IPCB(skb)->opt);
 
@@ -116,11 +120,13 @@ static int ip_forward_finish(struct sk_buff *skb)
 
 	if (ip_gso_exceeds_dst_mtu(skb))
 		return ip_forward_finish_gso(skb);
-
+#ifdef CONFIG_AVM_PA
+	avm_pa_mark_routed(skb);
+#endif
 	return dst_output(skb);
 }
 
-int ip_forward(struct sk_buff *skb)
+int __ipt_optimized ip_forward(struct sk_buff *skb)
 {
 	struct iphdr *iph;	/* Our header */
 	struct rtable *rt;	/* Route we use */
@@ -132,9 +138,10 @@ int ip_forward(struct sk_buff *skb)
 	if (skb_warn_if_lro(skb))
 		goto drop;
 
+/*Policy check disabled for IPSec DS MPE accelerated traffic */
+
 	if (!xfrm4_policy_check(NULL, XFRM_POLICY_FWD, skb))
 		goto drop;
-
 	if (IPCB(skb)->opt.router_alert && ip_call_ra_chain(skb))
 		return NET_RX_SUCCESS;
 
@@ -182,7 +189,9 @@ int ip_forward(struct sk_buff *skb)
 	    !skb_sec_path(skb))
 		ip_rt_send_redirect(skb);
 
+#ifndef CONFIG_LANTIQ_IPQOS
 	skb->priority = rt_tos2priority(iph->tos);
+#endif
 
 	return NF_HOOK(NFPROTO_IPV4, NF_INET_FORWARD, skb, skb->dev,
 		       rt->dst.dev, ip_forward_finish);

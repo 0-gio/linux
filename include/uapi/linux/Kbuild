@@ -67,6 +67,7 @@ header-y += binfmts.h
 header-y += blkpg.h
 header-y += blktrace_api.h
 header-y += bpqether.h
+header-y += bcm963xx_tag.h
 header-y += bsg.h
 header-y += btrfs.h
 header-y += can.h
@@ -360,6 +361,7 @@ header-y += stddef.h
 header-y += string.h
 header-y += suspend_ioctls.h
 header-y += swab.h
+header-y += switch.h
 header-y += synclink.h
 header-y += sysctl.h
 header-y += sysinfo.h
@@ -421,3 +423,60 @@ header-y += x25.h
 header-y += xattr.h
 header-y += xfrm.h
 header-y += hw_breakpoint.h
+
+# headers are not present for GRX5B (bootcore)
+avm_labile_headers += ar7wdt.h
+avm_labile_headers += avm_debug.h
+avm_labile_headers += avm_event.h
+avm_labile_headers += avm_hw_config.h
+avm_labile_headers += avm_kernel_config.h
+avm_labile_headers += avm_net_trace.h
+avm_labile_headers += avm_power.h
+avm_labile_headers += avm_profile.h
+avm_labile_headers += capi_oslib.h
+avm_labile_headers += kconfig.h
+avm_labile_headers += new_capi.h
+avm_labile_headers += pcmlink_ul.h
+avm_labile_headers += simple_proc.h
+avm_labile_headers += tffs.h
+avm_labile_headers += zugriff.h
+avm_labile_headers += ppa_api.h
+avm_labile_headers += ppa_api_common.h
+avm_labile_headers += ppa_stack_al.h
+avm_labile_headers += gsw_types.h
+avm_labile_headers += lantiq_gsw_flow.h
+
+
+# avm_labile_headers contains header files that might not exist
+avm_labile_headers += rprot_nettty.h
+avm_labile_headers += ulpcmlink.h
+avm_labile_headers += avm_dect_api.h
+avm_labile_headers += dio_fpapi.h
+avm_labile_headers += primitiv.h
+
+# these headers will be header-y, when we are finished 
+# porting avm stack to VRX
+avm_labile_headers += avm_led_event.h
+avm_labile_headers += avm_net_trace_ioctl.h
+avm_labile_headers += avm_pa.h
+avm_labile_headers += avm_pa_hw.h
+avm_labile_headers += avm_pa_ifx_multiplexer.h
+avm_labile_headers += avm_pa_intern.h
+avm_labile_headers += avm_proc.h
+avm_labile_headers += capi_codec.h
+avm_labile_headers += capidef.h
+avm_labile_headers += codec_dsp.h
+avm_labile_headers += import_rtp.h
+avm_labile_headers += pcmlink_audio.h
+avm_labile_headers += pcmroute.h
+avm_labile_headers += rtp_fastpath.h
+
+
+# Check existence of avm_labile_headers ('wildcard' functions requires complete
+# path, 'header-y' forbids absolute path names).
+header-y += $(patsubst $(srctree)/include/uapi/linux/%,%,\
+  $(wildcard \
+   $(addprefix $(srctree)/include/uapi/linux/,\
+    $(avm_labile_headers))))
+
+

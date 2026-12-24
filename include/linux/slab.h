@@ -25,6 +25,15 @@
 #define SLAB_CACHE_DMA		0x00004000UL	/* Use GFP_DMA memory */
 #define SLAB_STORE_USER		0x00010000UL	/* DEBUG: Store the last owner for bug hunting */
 #define SLAB_PANIC		0x00040000UL	/* Panic if kmem_cache_create() fails */
+
+#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
+#define SLAB_STORE_USER_AND_TIME		0x04000000UL	/* DEBUG_SLAB_AVM_LITE: Store the last owner for oom-analyzing */
+#define SLAB_POISON_WRITE_AFTER_FREE		0x08000000UL	/* DEBUG_SLAB_AVM_LITE: if poison on check write after free */
+
+#if defined(CONFIG_DEBUG_SLAB)
+#error conflict DEBUG_SLAB versus DEBUG_SLAB_AVM_LITE
+#endif
+#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 /*
  * SLAB_DESTROY_BY_RCU - **WARNING** READ THIS!
  *
@@ -189,8 +198,9 @@ struct kmem_cache {
  * to do various tricks to work around compiler limitations in order to
  * ensure proper constant folding.
  */
-#define KMALLOC_SHIFT_HIGH	((MAX_ORDER + PAGE_SHIFT - 1) <= 25 ? \
-				(MAX_ORDER + PAGE_SHIFT - 1) : 25)
+#define KMALLOC_SHIFT_HIGH      ((MAX_ORDER + PAGE_SHIFT - 1) <= 20 ? \
+                                (MAX_ORDER + PAGE_SHIFT - 1) : 20)
+
 #define KMALLOC_SHIFT_MAX	KMALLOC_SHIFT_HIGH
 #ifndef KMALLOC_SHIFT_LOW
 #define KMALLOC_SHIFT_LOW	5
@@ -435,12 +445,12 @@ static inline void *kcalloc(size_t n, size_t size, gfp_t flags)
  * if available. Equivalent to kmalloc() in the non-NUMA single-node
  * case.
  */
-static inline void *kmalloc_node(size_t size, gfp_t flags, int node)
+static inline void *kmalloc_node(size_t size, gfp_t flags, int node __maybe_unused)
 {
 	return kmalloc(size, flags);
 }
 
-static inline void *__kmalloc_node(size_t size, gfp_t flags, int node)
+static inline void *__kmalloc_node(size_t size, gfp_t flags, int node __maybe_unused)
 {
 	return __kmalloc(size, flags);
 }
@@ -448,7 +458,7 @@ static inline void *__kmalloc_node(size_t size, gfp_t flags, int node)
 void *kmem_cache_alloc(struct kmem_cache *, gfp_t);
 
 static inline void *kmem_cache_alloc_node(struct kmem_cache *cachep,
-					gfp_t flags, int node)
+					gfp_t flags, int node __maybe_unused)
 {
 	return kmem_cache_alloc(cachep, flags);
 }
@@ -472,6 +482,20 @@ extern void *__kmalloc_track_caller(size_t, gfp_t, unsigned long);
 #define kmalloc_track_caller(size, flags) \
 	__kmalloc(size, flags)
 #endif /* DEBUG_SLAB */
+
+#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
+extern void __kfree_track_caller(const void *objp, unsigned long caller);
+extern void *__kmem_cache_alloc_track_caller(struct kmem_cache *cachep, gfp_t flags, unsigned long caller);
+extern void __kmem_cache_free_track_caller(struct kmem_cache *cachep, void *objp, unsigned long caller);
+#define kfree_track_caller(size) __kfree_track_caller(size, _RET_IP_)
+#define kmem_cache_alloc_track_caller(cachep, flags) __kmem_cache_alloc_track_caller(cachep,flags, _RET_IP_)
+#define kmem_cache_free_track_caller(cachep, objp) __kmem_cache_free_track_caller(cachep, objp, _RET_IP_)
+#else
+#define kfree_track_caller(addr) kfree(addr)
+#define kmem_cache_alloc_track_caller(cachep, flags) kmem_cache_alloc(cachep,flags)
+#define kmem_cache_free_track_caller(cachep, objp)	 kmem_cache_free(cachep, objp)
+
+#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 
 #ifdef CONFIG_NUMA
 /*
@@ -540,4 +564,7 @@ static inline unsigned int kmem_cache_size(struct kmem_cache *s)
 
 void __init kmem_cache_init_late(void);
 
+#if defined(CONFIG_SLABTRAP)
+void slabtrap_plant(struct kmem_cache *);
+#endif
 #endif	/* _LINUX_SLAB_H */

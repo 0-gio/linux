@@ -7,6 +7,7 @@
 #include <uapi/linux/time.h>
 
 extern struct timezone sys_tz;
+struct clocksource;
 
 /* Parameters used to convert the timespec values: */
 #define MSEC_PER_SEC	1000L
@@ -122,6 +123,8 @@ static inline bool has_persistent_clock(void)
 	return persistent_clock_exist;
 }
 
+extern void timekeeping_clocksource_update(struct clocksource *cs, 
+					struct clocksource *cs_old);
 extern void read_persistent_clock(struct timespec *ts);
 extern void read_boot_clock(struct timespec *ts);
 extern int persistent_clock_is_local;

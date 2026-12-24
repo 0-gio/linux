@@ -128,6 +128,17 @@ static inline u64 of_read_number(const __be32 *cell, int size)
 		r = (r << 32) | be32_to_cpu(*(cell++));
 	return r;
 }
+/* Helper to read a big number; size is in cells (not bytes) */
+static inline void of_write_number(__be32 *cell, int size, u64 val)
+{
+	u64 r = val;
+    
+	while (size--){
+        *(cell++) = cpu_to_be32(r & 0xFFFFFFFF);
+        r = r >> 32;
+    }
+}
+
 
 /* Like of_read_number, but we want an unsigned long result */
 static inline unsigned long of_read_ulong(const __be32 *cell, int size)

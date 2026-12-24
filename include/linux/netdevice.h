@@ -51,6 +51,14 @@
 #include <linux/neighbour.h>
 #include <uapi/linux/netdevice.h>
 
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
+
+#ifdef CONFIG_LTQ_PPA_AVM_PA
+#include <net/ppa_avm_pa_al.h>
+#endif
+
 struct netpoll_info;
 struct device;
 struct phy_device;
@@ -139,7 +147,7 @@ static inline bool dev_xmit_complete(int rc)
  */
 
 #if defined(CONFIG_WLAN) || IS_ENABLED(CONFIG_AX25)
-# if defined(CONFIG_MAC80211_MESH)
+# if 1 || defined(CONFIG_MAC80211_MESH)
 #  define LL_MAX_HEADER 128
 # else
 #  define LL_MAX_HEADER 96
@@ -547,7 +555,7 @@ struct netdev_queue {
 #endif
 } ____cacheline_aligned_in_smp;
 
-static inline int netdev_queue_numa_node_read(const struct netdev_queue *q)
+static inline int netdev_queue_numa_node_read(const struct netdev_queue *q __maybe_unused)
 {
 #if defined(CONFIG_XPS) && defined(CONFIG_NUMA)
 	return q->numa_node;
@@ -556,7 +564,7 @@ static inline int netdev_queue_numa_node_read(const struct netdev_queue *q)
 #endif
 }
 
-static inline void netdev_queue_numa_node_write(struct netdev_queue *q, int node)
+static inline void netdev_queue_numa_node_write(struct netdev_queue *q __maybe_unused, int node __maybe_unused)
 {
 #if defined(CONFIG_XPS) && defined(CONFIG_NUMA)
 	q->numa_node = node;
@@ -1109,6 +1117,11 @@ struct net_device {
 	const struct net_device_ops *netdev_ops;
 	const struct ethtool_ops *ethtool_ops;
 
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+	void (*eth_mangle_rx)(struct net_device *dev, struct sk_buff *skb);
+	struct sk_buff *(*eth_mangle_tx)(struct net_device *dev, struct sk_buff *skb);
+#endif
+
 	/* Hardware header description */
 	const struct header_ops *header_ops;
 
@@ -1172,6 +1185,9 @@ struct net_device {
 	void			*ax25_ptr;	/* AX.25 specific data */
 	struct wireless_dev	*ieee80211_ptr;	/* IEEE 802.11 specific data,
 						   assign before registering */
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+	void			*phy_ptr; /* PHY device specific data */
+#endif
 
 /*
  * Cache lines mostly used on receive path (including eth_type_trans())
@@ -1235,6 +1251,10 @@ struct net_device {
 	struct cpu_rmap		*rx_cpu_rmap;
 #endif
 
+#ifdef CONFIG_OFFLOAD_FWD_MARK
+	u32 offload_fwd_mark; 
+#endif
+
 	/* These may be needed for future network-power-down code. */
 
 	/*
@@ -1292,6 +1312,13 @@ struct net_device {
 		struct pcpu_dstats __percpu	*dstats; /* dummy stats */
 		struct pcpu_vstats __percpu	*vstats; /* veth stats */
 	};
+#ifdef CONFIG_AVM_PA
+	union {
+		struct avm_pa_dev_info	devinfo;
+		u8			buf[32];
+	} avm_pa;
+#define AVM_PA_DEVINFO(dev)	(&(dev)->avm_pa.devinfo)
+#endif
 	/* GARP */
 	struct garp_port __rcu	*garp_port;
 	/* MRP */
@@ -1335,6 +1362,7 @@ struct net_device {
 	int group;
 
 	struct pm_qos_request	pm_qos_req;
+
 };
 #define to_net_dev(d) container_of(d, struct net_device, dev)
 
@@ -1418,13 +1446,13 @@ extern u16 __netdev_pick_tx(struct net_device *dev, struct sk_buff *skb);
  * Net namespace inlines
  */
 static inline
-struct net *dev_net(const struct net_device *dev)
+struct net *dev_net(const struct net_device *dev __maybe_unused)
 {
 	return read_pnet(&dev->nd_net);
 }
 
 static inline
-void dev_net_set(struct net_device *dev, struct net *net)
+void dev_net_set(struct net_device *dev __maybe_unused, struct net *net __maybe_unused)
 {
 #ifdef CONFIG_NET_NS
 	release_net(dev->nd_net);
@@ -1432,7 +1460,7 @@ void dev_net_set(struct net_device *dev, struct net *net)
 #endif
 }
 
-static inline bool netdev_uses_dsa_tags(struct net_device *dev)
+static inline bool netdev_uses_dsa_tags(struct net_device *dev __maybe_unused)
 {
 #ifdef CONFIG_NET_DSA_TAG_DSA
 	if (dev->dsa_ptr != NULL)
@@ -1442,7 +1470,7 @@ static inline bool netdev_uses_dsa_tags(struct net_device *dev)
 	return 0;
 }
 
-static inline bool netdev_uses_trailer_tags(struct net_device *dev)
+static inline bool netdev_uses_trailer_tags(struct net_device *dev __maybe_unused)
 {
 #ifdef CONFIG_NET_DSA_TAG_TRAILER
 	if (dev->dsa_ptr != NULL)
@@ -1546,6 +1574,15 @@ struct packet_type {
 	bool			(*id_match)(struct packet_type *ptype,
 					    struct sock *sk);
 	void			*af_packet_priv;
+
+#ifdef CONFIG_AVM_PA
+	union {
+		struct avm_pa_dev_info	devinfo;
+		u8			buf[32];
+	} avm_pa;
+#define AVM_PA_PTYPE_DEVINFO(ptype)	(&(ptype)->avm_pa.devinfo)
+#endif
+
 	struct list_head	list;
 };
 
@@ -1684,6 +1721,10 @@ extern void		unregister_netdevice_queue(struct net_device *dev,
 extern void		unregister_netdevice_many(struct list_head *head);
 static inline void unregister_netdevice(struct net_device *dev)
 {
+#ifdef CONFIG_LTQ_PPA_AVM_PA
+	/* AVM|PHU: avoid dangling reference in PPA API */
+	ppa_if_force_remove(dev->name);
+#endif
 	unregister_netdevice_queue(dev, NULL);
 }
 
@@ -1833,6 +1874,15 @@ static inline void input_queue_tail_incr_save(struct softnet_data *sd,
 	*qtail = ++sd->input_queue_tail;
 #endif
 }
+#ifdef CONFIG_LTQ_SKB_RECYCLE                                                  
+#define MAX_SKB_DMA_POOL_LEN 700 /* max array size */                                             
+struct skb_pool_handler                                                         
+{                                                                               
+  struct sk_buff *skb_dma_pool[MAX_SKB_DMA_POOL_LEN];                         
+  uint32_t count;                                                               
+};                                                                              
+ DECLARE_PER_CPU(struct skb_pool_handler,pool_handler);                          
+#endif                            
 
 DECLARE_PER_CPU_ALIGNED(struct softnet_data, softnet_data);
 
@@ -1999,7 +2049,7 @@ static inline void netdev_sent_queue(struct net_device *dev, unsigned int bytes)
 }
 
 static inline void netdev_tx_completed_queue(struct netdev_queue *dev_queue,
-					     unsigned int pkts, unsigned int bytes)
+					     unsigned int pkts __maybe_unused, unsigned int bytes)
 {
 #ifdef CONFIG_BQL
 	if (unlikely(!bytes))
@@ -2421,7 +2471,7 @@ enum {
 static inline u32 netif_msg_init(int debug_value, int default_msg_enable_bits)
 {
 	/* use default */
-	if (debug_value < 0 || debug_value >= (sizeof(u32) * 8))
+	if (debug_value < 0 || debug_value >= (int)(sizeof(u32) * 8))
 		return default_msg_enable_bits;
 	if (debug_value == 0)	/* no output */
 		return 0;
@@ -2976,5 +3026,10 @@ do {								\
  */
 #define PTYPE_HASH_SIZE	(16)
 #define PTYPE_HASH_MASK	(PTYPE_HASH_SIZE - 1)
+
+#if (defined(CONFIG_LTQ_STAT_HELPER) || defined(CONFIG_LTQ_STAT_HELPER_MODULE))
+extern struct rtnl_link_stats64* (*dev_get_extended_stats64_fn)(struct net_device *dev,
+					     struct rtnl_link_stats64 *storage);
+#endif
 
 #endif	/* _LINUX_NETDEVICE_H */

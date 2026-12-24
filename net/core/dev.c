@@ -97,6 +97,14 @@
 #include <net/net_namespace.h>
 #include <net/sock.h>
 #include <linux/rtnetlink.h>
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
+#ifdef CONFIG_AVM_SIMPLE_PROFILING
+#include <linux/avm_profile.h>
+#else
+#define avm_simple_profiling_skb(a,b) do { } while(0)
+#endif
 #include <linux/stat.h>
 #include <net/dst.h>
 #include <net/pkt_sched.h>
@@ -129,8 +137,17 @@
 #include <linux/inetdevice.h>
 #include <linux/cpu_rmap.h>
 #include <linux/static_key.h>
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+#include <linux/imq.h>
+#endif
 
 #include "net-sysfs.h"
+
+#if defined(CONFIG_LTQ_UDP_REDIRECT) || defined(CONFIG_LTQ_UDP_REDIRECT_MODULE)
+#include <net/udp.h>
+#include <linux/udp_redirect.h>
+#endif
+
 
 /* Instead of increasing this, you should create a hash table. */
 #define MAX_GRO_SKBS 8
@@ -143,6 +160,12 @@ static DEFINE_SPINLOCK(offload_lock);
 struct list_head ptype_base[PTYPE_HASH_SIZE] __read_mostly;
 struct list_head ptype_all __read_mostly;	/* Taps */
 static struct list_head offload_base __read_mostly;
+
+#ifdef CONFIG_LANTIQ_MCAST_HELPER_MODULE
+int (*mcast_helper_sig_check_update_ptr)(struct sk_buff *skb) = NULL;
+EXPORT_SYMBOL(mcast_helper_sig_check_update_ptr);
+#endif
+
 
 /*
  * The @dev_base_head list is protected by @dev_base_lock and the rtnl
@@ -168,6 +191,8 @@ EXPORT_SYMBOL(dev_base_lock);
 
 seqcount_t devnet_rename_seq;
 
+struct sk_buff *handle_ing(struct sk_buff *skb, struct packet_type **pt_prev,
+					 int *ret, struct net_device *orig_dev);
 static inline void dev_base_seq_inc(struct net *net)
 {
 	while (++net->dev_base_seq == 0);
@@ -334,6 +359,23 @@ static inline void netdev_set_addr_lockdep_class(struct net_device *dev)
 		Protocol management and registration routines
 
 *******************************************************************************/
+
+#ifdef CONFIG_AVM_RECV_HOOKS
+static int (*avm_recvhook)(struct sk_buff *skb);
+static int (*avm_early_recvhook)(struct sk_buff *skb);
+
+void set_avm_recvhook(int (*recvhook)(struct sk_buff *skb))
+{
+	avm_recvhook = recvhook;
+}
+EXPORT_SYMBOL(set_avm_recvhook);
+
+void set_avm_early_recvhook(int (*recvhook)(struct sk_buff *skb))
+{
+	avm_early_recvhook = recvhook;
+}
+EXPORT_SYMBOL(set_avm_early_recvhook);
+#endif
 
 /*
  *	Add a protocol ID to the list. Now that the input handler is
@@ -1670,7 +1712,7 @@ int dev_forward_skb(struct net_device *dev, struct sk_buff *skb)
 	skb->protocol = eth_type_trans(skb, dev);
 	skb->mark = 0;
 	secpath_reset(skb);
-	nf_reset(skb);
+	nf_reset_no_generic_ct(skb);
 	nf_reset_trace(skb);
 	return netif_rx(skb);
 }
@@ -2522,6 +2564,10 @@ int dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 	int rc = NETDEV_TX_OK;
 	unsigned int skb_len;
 
+#ifdef CONFIG_AVM_PA
+	(void)avm_pa_dev_snoop_transmit(AVM_PA_DEVINFO(dev), skb);
+#endif
+
 	if (likely(!skb->next)) {
 		netdev_features_t features;
 
@@ -2578,13 +2624,32 @@ int dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 			}
 		}
 
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+		if (!list_empty(&ptype_all) &&
+					!(skb->imq_flags & IMQ_F_ENQUEUE))
+#else
 		if (!list_empty(&ptype_all))
+#endif
 			dev_queue_xmit_nit(skb, dev);
 
-		skb_len = skb->len;
-		rc = ops->ndo_start_xmit(skb, dev);
-		trace_net_dev_xmit(skb, rc, dev, skb_len);
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+		if (!dev->eth_mangle_tx ||
+		    (skb = dev->eth_mangle_tx(dev, skb)) != NULL)
+#else
+		if (1)
+#endif
+		{
+			skb_len = skb->len;
+			rc = ops->ndo_start_xmit(skb, dev);
+			trace_net_dev_xmit(skb, rc, dev, skb_len);
+		} else {
+			rc = NETDEV_TX_OK;
+		}
+		#ifdef CONFIG_LTQ_IPQOS_BRIDGE_EBT_IMQ
+		if (txq && (rc == NETDEV_TX_OK))
+		#else
 		if (rc == NETDEV_TX_OK)
+		#endif
 			txq_trans_update(txq);
 		return rc;
 	}
@@ -2599,9 +2664,19 @@ gso:
 		if (!list_empty(&ptype_all))
 			dev_queue_xmit_nit(nskb, dev);
 
-		skb_len = nskb->len;
-		rc = ops->ndo_start_xmit(nskb, dev);
-		trace_net_dev_xmit(nskb, rc, dev, skb_len);
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+		if (!dev->eth_mangle_tx ||
+		    (nskb = dev->eth_mangle_tx(dev, nskb)) != NULL)
+#else
+		if (1)
+#endif
+		{
+			skb_len = nskb->len;
+			rc = ops->ndo_start_xmit(nskb, dev);
+			trace_net_dev_xmit(nskb, rc, dev, skb_len);
+		} else {
+			rc = NETDEV_TX_OK;
+		}
 		if (unlikely(rc != NETDEV_TX_OK)) {
 			if (rc & ~NETDEV_TX_MASK)
 				goto out_kfree_gso_skb;
@@ -2609,6 +2684,9 @@ gso:
 			skb->next = nskb;
 			return rc;
 		}
+		#ifdef CONFIG_LTQ_IPQOS_BRIDGE_EBT_IMQ
+		if (txq)
+		#endif
 		txq_trans_update(txq);
 		if (unlikely(netif_xmit_stopped(txq) && skb->next))
 			return NETDEV_TX_BUSY;
@@ -2704,6 +2782,9 @@ static inline int __dev_xmit_skb(struct sk_buff *skb, struct Qdisc *q,
 		rc = NET_XMIT_SUCCESS;
 	} else {
 		skb_dst_force(skb);
+#if defined(CONFIG_AVM_PA) && defined(AVM_PA_MARK_SHAPED)
+		avm_pa_mark_shaped(skb);
+#endif
 		rc = q->enqueue(skb, q) & NET_XMIT_MASK;
 		if (qdisc_run_begin(q)) {
 			if (unlikely(contended)) {
@@ -2786,16 +2867,41 @@ int dev_queue_xmit(struct sk_buff *skb)
 	struct netdev_queue *txq;
 	struct Qdisc *q;
 	int rc = -ENOMEM;
+	int ret=0;
 
 	skb_reset_mac_header(skb);
+
+	avm_simple_profiling_skb(0, skb);
 
 	/* Disable soft irqs for various locks below. Also
 	 * stops preemption for RCU.
 	 */
 	rcu_read_lock_bh();
 
+#ifdef CONFIG_LANTIQ_MCAST_HELPER_MODULE
+	if(mcast_helper_sig_check_update_ptr != NULL)
+	{
+		ret = mcast_helper_sig_check_update_ptr(skb);
+	 	if (ret == 1)	 
+	 	{
+			//dev_kfree_skb_any(skb);
+			//rcu_read_unlock_bh();
+			//return rc;
+		}
+	}
+#endif
+
 	skb_update_prio(skb);
 
+#ifdef CONFIG_OFFLOAD_FWD_MARK
+ /* Don't forward if offload device already forwarded */
+ if (skb->offload_fwd_mark &&
+     skb->offload_fwd_mark == dev->offload_fwd_mark) {
+   consume_skb(skb);
+   rc = NET_XMIT_SUCCESS;
+   goto out;
+ } 
+#endif
 	txq = netdev_pick_tx(dev, skb);
 	q = rcu_dereference_bh(txq->qdisc);
 
@@ -2882,6 +2988,10 @@ static inline void ____napi_schedule(struct softnet_data *sd,
 	list_add_tail(&napi->poll_list, &sd->poll_list);
 	__raise_softirq_irqoff(NET_RX_SOFTIRQ);
 }
+
+#if defined(CONFIG_LTQ_PPA_API_SW_FASTPATH)
+extern int32_t (*ppa_hook_sw_fastpath_send_fn)(struct sk_buff *skb);
+#endif
 
 #ifdef CONFIG_RPS
 
@@ -3175,6 +3285,14 @@ int netif_rx(struct sk_buff *skb)
 	net_timestamp_check(netdev_tstamp_prequeue, skb);
 
 	trace_netif_rx(skb);
+
+#if defined(CONFIG_LTQ_PPA_API_SW_FASTPATH)
+        if(ppa_hook_sw_fastpath_send_fn!=NULL) {
+                if(ppa_hook_sw_fastpath_send_fn(skb) == 0)
+                        return NET_RX_SUCCESS;
+        }
+#endif
+
 #ifdef CONFIG_RPS
 	if (static_key_false(&rps_needed)) {
 		struct rps_dev_flow voidflow, *rflow = &voidflow;
@@ -3309,6 +3427,7 @@ static int ing_filter(struct sk_buff *skb, struct netdev_queue *rxq)
 
 	q = rxq->qdisc;
 	if (q != &noop_qdisc) {
+		BUG_ON(!in_softirq());
 		spin_lock(qdisc_lock(q));
 		if (likely(!test_bit(__QDISC_STATE_DEACTIVATED, &q->state)))
 			result = qdisc_enqueue_root(skb, q);
@@ -3318,7 +3437,17 @@ static int ing_filter(struct sk_buff *skb, struct netdev_queue *rxq)
 	return result;
 }
 
-static inline struct sk_buff *handle_ing(struct sk_buff *skb,
+int check_ingress(struct sk_buff *skb)
+{
+	struct netdev_queue *rxq = rcu_dereference(skb->dev->ingress_queue);
+
+	if (!rxq || rxq->qdisc == &noop_qdisc)
+		return 1;
+	return 0;
+}
+EXPORT_SYMBOL(check_ingress);
+
+struct sk_buff *handle_ing(struct sk_buff *skb,
 					 struct packet_type **pt_prev,
 					 int *ret, struct net_device *orig_dev)
 {
@@ -3343,6 +3472,7 @@ out:
 	skb->tc_verd = 0;
 	return skb;
 }
+EXPORT_SYMBOL(handle_ing);
 #endif
 
 /**
@@ -3443,6 +3573,11 @@ static int __netif_receive_skb_core(struct sk_buff *skb, bool pfmemalloc)
 
 	pt_prev = NULL;
 
+#if IS_ENABLED(CONFIG_AVM_NET_SKB_INPUT_DEV)
+	if (!skb->input_dev)
+		skb->input_dev = skb->dev;
+#endif
+
 another_round:
 	skb->skb_iif = skb->dev->ifindex;
 
@@ -3483,6 +3618,26 @@ ncls:
 
 	if (pfmemalloc && !skb_pfmemalloc_protocol(skb))
 		goto drop;
+
+#ifdef CONFIG_AVM_PA
+#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+	skb_track_funccall(skb, avm_pa_dev_receive);
+#endif
+	if (avm_pa_dev_receive(AVM_PA_DEVINFO(skb->dev), skb) == 0) {
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
+#endif
+
+#ifdef CONFIG_AVM_RECV_HOOKS
+	if (avm_early_recvhook && (*avm_early_recvhook)(skb)) {
+		/*
+		 * paket consumed by hook
+		 */
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
+#endif
 
 	if (vlan_tx_tag_present(skb)) {
 		if (pt_prev) {
@@ -3525,6 +3680,16 @@ ncls:
 		 */
 		skb->vlan_tci = 0;
 	}
+
+#ifdef CONFIG_AVM_RECV_HOOKS
+	if (avm_recvhook && (*avm_recvhook)(skb)) {
+		/*
+		 * paket consumed by hook
+		 */
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
+#endif
 
 	/* deliver only exact match when indicated */
 	null_or_dev = deliver_exact ? skb->dev : NULL;
@@ -3604,6 +3769,7 @@ int netif_receive_skb(struct sk_buff *skb)
 {
 	int ret;
 
+	BUG_ON(!in_softirq());
 	net_timestamp_check(netdev_tstamp_prequeue, skb);
 
 	if (skb_defer_rx_timestamp(skb))
@@ -3848,10 +4014,15 @@ static gro_result_t napi_skb_finish(gro_result_t ret, struct sk_buff *skb)
 		break;
 
 	case GRO_MERGED_FREE:
-		if (NAPI_GRO_CB(skb)->free == NAPI_GRO_FREE_STOLEN_HEAD)
+		if (NAPI_GRO_CB(skb)->free == NAPI_GRO_FREE_STOLEN_HEAD) {
+#if defined(CONFIG_AVM_SKB_CACHE_SPLIT)
+			kfree(skb); /*--- find out your own cachep ---*/
+#else/*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
 			kmem_cache_free(skbuff_head_cache, skb);
-		else
+#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
+		} else {
 			__kfree_skb(skb);
+		}
 		break;
 
 	case GRO_HELD:
@@ -4512,9 +4683,7 @@ static int __dev_set_promiscuity(struct net_device *dev, int inc)
 		}
 	}
 	if (dev->flags != old_flags) {
-		pr_info("device %s %s promiscuous mode\n",
-			dev->name,
-			dev->flags & IFF_PROMISC ? "entered" : "left");
+		/*--- pr_info("device %s %s promiscuous mode\n", dev->name, dev->flags & IFF_PROMISC ? "entered" : "left"); ---*/
 		if (audit_enabled) {
 			current_uid_gid(&uid, &gid);
 			audit_log(current->audit_context, GFP_ATOMIC,
@@ -4687,7 +4856,8 @@ int __dev_change_flags(struct net_device *dev, unsigned int flags)
 
 	dev->flags = (flags & (IFF_DEBUG | IFF_NOTRAILERS | IFF_NOARP |
 			       IFF_DYNAMIC | IFF_MULTICAST | IFF_PORTSEL |
-			       IFF_AUTOMEDIA)) |
+			       IFF_AUTOMEDIA | IFF_NOMULTIPATH | IFF_MPBACKUP |
+			       IFF_MPMASTER)) |
 		     (dev->flags & (IFF_UP | IFF_VOLATILE | IFF_PROMISC |
 				    IFF_ALLMULTI));
 
@@ -4720,6 +4890,13 @@ int __dev_change_flags(struct net_device *dev, unsigned int flags)
 		dev->gflags ^= IFF_PROMISC;
 		dev_set_promiscuity(dev, inc);
 	}
+
+	/* hack handling for MULTIPATH, interface down and up shouldn't set multipath
+	 * on only Traffic Steering should do it, this is not clean.
+	 */
+        if ((old_flags ^ flags) & IFF_UP) {     /* Bit is different  ? */
+           dev->flags |= IFF_NOMULTIPATH;
+        }
 
 	/* NOTE: order of synchronization of IFF_PROMISC and IFF_ALLMULTI
 	   is important. Some (broken) drivers set IFF_PROMISC, when
@@ -5542,7 +5719,9 @@ void netdev_run_todo(void)
 		WARN_ON(rcu_access_pointer(dev->ip_ptr));
 		WARN_ON(rcu_access_pointer(dev->ip6_ptr));
 		WARN_ON(dev->dn_ptr);
-
+#ifdef CONFIG_AVM_PA
+		avm_pa_dev_unregister(AVM_PA_DEVINFO(dev));
+#endif
 		if (dev->destructor)
 			dev->destructor(dev);
 
@@ -5573,6 +5752,12 @@ void netdev_stats_to_stats64(struct rtnl_link_stats64 *stats64,
 }
 EXPORT_SYMBOL(netdev_stats_to_stats64);
 
+#if (defined(CONFIG_LTQ_STAT_HELPER) || defined(CONFIG_LTQ_STAT_HELPER_MODULE))
+struct rtnl_link_stats64* (*dev_get_extended_stats64_fn)(struct net_device *dev,
+					     struct rtnl_link_stats64 *storage) = NULL;
+EXPORT_SYMBOL(dev_get_extended_stats64_fn);
+#endif
+
 /**
  *	dev_get_stats	- get network device statistics
  *	@dev: device to get statistics from
@@ -5596,6 +5781,10 @@ struct rtnl_link_stats64 *dev_get_stats(struct net_device *dev,
 	} else {
 		netdev_stats_to_stats64(storage, &dev->stats);
 	}
+#if (defined(CONFIG_LTQ_STAT_HELPER) || defined(CONFIG_LTQ_STAT_HELPER_MODULE))
+	if (dev_get_extended_stats64_fn)
+		dev_get_extended_stats64_fn(dev, storage);
+#endif
 	storage->rx_dropped += atomic_long_read(&dev->rx_dropped);
 	return storage;
 }
@@ -5699,6 +5888,9 @@ struct net_device *alloc_netdev_mqs(int sizeof_priv, const char *name,
 	INIT_LIST_HEAD(&dev->link_watch_list);
 	INIT_LIST_HEAD(&dev->upper_dev_list);
 	dev->priv_flags = IFF_XMIT_DST_RELEASE;
+#ifdef CONFIG_AVM_PA
+	avm_pa_dev_init(AVM_PA_DEVINFO(dev));
+#endif
 	setup(dev);
 
 	dev->num_tx_queues = txqs;

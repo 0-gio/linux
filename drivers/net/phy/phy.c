@@ -108,6 +108,9 @@ static inline int phy_aneg_done(struct phy_device *phydev)
 {
 	int retval;
 
+	if (phydev->drv->aneg_done)
+		return phydev->drv->aneg_done(phydev);
+
 	retval = phy_read(phydev, MII_BMSR);
 
 	return (retval < 0) ? retval : (retval & BMSR_ANEGCOMPLETE);
@@ -319,6 +322,50 @@ int phy_ethtool_gset(struct phy_device *phydev, struct ethtool_cmd *cmd)
 	return 0;
 }
 EXPORT_SYMBOL(phy_ethtool_gset);
+
+int phy_ethtool_ioctl(struct phy_device *phydev, void *useraddr)
+{
+	u32 cmd;
+	int tmp;
+	struct ethtool_cmd ecmd = { ETHTOOL_GSET };
+	struct ethtool_value edata = { ETHTOOL_GLINK };
+
+	if (get_user(cmd, (u32 *) useraddr))
+		return -EFAULT;
+
+	switch (cmd) {
+	case ETHTOOL_GSET:
+		phy_ethtool_gset(phydev, &ecmd);
+		if (copy_to_user(useraddr, &ecmd, sizeof(ecmd)))
+			return -EFAULT;
+		return 0;
+
+	case ETHTOOL_SSET:
+		if (copy_from_user(&ecmd, useraddr, sizeof(ecmd)))
+			return -EFAULT;
+		return phy_ethtool_sset(phydev, &ecmd);
+
+	case ETHTOOL_NWAY_RST:
+		/* if autoneg is off, it's an error */
+		tmp = phy_read(phydev, MII_BMCR);
+		if (tmp & BMCR_ANENABLE) {
+			tmp |= (BMCR_ANRESTART);
+			phy_write(phydev, MII_BMCR, tmp);
+			return 0;
+		}
+		return -EINVAL;
+
+	case ETHTOOL_GLINK:
+		edata.data = (phy_read(phydev,
+				MII_BMSR) & BMSR_LSTATUS) ? 1 : 0;
+		if (copy_to_user(useraddr, &edata, sizeof(edata)))
+			return -EFAULT;
+		return 0;
+	}
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(phy_ethtool_ioctl);
 
 /**
  * phy_mii_ioctl - generic PHY MII ioctl interface
@@ -792,7 +839,8 @@ void phy_state_machine(struct work_struct *work)
 			 * negotiation for now */
 			if (!phydev->link) {
 				phydev->state = PHY_NOLINK;
-				netif_carrier_off(phydev->attached_dev);
+				if (!phydev->no_auto_carrier_off)
+					netif_carrier_off(phydev->attached_dev);
 				phydev->adjust_link(phydev->attached_dev);
 				break;
 			}
@@ -862,7 +910,8 @@ void phy_state_machine(struct work_struct *work)
 				netif_carrier_on(phydev->attached_dev);
 			} else {
 				phydev->state = PHY_NOLINK;
-				netif_carrier_off(phydev->attached_dev);
+				if (!phydev->no_auto_carrier_off)
+					netif_carrier_off(phydev->attached_dev);
 			}
 
 			phydev->adjust_link(phydev->attached_dev);
@@ -874,7 +923,8 @@ void phy_state_machine(struct work_struct *work)
 		case PHY_HALTED:
 			if (phydev->link) {
 				phydev->link = 0;
-				netif_carrier_off(phydev->attached_dev);
+				if (!phydev->no_auto_carrier_off)
+					netif_carrier_off(phydev->attached_dev);
 				phydev->adjust_link(phydev->attached_dev);
 			}
 			break;
@@ -972,6 +1022,10 @@ static int phy_read_mmd_indirect(struct mii_bus *bus, int prtad, int devad,
 				 int addr)
 {
 	u32 ret;
+	if (bus->mmd_read){
+		ret = bus->mmd_read(bus, prtad, devad, addr);
+		return ret;
+	}
 
 	mmd_phy_indirect(bus, prtad, devad, addr);
 
@@ -1000,6 +1054,10 @@ static int phy_read_mmd_indirect(struct mii_bus *bus, int prtad, int devad,
 static void phy_write_mmd_indirect(struct mii_bus *bus, int prtad, int devad,
 				   int addr, u32 data)
 {
+	if (bus->mmd_write){
+		bus->mmd_write(bus, prtad, devad, addr, data);
+		return;
+	}
 	mmd_phy_indirect(bus, prtad, devad, addr);
 
 	/* Write the data into MMD's selected register */

@@ -14,6 +14,7 @@
 
 #include <linux/types.h>
 #include <linux/init.h>
+#include <linux/ioport.h>
 
 /* Definitions used by the flattened device tree */
 #define OF_DT_HEADER		0xd00dfeed	/* marker */
@@ -87,6 +88,9 @@ extern int of_scan_flat_dt(int (*it)(unsigned long node, const char *uname,
 			   void *data);
 extern void *of_get_flat_dt_prop(unsigned long node, const char *name,
 				 unsigned long *size);
+extern void *of_get_flat_dt_next_prop(unsigned long node, unsigned long prop,
+				 unsigned long *size, unsigned char **prop_name);
+
 extern int of_flat_dt_is_compatible(unsigned long node, const char *name);
 extern int of_flat_dt_match(unsigned long node, const char *const *matches);
 extern unsigned long of_get_flat_dt_root(void);
@@ -95,6 +99,8 @@ extern int early_init_dt_scan_chosen(unsigned long node, const char *uname,
 				     int depth, void *data);
 extern void early_init_dt_check_for_initrd(unsigned long node);
 extern int early_init_dt_scan_memory(unsigned long node, const char *uname,
+				     int depth, void *data);
+extern int early_init_dt_scan_reserved_memory(unsigned long node, const char *uname,
 				     int depth, void *data);
 extern void early_init_dt_add_memory_arch(u64 base, u64 size);
 extern void * early_init_dt_alloc_memory_arch(u64 size, u64 align);

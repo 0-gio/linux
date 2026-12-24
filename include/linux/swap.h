@@ -156,7 +156,12 @@ enum {
 	SWP_SCANNING	= (1 << 8),	/* refcount in scan_swap_map */
 };
 
+#ifdef CONFIG_LTQ_OPTIMIZATION
+#define SWAP_CLUSTER_MAX 8UL
+#else
 #define SWAP_CLUSTER_MAX 32UL
+#endif
+
 #define COMPACT_CLUSTER_MAX SWAP_CLUSTER_MAX
 
 /*
@@ -284,7 +289,7 @@ extern int sysctl_min_slab_ratio;
 extern int zone_reclaim(struct zone *, gfp_t, unsigned int);
 #else
 #define zone_reclaim_mode 0
-static inline int zone_reclaim(struct zone *z, gfp_t mask, unsigned int order)
+static inline int zone_reclaim(struct zone *z __maybe_unused, gfp_t mask __maybe_unused, unsigned int order __maybe_unused)
 {
 	return 0;
 }
@@ -300,11 +305,11 @@ extern int scan_unevictable_handler(struct ctl_table *, int,
 extern int scan_unevictable_register_node(struct node *node);
 extern void scan_unevictable_unregister_node(struct node *node);
 #else
-static inline int scan_unevictable_register_node(struct node *node)
+static inline int scan_unevictable_register_node(struct node *node __maybe_unused)
 {
 	return 0;
 }
-static inline void scan_unevictable_unregister_node(struct node *node)
+static inline void scan_unevictable_unregister_node(struct node *node __maybe_unused)
 {
 }
 #endif
@@ -314,7 +319,7 @@ extern void kswapd_stop(int nid);
 #ifdef CONFIG_MEMCG
 extern int mem_cgroup_swappiness(struct mem_cgroup *mem);
 #else
-static inline int mem_cgroup_swappiness(struct mem_cgroup *mem)
+static inline int mem_cgroup_swappiness(struct mem_cgroup *mem __maybe_unused)
 {
 	return vm_swappiness;
 }
@@ -322,7 +327,7 @@ static inline int mem_cgroup_swappiness(struct mem_cgroup *mem)
 #ifdef CONFIG_MEMCG_SWAP
 extern void mem_cgroup_uncharge_swap(swp_entry_t ent);
 #else
-static inline void mem_cgroup_uncharge_swap(swp_entry_t ent)
+static inline void mem_cgroup_uncharge_swap(swp_entry_t ent __maybe_unused)
 {
 }
 #endif
@@ -399,7 +404,9 @@ extern void
 mem_cgroup_uncharge_swapcache(struct page *page, swp_entry_t ent, bool swapout);
 #else
 static inline void
-mem_cgroup_uncharge_swapcache(struct page *page, swp_entry_t ent, bool swapout)
+mem_cgroup_uncharge_swapcache(struct page *page __maybe_unused,
+			      swp_entry_t ent __maybe_unused,
+			      bool swapout __maybe_unused)
 {
 }
 #endif

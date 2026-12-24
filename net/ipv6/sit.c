@@ -19,6 +19,7 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/capability.h>
 #include <linux/errno.h>
@@ -35,7 +36,7 @@
 #include <linux/init.h>
 #include <linux/netfilter_ipv4.h>
 #include <linux/if_ether.h>
-
+#include <linux/inetdevice.h>
 #include <net/sock.h>
 #include <net/snmp.h>
 
@@ -56,6 +57,9 @@
 #include <net/net_namespace.h>
 #include <net/netns/generic.h>
 
+#if (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+#include <net/ppa_stack_al.h>
+#endif
 /*
    This version of net/ipv6/sit.c is cloned of net/ipv4/ip_gre.c
 
@@ -75,6 +79,22 @@ static void ipip6_dev_free(struct net_device *dev);
 static bool check_6rd(struct ip_tunnel *tunnel, const struct in6_addr *v6dst,
 		      __be32 *v4dst);
 static struct rtnl_link_ops sit_link_ops __read_mostly;
+
+#if (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,8,10)
+    extern int (*ppa_get_6rd_dmac_fn)(struct net_device *, uint8_t *mac,uint32_t daddr);
+#else
+    extern int (*ppa_get_6rd_dmac_fn)(struct net_device *, struct sk_buff *skb, uint8_t *mac,uint32_t daddr);
+#endif
+    extern struct net_device * (*ppa_get_6rd_phyif_fn)(struct net_device *);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,8,10)
+    static int ppa_get_6rd_dmac(struct net_device *dev, uint8_t *mac,uint32_t daddr);
+#else
+    static int ppa_get_6rd_dmac(struct net_device *dev, struct sk_buff *skb,uint8_t *mac,uint32_t daddr);
+#endif
+    static  struct net_device *ppa_get_6rd_phyif(struct net_device *dev);
+#endif
+
 
 static int sit_net_id __read_mostly;
 struct sit_net {
@@ -1637,6 +1657,12 @@ static int __init sit_init(void)
 		pr_info("%s: can't add protocol\n", __func__);
 		goto xfrm_tunnel_failed;
 	}
+
+#if (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+    ppa_get_6rd_dmac_fn = ppa_get_6rd_dmac;
+    ppa_get_6rd_phyif_fn = ppa_get_6rd_phyif;
+#endif
+
 	err = rtnl_link_register(&sit_link_ops);
 	if (err < 0)
 		goto rtnl_link_failed;
@@ -1650,6 +1676,201 @@ xfrm_tunnel_failed:
 	unregister_pernet_device(&sit_net_ops);
 	goto out;
 }
+
+#if (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,8,10)
+int ppa_get_6rd_dmac(struct net_device *dev, uint8_t *mac,uint32_t daddr)
+#else
+int ppa_get_6rd_dmac(struct net_device *dev, struct sk_buff *skb,uint8_t *mac,uint32_t daddr)
+#endif
+{
+    struct ip_tunnel *tunnel;
+    struct iphdr *iph;
+    struct rtable *rt = NULL;
+    struct dst_entry *dst = NULL;
+    struct hh_cache *hh;
+    struct flowi4 fl; 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,8,10)
+    struct neighbour *neigh;
+#endif
+
+    tunnel = netdev_priv(dev);
+    iph = &tunnel->parms.iph;
+
+    if (iph->daddr) 
+        daddr = iph->daddr;                                                         
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,8,10)
+    if (daddr) { 
+   	struct flowi fl = { .nl_u = { .ip4_u =
+    				      { .daddr = daddr,
+    					.saddr = iph->saddr,
+    					.tos = RT_TOS(iph->tos) } },
+    			    .oif = tunnel->parms.link,
+    			    .proto = IPPROTO_IPV6 };
+       }
+#else
+
+      if (daddr) { 
+      fl.flowi4_tos = RT_TOS(iph->tos);
+		fl.flowi4_oif = tunnel->parms.link;
+		fl.flowi4_proto = IPPROTO_IPV6; 
+		
+		fl.daddr = daddr;
+		fl.saddr = iph->saddr; 
+	}
+
+#endif
+
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,8,10)
+     if (!ip_route_output_key(dev_net(dev), &rt, &fl)) {
+#else
+
+     rt=ip_route_output_key(dev_net(dev), &fl);
+     {
+#endif
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,36)
+                    dst = &rt->u.dst;
+#else
+                    dst = &rt->dst;
+#endif
+     }
+	
+    if(!dst){
+        /* printk("\n %s,%d \n",__FUNCTION__,__LINE__); */
+        goto MAC_ERROR;
+    }
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,8,10)
+    hh = dst->hh;
+    if(!hh){
+       if ( dst->neighbour 
+                && (dst->neighbour->ha[0] != 0
+                || dst->neighbour->ha[1] != 0
+                || dst->neighbour->ha[2] != 0
+                || dst->neighbour->ha[3] != 0
+                || dst->neighbour->ha[4] != 0
+                || dst->neighbour->ha[5] != 0) ){
+                
+            memcpy(mac, (uint8_t *)dst->neighbour->ha, ETH_ALEN);
+        }else{
+            goto MAC_ERROR;
+        }
+#else
+    neigh = dst_neigh_lookup_skb(dst,skb);
+
+    if(neigh == NULL)
+    {
+       /* printk("\n %s,%d \n",__FUNCTION__,__LINE__); */
+       return -1;
+    }
+
+    {
+       ppa_neigh_hh_init(neigh,dst);   
+       ppa_neigh_update_hhs(neigh);
+    }
+    hh = &neigh->hh;
+    if ( !hh )
+    {
+        if ( neigh
+            && (neigh->ha[0] != 0
+                || neigh->ha[1] != 0
+                || neigh->ha[2] != 0
+                || neigh->ha[3] != 0
+                || neigh->ha[4] != 0
+                || neigh->ha[5] != 0) )
+        {
+            memcpy(mac, (uint8_t *)neigh->ha, ETH_ALEN);
+        }else{
+            /* printk("\n %s,%d \n",__FUNCTION__,__LINE__); */
+            goto MAC_ERROR;
+        }
+
+#endif
+    }else{
+        unsigned int seq;
+
+        do {
+            seq = read_seqbegin(&hh->hh_lock);
+            if ( hh->hh_len != ETH_HLEN )
+            {
+                /* printk("head length is not correct: hh->hh_len = %d, ETH_HLEN = %d\n", (int)hh->hh_len, ETH_HLEN); */
+                goto MAC_ERROR;
+            }
+            else
+            {
+                memcpy(mac, (uint8_t *)hh->hh_data + HH_DATA_ALIGN(hh->hh_len) - hh->hh_len, ETH_ALEN);
+            }
+        } while ( read_seqretry(&hh->hh_lock, seq) );
+    }
+
+    ip_rt_put(rt);
+
+    return 0;
+    
+MAC_ERROR:
+
+    ip_rt_put(rt);
+    return -1;
+    
+}
+
+static  struct net_device *ppa_get_6rd_phyif(struct net_device *dev)
+{
+    struct ip_tunnel *tunnel;
+    struct iphdr *iph;
+    struct rtable *rt = NULL;
+    struct net_device *phydev = NULL;
+
+    tunnel = netdev_priv(dev);
+    iph = &tunnel->parms.iph;
+
+    if (iph->daddr) {
+		
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,8,10)
+      struct flowi fl = { .nl_u = { .ip4_u =
+					      { .daddr = iph->daddr,
+						.saddr = iph->saddr,
+						.tos = RT_TOS(iph->tos) } },
+				    .oif = tunnel->parms.link,
+				    .proto = IPPROTO_IPV6 };
+#else
+
+
+      struct flowi4 fl; 
+      fl.flowi4_tos = RT_TOS(iph->tos);
+		fl.flowi4_oif = tunnel->parms.link;
+		fl.flowi4_proto = IPPROTO_IPV6; 
+		fl.daddr = iph->daddr;
+		fl.saddr = iph->saddr; 
+
+#endif
+
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3,8,10)
+    	if (!ip_route_output_key(dev_net(dev), &rt, &fl)) {
+#else
+	rt=ip_route_output_key(dev_net(dev),&fl); {
+#endif
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,36)
+              phydev = rt->u.dst.dev;
+#else
+              phydev = rt->dst.dev;
+#endif
+			ip_rt_put(rt);
+	}
+     } //if (iph->daddr)
+     else
+	//phydev = ip_dev_find(&init_net, iph->saddr);
+	phydev = __ip_dev_find(&init_net, iph->saddr,false);
+
+
+    return phydev;   
+}
+
+#endif
+
 
 module_init(sit_init);
 module_exit(sit_cleanup);

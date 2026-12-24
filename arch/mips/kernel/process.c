@@ -26,6 +26,11 @@
 #include <linux/completion.h>
 #include <linux/kallsyms.h>
 #include <linux/random.h>
+#ifdef CONFIG_STACKTRACE
+#include <linux/hashtable.h>
+#include <linux/slab.h>
+#include <linux/debugfs.h>
+#endif
 
 #include <asm/asm.h>
 #include <asm/bootinfo.h>
@@ -60,9 +65,6 @@ void start_thread(struct pt_regs * regs, unsigned long pc, unsigned long sp)
 
 	/* New thread loses kernel privileges. */
 	status = regs->cp0_status & ~(ST0_CU0|ST0_CU1|ST0_FR|KU_MASK);
-#ifdef CONFIG_64BIT
-	status |= test_thread_flag(TIF_32BIT_REGS) ? 0 : ST0_FR;
-#endif
 	status |= KU_USER;
 	regs->cp0_status = status;
 	clear_used_math();
@@ -454,6 +456,30 @@ unsigned long thread_saved_pc(struct task_struct *tsk)
 
 
 #ifdef CONFIG_KALLSYMS
+
+#ifdef CONFIG_STACKTRACE
+#define KSYM_CACHE_ENTRRIES 400000
+static DEFINE_HASHTABLE(kallsym_cache, 10);
+static atomic_t kallsym_cache_limit = ATOMIC_INIT(KSYM_CACHE_ENTRRIES);
+
+static u32 stacktrace_cache = 1;
+struct kallsym_cache_entry {
+	struct hlist_node hlist;
+	unsigned long pc;
+	struct mips_frame_info info;
+	int leaf;
+};
+
+static struct kallsym_cache_entry kallsym_cache_entries[KSYM_CACHE_ENTRRIES];
+
+static int __init enable_stacktrace_cache(void){
+    debugfs_create_bool("stactrace_cache", 0644, NULL, &stacktrace_cache);
+    return 0;
+}
+late_initcall(enable_stacktrace_cache);
+
+#endif
+
 /* generic stack unwinding function */
 unsigned long notrace unwind_stack_by_address(unsigned long stack_page,
 					      unsigned long *sp,
@@ -465,6 +491,9 @@ unsigned long notrace unwind_stack_by_address(unsigned long stack_page,
 	int leaf;
 	extern void ret_from_irq(void);
 	extern void ret_from_exception(void);
+#ifdef CONFIG_STACKTRACE
+	struct kallsym_cache_entry *cur;
+#endif
 
 	if (!stack_page)
 		return 0;
@@ -488,6 +517,17 @@ unsigned long notrace unwind_stack_by_address(unsigned long stack_page,
 		}
 		return 0;
 	}
+#ifdef CONFIG_STACKTRACE
+    if (stacktrace_cache){
+        hash_for_each_possible(kallsym_cache, cur, hlist, pc) {
+            if(pc == cur->pc) {
+                info = cur->info;
+                leaf = cur->leaf;
+                goto got_frame_info;
+            }
+        }
+    }
+#endif
 	if (!kallsyms_lookup_size_offset(pc, &size, &ofs))
 		return 0;
 	/*
@@ -502,6 +542,22 @@ unsigned long notrace unwind_stack_by_address(unsigned long stack_page,
 	info.func = (void *)(pc - ofs);
 	info.func_size = ofs;	/* analyze from start to ofs */
 	leaf = get_frame_info(&info);
+
+#ifdef CONFIG_STACKTRACE
+	/* add to cache */
+    if (stacktrace_cache){
+        int cache_pos;
+        cache_pos = atomic_dec_if_positive(&kallsym_cache_limit);
+        if (cache_pos >= 0) {
+            cur = &kallsym_cache_entries[cache_pos]; 
+            cur->pc = pc;
+            cur->leaf = leaf;
+            cur->info = info;
+            hash_add(kallsym_cache, &cur->hlist, pc);
+        }
+    }
+got_frame_info:
+#endif
 	if (leaf < 0)
 		return 0;
 

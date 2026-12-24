@@ -110,7 +110,11 @@ unsigned int smtc_status;
 
 static int vpe0limit;
 static int ipibuffers;
+#ifdef CONFIG_LTQ_VPE_EXT
+int nostlb = 0;
+#else
 static int nostlb;
+#endif
 static int asidmask;
 unsigned long smtc_asid_mask = 0xff;
 
@@ -562,10 +566,18 @@ void smtc_prepare_cpus(int cpus)
 			 * Clear ERL/EXL of VPEs other than 0
 			 * and set restricted interrupt enable/mask.
 			 */
+
+#ifdef CONFIG_SOC_XWAY // Enable IE and IM bits for all the intr lines.
+                        write_vpe_c0_status((read_vpe_c0_status()
+                                & ~(ST0_BEV | ST0_ERL | ST0_EXL))
+                                | (ST0_IM | ST0_IE));
+#else
+
 			write_vpe_c0_status((read_vpe_c0_status()
 				& ~(ST0_BEV | ST0_ERL | ST0_EXL | ST0_IM))
 				| (STATUSF_IP0 | STATUSF_IP1 | STATUSF_IP7
 				| ST0_IE));
+#endif
 			/*
 			 * set config to be the same as vpe0,
 			 *  particularly kseg0 coherency alg
@@ -647,7 +659,7 @@ void smtc_prepare_cpus(int cpus)
  */
 void __cpuinit smtc_boot_secondary(int cpu, struct task_struct *idle)
 {
-	extern u32 kernelsp[NR_CPUS];
+	extern unsigned long kernelsp[NR_CPUS];
 	unsigned long flags;
 	int mtflags;
 
@@ -659,7 +671,12 @@ void __cpuinit smtc_boot_secondary(int cpu, struct task_struct *idle)
 
 	/* pc */
 	write_tc_c0_tcrestart((unsigned long)&smp_bootstrap);
-
+ 
+#ifdef CONFIG_AVM_ENHANCED
+    /* allow DSP instructions */
+    write_tc_c0_tcstatus(read_tc_c0_tcstatus() | TCSTATUS_TMX);
+#endif
+ 
 	/* stack pointer */
 	kernelsp[cpu] = __KSTK_TOS(idle);
 	write_tc_gpr_sp(__KSTK_TOS(idle));
@@ -946,7 +963,7 @@ static void post_direct_ipi(int cpu, struct smtc_ipi *pipi)
 	struct pt_regs *kstack;
 	unsigned long tcstatus;
 	unsigned long tcrestart;
-	extern u32 kernelsp[NR_CPUS];
+	extern unsigned long kernelsp[NR_CPUS];
 	extern void __smtc_ipi_vector(void);
 //printk("%s: on %d for %d\n", __func__, smp_processor_id(), cpu);
 
@@ -1394,6 +1411,13 @@ void smtc_get_new_mmu_context(struct mm_struct *mm, unsigned long cpu)
 	asid = asid_cache(cpu);
 
 	do {
+#ifdef CONFIG_LTQ_VPE_EXT
+	/* If TLB is shared between AP and RP (AP is running SMTC),
+	leave out max ASID i.e., ASID_MASK for RP
+	*/
+	if (!nostlb && ((asid & ASID_MASK) == (ASID_MASK - 1)))
+		asid++;
+#endif
 		if (!((asid += ASID_INC) & ASID_MASK) ) {
 			if (cpu_has_vtag_icache)
 				flush_icache_all();

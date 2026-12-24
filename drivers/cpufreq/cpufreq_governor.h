@@ -33,7 +33,16 @@
  * this governor will not work. All times here are in uS.
  */
 #define MIN_SAMPLING_RATE_RATIO			(2)
+/*
+ * AVM/CBU: set default LATENCY_MULTIPLEXER, because we want govenor to react
+ * faster (100ms sampling rate)
+ * /sys/devices/system/cpu/cpufreq/lantiqgov/sampling_rate == 100000 us
+ */
+#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_GRX5)
+#define LATENCY_MULTIPLIER			(200)
+#else
 #define LATENCY_MULTIPLIER			(1000)
+#endif
 #define MIN_LATENCY_MULTIPLIER			(20)
 #define TRANSITION_LATENCY_LIMIT		(10 * 1000 * 1000)
 
@@ -199,6 +208,7 @@ struct common_dbs_data {
 	void *(*get_cpu_dbs_info_s)(int cpu);
 	void (*gov_dbs_timer)(struct work_struct *work);
 	void (*gov_check_cpu)(int cpu, unsigned int load);
+	int (*kick)(unsigned cpu, const atomic_t *kick);
 	int (*init)(struct dbs_data *dbs_data);
 	void (*exit)(struct dbs_data *dbs_data);
 

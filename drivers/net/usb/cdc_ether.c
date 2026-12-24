@@ -128,7 +128,10 @@ int usbnet_generic_cdc_bind(struct usbnet *dev, struct usb_interface *intf)
 
 	memset(info, 0, sizeof *info);
 	info->control = intf;
-	while (len > 3) {
+
+	/* == 20180119 AVM/WKR cdc parse security ported from cdc_ncm driver ==*/
+	while ((len > 0) && (buf[0] > 2) && (buf[0] <= len)) {
+
 		if (buf [1] != USB_DT_CS_INTERFACE)
 			goto next_desc;
 
@@ -165,7 +168,12 @@ int usbnet_generic_cdc_bind(struct usbnet *dev, struct usb_interface *intf)
 						"ACM capabilities %02x, "
 						"not really RNDIS?\n",
 						acm->bmCapabilities);
+
+/* 20150914 AVM/WK: Fix for buggy ZTE rndis modems, ignore buggy descriptor */
+#if 0
 					goto bad_desc;
+#endif
+
 				}
 			}
 			break;
@@ -631,6 +639,13 @@ static const struct usb_device_id	products [] = {
 {
 	USB_DEVICE_INTERFACE_NUMBER(HUAWEI_VENDOR_ID, 0x14ac, 1),
 	.driver_info = 0,
+},
+
+/* TP-LINK UE300 Change ethx to wwan0 */
+{
+	USB_DEVICE_AND_INTERFACE_INFO(0x2357, 0x0601, USB_CLASS_COMM,
+			USB_CDC_SUBCLASS_ETHERNET, USB_CDC_PROTO_NONE),
+	.driver_info = (unsigned long)&wwan_info,
 },
 
 /* Realtek RTL8152 Based USB 2.0 Ethernet Adapters */

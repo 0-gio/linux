@@ -51,6 +51,14 @@ void all_vm_events(unsigned long *ret)
 	put_online_cpus();
 }
 EXPORT_SYMBOL_GPL(all_vm_events);
+#if defined(CONFIG_AVM_POWERMETER)
+/**--------------------------------------------------------------------------------**\
+ * unprotected - for bh/irq-context 
+\**--------------------------------------------------------------------------------**/
+void __all_vm_events(unsigned long *ret) {
+	sum_vm_events(ret);
+}
+#endif/*--- #if defined(CONFIG_AVM_POWERMETER) ---*/
 
 /*
  * Fold the foreign cpu events into our own.
@@ -1242,10 +1250,12 @@ static int __init setup_vmstat(void)
 		start_cpu_timer(cpu);
 #endif
 #ifdef CONFIG_PROC_FS
-	proc_create("buddyinfo", S_IRUGO, NULL, &fragmentation_file_operations);
-	proc_create("pagetypeinfo", S_IRUGO, NULL, &pagetypeinfo_file_ops);
+	if (!IS_ENABLED(CONFIG_PROC_STRIPPED)) {
+		proc_create("buddyinfo", S_IRUGO, NULL, &fragmentation_file_operations);
+		proc_create("pagetypeinfo", S_IRUGO, NULL, &pagetypeinfo_file_ops);
+		proc_create("zoneinfo", S_IRUGO, NULL, &proc_zoneinfo_file_operations);
+	}
 	proc_create("vmstat", S_IRUGO, NULL, &proc_vmstat_file_operations);
-	proc_create("zoneinfo", S_IRUGO, NULL, &proc_zoneinfo_file_operations);
 #endif
 	return 0;
 }

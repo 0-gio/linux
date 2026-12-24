@@ -95,7 +95,7 @@ extern unsigned long smtc_asid_mask;
 #define cpu_asid(cpu, mm)	(cpu_context((cpu), (mm)) & ASID_MASK)
 #define asid_cache(cpu)		(cpu_data[cpu].asid_cache)
 
-static inline void enter_lazy_tlb(struct mm_struct *mm, struct task_struct *tsk)
+static inline void enter_lazy_tlb(struct mm_struct *mm __maybe_unused, struct task_struct *tsk __maybe_unused)
 {
 }
 
@@ -113,6 +113,16 @@ get_new_mmu_context(struct mm_struct *mm, unsigned long cpu)
 {
 	extern void kvm_local_flush_tlb_all(void);
 	unsigned long asid = asid_cache(cpu);
+
+#ifdef CONFIG_LTQ_VPE_EXT 
+       extern int stlb; //defined in arch/mips/kernel/mips-mt.c
+       /* If TLB is shared between AP & RP, leave out max ASID i.e.
+          ASID_MASK for RP. If it is not shared follow the old
+          processing
+        */
+       if (stlb && ((asid & ASID_MASK) == (ASID_MASK - 1)))    //shared TLB
+               asid++; //skip ASID_MASK ie. last entry
+#endif
 
 	if (! ((asid += ASID_INC) & ASID_MASK) ) {
 		if (cpu_has_vtag_icache)
@@ -140,7 +150,7 @@ get_new_mmu_context(struct mm_struct *mm, unsigned long cpu)
  * instance.
  */
 static inline int
-init_new_context(struct task_struct *tsk, struct mm_struct *mm)
+init_new_context(struct task_struct *tsk __maybe_unused, struct mm_struct *mm)
 {
 	int i;
 
@@ -151,7 +161,7 @@ init_new_context(struct task_struct *tsk, struct mm_struct *mm)
 }
 
 static inline void switch_mm(struct mm_struct *prev, struct mm_struct *next,
-			     struct task_struct *tsk)
+			     struct task_struct *tsk __maybe_unused)
 {
 	unsigned int cpu = smp_processor_id();
 	unsigned long flags;
@@ -211,7 +221,7 @@ static inline void switch_mm(struct mm_struct *prev, struct mm_struct *next,
  * Destroy context related info for an mm_struct that is about
  * to be put to rest.
  */
-static inline void destroy_context(struct mm_struct *mm)
+static inline void destroy_context(struct mm_struct *mm __maybe_unused)
 {
 }
 

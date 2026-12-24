@@ -349,6 +349,10 @@ config MEMORY_FAILURE
 	  even when some of its memory has uncorrected errors. This requires
 	  special hardware support and typically ECC memory.
 
+config SLABTRAP
+	bool "Use watchpoints to probe for illegal accessing of SKBs"
+	depends on AVM_WP
+
 config HWPOISON_INJECT
 	tristate "HWPoison pages injector"
 	depends on MEMORY_FAILURE && DEBUG_KERNEL && PROC_FS

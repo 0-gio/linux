@@ -1137,6 +1137,36 @@ config SERIAL_LANTIQ
 	help
 	  Support for console and UART on Lantiq SoCs.
 
+
+config SERIAL_LANTIQ_USIF_UART
+	tristate "Lantiq serial driver"
+	depends on (LANTIQ) && !LANTIQ_USIF_SPI && !SOC_FALCON
+	select SERIAL_CORE
+	help
+	  Support for console and UART on Lantiq SoCs using USIF interface.
+
+config SERIAL_LANTIQ_USIF_UART_CONSOLE
+        bool "Console on Lantiq SoCs serial port"
+        depends on SERIAL_LANTIQ_USIF_UART=y
+        select SERIAL_CORE_CONSOLE
+	default n
+        help
+	  Support for console on Lantiq SoCs serial ports using USIF interface.
+
+config LANTIQ_USIF_UART_DEFAULT_BAUDRATE
+        depends on SERIAL_LANTIQ_USIF_UART
+        int "Lantiq USIF UART Default Baudrate"
+        default "115200"
+
+config SERIAL_GRX500_BOOTCORE_CONSOLE
+        bool "Console on GRX500 TEP(grx500_bootcore) console"
+	depends on LANTIQ && SOC_GRX500_BOOTCORE
+        select SERIAL_CORE
+        default n
+        select SERIAL_CORE_CONSOLE
+        help
+          Support for Console on Lantiq GRX500 TEP(grx500_bootcore) console.
+
 config SERIAL_QE
 	tristate "Freescale QUICC Engine serial port support"
 	depends on QUICC_ENGINE

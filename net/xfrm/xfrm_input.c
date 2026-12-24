@@ -115,6 +115,7 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 	int decaps = 0;
 	int async = 0;
 
+
 	/* A negative encap_type indicates async resumption. */
 	if (encap_type < 0) {
 		async = 1;
@@ -258,7 +259,7 @@ resume:
 		}
 	} while (!err);
 
-	nf_reset(skb);
+	nf_reset_no_generic_ct(skb);
 
 	if (decaps) {
 		skb_dst_drop(skb);

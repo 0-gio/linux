@@ -1380,7 +1380,9 @@ static int __init bytes_str_to_int(const char *str)
  * This function returns zero in case of success and a negative error code in
  * case of error.
  */
-static int __init ubi_mtd_param_parse(const char *val, struct kernel_param *kp)
+// AVM/TKL: needs to be callable from AVM mtd parsers
+//static int __init ubi_mtd_param_parse(const char *val, struct kernel_param *kp)
+int __init ubi_mtd_param_parse(const char *val, struct kernel_param *kp)
 {
 	int i, len;
 	struct mtd_dev_param *p;

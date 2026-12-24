@@ -210,4 +210,9 @@ config USB_ULPI_VIEWPORT
 	  Provides read/write operations to the ULPI phy register set for
 	  controllers with a viewport register (e.g. Chipidea/ARC controllers).
 
+config LTQ_DWC3_PHY
+        tristate "Lantiq DWC3 PHY support"
+        help
+          Enable this to support the Lantiq DWC3 PHY.
+
 endif # USB_PHY

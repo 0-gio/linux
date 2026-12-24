@@ -263,7 +263,7 @@ static int expect_rtp_rtcp(struct sk_buff *skb, struct nf_conn *ct,
 {
 	int dir = CTINFO2DIR(ctinfo);
 	int ret = 0;
-	__be16 port;
+	__be16 port = 0;
 	__be16 rtp_port, rtcp_port;
 	union nf_inet_addr addr;
 	struct nf_conntrack_expect *rtp_exp;
@@ -338,7 +338,7 @@ static int expect_t120(struct sk_buff *skb,
 {
 	int dir = CTINFO2DIR(ctinfo);
 	int ret = 0;
-	__be16 port;
+	__be16 port = 0;
 	union nf_inet_addr addr;
 	struct nf_conntrack_expect *exp;
 	typeof(nat_t120_hook) nat_t120;
@@ -684,7 +684,7 @@ static int expect_h245(struct sk_buff *skb, struct nf_conn *ct,
 {
 	int dir = CTINFO2DIR(ctinfo);
 	int ret = 0;
-	__be16 port;
+	__be16 port = 0;
 	union nf_inet_addr addr;
 	struct nf_conntrack_expect *exp;
 	typeof(nat_h245_hook) nat_h245;
@@ -804,7 +804,7 @@ static int expect_callforwarding(struct sk_buff *skb,
 {
 	int dir = CTINFO2DIR(ctinfo);
 	int ret = 0;
-	__be16 port;
+	__be16 port = 0;
 	union nf_inet_addr addr;
 	struct nf_conntrack_expect *exp;
 	typeof(nat_callforwarding_hook) nat_callforwarding;
@@ -861,10 +861,10 @@ static int process_setup(struct sk_buff *skb, struct nf_conn *ct,
 			 Setup_UUIE *setup)
 {
 	int dir = CTINFO2DIR(ctinfo);
-	int ret;
-	int i;
-	__be16 port;
-	union nf_inet_addr addr;
+	int ret=0;
+	int i=0;
+	__be16 port=0;
+	union nf_inet_addr addr={0};
 	typeof(set_h225_addr_hook) set_h225_addr;
 
 	pr_debug("nf_ct_q931: Setup\n");
@@ -1293,7 +1293,7 @@ static int expect_q931(struct sk_buff *skb, struct nf_conn *ct,
 	int dir = CTINFO2DIR(ctinfo);
 	int ret = 0;
 	int i;
-	__be16 port;
+	__be16 port = 0;
 	union nf_inet_addr addr;
 	struct nf_conntrack_expect *exp;
 	typeof(nat_q931_hook) nat_q931;
@@ -1367,7 +1367,7 @@ static int process_gcf(struct sk_buff *skb, struct nf_conn *ct,
 {
 	int dir = CTINFO2DIR(ctinfo);
 	int ret = 0;
-	__be16 port;
+	__be16 port=0;
 	union nf_inet_addr addr;
 	struct nf_conntrack_expect *exp;
 
@@ -1534,7 +1534,7 @@ static int process_arq(struct sk_buff *skb, struct nf_conn *ct,
 {
 	const struct nf_ct_h323_master *info = nfct_help_data(ct);
 	int dir = CTINFO2DIR(ctinfo);
-	__be16 port;
+	__be16 port = 0;
 	union nf_inet_addr addr;
 	typeof(set_h225_addr_hook) set_h225_addr;
 
@@ -1579,7 +1579,7 @@ static int process_acf(struct sk_buff *skb, struct nf_conn *ct,
 {
 	int dir = CTINFO2DIR(ctinfo);
 	int ret = 0;
-	__be16 port;
+	__be16 port = 0;
 	union nf_inet_addr addr;
 	struct nf_conntrack_expect *exp;
 	typeof(set_sig_addr_hook) set_sig_addr;
@@ -1646,7 +1646,7 @@ static int process_lcf(struct sk_buff *skb, struct nf_conn *ct,
 {
 	int dir = CTINFO2DIR(ctinfo);
 	int ret = 0;
-	__be16 port;
+	__be16 port = 0;
 	union nf_inet_addr addr;
 	struct nf_conntrack_expect *exp;
 
@@ -1846,7 +1846,11 @@ static int __init nf_conntrack_h323_init(void)
 {
 	int ret;
 
+#ifdef CONFIG_LTQ_OPTIMIZATION
+	h323_buffer = kmalloc(32768, GFP_KERNEL);
+#else
 	h323_buffer = kmalloc(65536, GFP_KERNEL);
+#endif
 	if (!h323_buffer)
 		return -ENOMEM;
 	ret = nf_conntrack_helper_register(&nf_conntrack_helper_h245);

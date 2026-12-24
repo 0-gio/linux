@@ -133,7 +133,8 @@ static const char *rdev_get_name(struct regulator_dev *rdev)
  * returns the device node corresponding to the regulator if found, else
  * returns NULL.
  */
-static struct device_node *of_get_regulator(struct device *dev, const char *supply)
+static struct device_node *of_get_regulator(struct device *dev,
+					    const char *supply)
 {
 	struct device_node *regnode = NULL;
 	char prop_name[32]; /* 32 is max size of property name */
@@ -378,6 +379,32 @@ static ssize_t regulator_state_show(struct device *dev,
 	return ret;
 }
 static DEVICE_ATTR(state, 0444, regulator_state_show, NULL);
+
+static ssize_t regulator_extctrl_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct regulator_dev *rdev = dev_get_drvdata(dev);
+	int extctrl;
+	char *label;
+
+	extctrl = rdev->desc->ops->get_ext_ctrl(rdev);
+	if (extctrl < 0)
+		return extctrl;
+
+	switch (extctrl) {
+	case 0:
+		label = "disabled";
+		break;
+	case 1:
+		label = "enabled";
+		break;
+	default:
+		return -ERANGE;
+	}
+
+	return sprintf(buf, "%s\n", label);
+}
+static DEVICE_ATTR(extctrl, 0444, regulator_extctrl_show, NULL);
 
 static ssize_t regulator_status_show(struct device *dev,
 				   struct device_attribute *attr, char *buf)
@@ -2327,7 +2354,8 @@ int regulator_map_voltage_linear(struct regulator_dev *rdev,
 
 	/* Allow uV_step to be 0 for fixed voltage */
 	if (rdev->desc->n_voltages == 1 && rdev->desc->uV_step == 0) {
-		if (min_uV <= rdev->desc->min_uV && rdev->desc->min_uV <= max_uV)
+		if (min_uV <= rdev->desc->min_uV &&
+		    rdev->desc->min_uV <= max_uV)
 			return 0;
 		else
 			return -EINVAL;
@@ -2389,7 +2417,7 @@ static int _regulator_do_set_voltage(struct regulator_dev *rdev,
 		if (ret >= 0) {
 			if (rdev->desc->ops->list_voltage)
 				best_val = rdev->desc->ops->list_voltage(rdev,
-									 selector);
+								selector);
 			else
 				best_val = _regulator_get_voltage(rdev);
 		}
@@ -2502,7 +2530,7 @@ int regulator_set_voltage(struct regulator *regulator, int min_uV, int max_uV)
 	ret = regulator_check_voltage(rdev, &min_uV, &max_uV);
 	if (ret < 0)
 		goto out;
-	
+
 	/* restore original values in case of error */
 	old_min_uV = regulator->min_uV;
 	old_max_uV = regulator->max_uV;
@@ -2516,14 +2544,18 @@ int regulator_set_voltage(struct regulator *regulator, int min_uV, int max_uV)
 	ret = _regulator_do_set_voltage(rdev, min_uV, max_uV);
 	if (ret < 0)
 		goto out2;
-	
+
 out:
 	mutex_unlock(&rdev->mutex);
+    if(ret < 0) pr_debug("set voltage: %s, min=%d, max=%d, ret=%d\n", regulator->supply_name, min_uV, max_uV, ret);
 	return ret;
 out2:
 	regulator->min_uV = old_min_uV;
 	regulator->max_uV = old_max_uV;
 	mutex_unlock(&rdev->mutex);
+	if(ret) pr_debug("set voltage: %s, min=%d, max=%d, ret=%d\n",
+		 regulator->supply_name,
+		 min_uV, max_uV, ret);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(regulator_set_voltage);
@@ -2779,6 +2811,85 @@ int regulator_get_current_limit(struct regulator *regulator)
 	return _regulator_get_current_limit(regulator->rdev);
 }
 EXPORT_SYMBOL_GPL(regulator_get_current_limit);
+
+/**
+ * regulator_enable_ext_ctrl - enable the external control of the output voltage
+ * @regulator: regulator source
+ * If the external control is disabled the output voltage is defined by
+ * hardware.
+ * If the external control gets enabled the output voltage can be changed by
+ * software to meet operation demands.
+ *
+ */
+int regulator_enable_ext_ctrl(struct regulator *regulator)
+{
+	struct regulator_dev *rdev = regulator->rdev;
+	int ret;
+
+	mutex_lock(&rdev->mutex);
+
+	/* sanity check */
+	if (!rdev->desc->ops->enable_ext_ctrl) {
+		ret = -EINVAL;
+		goto out;
+	}
+
+	ret = rdev->desc->ops->enable_ext_ctrl(rdev);
+out:
+	mutex_unlock(&rdev->mutex);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(regulator_enable_ext_ctrl);
+
+/**
+ * regulator_enable_ext_ctrl - enable the external control of the output voltage
+ * @regulator: regulator source
+ * If the external control is disabled the output voltage is defined by
+ * hardware.
+ * If the external control gets enabled the output voltage can be changed by
+ * software to meet operation demands.
+ *
+ */
+int regulator_disable_ext_ctrl(struct regulator *regulator)
+{
+	struct regulator_dev *rdev = regulator->rdev;
+	int ret;
+
+	mutex_lock(&rdev->mutex);
+
+	/* sanity check */
+	if (!rdev->desc->ops->disable_ext_ctrl) {
+		ret = -EINVAL;
+		goto out;
+	}
+
+	ret = rdev->desc->ops->disable_ext_ctrl(rdev);
+out:
+	mutex_unlock(&rdev->mutex);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(regulator_disable_ext_ctrl);
+
+int regulator_get_ext_ctrl(struct regulator *regulator)
+{
+	struct regulator_dev *rdev = regulator->rdev;
+	int ret;
+
+	mutex_lock(&rdev->mutex);
+
+	/* sanity check */
+	if (!rdev->desc->ops->get_ext_ctrl) {
+		ret = -EINVAL;
+		goto out;
+	}
+
+	ret = rdev->desc->ops->get_ext_ctrl(rdev);
+out:
+	mutex_unlock(&rdev->mutex);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(regulator_get_ext_ctrl);
+
 
 /**
  * regulator_set_mode - set regulator operating mode
@@ -3420,6 +3531,11 @@ static int add_regulator_attributes(struct regulator_dev *rdev)
 		if (status < 0)
 			return status;
 	}
+	if (ops->get_ext_ctrl) {
+		status = device_create_file(dev, &dev_attr_extctrl);
+		if (status < 0)
+			return status;
+	}
 	if (ops->get_bypass) {
 		status = device_create_file(dev, &dev_attr_bypass);
 		if (status < 0)
@@ -4009,9 +4125,9 @@ static int __init regulator_init_complete(void)
 			 * goes wrong. */
 			rdev_info(rdev, "disabling\n");
 			ret = _regulator_do_disable(rdev);
-			if (ret != 0) {
+			if (ret != 0)
 				rdev_err(rdev, "couldn't disable: %d\n", ret);
-			}
+
 		} else {
 			/* The intention is that in future we will
 			 * assume that full constraints are provided

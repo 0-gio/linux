@@ -83,6 +83,11 @@ struct led_classdev {
 	/* true if activated - deactivate routine uses it to do cleanup */
 	bool			activated;
 #endif
+#ifdef CONFIG_SOC_GRX500
+	void (*blink_src_set)(struct led_classdev *led_cdev,
+	char *);
+	char* (*blink_src_get)(struct led_classdev *led_cdev);
+#endif
 };
 
 extern int led_classdev_register(struct device *parent,

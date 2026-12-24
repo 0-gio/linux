@@ -44,6 +44,10 @@
 #include <linux/uaccess.h>
 #include <linux/moduleparam.h>
 #include <linux/jiffies.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <linux/avm_debug.h>
+#include <asm/yield_context.h>
+#endif
 
 #include <asm/ptrace.h>
 #include <asm/irq_regs.h>
@@ -157,6 +161,19 @@ static struct sysrq_key_op sysrq_reboot_op = {
 	.enable_mask	= SYSRQ_ENABLE_BOOT,
 };
 
+#if defined(CONFIG_AVM_ENHANCED)
+static void sysrq_handle_avm_printk(int key){
+	avm_debug_disable_avm_printk();
+}
+
+static struct sysrq_key_op sysrq_avm_op = {
+	.handler	= sysrq_handle_avm_printk,
+	.help_msg	= "disable avm printk buffer(a)",
+	.action_msg	= "Standard printk",
+	.enable_mask	= SYSRQ_ENABLE_LOG,
+};
+#endif
+
 static void sysrq_handle_sync(int key)
 {
 	emergency_sync();
@@ -254,13 +271,34 @@ static struct sysrq_key_op sysrq_showallcpus_op = {
 	.enable_mask	= SYSRQ_ENABLE_DUMP,
 };
 #endif
+#if defined(CONFIG_AVM_IPI_YIELD)
+static DEFINE_SPINLOCK(reg_lock);
+static void per_cpu_sysrq_handle_showregs(void *dummy __maybe_unused) {
+	struct pt_regs *regs = get_irq_regs();
+	if (regs) {
+        spin_lock(&reg_lock);
+		show_regs(regs);
+        perf_event_print_debug();
+        spin_unlock(&reg_lock);
+    }
+}
+#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 
-static void sysrq_handle_showregs(int key)
-{
+static void sysrq_handle_showregs(int key) {
 	struct pt_regs *regs = get_irq_regs();
 	if (regs)
 		show_regs(regs);
 	perf_event_print_debug();
+#if defined(CONFIG_AVM_IPI_YIELD)
+    {
+        int cpu;
+        for_each_online_cpu(cpu) {
+            if(cpu != smp_processor_id()) {
+                yield_call(cpu, per_cpu_sysrq_handle_showregs, NULL);
+            }
+        }
+    }
+#endif/*--- #if defined(CONFIG_AVM_IPI_YIELD) ---*/
 }
 static struct sysrq_key_op sysrq_showregs_op = {
 	.handler	= sysrq_handle_showregs,
@@ -419,12 +457,9 @@ static struct sysrq_key_op *sysrq_key_table[36] = {
 	&sysrq_loglevel_op,		/* 7 */
 	&sysrq_loglevel_op,		/* 8 */
 	&sysrq_loglevel_op,		/* 9 */
-
-	/*
-	 * a: Don't use for system provided sysrqs, it is handled specially on
-	 * sparc and will never arrive.
-	 */
-	NULL,				/* a */
+#if defined(CONFIG_AVM_ENHANCED)
+	&sysrq_avm_op,			/* a */
+#endif
 	&sysrq_reboot_op,		/* b */
 	&sysrq_crash_op,		/* c & ibm_emac driver debug */
 	&sysrq_showlocks_op,		/* d */

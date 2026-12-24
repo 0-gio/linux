@@ -139,6 +139,11 @@ static void mroute_netlink_event(struct mr_table *mrt, struct mfc_cache *mfc,
 static void mroute_clean_tables(struct mr_table *mrt, bool all);
 static void ipmr_expire_process(unsigned long arg);
 
+#ifdef CONFIG_LANTIQ_MCAST_HELPER_MODULE
+void (*five_tuple_info_ptr)(struct sk_buff *skb, char iface_name[20]) = NULL;
+EXPORT_SYMBOL(five_tuple_info_ptr);
+#endif
+
 #ifdef CONFIG_IP_MROUTE_MULTIPLE_TABLES
 #define ipmr_for_each_table(mrt, net) \
 	list_for_each_entry_rcu(mrt, &net->ipv4.mr_tables, list)
@@ -184,6 +189,7 @@ static int ipmr_rule_action(struct fib_rule *rule, struct flowi *flp,
 	case FR_ACT_UNREACHABLE:
 		return -ENETUNREACH;
 	case FR_ACT_PROHIBIT:
+	case FR_ACT_FAILED_POLICY:
 		return -EACCES;
 	case FR_ACT_BLACKHOLE:
 	default:
@@ -497,7 +503,7 @@ static struct net_device *ipmr_reg_vif(struct net *net, struct mr_table *mrt)
 	if (mrt->id == RT_TABLE_DEFAULT)
 		sprintf(name, "pimreg");
 	else
-		sprintf(name, "pimreg%u", mrt->id);
+		snprintf(name, sizeof(name), "pimreg%u", mrt->id);
 
 	dev = alloc_netdev(0, name, reg_vif_setup);
 
@@ -628,6 +634,10 @@ static void ipmr_destroy_unres(struct mr_table *mrt, struct mfc_cache *c)
 	while ((skb = skb_dequeue(&c->mfc_un.unres.unresolved))) {
 		if (ip_hdr(skb)->version == 0) {
 			struct nlmsghdr *nlh = (struct nlmsghdr *)skb_pull(skb, sizeof(struct iphdr));
+			if(nlh == NULL) {
+				kfree_skb(skb);
+				continue;
+			}
 			nlh->nlmsg_type = NLMSG_ERROR;
 			nlh->nlmsg_len = nlmsg_msg_size(sizeof(struct nlmsgerr));
 			skb_trim(skb, nlh->nlmsg_len);
@@ -635,7 +645,7 @@ static void ipmr_destroy_unres(struct mr_table *mrt, struct mfc_cache *c)
 			e->error = -ETIMEDOUT;
 			memset(&e->msg, 0, sizeof(e->msg));
 
-			rtnl_unicast(skb, net, NETLINK_CB(skb).portid);
+			rtnl_unicast(skb, net, nlh->nlmsg_pid);
 		} else {
 			kfree_skb(skb);
 		}
@@ -914,6 +924,10 @@ static void ipmr_cache_resolve(struct net *net, struct mr_table *mrt,
 	while ((skb = __skb_dequeue(&uc->mfc_un.unres.unresolved))) {
 		if (ip_hdr(skb)->version == 0) {
 			struct nlmsghdr *nlh = (struct nlmsghdr *)skb_pull(skb, sizeof(struct iphdr));
+			if(nlh == NULL) {
+				kfree_skb(skb);
+				continue;
+			}
 
 			if (__ipmr_fill_mroute(mrt, skb, c, nlmsg_data(nlh)) > 0) {
 				nlh->nlmsg_len = skb_tail_pointer(skb) -
@@ -927,7 +941,7 @@ static void ipmr_cache_resolve(struct net *net, struct mr_table *mrt,
 				memset(&e->msg, 0, sizeof(e->msg));
 			}
 
-			rtnl_unicast(skb, net, NETLINK_CB(skb).portid);
+			rtnl_unicast(skb, net, nlh->nlmsg_pid);
 		} else {
 			ip_mr_forward(net, mrt, skb, c, 0);
 		}
@@ -983,6 +997,13 @@ static int ipmr_cache_report(struct mr_table *mrt,
 #endif
 	{
 
+#ifdef CONFIG_LANTIQ_MCAST_HELPER_MODULE
+	/* Send five tuple info to mcast helper */
+	if(ip_hdr(pkt)->protocol == 17)
+		if(five_tuple_info_ptr != NULL)
+			five_tuple_info_ptr(pkt, mrt->vif_table[vifi].dev->name);
+#endif
+	
 	/* Copy the IP header */
 
 	skb->network_header = skb->tail;
@@ -1016,7 +1037,6 @@ static int ipmr_cache_report(struct mr_table *mrt,
 	ret = sock_queue_rcv_skb(mroute_sk, skb);
 	rcu_read_unlock();
 	if (ret < 0) {
-		net_warn_ratelimited("mroute: pending queue full, dropping entries\n");
 		kfree_skb(skb);
 	}
 

@@ -48,7 +48,7 @@ config CPU_FREQ_STAT_DETAILS
 choice
 	prompt "Default CPUFreq governor"
 	default CPU_FREQ_DEFAULT_GOV_USERSPACE if ARM_SA1100_CPUFREQ || ARM_SA1110_CPUFREQ
-	default CPU_FREQ_DEFAULT_GOV_PERFORMANCE
+	default CPU_FREQ_DEFAULT_GOV_USERSPACE
 	help
 	  This option sets which CPUFreq governor shall be loaded at
 	  startup. If in doubt, select 'performance'.
@@ -102,6 +102,18 @@ config CPU_FREQ_DEFAULT_GOV_CONSERVATIVE
 	  Be aware that not all cpufreq drivers support the conservative
 	  governor. If unsure have a look at the help section of the
 	  driver. Fallback governor will be the performance governor.
+
+config CPU_FREQ_DEFAULT_GOV_LANTIQGOV
+	bool "lantiqgov"
+	select CPU_FREQ_GOV_LANTIQGOV
+	select CPU_FREQ_GOV_USERSPACE
+	help
+	  Use the CPUFreq governor 'lantiqgov' as default. This allows
+	  you to get a dynamic frequency capable system by simply
+	  loading your cpufreq low-level hardware driver.
+	  This Lantiq specific governor is based on the 'conservative' governor
+	  with the exception that the frequency steps are defined by the given
+	  frequency table. Fallback governor will be the userspace governor.
 endchoice
 
 config CPU_FREQ_GOV_PERFORMANCE
@@ -184,6 +196,21 @@ config CPU_FREQ_GOV_CONSERVATIVE
 
 	  If in doubt, say N.
 
+config CPU_FREQ_GOV_LANTIQGOV
+	tristate "'lantiqgov' cpufreq governor"
+	depends on CPU_FREQ
+	select CPU_FREQ_GOV_COMMON
+	help
+	  'lantiqgov' - this driver is rather similar to the 'conservative'
+	  governor. The difference is its optimisation on the increase/decrease
+	  steps in case of a given frequency table. Lantiq SoC's can only be
+	  scaled in fix frequency steps. If a request for an increase/decrease 
+	  of the CPU clock rate is detected, this governor fetch the next higher
+	  or next lower value from the table to set the new frequency according to
+	  this table entry.
+
+	  If in doubt, say N.
+
 config GENERIC_CPUFREQ_CPU0
 	tristate "Generic CPU0 cpufreq driver"
 	depends on HAVE_CLK && REGULATOR && PM_OPP && OF
@@ -240,6 +267,7 @@ depends on MIPS
 
 config LOONGSON2_CPUFREQ
 	tristate "Loongson2 CPUFreq Driver"
+	depends on MIPS_EXTERNAL_TIMER
 	select CPU_FREQ_TABLE
 	help
 	  This option adds a CPUFreq driver for loongson processors which
@@ -250,6 +278,47 @@ config LOONGSON2_CPUFREQ
 	  For details, take a look at <file:Documentation/cpu-freq/>.
 
 	  If in doubt, say N.
+
+config LTQ_CPUFREQ
+	tristate "Lantiq SoC CPUFreq Driver"
+	select LTQ_PPA_COC_SUPPORT
+	select LTQ_DATAPATH_CPUFREQ
+	select XRX500_ETH_DRV_COC_SUPPORT
+	help
+	  This option adds a CPUFreq driver for Lantiq SoC's which
+	  support software configurable cpu frequency scaling.
+
+	  If in doubt, say N.
+
+config LTQ_CPUFREQ_DEBUG
+	tristate "Enable debug messages for Lantiq Frequency Driver"
+	depends on LTQ_CPUFREQ
+	default n
+	help
+	  This option enables debug ability to the CPUFreq driver for
+	  Lantiq SoC's. Further message control can be done via sysfs:
+	  /sys/module/ltq_cpufreq/parameters/ltq_cpufreq_debug
+	  add 1 for INFO, 2 for FUNCtrace, and 4 for DEBUG.
+	  Combination is valid, e.g. add 7 to enable all three."
+
+config LTQ_CPU_FREQ
+	tristate "Enable the sub system support for frequency scaling"
+	depends on LTQ_CPUFREQ
+	default y
+	help
+	  This option enables the lantiq sub system support for
+		frequency scaling (register to cpufreq, get notification).
+		Necessary because of clock dependencies.
+
+config LTQ_CPUFREQ_DVS
+	tristate "Enable support for Dynamic Voltage Scaling"
+	depends on LTQ_CPUFREQ
+	default n
+	help
+	  This option enables the lantiq sub system support for
+		DVS to adapt the digital core voltage according to the current
+		frequency. For any defined cpu scaling frequencies a corresponding
+		core voltage value will be set to reduce power consumption.
 
 endmenu
 
