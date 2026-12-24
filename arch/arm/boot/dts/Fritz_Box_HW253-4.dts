@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include <arm64/qcom/Fritz_Box_HW253.dts>
+
+/ {
+	model = "AVM FRITZ!Repeater 6000";
+
+	avm-hw-revision{
+		compatible = "avm,avm_hw_revision";
+		revision = "253";
+		subrevision = "4";
+	};
+
+	avm-portinfo {
+		p1 {
+			ifname = "eth0";
+			case_label = "LAN1";
+			description = "qca8081_2.5G_m28";
+		};
+
+		p2 {
+			ifname = "eth1";
+			case_label = "LAN2";
+			description = "qca8072_1G_p4";
+		};
+	};
+
+	avm-hui {
+		compatible = "avm,hui";
+		pinctrl-0 = <&button_pins>;
+		pinctrl-names = "default";
+
+		colors {
+			normal = <0x07>, <0x0B>, <0x0>;
+			warn = <0x0F>, <0x05>, <0x0>;
+			error = <0x16>, <0x0>, <0x0>;
+		};
+
+		repeater-connect {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&tlmm 46 GPIO_ACTIVE_LOW>;
+		};
+	};
+};
+
+&spi_0 { /* BLSP1 QUP1 */
+	pinctrl-0 = <&spi_0_pins>;
+	pinctrl-names = "default";
+	cs-select = <0>;
+	status = "okay";
+
+	avm-hui-lc882x@0 {
+		compatible = "avm,hui-generic-lc882x";
+		spi-max-frequency = <400000>;
+		reg = <0>;
+
+		repeater-one-fr3000 {
+			brightness-range = <25>, <127>;
+			index = <1>;
+			dimmable;
+		};
+
+		repeater-rssi-color {
+			brightness-range = <25>, <127>;
+			index = <0>;
+			dimmable;
+		};
+	};
+};
+
+&mdio {
+	phy0: ethernet-phy@0 {
+		reg = <3>;
+	};
+	phy1: ethernet-phy@1 {
+		reg = <4>;
+	};
+	phy2: ethernet-phy@2 {
+		reg = <28>;
+	};
+};
+
+&ess_switch {
+	/delete-property/switch_mac_mode;
+	switch_mac_mode = <0x0>;
+
+	/* The F!R6000 only uses one of the two-port Malibu's two ports. We
+	 * still need to declare both PHY ports in the switch_lan_bmp:
+	 *
+	 * The Malibu integration in the SSDK (malibu_phy.c) does some
+	 * calculations with the MDIO addresses to communicate with all ports on
+	 * the Malibu variants (two and five port). For these calculations to
+	 * work correctly, all available ports of the PHY must be set in the
+	 * switch_lan_bmp. See malibu_phy_hw_init() in the SSDK for details.
+	 */
+	/delete-property/switch_lan_bmp;
+	switch_lan_bmp = <0x70>;
+};
+
+&dp1 {
+	/delete-property/qcom,id;
+	qcom,id = <4>;
+	qcom,phy-mdio-addr = <3>;
+	macname = "macb";
+};
