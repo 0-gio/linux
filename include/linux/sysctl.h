@@ -20,7 +20,6 @@
 
 #include <linux/kernel.h>
 #include <linux/types.h>
-#include <linux/list.h>
 #include <linux/compiler.h>
 
 struct file;
@@ -351,6 +350,7 @@ enum
 	NET_TCP_BIC_BETA=108,
 	NET_IPV4_ICMP_ERRORS_USE_INBOUND_IFADDR=109,
 	NET_TCP_CONG_CONTROL=110,
+	NET_IPV4_IGMP_TOS=111,
 };
 
 enum {
@@ -788,6 +788,8 @@ enum
 };
 
 #ifdef __KERNEL__
+
+#include <linux/list.h>
 
 extern void sysctl_init(void);
 
