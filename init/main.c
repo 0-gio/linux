@@ -934,6 +934,12 @@ static void __init print_unknown_bootoptions(void)
 	memblock_free_ptr(unknown_options, len);
 }
 
+static void avm_reset_console(void)
+{
+	if (IS_ENABLED(CONFIG_AVM_KERNEL))
+		pr_err("\e[mWelcome to the AVM F!OS Linux kernel!\n");
+}
+
 asmlinkage __visible void __init __no_sanitize_address start_kernel(void)
 {
 	char *command_line;
@@ -944,6 +950,7 @@ asmlinkage __visible void __init __no_sanitize_address start_kernel(void)
 	debug_objects_early_init();
 	init_vmlinux_build_id();
 
+	avm_reset_console();
 	cgroup_init_early();
 
 	local_irq_disable();

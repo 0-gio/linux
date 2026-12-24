@@ -65,6 +65,7 @@ obj-$(CONFIG_SMP) += smp.o
 ifneq ($(CONFIG_SMP),y)
 obj-y += up.o
 endif
+obj-$(CONFIG_AVM_RTE) += rte/
 obj-$(CONFIG_UID16) += uid16.o
 obj-$(CONFIG_MODULES) += module.o
 obj-$(CONFIG_MODULE_SIG) += module_signing.o
@@ -140,6 +141,8 @@ KCSAN_SANITIZE_stackleak.o := n
 KCOV_INSTRUMENT_stackleak.o := n
 
 obj-$(CONFIG_SCF_TORTURE_TEST) += scftorture.o
+
+obj-$(CONFIG_HW_MUTEXES) += hwmutex.o
 
 $(obj)/configs.o: $(obj)/config_data.gz
 

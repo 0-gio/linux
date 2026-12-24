@@ -267,6 +267,19 @@ config NET_SCH_CODEL
 
 	  If unsure, say N.
 
+config NET_SCH_LLQ
+	tristate "LLQ Queue (CBWFQ with strict priorities)"
+	depends on NET_SCHED
+	depends on AVM_ENHANCED
+	help
+	  If you say Y here, you will be able to schedule packets
+	  with strict priorities and weight.
+	  (Class-Bases Weighted Fair Queuing with strict priorities)
+	  If unsure, say Y.
+
+	  To compile this code as a module, choose M here: the
+	  module will be called sch_llq.
+
 config NET_SCH_FQ_CODEL
 	tristate "Fair Queue Controlled Delay AQM (FQ_CODEL)"
 	help

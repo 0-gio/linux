@@ -1,4 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #ifndef _LINUX_PANIC_H
 #define _LINUX_PANIC_H
 
@@ -8,8 +14,16 @@
 struct pt_regs;
 
 extern long (*panic_blink)(int state);
+
+#ifdef CONFIG_FULL_PANIC
 __printf(1, 2)
 void panic(const char *fmt, ...) __noreturn __cold;
+#else
+#define panic(fmt, ...) tiny_panic(0, ## __VA_ARGS__)
+void tiny_panic(int a, ...)
+	__noreturn __cold;
+#endif
+
 void nmi_panic(struct pt_regs *regs, const char *msg);
 void check_panic_on_warn(const char *origin);
 extern void oops_enter(void);

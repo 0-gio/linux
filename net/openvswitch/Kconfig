@@ -3,6 +3,9 @@
 # Open vSwitch
 #
 
+# Includes MaxLinear's changes dated: 2022, 2023.
+# Changed portions - Copyright 2022-2023, MaxLinear, Inc.
+
 config OPENVSWITCH
 	tristate "Open vSwitch"
 	depends on INET
@@ -70,5 +73,15 @@ config OPENVSWITCH_GENEVE
 	default OPENVSWITCH
 	help
 	  If you say Y here, then the Open vSwitch will be able create geneve vport.
+
+	  Say N to exclude this support and reduce the binary size.
+
+config OPENVSWITCH_BRCOMPAT
+	bool "Open vSwitch brcompat support"
+	depends on OPENVSWITCH
+	default n
+	help
+	  If you say Y here, then the Open vSwitch will be able to interact with
+	  brcompat kernel module.
 
 	  Say N to exclude this support and reduce the binary size.

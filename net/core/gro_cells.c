@@ -3,6 +3,7 @@
 #include <linux/slab.h>
 #include <linux/netdevice.h>
 #include <net/gro_cells.h>
+#include <avm/pa/avm_pa.h>
 
 struct gro_cell {
 	struct sk_buff_head	napi_skbs;
@@ -19,7 +20,8 @@ int gro_cells_receive(struct gro_cells *gcells, struct sk_buff *skb)
 	if (unlikely(!(dev->flags & IFF_UP)))
 		goto drop;
 
-	if (!gcells->cells || skb_cloned(skb) || netif_elide_gro(dev)) {
+	if (!gcells->cells || skb_cloned(skb) || netif_elide_gro(dev) ||
+	    avm_pa_dev_elide_gro(AVM_PA_DEVINFO(dev), skb)) {
 		res = netif_rx(skb);
 		goto unlock;
 	}

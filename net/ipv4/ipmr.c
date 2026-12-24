@@ -1084,7 +1084,6 @@ static int ipmr_cache_report(struct mr_table *mrt,
 	ret = sock_queue_rcv_skb(mroute_sk, skb);
 	rcu_read_unlock();
 	if (ret < 0) {
-		net_warn_ratelimited("mroute: pending queue full, dropping entries\n");
 		kfree_skb(skb);
 	}
 
@@ -1239,6 +1238,7 @@ static int ipmr_mfc_add(struct net *net, struct mr_table *mrt,
 		return ret;
 	}
 	list_add_tail_rcu(&c->_c.list, &mrt->mfc_cache_list);
+
 	/* Check to see if we resolved a queued list. If so we
 	 * need to send on the frames and tidy up.
 	 */
