@@ -409,6 +409,10 @@ static int ip6_forward_proxy_check(struct sk_buff *skb)
 
 static inline int ip6_forward_finish(struct sk_buff *skb)
 {
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    skb->pp_packet_info.ti_pp_flags |= TI_PPM_SESSION_ROUTED;
+#endif
+
 	return dst_output(skb);
 }
 

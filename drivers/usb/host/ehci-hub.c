@@ -30,6 +30,10 @@
 
 #define	PORT_WAKE_BITS	(PORT_WKOC_E|PORT_WKDISC_E|PORT_WKCONN_E)
 
+#ifdef CONFIG_AVM_POWERMETER
+#include <linux/avm_power.h>
+#endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+
 #ifdef	CONFIG_PM
 
 static int ehci_hub_control(
@@ -442,6 +446,11 @@ ehci_hub_status_data (struct usb_hcd *hcd, char *buf)
 	int		ports, i, retval = 1;
 	unsigned long	flags;
 
+#   ifdef CONFIG_AVM_POWERMETER
+	static unsigned short sOldPower = -1;
+	unsigned short NewPower = 0;
+#   endif  /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+
 	/* if !USB_SUSPEND, root hub timers won't get shut down ... */
 	if (!HC_IS_RUNNING(hcd->state))
 		return 0;
@@ -489,7 +498,24 @@ ehci_hub_status_data (struct usb_hcd *hcd, char *buf)
 			    buf [1] |= 1 << (i - 7);
 			status = STS_PCD;
 		}
+#       ifdef CONFIG_AVM_POWERMETER
+		{
+			struct usb_device *childdev = hcd->self.root_hub->children[i];
+			if (childdev != NULL) {
+				NewPower += (childdev->actconfig != NULL)
+								? 2 * childdev->actconfig->desc.bMaxPower
+								: 100;/* default: 100 mA*/
+			}
+		}
+#       endif  /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 	}
+#   ifdef CONFIG_AVM_POWERMETER
+	if (sOldPower != NewPower) {
+		sOldPower = NewPower;
+		//printk (KERN_ERR "EHCI: AVM Powermeter changed to %u mA\n",NewPower);
+		PowerManagmentRessourceInfo(powerdevice_usb_host, NewPower);
+		}
+#   endif  /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 	/* FIXME autosuspend idle root hubs */
 	spin_unlock_irqrestore (&ehci->lock, flags);
 	return status ? retval : 0;
@@ -727,6 +753,43 @@ static int ehci_hub_control (
 				goto error;
 			}
 
+#ifdef CONFIG_FUSIV_VX180
+			/* == AVM/WK 200110316 ported from AVM kernel 2.6.19 ==
+			* Workaround for Ikanos VX180. Phy reinit avoids PEC
+			* Will retry USB reset or default to OHCI companion (PORT_OWNER flag)
+			*/
+			if (temp & PORT_PEC) {
+				int val = *((int *)0xb90000dc);
+				
+				temp = ehci_readl (ehci, status_reg);
+				ehci_err (ehci, "AVM EHCI PEC Recovery for port %d, val %x\n", (wIndex + 1), temp);
+
+				/* Reinit Phy Port */
+				val &= ~((wIndex == 0) ? 0x00000002: 0x00000004);
+				*((int *)0xb90000dc) = val;
+				msleep(5);
+
+				val |= ((wIndex == 0) ?  0x00000010: 0x00000020);
+				*((int *)0xb90000dc) = val;
+				msleep(50);
+
+				val &= ~((wIndex == 0) ? 0x00000010: 0x00000020);
+				*((int *)0xb90000dc) = val;
+				msleep(50);
+
+				val |= ((wIndex == 0) ?  0x00000002: 0x00000004);
+				*((int *)0xb90000dc) = val;
+				msleep(5);
+
+				temp = ehci_readl (ehci, status_reg);
+				ehci_writel(ehci, PORT_PEC| (temp & ~(PORT_RWC_BITS)), status_reg);
+				temp = ehci_readl (ehci, status_reg);
+				ehci_err (ehci, "AVM EHCI PEC Recovery done for port %d, val %x\n", (wIndex + 1), temp);
+
+				/* let's repeat USB reset */
+				goto error;
+			}
+#endif
 			/* see what we found out */
 			temp = check_reset_complete (ehci, wIndex, status_reg,
 					ehci_readl(ehci, status_reg));
