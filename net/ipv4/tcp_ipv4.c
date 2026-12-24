@@ -44,6 +44,10 @@
  *	Alexey Kuznetsov		allow both IPv4 and IPv6 sockets to bind
  *					a single port at the same time.
  */
+/*
+Includes Intel Corporation's changes/modifications dated: [23/3/2015]. 
+Changed/modified portions - Copyright © [2015], Intel Corporation. 
+*/
 
 #define pr_fmt(fmt) "TCP: " fmt
 

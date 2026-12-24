@@ -14,6 +14,11 @@
  *	Mitsuru KANDA @USAGI and
  *	YOSHIFUJI Hideaki @USAGI: Remove ipv6_parse_exthdrs().
  */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2014, 2018.
+ * Changed/modified portions - Copyright (c) 2014-2018, Intel Corporation.
+ */
+
 
 #include <linux/errno.h>
 #include <linux/types.h>
@@ -275,6 +280,19 @@ static struct sk_buff *ip6_rcv_core(struct sk_buff *skb, struct net_device *dev,
 		}
 	}
 
+#ifdef CONFIG_INTEL_NS_DEVICE_FILTER
+/* filter neighbour solicit packets not targeted to the device*/
+    if (hdr->nexthdr == IPPROTO_ICMPV6)
+    {
+        struct icmp6hdr *icmpv6_hdr;
+        icmpv6_hdr = icmp6_hdr(skb);
+        if (icmpv6_hdr->icmp6_type == NDISC_NEIGHBOUR_SOLICITATION)
+        {
+			if (intel_ns_handler (skb->dev,&(hdr->daddr),IFA_F_TENTATIVE) == 0)
+				goto drop; 	 
+        }
+    }
+#endif
 	rcu_read_unlock();
 
 	/* Must drop socket now because of tproxy. */
