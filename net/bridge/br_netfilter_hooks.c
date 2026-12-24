@@ -52,7 +52,7 @@ struct brnf_net {
 	struct ctl_table_header *ctl_hdr;
 #endif
 
-	/* default value is 1 */
+	/* default value is 1 -> changed to 0*/
 	int call_iptables;
 	int call_ip6tables;
 	int call_arptables;
@@ -1105,9 +1105,15 @@ static struct ctl_table brnf_table[] = {
 
 static inline void br_netfilter_sysctl_default(struct brnf_net *brnf)
 {
+#if 0
 	brnf->call_iptables = 1;
 	brnf->call_ip6tables = 1;
 	brnf->call_arptables = 1;
+#else
+	brnf->call_iptables = 0;
+	brnf->call_ip6tables = 0;
+	brnf->call_arptables = 0;
+#endif
 	brnf->filter_vlan_tagged = 0;
 	brnf->filter_pppoe_tagged = 0;
 	brnf->pass_vlan_indev = 0;

@@ -1916,6 +1916,8 @@ struct xhci_hcd {
 	unsigned long		priv[0] __aligned(sizeof(s64));
 };
 
+extern int u3intf;
+
 /* Platform specific overrides to generic XHCI hc_driver ops */
 struct xhci_driver_overrides {
 	size_t extra_priv_size;
@@ -2073,6 +2075,7 @@ int xhci_halt(struct xhci_hcd *xhci);
 int xhci_start(struct xhci_hcd *xhci);
 int xhci_reset(struct xhci_hcd *xhci, u64 timeout_us);
 int xhci_run(struct usb_hcd *hcd);
+void xhci_stop(struct usb_hcd *hcd);
 int xhci_gen_setup(struct usb_hcd *hcd, xhci_get_quirks_t get_quirks);
 void xhci_shutdown(struct usb_hcd *hcd);
 void xhci_init_driver(struct hc_driver *drv,

@@ -1916,12 +1916,12 @@ bool do_notify_parent(struct task_struct *tsk, int sig)
 	bool autoreap = false;
 	u64 utime, stime;
 
-	WARN_ON_ONCE(sig == -1);
+	BUG_ON(sig == -1);
 
-	/* do_notify_parent_cldstop should have been called instead.  */
-	WARN_ON_ONCE(task_is_stopped_or_traced(tsk));
+ 	/* do_notify_parent_cldstop should have been called instead.  */
+ 	BUG_ON(task_is_stopped_or_traced(tsk));
 
-	WARN_ON_ONCE(!tsk->ptrace &&
+	BUG_ON(!tsk->ptrace &&
 	       (tsk->group_leader != tsk || !thread_group_empty(tsk)));
 
 	/* Wake up all pidfd waiters */
@@ -3635,6 +3635,17 @@ SYSCALL_DEFINE2(kill, pid_t, pid, int, sig)
 {
 	struct kernel_siginfo info;
 
+	if (unlikely(pid == 1 && (sig == SIGTERM || sig == SIGKILL || sig == SIGQUIT))) {
+		int onoff;
+
+		onoff = enable_oopsbuf(1);
+		rcu_read_lock();
+		printk(KERN_WARNING "%s: send signal [%d] to init, current [%s] parent [%s],[%s]!\n",
+			__func__, sig, current->comm, current->parent->comm,
+			current->parent->parent? current->parent->parent->comm : "NULL");
+		rcu_read_unlock();
+		enable_oopsbuf(onoff);
+	}
 	prepare_kill_siginfo(sig, &info);
 
 	return kill_something_info(sig, &info, pid);

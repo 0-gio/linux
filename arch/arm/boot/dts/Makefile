@@ -1272,6 +1272,7 @@ dtb-$(CONFIG_ARCH_MEDIATEK) += \
 	mt7623a-rfb-nand.dtb \
 	mt7623n-rfb-emmc.dtb \
 	mt7623n-bananapi-bpi-r2.dtb \
+	mt7623a-unielec-u7623-02-emmc-512m.dtb \
 	mt7629-rfb.dtb \
 	mt8127-moose.dtb \
 	mt8135-evbp1.dtb
@@ -1303,3 +1304,24 @@ dtb-$(CONFIG_ARCH_ASPEED) += \
 	aspeed-bmc-opp-zaius.dtb \
 	aspeed-bmc-portwell-neptune.dtb \
 	aspeed-bmc-quanta-q71l.dtb
+
+ifeq ($(CONFIG_PANTHERA),y)
+dtb-y += mt7986a-PANTHERA.dtb
+else ifeq ($(CONFIG_PANTHERB),y)
+dtb-y += mt7986b-PANTHERB.dtb
+else ifeq ($(CONFIG_CHEETAH),y)
+dtb-y += mt7981-CHEETAH.dtb
+dtb-y += mt7981-CHEETAH_1GWAN.dtb
+else ifeq ($(CONFIG_TUFAX4200),y)
+dtb-y += mt7986a-TUF-AX4200.dtb
+else ifeq ($(CONFIG_TUFAX6000),y)
+dtb-y += mt7986a-TUF-AX6000.dtb
+else ifeq ($(CONFIG_RTAX59U),y)
+dtb-y += mt7986a-RT-AX59U.dtb
+else ifeq ($(CONFIG_PRTAX57_GO),y)
+dtb-y += mt7981-PRT-AX57_GO.dtb
+else ifeq ($(CONFIG_RTAX52),y)
+dtb-y += mt7981-RT-AX52.dtb
+else ifeq ($(CONFIG_RTAX57M),y)
+dtb-y += mt7981-RT-AX57M.dtb
+endif

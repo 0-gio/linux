@@ -135,8 +135,9 @@ static int deliver_clone(const struct net_bridge_port *prev,
  *
  * Should be called with rcu_read_lock.
  */
-void br_forward(const struct net_bridge_port *to,
-		struct sk_buff *skb, bool local_rcv, bool local_orig)
+void _br_forward(const struct net_bridge_port *to,
+		struct sk_buff *skb, bool local_rcv, bool local_orig,
+		bool chk_isolate_mode)
 {
 	if (unlikely(!to))
 		goto out;
@@ -151,7 +152,9 @@ void br_forward(const struct net_bridge_port *to,
 		to = backup_port;
 	}
 
-	if (should_deliver(to, skb)) {
+	if (should_deliver(to, skb)
+	 && (!chk_isolate_mode || !(to->flags & BR_ISOLATE_MODE)))
+	{
 		if (local_rcv)
 			deliver_clone(to, skb, local_orig);
 		else
@@ -163,7 +166,7 @@ out:
 	if (!local_rcv)
 		kfree_skb(skb);
 }
-EXPORT_SYMBOL_GPL(br_forward);
+EXPORT_SYMBOL_GPL(_br_forward);
 
 static struct net_bridge_port *maybe_deliver(
 	struct net_bridge_port *prev, struct net_bridge_port *p,
@@ -189,12 +192,15 @@ out:
 
 /* called under rcu_read_lock */
 void br_flood(struct net_bridge *br, struct sk_buff *skb,
-	      enum br_pkt_type pkt_type, bool local_rcv, bool local_orig)
+	      enum br_pkt_type pkt_type, bool local_rcv, bool local_orig,
+	      bool forward)
 {
 	struct net_bridge_port *prev = NULL;
 	struct net_bridge_port *p;
 
 	list_for_each_entry_rcu(p, &br->port_list, list) {
+		if (forward && (p->flags & BR_ISOLATE_MODE))
+			continue;
 		/* Do not flood unicast traffic to ports that turn it off, nor
 		 * other traffic if flood off, except for traffic we originate
 		 */

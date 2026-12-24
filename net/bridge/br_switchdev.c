@@ -7,6 +7,9 @@
 #include <net/switchdev.h>
 
 #include "br_private.h"
+#if defined(CONFIG_NET_DSA_MT7530)
+extern bool no_dsa_offload;
+#endif
 
 static int br_switchdev_mark_get(struct net_bridge *br, struct net_device *dev)
 {
@@ -35,6 +38,11 @@ int nbp_switchdev_mark_set(struct net_bridge_port *p)
 		return err;
 	}
 
+#if defined(CONFIG_NET_DSA_MT7530)
+	if (no_dsa_offload)
+		p->offload_fwd_mark = 0;
+	else
+#endif
 	p->offload_fwd_mark = br_switchdev_mark_get(p->br, p->dev);
 
 	return 0;
@@ -102,42 +110,27 @@ int br_switchdev_set_port_flag(struct net_bridge_port *p,
 	return 0;
 }
 
-static void
-br_switchdev_fdb_call_notifiers(bool adding, const unsigned char *mac,
-				u16 vid, struct net_device *dev,
-				bool added_by_user, bool offloaded)
-{
-	struct switchdev_notifier_fdb_info info;
-	unsigned long notifier_type;
-
-	info.addr = mac;
-	info.vid = vid;
-	info.added_by_user = added_by_user;
-	info.offloaded = offloaded;
-	notifier_type = adding ? SWITCHDEV_FDB_ADD_TO_DEVICE : SWITCHDEV_FDB_DEL_TO_DEVICE;
-	call_switchdev_notifiers(notifier_type, dev, &info.info, NULL);
-}
-
 void
-br_switchdev_fdb_notify(const struct net_bridge_fdb_entry *fdb, int type)
+br_switchdev_fdb_notify(struct net_bridge *br,
+			const struct net_bridge_fdb_entry *fdb, int type)
 {
-	if (!fdb->dst)
-		return;
+	struct switchdev_notifier_fdb_info info = {
+		.addr = fdb->key.addr.addr,
+		.vid = fdb->key.vlan_id,
+		.added_by_user = fdb->added_by_user,
+		.local = fdb->is_local,
+		.offloaded = fdb->offloaded,
+	};
+	struct net_device *dev = fdb->dst ? fdb->dst->dev : br->dev;
 
 	switch (type) {
 	case RTM_DELNEIGH:
-		br_switchdev_fdb_call_notifiers(false, fdb->key.addr.addr,
-						fdb->key.vlan_id,
-						fdb->dst->dev,
-						fdb->added_by_user,
-						fdb->offloaded);
+		call_switchdev_notifiers(SWITCHDEV_FDB_DEL_TO_DEVICE,
+					 dev, &info.info, NULL);
 		break;
 	case RTM_NEWNEIGH:
-		br_switchdev_fdb_call_notifiers(true, fdb->key.addr.addr,
-						fdb->key.vlan_id,
-						fdb->dst->dev,
-						fdb->added_by_user,
-						fdb->offloaded);
+		call_switchdev_notifiers(SWITCHDEV_FDB_ADD_TO_DEVICE,
+					 dev, &info.info, NULL);
 		break;
 	}
 }
