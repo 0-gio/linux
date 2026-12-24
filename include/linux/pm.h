@@ -544,8 +544,10 @@ struct dev_pm_info {
 	unsigned long		active_jiffies;
 	unsigned long		suspended_jiffies;
 	unsigned long		accounting_timestamp;
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	ktime_t			suspend_time;
 	s64			max_time_suspended_ns;
+#endif
 	struct dev_pm_qos_request *pq_req;
 #endif
 	struct pm_subsys_data	*subsys_data;  /* Owned by the subsystem. */
@@ -667,14 +669,14 @@ extern void pm_generic_complete(struct device *dev);
 #define device_pm_lock() do {} while (0)
 #define device_pm_unlock() do {} while (0)
 
-static inline int dpm_suspend_start(pm_message_t state)
+static inline int dpm_suspend_start(pm_message_t state __maybe_unused)
 {
 	return 0;
 }
 
 #define suspend_report_result(fn, ret)		do {} while (0)
 
-static inline int device_pm_wait_for_dev(struct device *a, struct device *b)
+static inline int device_pm_wait_for_dev(struct device *a __maybe_unused, struct device *b __maybe_unused)
 {
 	return 0;
 }

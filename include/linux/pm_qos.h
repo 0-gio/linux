@@ -103,30 +103,30 @@ void dev_pm_qos_constraints_destroy(struct device *dev);
 int dev_pm_qos_add_ancestor_request(struct device *dev,
 				    struct dev_pm_qos_request *req, s32 value);
 #else
-static inline s32 __dev_pm_qos_read_value(struct device *dev)
+static inline s32 __dev_pm_qos_read_value(struct device *dev __maybe_unused)
 			{ return 0; }
-static inline s32 dev_pm_qos_read_value(struct device *dev)
+static inline s32 dev_pm_qos_read_value(struct device *dev __maybe_unused)
 			{ return 0; }
-static inline int dev_pm_qos_add_request(struct device *dev,
-					 struct dev_pm_qos_request *req,
-					 s32 value)
+static inline int dev_pm_qos_add_request(struct device *dev __maybe_unused,
+					 struct dev_pm_qos_request *req __maybe_unused,
+					 s32 value __maybe_unused)
 			{ return 0; }
-static inline int dev_pm_qos_update_request(struct dev_pm_qos_request *req,
-					    s32 new_value)
+static inline int dev_pm_qos_update_request(struct dev_pm_qos_request *req __maybe_unused,
+					    s32 new_value __maybe_unused)
 			{ return 0; }
-static inline int dev_pm_qos_remove_request(struct dev_pm_qos_request *req)
+static inline int dev_pm_qos_remove_request(struct dev_pm_qos_request *req __maybe_unused)
 			{ return 0; }
-static inline int dev_pm_qos_add_notifier(struct device *dev,
-					  struct notifier_block *notifier)
+static inline int dev_pm_qos_add_notifier(struct device *dev __maybe_unused,
+					  struct notifier_block *notifier __maybe_unused)
 			{ return 0; }
-static inline int dev_pm_qos_remove_notifier(struct device *dev,
-					     struct notifier_block *notifier)
+static inline int dev_pm_qos_remove_notifier(struct device *dev __maybe_unused,
+					     struct notifier_block *notifier __maybe_unused)
 			{ return 0; }
 static inline int dev_pm_qos_add_global_notifier(
-					struct notifier_block *notifier)
+					struct notifier_block *notifier __maybe_unused)
 			{ return 0; }
 static inline int dev_pm_qos_remove_global_notifier(
-					struct notifier_block *notifier)
+					struct notifier_block *notifier __maybe_unused)
 			{ return 0; }
 static inline void dev_pm_qos_constraints_init(struct device *dev)
 {
@@ -136,8 +136,10 @@ static inline void dev_pm_qos_constraints_destroy(struct device *dev)
 {
 	dev->power.power_state = PMSG_INVALID;
 }
-static inline int dev_pm_qos_add_ancestor_request(struct device *dev,
-				    struct dev_pm_qos_request *req, s32 value)
+static inline int dev_pm_qos_add_ancestor_request(
+				struct device *dev __maybe_unused,
+				struct dev_pm_qos_request *req __maybe_unused,
+				s32 value __maybe_unused)
 			{ return 0; }
 #endif
 
@@ -145,9 +147,9 @@ static inline int dev_pm_qos_add_ancestor_request(struct device *dev,
 int dev_pm_qos_expose_latency_limit(struct device *dev, s32 value);
 void dev_pm_qos_hide_latency_limit(struct device *dev);
 #else
-static inline int dev_pm_qos_expose_latency_limit(struct device *dev, s32 value)
+static inline int dev_pm_qos_expose_latency_limit(struct device *dev __maybe_unused, s32 value __maybe_unused)
 			{ return 0; }
-static inline void dev_pm_qos_hide_latency_limit(struct device *dev) {}
+static inline void dev_pm_qos_hide_latency_limit(struct device *dev __maybe_unused) {}
 #endif
 
 #endif

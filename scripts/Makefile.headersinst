@@ -84,7 +84,8 @@ __headersinst: $(subdirs) $(install-file)
 
 targets += $(install-file)
 $(install-file): scripts/headers_install.pl $(input-files) FORCE
-	$(if $(unwanted),$(call cmd,remove),)
+#header files direkt unter include/ ignorieren
+	$(if $(subst include,,$(_dst)),$(if $(unwanted),$(call cmd,remove),))
 	$(if $(wildcard $(dir $@)),,$(shell mkdir -p $(dir $@)))
 	$(call if_changed,install)
 

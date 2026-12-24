@@ -62,28 +62,28 @@ static inline bool compaction_deferred(struct zone *zone, int order)
 }
 
 #else
-static inline unsigned long try_to_compact_pages(struct zonelist *zonelist,
-			int order, gfp_t gfp_mask, nodemask_t *nodemask,
-			bool sync)
+static inline unsigned long try_to_compact_pages(struct zonelist *zonelist __maybe_unused,
+			int order __maybe_unused, gfp_t gfp_mask __maybe_unused, nodemask_t *nodemask __maybe_unused,
+			bool sync __maybe_unused)
 {
 	return COMPACT_CONTINUE;
 }
 
-static inline int compact_pgdat(pg_data_t *pgdat, int order)
+static inline int compact_pgdat(pg_data_t *pgdat __maybe_unused, int order __maybe_unused)
 {
 	return COMPACT_CONTINUE;
 }
 
-static inline unsigned long compaction_suitable(struct zone *zone, int order)
+static inline unsigned long compaction_suitable(struct zone *zone __maybe_unused, int order __maybe_unused)
 {
 	return COMPACT_SKIPPED;
 }
 
-static inline void defer_compaction(struct zone *zone, int order)
+static inline void defer_compaction(struct zone *zone __maybe_unused, int order __maybe_unused)
 {
 }
 
-static inline bool compaction_deferred(struct zone *zone, int order)
+static inline bool compaction_deferred(struct zone *zone __maybe_unused, int order __maybe_unused)
 {
 	return 1;
 }
@@ -96,12 +96,12 @@ extern void compaction_unregister_node(struct node *node);
 
 #else
 
-static inline int compaction_register_node(struct node *node)
+static inline int compaction_register_node(struct node *node __maybe_unused)
 {
 	return 0;
 }
 
-static inline void compaction_unregister_node(struct node *node)
+static inline void compaction_unregister_node(struct node *node __maybe_unused)
 {
 }
 #endif /* CONFIG_COMPACTION && CONFIG_SYSFS && CONFIG_NUMA */

@@ -1216,9 +1216,11 @@ static unsigned int sd_check_events(struct gendisk *disk, unsigned int clearing)
 		if (retval)
 			goto out;
 
-		sshdr  = kzalloc(sizeof(*sshdr), GFP_KERNEL);
-		retval = scsi_test_unit_ready(sdp, SD_TIMEOUT, SD_MAX_RETRIES,
-					      sshdr);
+		/* == 20150928 AVM/WKR - STORAGE fix: TUR prevented STOP_UNIT on some hard_disks ==*/ 
+		if (sdp->removable || !sdkp->media_present) {
+			sshdr  = kzalloc(sizeof(*sshdr), GFP_KERNEL);
+			retval = scsi_test_unit_ready(sdp, SD_TIMEOUT, SD_MAX_RETRIES, sshdr);
+		}
 		scsi_autopm_put_device(sdp);
 	}
 
@@ -2232,7 +2234,14 @@ sd_read_cache_type(struct scsi_disk *sdkp, unsigned char *buffer)
 		}
 
 		sdkp->DPOFUA = (data.device_specific & 0x10) != 0;
+#if defined(CONFIG_BCM_KF_MISC_BACKPORTS)
+		if (sdp->broken_fua) {
+			sd_printk(KERN_NOTICE, sdkp, "Disabling FUA\n");
+			sdkp->DPOFUA = 0;
+		} else if (sdkp->DPOFUA && !sdkp->device->use_10_for_rw) {
+#else
 		if (sdkp->DPOFUA && !sdkp->device->use_10_for_rw) {
+#endif
 			sd_printk(KERN_NOTICE, sdkp,
 				  "Uses READ/WRITE(6), disabling FUA\n");
 			sdkp->DPOFUA = 0;

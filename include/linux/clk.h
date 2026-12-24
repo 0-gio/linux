@@ -111,7 +111,7 @@ struct clk *clk_get(struct device *dev, const char *id);
 #ifdef CONFIG_HAVE_CLK_PREPARE
 int clk_prepare(struct clk *clk);
 #else
-static inline int clk_prepare(struct clk *clk)
+static inline int clk_prepare(struct clk *clk __maybe_unused)
 {
 	might_sleep();
 	return 0;
@@ -159,7 +159,7 @@ void clk_disable(struct clk *clk);
 #ifdef CONFIG_HAVE_CLK_PREPARE
 void clk_unprepare(struct clk *clk);
 #else
-static inline void clk_unprepare(struct clk *clk)
+static inline void clk_unprepare(struct clk *clk __maybe_unused)
 {
 	might_sleep();
 }

@@ -640,12 +640,12 @@ void module_bug_cleanup(struct module *);
 
 #else	/* !CONFIG_GENERIC_BUG */
 
-static inline void module_bug_finalize(const Elf_Ehdr *hdr,
-					const Elf_Shdr *sechdrs,
-					struct module *mod)
+static inline void module_bug_finalize(const Elf_Ehdr *hdr __maybe_unused,
+				       const Elf_Shdr *sechdrs __maybe_unused,
+				       struct module *mod __maybe_unused)
 {
 }
-static inline void module_bug_cleanup(struct module *mod) {}
+static inline void module_bug_cleanup(struct module *mod __maybe_unused) {}
 #endif	/* CONFIG_GENERIC_BUG */
 
 #endif /* _LINUX_MODULE_H */

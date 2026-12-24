@@ -147,6 +147,20 @@ static const struct usb_device_id cdc_devs[] = {
 		USB_CDC_SUBCLASS_NCM, USB_CDC_PROTO_NONE),
 		.driver_info = (unsigned long)&cdc_ncm_info,
 	},
+#ifdef CONFIG_AVM_KERNEL    
+	/* == 20161005 AVM/WK Patch from Kernel 3.10 ==*/
+        /* Huawei NCM devices disguised as vendor specific */
+        { USB_VENDOR_AND_INTERFACE_INFO(0x12d1, 0xff, 0x02, 0x16),
+          .driver_info = (unsigned long)&cdc_ncm_info,
+        },
+        { USB_VENDOR_AND_INTERFACE_INFO(0x12d1, 0xff, 0x02, 0x46),
+          .driver_info = (unsigned long)&cdc_ncm_info,
+        },
+        { USB_VENDOR_AND_INTERFACE_INFO(0x12d1, 0xff, 0x02, 0x76),
+          .driver_info = (unsigned long)&cdc_ncm_info,
+        },
+#endif
+
 	{
 	},
 };
@@ -539,14 +553,24 @@ advance:
 	}
 
 	/* check if we got everything */
+	/* == 20161005 AVM/WK Fixes taken from other kernel == */
 	if ((ctx->control == NULL) || (ctx->data == NULL) ||
-	    (ctx->ether_desc == NULL) || (ctx->control != intf))
+	    (ctx->ether_desc == NULL) /* || (ctx->control != intf) */ )
 		goto error;
 
 	/* claim interfaces, if any */
-	temp = usb_driver_claim_interface(driver, ctx->data, dev);
-	if (temp)
-		goto error;
+	if (ctx->data != intf) {
+		temp = usb_driver_claim_interface(driver, ctx->data, dev);
+		if (temp)
+			goto error;
+	}
+
+	if (ctx->control != intf) {
+		temp = usb_driver_claim_interface(driver, ctx->control, dev);
+		if (temp)
+			goto error;
+	}
+
 
 	iface_no = ctx->data->cur_altsetting->desc.bInterfaceNumber;
 
