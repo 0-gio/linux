@@ -53,5 +53,9 @@
 #define SCM_TIMESTAMPNS		SO_TIMESTAMPNS
 
 #define SO_MARK			36
+#define SO_MARKTASK     37  /* AVM calle */
+
+#define SO_PROTOCOL		38  /* Backport 2.6.32 */
+#define SO_DOMAIN		39  /* Backport 2.6.32 */
 
 #endif /* _ASM_SOCKET_H */

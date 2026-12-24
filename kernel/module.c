@@ -295,8 +295,11 @@ static bool find_symbol_in_section(const struct symsearch *syms,
 		return false;
 
 	if (!fsa->gplok) {
-		if (syms->licence == GPL_ONLY)
+		if (syms->licence == GPL_ONLY) {
+			printk(KERN_ERR "Symbol %s can not be used "
+			       "by a non-GPL module\n", fsa->name);
 			return false;
+        }
 		if (syms->licence == WILL_BE_GPL_ONLY && fsa->warn) {
 			printk(KERN_WARNING "Symbol %s is being used "
 			       "by a non-GPL module, which will not "
@@ -568,6 +571,7 @@ MODINFO_ATTR(version);
 MODINFO_ATTR(srcversion);
 
 static char last_unloaded_module[MODULE_NAME_LEN+1];
+static unsigned long last_unloaded_module_jiffies;
 
 #ifdef CONFIG_MODULE_UNLOAD
 /* Init the unload section of the module. */
@@ -812,6 +816,7 @@ SYSCALL_DEFINE2(delete_module, const char __user *, name_user,
 	mutex_lock(&module_mutex);
 	/* Store the name of the last unloaded module for diagnostic purposes */
 	strlcpy(last_unloaded_module, mod->name, sizeof(last_unloaded_module));
+    last_unloaded_module_jiffies = jiffies;
 	unregister_dynamic_debug_module(mod->name);
 	free_module(mod);
 
@@ -995,9 +1000,9 @@ static int check_version(Elf_Shdr *sechdrs,
 		goto bad_version;
 	}
 
-	printk(KERN_WARNING "%s: no symbol version for %s\n",
-	       mod->name, symname);
-	return 0;
+/* Not in module's version table.  OK, but that taints the kernel. */
+        add_taint_module(mod, TAINT_FORCED_MODULE);
+	return 1;
 
 bad_version:
 	printk("%s: disagrees about version of symbol %s\n",
@@ -1559,8 +1564,9 @@ static int simplify_symbols(Elf_Shdr *sechdrs,
 			if (ELF_ST_BIND(sym[i].st_info) == STB_WEAK)
 				break;
 
-			printk(KERN_WARNING "%s: Unknown symbol %s\n",
-			       mod->name, strtab + sym[i].st_name);
+			printk(KERN_WARNING "%s: Unknown symbol %s (%ld)\n",
+			       mod->name, strtab + sym[i].st_name,
+                                          (long)sym[i].st_value);
 			ret = -ENOENT;
 			break;
 
@@ -1819,9 +1825,9 @@ static void dynamic_printk_setup(struct mod_debug *debug, unsigned int num)
 #endif /* CONFIG_DYNAMIC_PRINTK_DEBUG */
 }
 
-static void *module_alloc_update_bounds(unsigned long size)
+static void *module_alloc_update_bounds(unsigned long size, char *name, enum _module_alloc_type_ type)
 {
-	void *ret = module_alloc(size);
+	void *ret = module_alloc(size, name, type);
 
 	if (ret) {
 		/* Update module bounds. */
@@ -2010,7 +2016,7 @@ static noinline struct module *load_module(void __user *umod,
 	layout_sections(mod, hdr, sechdrs, secstrings);
 
 	/* Do the allocs. */
-	ptr = module_alloc_update_bounds(mod->core_size);
+	ptr = module_alloc_update_bounds(mod->core_size, mod->name, module_alloc_type_core);
 	if (!ptr) {
 		err = -ENOMEM;
 		goto free_percpu;
@@ -2018,7 +2024,7 @@ static noinline struct module *load_module(void __user *umod,
 	memset(ptr, 0, mod->core_size);
 	mod->module_core = ptr;
 
-	ptr = module_alloc_update_bounds(mod->init_size);
+	ptr = module_alloc_update_bounds(mod->init_size, mod->name, module_alloc_type_init);
 	if (!ptr && mod->init_size) {
 		err = -ENOMEM;
 		goto free_core;
@@ -2748,8 +2754,11 @@ void print_modules(void)
 	list_for_each_entry_rcu(mod, &modules, list)
 		printk(" %s%s", mod->name, module_flags(mod, buf));
 	preempt_enable();
-	if (last_unloaded_module[0])
-		printk(" [last unloaded: %s]", last_unloaded_module);
+	if (last_unloaded_module[0]) {
+        struct timespec sincetime;
+        jiffies_to_timespec(jiffies - last_unloaded_module_jiffies, &sincetime);
+		printk(" [last unloaded: %s before %lu.%03lu s]", last_unloaded_module, sincetime.tv_sec, sincetime.tv_nsec / (1000* 1000));
+    }
 	printk("\n");
 }
 

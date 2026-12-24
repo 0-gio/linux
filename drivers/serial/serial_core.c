@@ -113,6 +113,8 @@ static void uart_start(struct tty_struct *tty)
 static void uart_tasklet_action(unsigned long data)
 {
 	struct uart_state *state = (struct uart_state *)data;
+    /*--- printk(KERN_ERR "[%d:%s/%d] tty_wakeup %s\n", ---*/ 
+                /*--- smp_processor_id(), __FUNCTION__, __LINE__, state->info->port.tty->name); ---*/
 	tty_wakeup(state->info->port.tty);
 }
 
@@ -485,6 +487,23 @@ static int uart_put_char(struct tty_struct *tty, unsigned char ch)
 static void uart_flush_chars(struct tty_struct *tty)
 {
 	uart_start(tty);
+}
+
+unsigned int enable_avm_console;
+static int uart_avm_console(struct tty_struct *tty) {
+
+	struct uart_state *state = tty->driver_data;
+	struct uart_port *port = state->port;
+
+    if (port->cons) {
+        if (port->cons->flags & (CON_ENABLED | CON_CONSDEV)) {
+            if (enable_avm_console)
+                return 0;
+            else
+                return 1;
+        }
+    }
+    return 0;
 }
 
 static int
@@ -2272,12 +2291,20 @@ static int uart_poll_get_char(struct tty_driver *driver, int line)
 	struct uart_driver *drv = driver->driver_state;
 	struct uart_state *state = drv->state + line;
 	struct uart_port *port;
+    int ch;
 
 	if (!state || !state->port)
 		return -1;
 
 	port = state->port;
-	return port->ops->poll_get_char(port);
+    ch = port->ops->poll_get_char(port);
+
+    if (port->cons->flags & (CON_ENABLED | CON_CONSDEV)) {
+        if (ch == 0xD) {
+            enable_avm_console = 1;
+        }
+    }
+	return ch;
 }
 
 static void uart_poll_put_char(struct tty_driver *driver, int line, char ch)
@@ -2324,6 +2351,7 @@ static const struct tty_operations uart_ops = {
 	.poll_get_char	= uart_poll_get_char,
 	.poll_put_char	= uart_poll_put_char,
 #endif
+    .is_avm_console    = uart_avm_console,
 };
 
 /**
