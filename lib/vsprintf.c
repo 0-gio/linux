@@ -28,6 +28,9 @@
 #include <linux/ioport.h>
 #include <linux/cred.h>
 #include <net/addrconf.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include	<asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include <asm/page.h>		/* for PAGE_SIZE */
 #include <asm/sections.h>	/* for dereference_function_descriptor() */
@@ -550,12 +553,23 @@ char *symbol_string(char *buf, char *end, void *ptr,
 	if (*fmt == 'B')
 		sprint_backtrace(sym, value);
 	else if (*fmt != 'f' && *fmt != 's')
+#if defined(CONFIG_AVM_ENHANCED)
+		print_memory_classifier(sym, sizeof(sym), value, 1);
+#else
 		sprint_symbol(sym, value);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	else
 		sprint_symbol_no_offset(sym, value);
 
 	return string(buf, end, sym, spec);
 #else
+#if defined(CONFIG_AVM_ENHANCED) 
+    if(!IS_ERR(module_alloc_find_module_name)) {
+        char sym[KSYM_SYMBOL_LEN];
+        module_alloc_find_module_name(sym, sym + sizeof(sym), value);
+        return string(buf, end, sym, spec);
+    }
+#endif/*--- #if defined(CONFIG_AVM_ENH)  ---*/
 	spec.field_width = 2 * sizeof(void *);
 	spec.flags |= SPECIAL | SMALL | ZEROPAD;
 	spec.base = 16;

@@ -14,6 +14,12 @@
  * 2 of the License, or (at your option) any later version.
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */
+
 #define pr_fmt(fmt) "IPv6-nf: " fmt
 
 #include <linux/errno.h>
@@ -437,6 +443,14 @@ nf_ct_frag6_reasm(struct frag_queue *fq, struct net_device *dev)
 		else if (head->ip_summed == CHECKSUM_COMPLETE)
 			head->csum = csum_add(head->csum, fp->csum);
 		head->truesize += fp->truesize;
+#if defined(CONFIG_FUSIV_KERNEL_BWMON_STATS) || defined(CONFIG_FUSIV_KERNEL_BWMON_STATS_MODULE)
+        /* Sum up all fragments usReceivedLength and store in head SKB and set
+           all fragments usReceivedLength to zero. Please refer to ip_fragment
+           in ip_output.c file .
+         */
+        head->apFlowData.bwmonInfo.usReceivedLength += fp->apFlowData.bwmonInfo.usReceivedLength;
+        fp->apFlowData.bwmonInfo.usReceivedLength = 0 ;
+#endif
 	}
 	sub_frag_mem_limit(&fq->q, head->truesize);
 

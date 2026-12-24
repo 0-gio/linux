@@ -3836,11 +3836,14 @@ int handle_mm_fault(struct mm_struct *mm, struct vm_area_struct *vma,
 	 * Enable the memcg OOM handling for faults triggered in user
 	 * space.  Kernel faults are handled more gracefully.
 	 */
+#ifdef CONFIG_MEMCG
 	if (flags & FAULT_FLAG_USER)
 		mem_cgroup_oom_enable();
+#endif /*--- #ifdef CONFIG_MEMCG ---*/
 
 	ret = __handle_mm_fault(mm, vma, address, flags);
 
+#ifdef CONFIG_MEMCG
 	if (flags & FAULT_FLAG_USER) {
 		mem_cgroup_oom_disable();
                 /*
@@ -3851,7 +3854,9 @@ int handle_mm_fault(struct mm_struct *mm, struct vm_area_struct *vma,
                  */
                 if (task_in_memcg_oom(current) && !(ret & VM_FAULT_OOM))
                         mem_cgroup_oom_synchronize(false);
+                task_in_memcg_oom(current);
 	}
+#endif /*--- #ifdef CONFIG_MEMCG ---*/
 
 	return ret;
 }

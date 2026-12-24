@@ -235,7 +235,8 @@ static int qmi_wwan_bind(struct usbnet *dev, struct usb_interface *intf)
 	info->data = intf;
 
 	/* and a number of CDC descriptors */
-	while (len > 3) {
+	/* == 20180119 AVM/WKR cdc parse security ported from cdc_ncm driver ==*/
+	while ((len > 0) && (buf[0] > 2) && (buf[0] <= len)) {
 		struct usb_descriptor_header *h = (void *)buf;
 
 		/* ignore any misplaced descriptors */
