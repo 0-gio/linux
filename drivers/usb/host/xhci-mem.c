@@ -29,6 +29,42 @@
 #include "xhci.h"
 #include "xhci-trace.h"
 
+/* 20191106 AVM/WKR Reuse AVM Bulk2Int patch from Kernel 3.10 */
+#ifdef CONFIG_AVM_XHCI_BULK2INT
+/* 20240913 AVM/WKR Use of new CONFIG in Kconfig.avm
+ *
+ * Usage:
+ * Use param bulk2int to configure BULK_IN endponints to be throttled
+ * for a specific HIGH_SPEED device. (SUPER_SPEED USB 3.x is not supported).
+ * Format "VVVV PPPP EEII" for a specific bulk endpoint
+ * Example "CAFE 0815 8600"
+ * VVVV = Vendor ID , here: 0xCAFE
+ * PPPP = Product ID, here: 0x0815
+ * EE = Endpoint number of BULK_IN endpoint, here: 0x86
+ * II = Polling interval, 00=125µs, 01=250µs, 02=500µs, 03=1 ms, 04=2ms, etc
+ *
+ * More endpoints can be attached to the list.
+ * Example: "CAFE 0815 8600 8705 8403"
+ *
+ * Devices are separated by ":" character.
+ * Example: "CAFE 0815 8600 8705 8403 : DEAD 1234 8104"
+ *
+ * All whitespaces are ignored.
+ *
+ * Examples for valid input:
+ * echo "CAFE0815 8602 870D : DEAD1234 8305 8400" > /sys/module/xhci_hcd/parameters/bulk2int
+ * echo "CAFE08158602870D:DEAD123483058400" > /sys/module/xhci_hcd/parameters/bulk2int
+ */
+
+#include <linux/moduleparam.h>
+#include <linux/ctype.h>
+
+/* 20170623 AVM/VGJ List of bulk endpoints to be treated as intr */
+static char *bulk2int = "";
+module_param(bulk2int, charp, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(bulk2int, "bulk2int");
+#endif
+
 /*
  * Allocates a generic ring segment from the ring pool, sets the dma address,
  * initializes the segment to zero, and sets the private next pointer to NULL.
@@ -442,6 +478,12 @@ static void xhci_reinit_cached_ring(struct xhci_hcd *xhci,
 		seg = seg->next;
 	} while (seg != ring->first_seg);
 	ring->type = type;
+
+	/* 20171011 AVM/VGJ Fix: set link toggle bit for last segment
+	 * Taken from xhci_ring_alloc */
+	ring->last_seg->trbs[TRBS_PER_SEGMENT - 1].link.control |=
+		cpu_to_le32(LINK_TOGGLE);
+
 	xhci_initialize_ring_info(ring, cycle_state);
 	/* td list should be empty since all URBs have been cancelled,
 	 * but just in case...
@@ -1094,6 +1136,12 @@ void xhci_copy_ep0_dequeue_into_input_ctx(struct xhci_hcd *xhci,
 	virt_dev = xhci->devs[udev->slot_id];
 	ep0_ctx = xhci_get_ep_ctx(xhci, virt_dev->in_ctx, 0);
 	ep_ring = virt_dev->eps[0].ring;
+
+	/* == AVM/WKR 20170329 : USB Reset Workaround ==
+	 *    Avoid AddressDevice error on quirky hosts by flushing of EP0 ring
+	 */
+	xhci_reinit_cached_ring(xhci, ep_ring, 1, TYPE_CTRL);
+
 	/*
 	 * FIXME we don't keep track of the dequeue pointer very well after a
 	 * Set TR dequeue pointer, so we're setting the dequeue pointer of the
@@ -1446,6 +1494,96 @@ static u32 xhci_get_max_esit_payload(struct usb_device *udev,
 	return max_packet * (max_burst + 1);
 }
 
+#ifdef CONFIG_AVM_XHCI_BULK2INT
+/* 20170623 AVM/VGJ Returns 1 if a bulk endpoint must be treated as intr
+ *
+ * This is done by checking whether vendorId, productId and endpoint address
+ * meet the description in the module paramter "bulk2int". If they do, the
+ * interval for the endpoint's interval is stored in the input pointer interval
+ *
+ * Returns 0 if the endpoint is not in bulk2int or if there is a format error
+ */
+int check_bulk2int(struct usb_device *udev, struct usb_host_endpoint *ep, unsigned char *interval)
+{
+	unsigned short bulk2int_vendorId;
+	unsigned short bulk2int_productId;
+	unsigned char bulk2int_ep;
+	unsigned char bulk2int_interval;
+	char str[10];
+	int len;
+	char *p;
+
+	// Ignore super speed devices
+	if (udev->speed == USB_SPEED_SUPER) {
+		return 0;
+	}
+
+	p = bulk2int;
+
+	while (*p) {
+		// Read vendorId and productId
+		len = snprintf(str, sizeof(str), "%8.8s", p);
+		if (len < 8 || sscanf(str, "%4hx%4hx", &bulk2int_vendorId, &bulk2int_productId) != 2) {
+			printk(KERN_ERR "%s(): invalid device string - %s\n", __func__, str);
+			return 0;
+		}
+
+		// Update string pointer
+		p += len;
+		while (isspace(*p)) {
+			p++;
+		}
+
+		// Check whether devices match
+		if ((le16_to_cpu(udev->descriptor.idVendor) == bulk2int_vendorId) &&
+				(le16_to_cpu(udev->descriptor.idProduct) == bulk2int_productId)) {
+			while (*p && (*p != ':')) {
+				// Read endpoint's address and interval
+				len = snprintf(str, sizeof(str), "%4.4s", p);
+				if (len < 4 || sscanf(str, "%2hhx%2hhx", &bulk2int_ep, &bulk2int_interval) != 2) {
+					printk(KERN_ERR "%s(): invalid endpoint string - %s\n", __func__, str);
+					return 0;
+				}
+
+				// Endpoint's direction must be in
+				if ((bulk2int_ep & 0xF0) != 0x80) {
+					printk(KERN_ERR "%s(): invalid endpoint %02x\n", __func__, bulk2int_ep);
+					return 0;
+				}
+
+				// Check endpoint's address and type - max interval allowed is 0x0D (1024 ms)
+				if ((ep->desc.bEndpointAddress == bulk2int_ep) &&
+						(usb_endpoint_type(&ep->desc) == TYPE_BULK) &&
+						(bulk2int_interval <= 0x0D)) {
+					*interval = bulk2int_interval;
+					return 1;
+				}
+
+				// Update string pointer
+				p += len;
+				while (isspace(*p)) {
+					p++;
+				}
+			}
+		}
+
+		// Check whether there are more devices
+		p = strchr (p, ':');
+		if (p == NULL) {
+			return 0;
+		}
+
+		// Update string pointer
+		p++;
+		while (isspace(*p)) {
+			p++;
+		}
+	}
+
+	return 0;
+}
+#endif
+
 /* Set up an endpoint with one ring segment.  Do not allocate stream rings.
  * Drivers will have to call usb_alloc_streams() to do that.
  */
@@ -1463,6 +1601,11 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	enum xhci_ring_type type;
 	u32 max_esit_payload;
 	u32 endpoint_type;
+#ifdef CONFIG_AVM_XHCI_BULK2INT
+       /* 20170623 AVM/VGJ bulk2int: declare variables */
+       int ep_bulk2int;
+       unsigned char bulkt2int_interval;
+#endif
 
 	ep_index = xhci_get_endpoint_index(&ep->desc);
 	ep_ctx = xhci_get_ep_ctx(xhci, virt_dev->in_ctx, ep_index);
@@ -1470,9 +1613,24 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	endpoint_type = xhci_get_endpoint_type(ep);
 	if (!endpoint_type)
 		return -EINVAL;
-	ep_ctx->ep_info2 = cpu_to_le32(endpoint_type);
 
 	type = usb_endpoint_type(&ep->desc);
+
+#ifdef CONFIG_AVM_XHCI_BULK2INT
+	/* 20170623 AVM/VGJ bulk2int: check endpoint */
+	ep_bulk2int = check_bulk2int(udev, ep, &bulkt2int_interval);
+	if (ep_bulk2int) {
+		printk(KERN_INFO "Bulk endpoint %02x used as intr with interval %d %s\n",
+				ep->desc.bEndpointAddress,
+				(bulkt2int_interval >= 3) ? 1 << (bulkt2int_interval - 3) : 125*(1 << bulkt2int_interval),
+				(bulkt2int_interval >= 3) ? "ms" : "us");
+		type = TYPE_INTR;
+		endpoint_type = EP_TYPE(INT_IN_EP);
+	}
+#endif
+
+	ep_ctx->ep_info2 = cpu_to_le32(endpoint_type);
+
 	/* Set up the endpoint ring */
 	virt_dev->eps[ep_index].new_ring =
 		xhci_ring_alloc(xhci, 2, 1, type, mem_flags);
@@ -1491,6 +1649,11 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	ep_ring = virt_dev->eps[ep_index].new_ring;
 	ep_ctx->deq = cpu_to_le64(ep_ring->first_seg->dma | ep_ring->cycle_state);
 
+#ifdef CONFIG_AVM_XHCI_BULK2INT
+	if (ep_bulk2int)
+		ep_ctx->ep_info = cpu_to_le32(EP_INTERVAL(bulkt2int_interval) | EP_MULT(0));
+	else
+#endif
 	ep_ctx->ep_info = cpu_to_le32(xhci_get_endpoint_interval(udev, ep)
 				      | EP_MULT(xhci_get_endpoint_mult(udev, ep)));
 
@@ -1535,6 +1698,12 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	ep_ctx->ep_info2 |= cpu_to_le32(MAX_PACKET(max_packet) |
 			MAX_BURST(max_burst));
 	max_esit_payload = xhci_get_max_esit_payload(udev, ep);
+#ifdef CONFIG_AVM_XHCI_BULK2INT
+	/* 20191106 AVM/WKR bulk2int: modify bulk endpoint setting to intr */
+	if(ep_bulk2int) {
+		max_esit_payload = max_packet;
+	}
+#endif
 	ep_ctx->tx_info = cpu_to_le32(MAX_ESIT_PAYLOAD_FOR_EP(max_esit_payload));
 
 	/*
@@ -2206,11 +2375,15 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 		xhci_dbg_trace(xhci, trace_xhci_dbg_init,
 				"xHCI 1.0: support USB2 software lpm");
 		xhci->sw_lpm_support = 1;
+
+#if !defined(CONFIG_AVM_KERNEL)
+/*== 20180705 AVM/WKR WA: do not allow USB2 HW LPM for AVM ==*/
 		if (temp & XHCI_HLC) {
 			xhci_dbg_trace(xhci, trace_xhci_dbg_init,
 					"xHCI 1.0: support USB2 hardware lpm");
 			xhci->hw_lpm_support = 1;
 		}
+#endif
 	}
 
 	port_offset--;
