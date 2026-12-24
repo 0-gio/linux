@@ -23,6 +23,18 @@ menuconfig NET
 
 if NET
 
+config WPORTAL_FLAG
+	bool "wportal_flag in nf_conn"
+	help
+	  This is the wportal part in kernel. If the device do not support 
+	  wportal module, disable it.
+
+config ETHERNET_PACKET_MANGLE
+	bool
+	help
+	  This option can be selected by phy drivers that need to mangle
+	  packets going in or out of an ethernet device.
+
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
 	help

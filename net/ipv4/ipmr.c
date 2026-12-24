@@ -2,6 +2,7 @@
  *	IP multicast routing support for mrouted 3.6/3.8
  *
  *		(c) 1995 Alan Cox, <alan@lxorguk.ukuu.org.uk>
+ *              Copyright (c) 2013 The Linux Foundation. All rights reserved.
  *	  Linux Consultancy and Custom Driver Development
  *
  *	This program is free software; you can redistribute it and/or
@@ -828,7 +829,7 @@ static struct mfc_cache *ipmr_cache_alloc_unres(void)
 
 	if (c) {
 		skb_queue_head_init(&c->mfc_un.unres.unresolved);
-		c->mfc_un.unres.expires = jiffies + 10*HZ;
+		c->mfc_un.unres.expires = jiffies + HZ/2;
 	}
 	return c;
 }
@@ -982,7 +983,7 @@ ipmr_cache_unresolved(struct mr_table *mrt, vifi_t vifi, struct sk_buff *skb)
 	if (!found) {
 		/* Create a new entry if allowable */
 
-		if (atomic_read(&mrt->cache_resolve_queue_len) >= 10 ||
+		if (atomic_read(&mrt->cache_resolve_queue_len) >= sysctl_igmp_max_memberships ||
 		    (c = ipmr_cache_alloc_unres()) == NULL) {
 			spin_unlock_bh(&mfc_unres_lock);
 
@@ -1753,7 +1754,19 @@ static int ip_mr_forward(struct net *net, struct mr_table *mrt,
 
 	mrt->vif_table[vif].pkt_in++;
 	mrt->vif_table[vif].bytes_in += skb->len;
+	if (ip_hdr(skb)->ttl <= 1)
+    {
+        /* prefix match */
+	#define STRLEN_BR_LAN 6
+        if (strncmp(skb->dev->name, "br-lan", STRLEN_BR_LAN))
+        {
 
+        	ip_hdr(skb)->ttl = 128; /* set ttl back to 128 */
+       		/* re calc csum. */
+       		ip_hdr(skb)->check = 0;
+       		ip_hdr(skb)->check = ip_fast_csum(skb_network_header(skb), ip_hdr(skb)->ihl);
+        }
+    }
 	/*
 	 *	Forward the frame
 	 */
@@ -1873,7 +1886,7 @@ int ip_mr_input(struct sk_buff *skb)
 
 		read_lock(&mrt_lock);
 		vif = ipmr_find_vif(mrt, skb->dev);
-		if (vif >= 0) {
+		if (vif >= 0 && local) {
 			int err2 = ipmr_cache_unresolved(mrt, vif, skb);
 			read_unlock(&mrt_lock);
 
