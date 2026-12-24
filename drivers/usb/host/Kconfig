@@ -4,6 +4,17 @@
 comment "USB Host Controller Drivers"
 	depends on USB
 
+config USB_AHCI
+	tristate "AVM Host Controller"
+	default n
+	---help---
+	  Das ist nun der Menüpunkt, der dem Host-Controller von AVM zugedacht
+	  ist. Hier steht natürlich nicht viel, wer hier gelandet ist, weiß ver-
+	  mutlich, was er gerade tut. ;-)
+
+	  Ach ja: Gegenwärtig wird nur das Übersetzen als Modul gepflegt und
+	  getestet, bitte bei der Einstellung der Konfiguration beachten!
+	  
 config USB_EHCI_HCD
 	tristate "EHCI HCD (USB 2.0) support"
 	depends on USB && PCI
@@ -96,6 +107,22 @@ config USB_OHCI_HCD_PCI
 	---help---
 	  Enables support for PCI-bus plug-in USB controller cards.
 	  If unsure, say Y.
+
+config USB_OHCI_VLYNQ
+	bool "OHCI support for Vlynq-bus USB controllers"
+	depends on USB_OHCI_HCD && VLYNQ_SUPPORT
+	default n
+	select USB_OHCI_LITTLE_ENDIAN
+	select USB_OHCI_DMA_ADDRESS_TRANSLATION
+	---help---
+	  Enabled support for Vlnyq-bus USB controllers.
+
+config USB_OHCI_DMA_ADDRESS_TRANSLATION
+	bool
+	depends on USB_OHCI_HCD
+	default n
+	---help---
+	  Needed for Vlynq
 
 config USB_OHCI_BIG_ENDIAN
 	bool

@@ -20,7 +20,7 @@
 #include <linux/nmi.h>
 #include <linux/kexec.h>
 
-int panic_timeout;
+int panic_timeout = 5;
 int panic_on_oops;
 int tainted;
 
@@ -63,6 +63,9 @@ NORET_TYPE void panic(const char * fmt, ...)
 #if defined(CONFIG_ARCH_S390)
         unsigned long caller = (unsigned long) __builtin_return_address(0);
 #endif
+
+    restore_printk();   /*--- standard-printk ---*/
+    dump_stack();
 
 	/*
 	 * It's possible to come here directly from a panic-assertion and not
