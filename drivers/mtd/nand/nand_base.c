@@ -752,9 +752,11 @@ static int nand_wait(struct mtd_info *mtd, struct nand_chip *chip)
 static int nand_read_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
 			      uint8_t *buf)
 {
+    int ret = 0;
+
 	chip->read_buf(mtd, buf, mtd->writesize);
 	chip->read_buf(mtd, chip->oob_poi, mtd->oobsize);
-	return 0;
+	return ret;
 }
 
 /**
@@ -2083,13 +2085,15 @@ int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr,
 		/*
 		 * heck if we have a bad block, we do not erase bad blocks !
 		 */
-		if (nand_block_checkbad(mtd, ((loff_t) page) <<
-					chip->page_shift, 0, allowbbt)) {
-			printk(KERN_WARNING "nand_erase: attempt to erase a "
-			       "bad block at page 0x%08x\n", page);
-			instr->state = MTD_ERASE_FAILED;
-			goto erase_exit;
-		}
+        if (instr->priv != 1) {     /*--- 1 signals force to mtd->erase ---*/
+            if (nand_block_checkbad(mtd, ((loff_t) page) <<
+                        chip->page_shift, 0, allowbbt)) {
+                printk(KERN_WARNING "nand_erase: attempt to erase a "
+                       "bad block at page 0x%08x\n", page);
+                instr->state = MTD_ERASE_FAILED;
+                goto erase_exit;
+            }
+        }
 
 		/*
 		 * Invalidate the page cache, if we erase the block which

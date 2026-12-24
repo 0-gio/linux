@@ -585,8 +585,13 @@ int udp_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 		connected = 1;
 	}
 	ipc.addr = inet->saddr;
-
 	ipc.oif = sk->sk_bound_dev_if;
+
+#ifdef CONFIG_TI_META_DATA
+    /* Initialize the meta-data field */
+    ipc.ti_meta_info = 0;
+#endif 
+
 	if (msg->msg_controllen) {
 		err = ip_cmsg_send(sock_net(sk), msg, &ipc);
 		if (err)
@@ -628,6 +633,7 @@ int udp_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 
 	if (rt == NULL) {
 		struct flowi fl = { .oif = ipc.oif,
+				    .mark = sk->sk_mark,
 				    .nl_u = { .ip4_u =
 					      { .daddr = faddr,
 						.saddr = saddr,
