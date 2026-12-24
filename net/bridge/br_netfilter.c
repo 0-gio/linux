@@ -133,15 +133,17 @@ void br_netfilter_rtable_init(struct net_bridge *br)
 
 static inline struct rtable *bridge_parent_rtable(const struct net_device *dev)
 {
-	struct net_bridge_port *port = rcu_dereference(dev->br_port);
-
+	struct net_bridge_port *port;
+	
+	port = br_port_get_rcu(dev);
 	return port ? &port->br->fake_rtable : NULL;
 }
 
 static inline struct net_device *bridge_parent(const struct net_device *dev)
 {
-	struct net_bridge_port *port = rcu_dereference(dev->br_port);
+	struct net_bridge_port *port;
 
+	port = br_port_get_rcu(dev);
 	return port ? port->br->dev : NULL;
 }
 
@@ -604,10 +606,14 @@ static unsigned int br_nf_pre_routing(unsigned int hook, struct sk_buff *skb,
 	memset(IPCB(skb), 0, sizeof(struct inet_skb_parm));
 
 	nf_bridge_put(skb->nf_bridge);
-	if (!nf_bridge_alloc(skb))
+	if (!nf_bridge_alloc(skb)) {
+	printk(KERN_DEBUG "br_nf_pre_routing: !nf_bridge_alloc(skb)\n");
 		return NF_DROP;
-	if (!setup_pre_routing(skb))
+	}
+	if (!setup_pre_routing(skb)) {
+		printk(KERN_DEBUG "br_nf_pre_routing: !setup_pre_routing(skb)\n");
 		return NF_DROP;
+	}
 	store_orig_dstaddr(skb);
 
 	NF_HOOK(PF_INET, NF_INET_PRE_ROUTING, skb, skb->dev, NULL,
@@ -618,6 +624,7 @@ static unsigned int br_nf_pre_routing(unsigned int hook, struct sk_buff *skb,
 inhdr_error:
 //      IP_INC_STATS_BH(IpInHdrErrors);
 out:
+	printk(KERN_DEBUG "br_nf_pre_routing: out");
 	return NF_DROP;
 }
 

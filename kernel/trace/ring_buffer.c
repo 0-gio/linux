@@ -1518,8 +1518,10 @@ static void rb_inc_iter(struct ring_buffer_iter *iter)
 	else
 		rb_inc_page(cpu_buffer, &iter->head_page);
 
-	iter->read_stamp = iter->head_page->page->time_stamp;
-	iter->head = 0;
+    if (iter->head_page) {
+	    iter->read_stamp = iter->head_page->page->time_stamp;
+	    iter->head = 0;
+    }
 }
 
 /**
@@ -1546,7 +1548,7 @@ rb_update_event(struct ring_buffer_event *event,
 	case RINGBUF_TYPE_TIME_STAMP:
 		break;
 
-	case 0:
+	case RINGBUF_TYPE_NODATA:
 		length -= RB_EVNT_HDR_SIZE;
 		if (length > RB_MAX_SMALL_DATA)
 			event->array[0] = length;
@@ -2956,13 +2958,11 @@ static void rb_advance_reader(struct ring_buffer_per_cpu *cpu_buffer)
 
 static void rb_advance_iter(struct ring_buffer_iter *iter)
 {
-	struct ring_buffer *buffer;
 	struct ring_buffer_per_cpu *cpu_buffer;
 	struct ring_buffer_event *event;
 	unsigned length;
 
 	cpu_buffer = iter->cpu_buffer;
-	buffer = cpu_buffer->buffer;
 
 	/*
 	 * Check if we are at the end of the buffer.
