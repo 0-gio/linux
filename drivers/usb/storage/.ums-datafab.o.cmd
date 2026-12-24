@@ -1,0 +1,1 @@
+cmd_drivers/usb/storage/ums-datafab.o := mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/usb/storage/ums-datafab.o drivers/usb/storage/datafab.o ; scripts/mod/modpost drivers/usb/storage/ums-datafab.o

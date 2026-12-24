@@ -167,6 +167,9 @@ struct ipv6_devconf {
 #endif
 	__s32		disable_ipv6;
 	__s32		accept_dad;
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 16Apr13 */
+	char		slaac_addr[48];
+#endif
 	void		*sysctl;
 };
 

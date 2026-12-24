@@ -73,12 +73,175 @@ unsigned int nf_conntrack_low_prio_thresh __read_mostly;
 EXPORT_SYMBOL_GPL(nf_conntrack_low_prio_thresh);
 #endif /* ] */
 
-
 struct nf_conn nf_conntrack_untracked __read_mostly;
 EXPORT_SYMBOL_GPL(nf_conntrack_untracked);
 
 static int nf_conntrack_hash_rnd_initted;
 static unsigned int nf_conntrack_hash_rnd;
+
+/*hanjiayan added 2012-6-26 for DUT reserve local connection*/
+/*----------------hanjiayan edit  start---------------*/
+
+#define CONFIG_NF_CT_LOCAL_LIMIT 1
+#if	CONFIG_NF_CT_LOCAL_LIMIT
+/* 
+ * brief	For lan reserve connection debug
+ */
+#if 0
+#define	HJY_DBG	 printk
+#else
+#define	HJY_DBG(arg...)	do {} while(0)
+#endif
+
+/* 
+ * brief	max reserved connection
+ */
+#define	MAX_RESERVE_CONNTRACT		100
+
+/* 
+ * brief	LAN reserved connection
+ */
+#define	LOCAL_RESERVE_CONNTRACT		100
+
+/* 
+ * brief	Proc file temp  length 
+ */
+#define    PROC_TMP_LEN		128
+
+/* 
+ * brief	Net interface structure
+ */
+ struct netInterface{
+	const char ifName[20];
+	unsigned int ifAddr;
+};
+
+/* 
+ * brief	Net interfaces 
+ */
+static  struct netInterface ifLocalArray[] = 
+{
+	{{"br0"}, 0xFFFFFFFF},
+	{{"br1"}, 0xFFFFFFFF},
+	{{"br2"}, 0xFFFFFFFF},
+	{{"br3"}, 0xFFFFFFFF},
+	{{"br4"}, 0xFFFFFFFF},
+	/*TODO: You can add new interface here.*/
+};
+
+/*Get current net Interface numbers*/
+static int getNetInterfaceNum(void)
+{
+	return (unsigned int)(sizeof( ifLocalArray)/sizeof(struct netInterface));
+}
+/*hjy, 2012.6.26, the write net interface of conntract limit. */
+static ssize_t localConntractWriteAddr(struct file *filp,	
+									const char __user *buff,
+									unsigned long len,	
+									void *data )
+{
+	char temp[PROC_TMP_LEN] = {0, };
+	char ifName[20]  = {0, };
+	int ifNum = getNetInterfaceNum();
+	unsigned int ifAddr;
+	int index = 0;
+	int ret = 0;
+
+	ret = copy_from_user( temp, buff, len );
+	if (0 != ret) 
+	{
+		return -EFAULT;
+	}	
+		
+	sscanf(temp, "%s %u,", ifName, &ifAddr);
+
+	for(index = 0; index < ifNum; ++index)
+	{
+		if(0 == strcmp(ifName,  ifLocalArray[index].ifName))
+		{
+			 ifLocalArray[index].ifAddr = ifAddr;
+			 
+			 HJY_DBG(KERN_ERR "\033[0;40;35m Kernel: hjy, write Local Addr: "
+				" set %s ip %u.%u.%u.%u.\033[0m\n", ifName, NIPQUAD(ifAddr));	
+			 break;
+		}
+	}
+
+#ifdef HJY_DBG
+	if(index == ifNum)
+	{
+		HJY_DBG(KERN_ERR "\033[0;40;35m Kernel: hjy, write error! not find the "
+				"interface %s ip %u.%u.%u.%u.\033[0m\n", ifName, NIPQUAD(ifAddr));	
+	}
+#endif /*HJY_DBG*/
+
+	return (len);
+}
+/*hjy, 2012.6.26, the read net interface of conntract limit. */
+static int localConntractReadAddr(char* page, char** start, off_t off,
+									int count,	int *eof, void *data )
+{
+	int len = 0;
+	
+	if (off > 0) 
+	{
+		*eof = 1;
+		return 0;
+	}
+
+	/*TODO : If you add a new interface, please modify here 
+	for proc file reading.*/
+	len = sprintf(page, "%s: %u.%u.%u.%u\n"
+		"%s: %u.%u.%u.%u\n"
+		"%s: %u.%u.%u.%u\n"
+		"%s: %u.%u.%u.%u\n"
+		"%s: %u.%u.%u.%u\n",
+		ifLocalArray[0].ifName, NIPQUAD(ifLocalArray[0].ifAddr), 
+		ifLocalArray[1].ifName, NIPQUAD(ifLocalArray[1].ifAddr),
+		ifLocalArray[2].ifName, NIPQUAD(ifLocalArray[2].ifAddr),
+		ifLocalArray[3].ifName, NIPQUAD(ifLocalArray[3].ifAddr),
+		ifLocalArray[4].ifName, NIPQUAD(ifLocalArray[4].ifAddr));
+
+	return (len);
+}
+
+/*hjy, 2012.6.26, the init net interface of conntract limit. */
+int initLocalContractAddr(void)
+{
+	struct proc_dir_entry* procEntryAddr	= NULL;
+	
+	procEntryAddr = create_proc_entry("conntract_LocalAddr", 0644, init_net.proc_net);
+	if (NULL == procEntryAddr)
+	{
+		printk(KERN_ERR "\033[0;40;35mKernel: hjy, could not create a proc entry "
+							"conntract_LocalAddr.\033[0m\n");
+		return (-1);	
+	}	
+	
+	procEntryAddr->write_proc	= localConntractWriteAddr;
+	procEntryAddr->read_proc	= localConntractReadAddr;
+
+	/*Reserve local connection at initial.*/
+	nf_conntrack_max -= MAX_RESERVE_CONNTRACT;
+		
+	HJY_DBG(KERN_ERR "\033[0;40;35mKernel: hjy, proc entry loaded. reserve "
+		"local connection %d, nf_conntrack_max %d \033[0m\n", 
+		LOCAL_RESERVE_CONNTRACT, nf_conntrack_max);
+	
+	return (0);
+}
+
+/*hjy, 2012.6.26, the release net interface of conntract limit. */
+void releaseLocalContractAddr( void )
+{
+	remove_proc_entry("conntract_LocalAddr", init_net.proc_net);
+	nf_conntrack_max += MAX_RESERVE_CONNTRACT;
+	
+	HJY_DBG(KERN_ERR "\033[0;40;35mKernel: hjy, proc entry unloaded.\033[0m\n");
+}
+#endif /*CONFIG_NF_CT_LOCAL_LIMIT*/
+/*----------------hanjiayan edit  end---------------*/
+
 
 static u_int32_t __hash_conntrack(const struct nf_conntrack_tuple *tuple,
 				  unsigned int size, unsigned int rnd)
@@ -597,7 +760,18 @@ static noinline int early_drop(struct net *net, unsigned int hash)
 	return dropped;
 }
 
+	/* 
+	 * content	undef "LTQ_IP_CONNTRACK_REPLACEMENT", 解决UES测试时netfilter相关的死机问题.
+	 * reason	"LTQ_IP_CONNTRACK_REPLACEMENT"是Lantiq加入的优化netfilter的模块, 为了解决conntrack 
+	 *			table满时, 可以不丢弃新连接(老化一条最不常使用的旧连接)的问题. 但目前测试看来, 在
+	 *			边界情况下未能正确处理, 可能会导致DUT死机. 所以目前先将这个模块去掉.
+	 * By wzy, 13May14
+	 */
+#if 0	
 #define LTQ_IP_CONNTRACK_REPLACEMENT
+#else
+#undef LTQ_IP_CONNTRACK_REPLACEMENT
+#endif 
 
 #undef LTQ_IP_CONNTRACK_REPLACEMENT_DEBUG
 
@@ -677,6 +851,10 @@ struct nf_conn *nf_conntrack_alloc(struct net *net,
 				   gfp_t gfp)
 {
 	struct nf_conn *ct;
+#if	CONFIG_NF_CT_LOCAL_LIMIT
+	int ifNum = getNetInterfaceNum();
+	int ifIndex;
+#endif /*CONFIG_NF_CT_LOCAL_LIMIT*/
 
 	if (unlikely(!nf_conntrack_hash_rnd_initted)) {
 		get_random_bytes(&nf_conntrack_hash_rnd,
@@ -690,7 +868,38 @@ struct nf_conn *nf_conntrack_alloc(struct net *net,
 	if (nf_conntrack_max &&
 	    unlikely(atomic_read(&net->ct.count) > nf_conntrack_max)) {
 		unsigned int hash = hash_conntrack(net, orig);
+
+/* ---------hanjiayan added for local reserving connection,2012.6.26 start---------*/
+#if	CONFIG_NF_CT_LOCAL_LIMIT
+
+for(ifIndex = 0; ifIndex < ifNum; ++ifIndex)
+{
+	HJY_DBG(KERN_ERR "\033[0;40;32m Kernel: hjy, name %s IP %u.%u.%u.%u,"
+		"test IP:src %u.%u.%u.%u, dst %u.%u.%u.%u, nf_conntrack_count: %d.\033[0m\n",
+		ifLocalArray[ifIndex].ifName, NIPQUAD(ifLocalArray[ifIndex].ifAddr), 
+		NIPQUAD(orig->src.u3.ip), NIPQUAD(orig->dst.u3.ip), atomic_read(&net->ct.count));
+
+	/* For local interface reserve connection*/
+	if (((orig->dst.u3.ip == ifLocalArray[ifIndex].ifAddr) ||
+		(orig->src.u3.ip == ifLocalArray[ifIndex].ifAddr))&& 
+		(0xFFFFFFFF != ifLocalArray[ifIndex].ifAddr) && 
+	      	(unlikely(atomic_read(&net->ct.count) <= (nf_conntrack_max + LOCAL_RESERVE_CONNTRACT))))
+	{
+	
+		HJY_DBG(KERN_ERR "\033[0;40;35m Kernel: hjy, Local conntrack match %s, "
+			"Don't drop!\033[0m\n", ifLocalArray[ifIndex].ifName);
+		
+		goto LOCAL_OUT_LABLE;
+	}
+	/*TODO: You can add new net interface here for reserving connection*/
+	
+}
+		
+#endif /*CONFIG_NF_CT_LOCAL_LIMIT*/
+/* ---------hanjiayan added for local reserving connection,2012.6.26 end---------*/
+
 		if (!early_drop(net, hash)) {
+
 #ifdef LTQ_IP_CONNTRACK_REPLACEMENT
 		if( FindReplacement(net) )
 		{
@@ -712,6 +921,13 @@ struct nf_conn *nf_conntrack_alloc(struct net *net,
 #ifdef LTQ_IP_CONNTRACK_REPLACEMENT
 SUCCESS_REPLACEMENT:
 #endif
+
+/* ---------hanjiayan added for local reserving connection,2012.6.26 start---------*/
+#if	CONFIG_NF_CT_LOCAL_LIMIT	
+LOCAL_OUT_LABLE:
+#endif/*CONFIG_NF_CT_LOCAL_LIMIT*/
+/* ---------hanjiayan added for local reserving connection,2012.6.26 end---------*/
+
 	/*
 	 * Do not use kmem_cache_zalloc(), as this cache uses
 	 * SLAB_DESTROY_BY_RCU.
@@ -944,7 +1160,19 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 	if (!ct) {
 		/* Not valid part of a connection */
 		NF_CT_STAT_INC_ATOMIC(net, invalid);
-		return NF_ACCEPT;
+
+		/* Add by HYY: accept IPv6 packets, 03May12 */
+		if (PF_INET6 == pf)	
+		{
+			return NF_ACCEPT;
+		}
+		/* End Add */
+		
+		/* Modify by yangxv from WR841N, 2008.09.11
+		 * We are a NAT Router 
+		 */		
+		return NF_DROP;
+		//return NF_ACCEPT;
 	}
 
 	if (IS_ERR(ct)) {
@@ -1413,6 +1641,13 @@ void nf_conntrack_cleanup(struct net *net)
 		rcu_assign_pointer(nf_ct_destroy, NULL);
 		nf_conntrack_cleanup_init_net();
 	}
+
+/*hanjiayan added 2012-6-26 for DUT reserve connection*/
+/*----------------hanjiayan edit  start---------------*/
+#if	CONFIG_NF_CT_LOCAL_LIMIT
+	releaseLocalContractAddr();
+#endif /*CONFIG_NF_CT_LOCAL_LIMIT*/
+/*----------------hanjiayan edit  end---------------*/
 }
 
 void *nf_ct_alloc_hashtable(unsigned int *sizep, int *vmalloced, int nulls)
@@ -1522,6 +1757,9 @@ static int nf_conntrack_init_init_net(void)
 	}
 	nf_conntrack_max = max_factor * nf_conntrack_htable_size;
 
+	/* added by yangxv from WR841N, 2008.06.10 */
+	nf_conntrack_max = 10000;
+
 	printk("nf_conntrack version %s (%u buckets, %d max)\n",
 	       NF_CONNTRACK_VERSION, nf_conntrack_htable_size,
 	       nf_conntrack_max);
@@ -1541,7 +1779,6 @@ static int nf_conntrack_init_init_net(void)
 	atomic_set(&nf_conntrack_untracked.ct_general.use, 1);
 	/*  - and look it like as a confirmed connection */
 	set_bit(IPS_CONFIRMED_BIT, &nf_conntrack_untracked.status);
-
 	return 0;
 
 err_helper:
@@ -1647,6 +1884,14 @@ int nf_conntrack_init(struct net *net)
 		/* Howto get NAT offsets */
 		rcu_assign_pointer(nf_ct_nat_offset, NULL);
 	}
+
+/*hanjiayan added 2012-6-26 for DUT reserve connection*/
+/*----------------hanjiayan edit  start---------------*/
+#if	CONFIG_NF_CT_LOCAL_LIMIT
+	initLocalContractAddr();
+#endif /*CONFIG_NF_CT_LOCAL_LIMIT*/
+/*----------------hanjiayan edit  end---------------*/
+	
 	return 0;
 
 out_net:

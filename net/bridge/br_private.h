@@ -134,6 +134,9 @@ struct net_bridge_port
 	bridge_id			designated_bridge;
 	u32				path_cost;
 	u32				designated_cost;
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	int		 		dirty;
+#endif
 
 	struct timer_list		forward_delay_timer;
 	struct timer_list		hold_timer;
@@ -164,6 +167,15 @@ struct net_bridge
 	struct hlist_head		hash[BR_HASH_SIZE];
 	struct list_head		age_list;
 	unsigned long			feature_mask;
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	struct list_head		mc_list;
+	struct timer_list 		igmp_timer;
+	int 				igmp_snooping;
+	int		 		igmp_proxy;
+	spinlock_t			mcl_lock;
+	int		 		start_timer;
+#endif
+
 #ifdef CONFIG_BRIDGE_NETFILTER
 	struct rtable 			fake_rtable;
 #endif
@@ -200,6 +212,14 @@ struct net_bridge
 	struct timer_list		gc_timer;
 	struct kobject			*ifobj;
 };
+
+#ifdef CONFIG_TP_IGMP_SNOOPING
+/* these definisions are also there igmprt/hmld.h */
+#define SNOOP_IN_ADD		1
+#define SNOOP_IN_CLEAR		2
+#define SNOOP_EX_ADD		3
+#define SNOOP_EX_CLEAR		4
+#endif
 
 extern struct notifier_block br_device_notifier;
 extern const u8 br_group_address[ETH_ALEN];
@@ -291,7 +311,7 @@ extern void br_stp_disable_bridge(struct net_bridge *br);
 extern void br_stp_set_enabled(struct net_bridge *br, unsigned long val);
 extern void br_stp_enable_port(struct net_bridge_port *p);
 extern void br_stp_disable_port(struct net_bridge_port *p);
-extern void br_stp_recalculate_bridge_id(struct net_bridge *br);
+extern bool br_stp_recalculate_bridge_id(struct net_bridge *br);
 extern void br_stp_change_bridge_id(struct net_bridge *br, const unsigned char *a);
 extern void br_stp_set_bridge_priority(struct net_bridge *br,
 				       u16 newprio);

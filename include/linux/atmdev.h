@@ -6,6 +6,10 @@
 #ifndef LINUX_ATMDEV_H
 #define LINUX_ATMDEV_H
 
+#ifndef CONFIG_WAN_VLAN_SUPPORT  /*add by wanghao*/
+	#define CONFIG_WAN_VLAN_SUPPORT
+#endif
+
 
 #include <linux/atmapi.h>
 #include <linux/atm.h>
@@ -49,6 +53,13 @@ struct atm_dev_stats {
 	struct atm_aal_stats aal34;
 	struct atm_aal_stats aal5;
 } __ATM_API_ALIGN;
+
+
+/* Added by WenZhenyu, 17Apr12.
+ * For single-pvc-multi-connection
+ */ 
+#define SINGLE_PVC_MULTI_CONNECT 1
+/* Ended by WenZhenyu, 17Apr12. */
 
 
 #define ATM_GETLINKRATE	_IOW('a',ATMIOC_ITF+1,struct atmif_sioc)
@@ -120,6 +131,18 @@ struct wan_vlan_struct {
 #define ATM_BR2684_VLAN_CONFIG _IOW('a', ATMIOC_SPECIAL+5,int)
 #define ATM_BR2684_VLAN_VCC_CONFIG _IOW('a', ATMIOC_SPECIAL+6,struct wan_vlan_struct)
 #endif
+
+/* Added by WenZhenyu, 17Apr12.
+ * For single-pvc-multi-connection
+ */ 
+#ifdef SINGLE_PVC_MULTI_CONNECT
+#define ATM_ADDEXTBACKENDIF _IOW('a',ATMIOC_SPECIAL+7,atm_backend_t)
+#define ATM_DELEXTBACKENDIF _IOW('a',ATMIOC_SPECIAL+8,atm_backend_t)
+#define ATM_ATTACHBACKEND	_IOW('a',ATMIOC_SPECIAL+9,atm_backend_t)
+#define ATM_SHOWBACKENDIF	_IOW('a',ATMIOC_SPECIAL+10,atm_backend_t)
+#endif
+/* Ended by WenZhenyu, 17Apr12. */
+
 
 /*
  * These are backend handkers that can be set via the ATM_SETBACKEND call

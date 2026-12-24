@@ -1,2 +1,1 @@
-obj-$(CONFIG_IFX_PPA_DATAPATH)	+= ifxmips_ppa_datapath_vr9_d5.o
-obj-$(CONFIG_IFX_PPA_DATAPATH)	+= ifxmips_ppa_hal_vr9_d5.o
+../../../../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/net/ifxmips_ppa/platform/vr9/d5/Makefile

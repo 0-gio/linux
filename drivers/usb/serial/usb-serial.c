@@ -61,6 +61,8 @@ static struct usb_driver usb_serial_driver = {
    drivers depend on it.
 */
 
+static ushort maxRSize = 2048, maxWSize = 2048, maxISize = 2048;
+
 static ushort maxSize = 0;
 static int debug;
 /* initially all NULL */
@@ -493,6 +495,7 @@ static int serial_break(struct tty_struct *tty, int break_state)
 
 static int serial_proc_show(struct seq_file *m, void *v)
 {
+#if 0
 	struct usb_serial *serial;
 	int i;
 	char tmp[40];
@@ -522,6 +525,35 @@ static int serial_proc_show(struct seq_file *m, void *v)
 		usb_serial_put(serial);
 		mutex_unlock(&serial->disc_mutex);
 	}
+#endif
+	struct usb_serial *serial;
+	struct usb_serial_port *port;
+	int i;
+	int j;
+	int ifIndex = -1;
+
+	dbg("%s", __func__);
+	for (i = 0; i < SERIAL_TTY_MINORS; ++i) {
+		serial = usb_serial_get_by_index(i);
+		if (serial == NULL)
+			continue;
+		for (j=0; j < serial->num_ports; j++)
+		{
+			port = serial->port[j];
+			seq_printf (m, "ttyIndex:%d", port->number);
+			seq_printf (m, " vendor:%04x product:%04x", 
+				   le16_to_cpu(serial->dev->descriptor.idVendor), 
+				   le16_to_cpu(serial->dev->descriptor.idProduct));
+		
+			ifIndex = serial->interface->cur_altsetting->desc.bInterfaceNumber;
+			seq_printf (m, " ifIndex:%d", ifIndex);
+
+			seq_putc (m, '\n');
+		}
+		usb_serial_put(serial);
+		mutex_unlock(&serial->disc_mutex);
+	}
+
 	return 0;
 }
 
@@ -944,6 +976,10 @@ int usb_serial_probe(struct usb_interface *interface,
 			goto probe_error;
 		}
 		buffer_size = (endpoint->wMaxPacketSize > maxSize) ? endpoint->wMaxPacketSize : maxSize;
+		
+		if (buffer_size < maxRSize) 
+			buffer_size = maxRSize;
+
 		port->bulk_in_size = buffer_size;
 		port->bulk_in_endpointAddress = endpoint->bEndpointAddress;
 		port->bulk_in_buffer = kmalloc(buffer_size, GFP_KERNEL);
@@ -972,6 +1008,10 @@ int usb_serial_probe(struct usb_interface *interface,
 		if (IS_ERR(port->write_fifo))
 			goto probe_error;
 		buffer_size = le16_to_cpu(endpoint->wMaxPacketSize);
+
+		if (buffer_size < maxWSize)
+			buffer_size = maxWSize;
+
 		port->bulk_out_size = buffer_size;
 		port->bulk_out_endpointAddress = endpoint->bEndpointAddress;
 		port->bulk_out_buffer = kmalloc(buffer_size, GFP_KERNEL);
@@ -998,6 +1038,10 @@ int usb_serial_probe(struct usb_interface *interface,
 				goto probe_error;
 			}
 			buffer_size = le16_to_cpu(endpoint->wMaxPacketSize);
+
+			if (buffer_size < maxISize) 
+				buffer_size = maxISize; 
+
 			port->interrupt_in_endpointAddress =
 						endpoint->bEndpointAddress;
 			port->interrupt_in_buffer = kmalloc(buffer_size,

@@ -1023,7 +1023,7 @@ static void ndisc_recv_rs(struct sk_buff *skb)
 	}
 
 	/* Don't accept RS if we're not in router mode */
-	if (!idev->cnf.forwarding)
+	if (!idev->cnf.forwarding || (idev->dev->priv_flags & IFF_WAN_DEV))
 		goto out;
 
 	/*
@@ -1459,7 +1459,7 @@ static void ndisc_redirect_rcv(struct sk_buff *skb)
 	in6_dev = in6_dev_get(skb->dev);
 	if (!in6_dev)
 		return;
-	if (in6_dev->cnf.forwarding || !in6_dev->cnf.accept_redirects) {
+	if ((in6_dev->cnf.forwarding && !(in6_dev->dev->priv_flags & IFF_WAN_DEV)) || !in6_dev->cnf.accept_redirects) {
 		in6_dev_put(in6_dev);
 		return;
 	}

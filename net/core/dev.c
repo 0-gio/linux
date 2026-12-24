@@ -208,6 +208,11 @@ static struct list_head ptype_all __read_mostly;	/* Taps */
 DEFINE_RWLOCK(dev_base_lock);
 EXPORT_SYMBOL(dev_base_lock);
 
+
+/* brief 对所有来自WAN的流量均设置数据包的mark字段的第15位为1。	zl added 2012-3-17 */
+#define MASK_FOR_WAN2LAN    (0X00008000)
+
+
 #define NETDEV_HASHBITS	8
 #define NETDEV_HASHENTRIES (1 << NETDEV_HASHBITS)
 
@@ -2051,6 +2056,14 @@ int netif_rx(struct sk_buff *skb)
 	if (!skb->tstamp.tv64)
 		net_timestamp(skb);
 
+
+	/* zl added 2012-3-17 for mark downstream (traffic from wan interface)*/
+    if(skb->dev && (skb->dev->priv_flags & IFF_WAN_DEV))
+    {
+        skb->mark |= MASK_FOR_WAN2LAN;
+    }
+    /* end--added */
+
 	/*
 	 * The code is rearranged so that the path is the most
 	 * short when CPU is congested, but is still operating.
@@ -2432,6 +2445,13 @@ int netif_receive_skb(struct sk_buff *skb)
 	if (!skb->iif)
 		skb->iif = skb->dev->ifindex;
 
+    /* zl added 2012-3-17 for mark downstream (traffic from wan interface)*/
+    if(skb->dev && (skb->dev->priv_flags & IFF_WAN_DEV))
+    {
+        skb->mark |= MASK_FOR_WAN2LAN;
+    }
+    /* end--added */
+
 	null_or_orig = NULL;
 	orig_dev = skb->dev;
 	if (orig_dev->master) {
@@ -2480,7 +2500,7 @@ ncls:
 	skb = handle_macvlan(skb, &pt_prev, &ret, orig_dev);
 	if (!skb)
 		goto out;
-		
+
 	skb = handle_ethsw(skb, &pt_prev, &ret, orig_dev);
 	if (!skb)
 		goto out;
@@ -5401,6 +5421,86 @@ free_p:
 }
 EXPORT_SYMBOL(alloc_netdev_mq);
 
+
+/**
+ *	init_extnetdev_mq - init network device for ext netdev(Wenzhenyu@TP-LINK Porting from alloc_netdev_mq(), 27Apr12)
+ *	@dev:		ext netdev
+ *	@name:		device name format string
+ *	@setup:		callback to initialize device
+ *	@queue_count:	the number of subqueues to allocate
+ *
+ *	Performs basic initialization for ext netdev.  Also allocates subquue structs
+ *	for each queue on the device at the end of the netdevice.
+ */
+struct net_device *init_extnetdev_mq(struct net_device *dev, void (*setup)(struct net_device *), 
+									unsigned int queue_count)
+{
+	struct netdev_queue *tx;
+
+
+#if 0	/* wzy: 在call init_extnetdev_mq()之前已经申请了空间, 02May12 */
+	BUG_ON(strlen(name) >= sizeof(dev->name));
+
+	alloc_size = sizeof(struct net_device);
+	if (sizeof_priv) {
+		/* ensure 32-byte alignment of private area */
+		alloc_size = ALIGN(alloc_size, NETDEV_ALIGN);
+		alloc_size += sizeof_priv;
+	}
+	/* ensure 32-byte alignment of whole construct */
+	alloc_size += NETDEV_ALIGN - 1;
+
+	p = kzalloc(alloc_size, GFP_KERNEL);
+	if (!p) {
+		printk(KERN_ERR "alloc_netdev: Unable to allocate device.\n");
+		return NULL;
+	}
+#endif 
+
+	tx = kcalloc(queue_count, sizeof(struct netdev_queue), GFP_KERNEL);
+	if (!tx) {
+		printk(KERN_ERR "alloc_netdev: Unable to allocate "
+		       "tx qdiscs.\n");
+		goto err_return;
+	}
+
+#if 0	
+	dev = PTR_ALIGN(p, NETDEV_ALIGN);
+	dev->padded = (char *)dev - (char *)p;
+#endif 
+
+
+	if (dev_addr_init(dev))		
+		goto free_tx;
+
+	dev_unicast_init(dev);
+
+	dev_net_set(dev, &init_net);
+
+	dev->_tx = tx;
+	dev->num_tx_queues = queue_count;
+	dev->real_num_tx_queues = queue_count;
+
+	dev->gso_max_size = GSO_MAX_SIZE;
+
+	netdev_init_queues(dev);
+
+	INIT_LIST_HEAD(&dev->napi_list);
+	dev->priv_flags = IFF_XMIT_DST_RELEASE;
+	setup(dev);	/*  */
+#if 0	
+	strcpy(dev->name, name);
+#endif 
+	return dev;
+
+free_tx:
+	kfree(tx);
+
+err_return:
+	return NULL;
+}
+EXPORT_SYMBOL(init_extnetdev_mq);
+
 /**
  *	free_netdev - free network device
  *	@dev: device
@@ -5436,6 +5536,45 @@ void free_netdev(struct net_device *dev)
 	put_device(&dev->dev);
 }
 EXPORT_SYMBOL(free_netdev);
+
+/**
+ *	free_extnetdev - free network device for ext netdev(Wenzhenyu@TP-LINK Porting from alloc_netdev_mq(), 27Apr12)
+ *	@dev: device
+ *
+ *	This function does the last stage of destroying an allocated device
+ * 	interface. The reference to the device object is released.
+ *	If this is the last reference then it will be freed.
+ */
+void free_extnetdev(struct net_device *dev)
+{
+	struct napi_struct *p, *n;
+
+	release_net(dev_net(dev));
+
+	kfree(dev->_tx);
+
+	/* Flush device addresses */
+	dev_addr_flush(dev);
+
+	list_for_each_entry_safe(p, n, &dev->napi_list, dev_list)
+		netif_napi_del(p);
+
+#if 0	
+	/*  Compatibility with error handling in drivers */
+	if (dev->reg_state == NETREG_UNINITIALIZED) {
+		kfree((char *)dev - dev->padded);
+		return;
+	}
+
+	BUG_ON(dev->reg_state != NETREG_UNREGISTERED);
+	dev->reg_state = NETREG_RELEASED;
+
+	/* will free via device release */
+	put_device(&dev->dev);
+#endif /* #if 0 */
+}
+EXPORT_SYMBOL(free_extnetdev);
+
 
 /**
  *	synchronize_net -  Synchronize with packet receive processing

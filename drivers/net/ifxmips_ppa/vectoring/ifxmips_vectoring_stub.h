@@ -1,7 +1,1 @@
-#ifndef IFXMIPS_VECTORING_STUB_H
-#define IFXMIPS_VECTORING_STUB_H
-
-extern int32_t (*mei_dsm_cb_func_hook)(uint32_t *p_error_vector);
-
-#endif /* IFXMIPS_VECTORING_STUB_H */
-
+../../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/net/ifxmips_ppa/vectoring/ifxmips_vectoring_stub.h

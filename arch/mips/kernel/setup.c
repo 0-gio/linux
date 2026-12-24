@@ -170,6 +170,17 @@ static unsigned long __init init_initrd(void)
 	 * already set up initrd_start and initrd_end. In these cases
 	 * perfom sanity checks and use them if all looks good.
 	 */
+	
+#if 0	/* wzy: add for ramdisk, 30Jul13 */
+	unsigned int size;
+	pr_err("**initrd_start=0x%x,initrd_end=0x%x\n",(unsigned int)(initrd_start),(unsigned int)(initrd_end));
+	size = initrd_end - initrd_start;
+	memcpy((void*)__va(__pa(0x80a00000)),(void*)__va(__pa(initrd_start)),size);
+	initrd_start=0x80a00000;
+	initrd_end = initrd_start + size;
+#endif /* #if 0 */
+
+	
 	if (!initrd_start || initrd_end <= initrd_start) {
 #ifdef CONFIG_PROBE_INITRD_HEADER
 		u32 *initrd_header;

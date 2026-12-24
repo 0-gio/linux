@@ -1,7 +1,1 @@
-config IFX_OAM
-	tristate "IFX OAM support"
-	depends on ATM && NET
-	default n
-	---help---
-	IFX OAM support
-
+../../../../../target/linux/ltqcpe/files-2.6.32/net/atm/Kconfig.ifx

@@ -1,2 +1,1 @@
-obj-$(CONFIG_LOOP_ETH_DEV) += ifx_loop_eth_dev.o
-
+../../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/net/ifxmips_ppa/loop_eth_dev/Makefile

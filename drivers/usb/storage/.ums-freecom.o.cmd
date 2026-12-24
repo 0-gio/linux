@@ -1,0 +1,1 @@
+cmd_drivers/usb/storage/ums-freecom.o := mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/usb/storage/ums-freecom.o drivers/usb/storage/freecom.o ; scripts/mod/modpost drivers/usb/storage/ums-freecom.o

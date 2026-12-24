@@ -1,0 +1,1 @@
+cmd_drivers/net/ifxmips_ppa/vectoring/built-in.o :=  mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/net/ifxmips_ppa/vectoring/built-in.o drivers/net/ifxmips_ppa/vectoring/ifxmips_vectoring.o drivers/net/ifxmips_ppa/vectoring/ifxmips_vectoring_stub.o 

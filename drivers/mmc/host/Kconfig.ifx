@@ -1,5 +1,1 @@
-config IFX_MMC
-	tristate "IFX MMC host Interface Support"
-	depends on ((AR9 || DANUBE || AMAZON_SE || VR9) && MMC)
-	default n
-
+../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/mmc/host/Kconfig.ifx

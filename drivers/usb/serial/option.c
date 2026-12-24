@@ -404,7 +404,25 @@ static int  option_resume(struct usb_serial *serial);
 #define SAMSUNG_VENDOR_ID                       0x04e8
 #define SAMSUNG_PRODUCT_GT_B3730                0x6889
 
+/* Add by zhangshen, 2012-11, provide vendor and product parameter for user. */
+#define USER_SPEC_ID_INDEX 0
+#define TP_VENDOR_ID 0x2357
+#define TP_PRODUCT_MA180 0x0201
+
+
+static __u16 vendor  = 0x2357;
+static __u16 product = 0x0201;
+
+module_param(vendor, ushort, 0);
+MODULE_PARM_DESC(vendor, "User specified USB idVendor");
+
+module_param(product, ushort, 0);
+MODULE_PARM_DESC(product, "User specified USB idProduct");
+/*Add end*/
+
+
 static struct usb_device_id option_ids[] = {
+	{ USB_DEVICE(TP_VENDOR_ID, TP_PRODUCT_MA180) }, /*TP-LINK MA180*/
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_COLT) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_RICOLA) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_RICOLA_LIGHT) },
@@ -1036,6 +1054,12 @@ struct option_port_private {
 static int __init option_init(void)
 {
 	int retval;
+	
+	option_ids[USER_SPEC_ID_INDEX].idVendor = vendor;
+	option_ids[USER_SPEC_ID_INDEX].idProduct = product;
+	option_ids[USER_SPEC_ID_INDEX].match_flags = 
+		USB_DEVICE_ID_MATCH_VENDOR | USB_DEVICE_ID_MATCH_PRODUCT;
+
 	retval = usb_serial_register(&option_1port_device);
 	if (retval)
 		goto failed_1port_device_register;

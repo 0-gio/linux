@@ -16,6 +16,9 @@
 #include <linux/etherdevice.h>
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
+#ifdef CONFIG_TP_IGMP_SNOOPING
+#include "br_igmp.h"
+#endif
 
 #if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE)) && defined(CONFIG_BRIDGE_NETFILTER)
 extern int brnf_filter_pre_routing_enable;
@@ -86,6 +89,10 @@ int __ebt_optimized br_handle_frame_finish(struct sk_buff *skb)
 	} else if (is_multicast_ether_addr(dest)) {
 		br->dev->stats.multicast++;
 		skb2 = skb;
+#ifdef CONFIG_TP_IGMP_SNOOPING
+		if (br_igmp_mc_forward(br, skb, dest, 1, 1))				
+			skb = NULL;
+#endif	
 #ifdef CONFIG_LTQ_ROUTE_AND_BRIDGE_SIMULTANEOUSLY
 	/* To achieve simultaneous bridging and routing we are supposed to do the
 	 * following,

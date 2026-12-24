@@ -1,0 +1,1 @@
+cmd_drivers/spi/built-in.o :=  mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/spi/built-in.o drivers/spi/spi.o drivers/spi/ifxmips_ssc_drv.o drivers/spi/ifxmips_sflash.o drivers/spi/ifxmips_sflash_at45.o drivers/spi/ifxmips_usif_spi_drv.o 

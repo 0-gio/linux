@@ -1,4 +1,1 @@
-#if defined(CONFIG_AMAZON_SE_REF_BOARD)
-#  include "./amazon_se_ref_board.h"
-#endif
-
+../../../../../../../../target/linux/ltqcpe/files-2.6.32/include/asm-mips/ifx/amazon_se/boards/boards.h

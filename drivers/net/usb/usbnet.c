@@ -32,7 +32,7 @@
 
 // #define	DEBUG			// error path messages, extra info
 // #define	VERBOSE			// more; success messages
-#define USBNET_PPA_FP
+//#define USBNET_PPA_FP
 #define USBNET_NOOFFSET
 #define USBNET_EXTRAOFFSET 32
 
@@ -55,6 +55,11 @@
 
 #define DRIVER_VERSION		"22-Aug-2005"
 
+/*added by LY for LTE, 2014.05.04*/
+#if 1
+#define netdev_dbg(__dev, format, args...)
+#endif
+/*end added by LY*/
 
 /*-------------------------------------------------------------------------*/
 
@@ -217,6 +222,17 @@ MODULE_PARM_DESC (msg_level, "Override default message level");
 			usbnet_ppadp_running=0;
 	}
 #endif
+
+int	usbnet_addr_monitor=0;
+static u8 nibble(unsigned char c)
+{
+	if (likely(isdigit(c)))
+		return c - '0';
+	c = toupper(c);
+	if (likely(isxdigit(c)))
+		return 10 + c - 'A';
+	return 0;
+}
 
 /*-------------------------------------------------------------------------*/
 
@@ -1813,7 +1829,7 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		dev->usbnet_ppadp_on = 0;
 	#endif
 
-	strcpy (net->name, "usb%d");
+	strcpy (net->name, "lte%d");
 	memcpy (net->dev_addr, node_id, sizeof node_id);
 
 	/* rx and tx sides can use different message sizes;
@@ -1841,12 +1857,23 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		// heuristic:  "usb%d" for links we know are two-host,
 		// else "eth%d" when there's reasonable doubt.  userspace
 		// can rename the link if it knows better.
-		if ((dev->driver_info->flags & FLAG_ETHER) != 0
-				&& (net->dev_addr [0] & 0x02) == 0)
-			strcpy (net->name, "eth%d");
+		if ((dev->driver_info->flags & FLAG_ETHER) != 0 &&
+		    ((dev->driver_info->flags & FLAG_POINTTOPOINT) == 0 ||
+		     (net->dev_addr [0] & 0x02) == 0))
+			//strcpy (net->name, "eth%d");
+			strcpy (net->name, "lte%d");
 		/* WLAN devices should always be named "wlan%d" */
-		if ((dev->driver_info->flags & FLAG_WLAN) != 0)
-			strcpy(net->name, "wlan%d");
+		if ((dev->driver_info->flags & FLAG_WLAN) != 0){
+			//strcpy(net->name, "wlan%d");
+			strcpy(net->name, "lte%d");
+			}
+		/* WWAN devices should always be named "wwan%d" */
+		if ((dev->driver_info->flags & FLAG_WWAN) != 0)
+		{
+			//strcpy(net->name, "wwan%d");
+			strcpy(net->name, "lte%d");
+		
+		}
 
 		/* maybe the remote can't receive an Ethernet MTU */
 		if (net->mtu > (dev->hard_mtu - net->hard_header_len))
@@ -1955,7 +1982,6 @@ int usbnet_resume (struct usb_interface *intf)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(usbnet_resume);
-
 
 /*-------------------------------------------------------------------------*/
 

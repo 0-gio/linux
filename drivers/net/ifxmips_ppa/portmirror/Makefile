@@ -1,2 +1,1 @@
-obj-$(CONFIG_IFX_PORT_MIRROR)	+= ifxmips_portmirror.o
-
+../../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/net/ifxmips_ppa/portmirror/Makefile

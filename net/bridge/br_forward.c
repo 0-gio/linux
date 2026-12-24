@@ -23,6 +23,10 @@ extern int nf_ebt_queue(struct sk_buff *skb);
 #endif
 
 #include "br_private.h"
+#ifdef CONFIG_TP_IGMP_SNOOPING
+#include "br_igmp.h"
+#endif
+
 
 #if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE)) && defined(CONFIG_BRIDGE_NETFILTER)
 extern int brnf_filter_forward_enable;
@@ -51,8 +55,25 @@ static inline int should_deliver(const struct net_bridge_port *p,
 
 lbl_ahead:
 #endif
+
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	if ((skb->dev == p->dev && !(p->flags & BR_HAIRPIN_MODE)) || p->state != BR_STATE_FORWARDING)
+	//if ((skb->dev == p->dev ) || p->state != BR_STATE_FORWARDING)
+	{
+			return 0;
+	}
+
+	/* block WAN-to-WAN bridging traffic */
+	if ((skb->dev->priv_flags & p->dev->priv_flags) & IFF_WAN_DEV)
+	{
+			return 0;
+	}
+	return 1;
+#else
 	return (((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
 		p->state == BR_STATE_FORWARDING);
+#endif
+
 }
 
 static inline unsigned packet_length(const struct sk_buff *skb)
@@ -180,6 +201,10 @@ static void __ebt_optimized br_flood(struct net_bridge *br, struct sk_buff *skb,
 	prev = NULL;
 
 	list_for_each_entry_rcu(p, &br->port_list, list) {
+#ifdef CONFIG_TP_IGMP_SNOOPING
+		if (br_igmp_forward_report(p, skb))
+		{
+#endif
 		if (should_deliver(p, skb)) {
 			if (prev != NULL) {
 				struct sk_buff *skb2;
@@ -204,6 +229,9 @@ static void __ebt_optimized br_flood(struct net_bridge *br, struct sk_buff *skb,
 
 			prev = p;
 		}
+#ifdef CONFIG_TP_IGMP_SNOOPING
+	}
+#endif
 	}
 
 	if (prev != NULL) {

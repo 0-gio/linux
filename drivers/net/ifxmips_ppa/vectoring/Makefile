@@ -1,5 +1,1 @@
-obj-$(CONFIG_PTM_VECTORING)	+= ifxmips_vectoring.o
-obj-y += ifxmips_vectoring_stub.o
-ifeq ($(CONFIG_DSL_MEI_CPE_DRV),)
-obj-$(CONFIG_PTM_VECTORING)	+= ifxmips_vectoring_test.o
-endif
+../../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/net/ifxmips_ppa/vectoring/Makefile
