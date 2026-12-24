@@ -191,6 +191,11 @@ static int bond_mode	= BOND_MODE_ROUNDROBIN;
 static int xmit_hashtype = BOND_XMIT_POLICY_LAYER2;
 static int lacp_fast;
 
+/*
+ * This counter is used to assign a unique id to a LAG group.
+ */
+static unsigned int bond_id_counter;
+
 const struct bond_parm_tbl bond_lacp_tbl[] = {
 {	"slow",		AD_LACP_SLOW},
 {	"fast",		AD_LACP_FAST},
@@ -244,6 +249,9 @@ struct bond_parm_tbl ad_select_tbl[] = {
 {	NULL,		-1},
 };
 
+/*-------------------------- External variables -----------------------------*/
+extern struct bond_cb *bond_cb;
+
 /*-------------------------- Forward declarations ---------------------------*/
 
 static int bond_init(struct net_device *bond_dev);
@@ -268,6 +276,20 @@ const char *bond_mode_name(int mode)
 
 	return names[mode];
 }
+
+/*---------------------------- Exported APIs --------------------------------*/
+int bond_get_id(struct net_device *bond_dev)
+{
+	struct bonding *bond = NULL;
+
+	if (!((bond_dev->priv_flags & IFF_BONDING) && (bond_dev->flags & IFF_MASTER))) {
+		return -EINVAL;
+	}
+
+	bond = netdev_priv(bond_dev);
+	return bond->id;
+}
+EXPORT_SYMBOL_GPL(bond_get_id);
 
 /*---------------------------------- VLAN -----------------------------------*/
 
@@ -1729,6 +1751,8 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev)
 
 	bond_compute_features(bond);
 
+	bond_update_speed_duplex(new_slave);
+
 	read_lock(&bond->lock);
 
 	new_slave->last_arp_rx = jiffies;
@@ -1771,8 +1795,6 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev)
 		pr_debug("Initial state of slave_dev is BOND_LINK_DOWN\n");
 		new_slave->link  = BOND_LINK_DOWN;
 	}
-
-	bond_update_speed_duplex(new_slave);
 
 	if (USES_PRIMARY(bond->params.mode) && bond->params.primary[0]) {
 		/* if there is a primary slave, remember it */
@@ -1862,6 +1884,10 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev)
 		goto err_dest_symlinks;
 	}
 
+	if (bond_cb && bond_cb->bond_cb_enslave) {
+		bond_cb->bond_cb_enslave(slave_dev);
+	}
+
 	pr_info("%s: enslaving %s as a%s interface with a%s link.\n",
 		bond_dev->name, slave_dev->name,
 		bond_is_active_slave(new_slave) ? "n active" : " backup",
@@ -1904,6 +1930,10 @@ err_free:
 
 err_undo_flags:
 	bond_compute_features(bond);
+
+	if (bond_cb && bond_cb->bond_cb_release) {
+		bond_cb->bond_cb_release(slave_dev);
+	}
 
 	return res;
 }
@@ -1948,12 +1978,17 @@ int bond_release(struct net_device *bond_dev, struct net_device *slave_dev)
 		return -EINVAL;
 	}
 
+	write_unlock_bh(&bond->lock);
+
+	if (bond_cb && bond_cb->bond_cb_release) {
+		bond_cb->bond_cb_release(slave_dev);
+	}
+
+
 	/* unregister rx_handler early so bond_handle_frame wouldn't be called
 	 * for this slave anymore.
 	 */
 	netdev_rx_handler_unregister(slave_dev);
-	write_unlock_bh(&bond->lock);
-	synchronize_net();
 	write_lock_bh(&bond->lock);
 
 	if (!bond->params.fail_over_mac) {
@@ -2137,6 +2172,10 @@ static int bond_release_all(struct net_device *bond_dev)
 	bond_change_active_slave(bond, NULL);
 
 	while ((slave = bond->first_slave) != NULL) {
+		if (bond_cb && bond_cb->bond_cb_release) {
+			bond_cb->bond_cb_release(slave_dev);
+		}
+
 		/* Inform AD package of unbinding of slave
 		 * before slave is detached from the list.
 		 */
@@ -2453,8 +2492,6 @@ static void bond_miimon_commit(struct bonding *bond)
 				/* prevent it from being the active one */
 				bond_set_backup_slave(slave);
 			}
-
-			bond_update_speed_duplex(slave);
 
 			pr_info("%s: link status definitely up for interface %s, %u Mbps %s duplex.\n",
 				bond->dev->name, slave->dev->name,
@@ -4317,6 +4354,8 @@ static void bond_setup(struct net_device *bond_dev)
 	rwlock_init(&bond->curr_slave_lock);
 
 	bond->params = bonding_defaults;
+	bond->id = bond_id_counter;
+	bond_id_counter++;
 
 	/* Initialize pointers */
 	bond->dev = bond_dev;
@@ -4885,7 +4924,7 @@ static int __net_init bond_net_init(struct net *net)
 
 	bond_create_proc_dir(bn);
 	bond_create_sysfs(bn);
-	
+
 	return 0;
 }
 

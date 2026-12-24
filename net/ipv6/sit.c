@@ -112,6 +112,19 @@ static struct net_device_stats *ipip6_get_stats(struct net_device *dev)
 	dev->stats.tx_bytes   = sum.tx_bytes;
 	return &dev->stats;
 }
+
+void ipip6_update_offload_stats(struct net_device *dev, void *ptr)
+{
+	struct pcpu_tstats *tstats = per_cpu_ptr(dev->tstats, 0);
+	struct pcpu_tstats *offload_stats = (struct pcpu_tstats *)ptr;
+
+	tstats->tx_packets += offload_stats->tx_packets;
+	tstats->tx_bytes   += offload_stats->tx_bytes;
+	tstats->rx_packets += offload_stats->rx_packets;
+	tstats->rx_bytes   += offload_stats->rx_bytes;
+}
+EXPORT_SYMBOL(ipip6_update_offload_stats);
+
 /*
  * Must be invoked with rcu_read_lock
  */
@@ -595,6 +608,11 @@ static int ipip6_rcv(struct sk_buff *skb)
 
 		ipip6_ecn_decapsulate(iph, skb);
 
+		/**
+		 * Reset the skb_iif to Tunnels interface index
+		 * for Conntrack Module to trace tunnel connection
+		 */
+		skb->skb_iif = tunnel->dev->ifindex;
 		netif_rx(skb);
 
 		rcu_read_unlock();
@@ -841,6 +859,12 @@ static netdev_tx_t ipip6_tunnel_xmit(struct sk_buff *skb,
 
 	nf_reset(skb);
 	tstats = this_cpu_ptr(dev->tstats);
+
+        /**
+	  * Reset the skb_iif to Tunnels interface index
+	  * for Conntrack Module to trace tunnel connection
+	  */
+	skb->skb_iif = tunnel->dev->ifindex;
 	__IPTUNNEL_XMIT(tstats, &dev->stats);
 	return NETDEV_TX_OK;
 
