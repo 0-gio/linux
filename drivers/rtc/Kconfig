@@ -1819,4 +1819,11 @@ config RTC_DRV_GOLDFISH
 	  Goldfish is a code name for the virtual platform developed by Google
 	  for Android emulation.
 
+config RTC_DRV_AVM_REF_CLOCK
+    tristate "RTC Driver for external Clock source (DECT)"
+    depends on RTC_CLASS
+    default n
+    help
+        Clock source for Calibrate RTC device driver
+
 endif # RTC_CLASS

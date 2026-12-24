@@ -174,6 +174,17 @@ int printk_emit(int facility, int level,
 asmlinkage __printf(1, 2) __cold
 int printk(const char *fmt, ...);
 
+asmlinkage __printf(1, 0)
+int vprintk(const char *fmt, va_list args);
+
+#ifdef CONFIG_AVM_ENHANCED
+asmlinkage __printf(1, 2) __cold
+int printk_linux(const char *fmt, ...);
+
+extern void vprintk_restore(void); /* depreciated: use printk_avm_console_bend() instead */
+extern int printk_avm_console_bend(unsigned int activate);
+#endif
+
 /*
  * Special printk facility for scheduler/timekeeping use only, _DO_NOT_USE_ !
  */
@@ -221,6 +232,30 @@ int printk(const char *s, ...)
 }
 static inline __printf(1, 2) __cold
 int printk_deferred(const char *s, ...)
+{
+	return 0;
+}
+#ifdef CONFIG_AVM_ENHANCED
+static inline __printf(1, 2) __cold
+int printk_linux(const char *fmt __maybe_unused, ...)
+{
+	return 0;
+}
+static inline int printk_avm_console_bend(unsigned int activate __maybe_unused) {
+	return 0;
+}
+#endif
+
+static inline __printf(5, 0) __cold
+int vprintk_emit(int facility __maybe_unused, int level __maybe_unused,
+		 const char *dict __maybe_unused, size_t dictlen __maybe_unused,
+		 const char *fmt __maybe_unused, va_list args __maybe_unused)
+{
+	return 0;
+}
+
+static inline __printf(1, 2) __cold
+int printk_sched(const char *s __maybe_unused, ...)
 {
 	return 0;
 }
@@ -282,6 +317,11 @@ static inline void printk_safe_flush_on_panic(void)
 #endif
 
 extern int kptr_restrict;
+
+/* extra ratelimit state for bcm_printk() and blog_dump() debugs. */
+extern int __bcm_printk_ratelimit(const char *func);
+#define bcm_printk_ratelimit() __bcm_printk_ratelimit(__func__)
+
 
 #ifndef pr_fmt
 #define pr_fmt(fmt) fmt
