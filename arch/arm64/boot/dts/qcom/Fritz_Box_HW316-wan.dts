@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include "Fritz_Box_HW316.dts"
+
+/ {
+	avm-dtbsuffix = "wan";
+
+	avm-portinfo {
+		p1 {
+			/delete-property/ description;
+			description = "qca8385_2.5G_p4_bypass";
+		};
+	};
+};
+
+&gpon_off_wan_on_hog {
+	status = "ok";
+};
+
+&rtk_disable {
+	status = "ok";
+};
+
+&soc {
+	avm_mac_addr_maceth_0: dp1 {
+		status = "ok";
+		device_type = "network";
+		compatible = "qcom,nss-dp";
+		qcom,id = <2>;
+		reg = <0x3a504000 0x4000>;
+		qcom,mactype = <1>;
+		mac-address = [000000000000];
+		mdio-bus = <&mdio>;
+		qcom,phy-mdio-addr = <4>;
+		qcom,link-poll = <1>;
+		devname = "wan";
+		phy-mode = "sgmii";
+		avm,mac-name = "maceth_0";
+	};
+};
