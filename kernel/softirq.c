@@ -8,6 +8,12 @@
  *	Rewritten. Old one was good in 2.2, but in 2.3 it was immoral. --ANK (990903)
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */ 
+
 #include <linux/export.h>
 #include <linux/kernel_stat.h>
 #include <linux/interrupt.h>
@@ -23,6 +29,10 @@
 #include <linux/smp.h>
 #include <linux/smpboot.h>
 #include <linux/tick.h>
+#include <linux/skbuff.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#include <avm/profile/profile.h>
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/irq.h>
@@ -53,6 +63,11 @@ EXPORT_SYMBOL(irq_stat);
 
 static struct softirq_action softirq_vec[NR_SOFTIRQS] __cacheline_aligned_in_smp;
 
+#if defined(CONFIG_AVM_SKB_CACHE_SPLIT)
+static struct kmem_cache *skb_cache_per_swirq[NR_SOFTIRQS];
+static DEFINE_PER_CPU(struct kmem_cache *, actual_skb_cache);
+#endif/*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
+
 DEFINE_PER_CPU(struct task_struct *, ksoftirqd);
 
 char *softirq_to_name[NR_SOFTIRQS] = {
@@ -60,6 +75,14 @@ char *softirq_to_name[NR_SOFTIRQS] = {
 	"TASKLET", "SCHED", "HRTIMER", "RCU"
 };
 
+#if defined(CONFIG_AVM_SKB_CACHE_SPLIT)
+/**
+ * if NULL you have to use skbuff_head_cache!
+ */
+struct kmem_cache *skb_swirq_context(void) {
+	return __this_cpu_read(actual_skb_cache);
+}
+#endif/*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
 /*
  * we cannot loop indefinitely here to avoid userspace starvation,
  * but we also don't want to introduce a worst case 1/HZ latency
@@ -248,7 +271,19 @@ restart:
 			kstat_incr_softirqs_this_cpu(vec_nr);
 
 			trace_softirq_entry(vec_nr);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+            avm_simple_profiling_log(avm_profile_data_type_sw_irq_begin, (unsigned int)(h->action), (unsigned int)h);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/         
+#if defined(CONFIG_AVM_SKB_CACHE_SPLIT)
+			__this_cpu_write(actual_skb_cache, skb_cache_per_swirq[vec_nr]);
+#endif/*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
 			h->action(h);
+#if defined(CONFIG_AVM_SKB_CACHE_SPLIT)
+			__this_cpu_write(actual_skb_cache, NULL);
+#endif/*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+            avm_simple_profiling_log(avm_profile_data_type_sw_irq_end, (unsigned int)(h->action), (unsigned int)h);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 			trace_softirq_exit(vec_nr);
 			if (unlikely(prev_count != preempt_count())) {
 				printk(KERN_ERR "huh, entered softirq %u %s %p"
@@ -415,6 +450,13 @@ void __raise_softirq_irqoff(unsigned int nr)
 void open_softirq(int nr, void (*action)(struct softirq_action *))
 {
 	softirq_vec[nr].action = action;
+#if defined(CONFIG_AVM_SKB_CACHE_SPLIT)
+	if(skb_cache_per_swirq[nr] == NULL) {
+		char symname[KSYM_NAME_LEN];
+		lookup_symbol_name((unsigned long)action, symname);
+		skb_cache_per_swirq[nr] = skb_cache_create_per_swirq(symname);
+	}
+#endif/*--- #if defined(CONFIG_AVM_SKB_CACHE_SPLIT) ---*/
 }
 
 /*
@@ -437,6 +479,9 @@ void __tasklet_schedule(struct tasklet_struct *t)
 	t->next = NULL;
 	*__this_cpu_read(tasklet_vec.tail) = t;
 	__this_cpu_write(tasklet_vec.tail, &(t->next));
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+     avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_begin, (unsigned int)(t->func), TASKLET_SOFTIRQ);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	raise_softirq_irqoff(TASKLET_SOFTIRQ);
 	local_irq_restore(flags);
 }
@@ -451,6 +496,9 @@ void __tasklet_hi_schedule(struct tasklet_struct *t)
 	t->next = NULL;
 	*__this_cpu_read(tasklet_hi_vec.tail) = t;
 	__this_cpu_write(tasklet_hi_vec.tail,  &(t->next));
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+     avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_begin, (unsigned int)(t->func), HI_SOFTIRQ);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	raise_softirq_irqoff(HI_SOFTIRQ);
 	local_irq_restore(flags);
 }
@@ -487,7 +535,14 @@ static void tasklet_action(struct softirq_action *a)
 			if (!atomic_read(&t->count)) {
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED, &t->state))
 					BUG();
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+                avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_end, (unsigned int)(t->func), TASKLET_SOFTIRQ);
+                avm_simple_profiling_log(avm_profile_data_type_tasklet_begin, (unsigned int)(t->func), (unsigned int)(t->data));
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				t->func(t->data);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+                avm_simple_profiling_log(avm_profile_data_type_tasklet_end, (unsigned int)(t->func), (unsigned int)(t->data));
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				tasklet_unlock(t);
 				continue;
 			}
@@ -522,7 +577,14 @@ static void tasklet_hi_action(struct softirq_action *a)
 			if (!atomic_read(&t->count)) {
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED, &t->state))
 					BUG();
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+                avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_end, (unsigned int)(t->func), HI_SOFTIRQ);
+                avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_begin, (unsigned int)(t->func), (unsigned int)(t->data));
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				t->func(t->data);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+                avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_end, (unsigned int)(t->func), (unsigned int)(t->data));
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				tasklet_unlock(t);
 				continue;
 			}
@@ -770,4 +832,16 @@ int __init __weak arch_early_irq_init(void)
 {
 	return 0;
 }
+#endif
+
+#if defined(CONFIG_FUSIV_MIPS_BASED_VOICE) | defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) | defined(CONFIG_FUSIV_DSP_BASED_VOICE)
+int is_softirqd(struct task_struct *currentTask)
+{
+  struct task_struct *tsk = __get_cpu_var(ksoftirqd);
+  if(tsk == currentTask)
+    return 1;
+  else
+    return 0;
+}
+EXPORT_SYMBOL(is_softirqd);
 #endif
