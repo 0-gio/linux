@@ -61,12 +61,12 @@ static inline bool kprojid_has_mapping(struct user_namespace *ns, kprojid_t proj
 
 #else
 
-static inline kprojid_t make_kprojid(struct user_namespace *from, projid_t projid)
+static inline kprojid_t make_kprojid(struct user_namespace *from __maybe_unused, projid_t projid)
 {
 	return KPROJIDT_INIT(projid);
 }
 
-static inline projid_t from_kprojid(struct user_namespace *to, kprojid_t kprojid)
+static inline projid_t from_kprojid(struct user_namespace *to __maybe_unused, kprojid_t kprojid)
 {
 	return __kprojid_val(kprojid);
 }
@@ -79,7 +79,7 @@ static inline projid_t from_kprojid_munged(struct user_namespace *to, kprojid_t 
 	return projid;
 }
 
-static inline bool kprojid_has_mapping(struct user_namespace *ns, kprojid_t projid)
+static inline bool kprojid_has_mapping(struct user_namespace *ns __maybe_unused, kprojid_t projid __maybe_unused)
 {
 	return true;
 }
