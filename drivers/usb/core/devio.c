@@ -939,8 +939,8 @@ static int proc_getdriver(struct dev_state *ps, void __user *arg)
 	if (!intf || !intf->dev.driver)
 		ret = -ENODATA;
 	else {
-		strncpy(gd.driver, intf->dev.driver->name,
-				sizeof(gd.driver));
+		strlcpy(gd.driver, intf->dev.driver->name,
+				sizeof(gd.driver) - 1);
 		ret = (copy_to_user(arg, &gd, sizeof(gd)) ? -EFAULT : 0);
 	}
 	return ret;

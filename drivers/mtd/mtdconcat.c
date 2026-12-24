@@ -66,7 +66,6 @@ concat_read(struct mtd_info *mtd, loff_t from, size_t len,
 
 		if (from >= subdev->size) {
 			/* Not destined for this subdev */
-			size = 0;
 			from -= subdev->size;
 			continue;
 		}
@@ -122,7 +121,6 @@ concat_write(struct mtd_info *mtd, loff_t to, size_t len,
 		size_t size, retsize;
 
 		if (to >= subdev->size) {
-			size = 0;
 			to -= subdev->size;
 			continue;
 		}
@@ -532,7 +530,6 @@ static int concat_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 		uint64_t size;
 
 		if (ofs >= subdev->size) {
-			size = 0;
 			ofs -= subdev->size;
 			continue;
 		}
@@ -570,7 +567,6 @@ static int concat_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
 		uint64_t size;
 
 		if (ofs >= subdev->size) {
-			size = 0;
 			ofs -= subdev->size;
 			continue;
 		}

@@ -243,6 +243,7 @@ static int usb_serial_multi_urb_write(struct tty_struct *tty,
 	return bwrite;
 
 error:
+    usb_unlink_urb(urb);
 	usb_free_urb(urb);
 error_no_urb:
 	kfree(buffer);
