@@ -1,5 +1,6 @@
 # Platform specific code goes here
 obj-y	+= ce4100/
+obj-y	+= ce2600/
 obj-y	+= efi/
 obj-y	+= iris/
 obj-y	+= mrst/

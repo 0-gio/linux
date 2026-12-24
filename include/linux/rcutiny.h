@@ -75,7 +75,7 @@ static inline void exit_rcu(void)
 {
 }
 
-static inline int rcu_needs_cpu(int cpu)
+static inline int rcu_needs_cpu(int cpu __attribute__((unused)))
 {
 	return 0;
 }
@@ -86,7 +86,7 @@ void rcu_preempt_note_context_switch(void);
 extern void exit_rcu(void);
 int rcu_preempt_needs_cpu(void);
 
-static inline int rcu_needs_cpu(int cpu)
+static inline int rcu_needs_cpu(int cpu __attribute__((unused)))
 {
 	return rcu_preempt_needs_cpu();
 }

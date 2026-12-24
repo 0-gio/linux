@@ -281,7 +281,6 @@ static ssize_t mtd_write(struct file *file, const char __user *buf, size_t count
 
 	if (*ppos + count > mtd->size)
 		count = mtd->size - *ppos;
-
 	if (!count)
 		return 0;
 

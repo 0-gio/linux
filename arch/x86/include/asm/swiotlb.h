@@ -27,6 +27,6 @@ static inline void pci_swiotlb_late_init(void)
 }
 #endif
 
-static inline void dma_mark_clean(void *addr, size_t size) {}
+static inline void dma_mark_clean(void *addr __attribute__((unused)), size_t size __attribute__((unused))) {}
 
 #endif /* _ASM_X86_SWIOTLB_H */

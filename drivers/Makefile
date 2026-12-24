@@ -119,3 +119,6 @@ obj-y				+= ieee802154/
 obj-y				+= clk/
 
 obj-$(CONFIG_HWSPINLOCK)	+= hwspinlock/
+obj-$(CONFIG_SPECTRA_NAND_FLASH)               += block/spectra/
+
+obj-$(CONFIG_AVM_PROM_CONFIG)	+= avm-prom/

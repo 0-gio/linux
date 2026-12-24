@@ -9,6 +9,12 @@
  * This file is released under the GPLv2
  *
  */
+/******************************************************************
+
+ Includes Intel Corporation's changes/modifications dated: 07/2011.
+ Changed/modified portions - Copyright(c) 2011, Intel Corporation.
+
+******************************************************************/
 
 #include <linux/device.h>
 #include <linux/err.h>
@@ -1155,8 +1161,11 @@ void device_unregister(struct device *dev)
 	device_del(dev);
 	put_device(dev);
 }
-
+#ifdef CONFIG_ARCH_GEN3
+struct device *next_device(struct klist_iter *i)
+#else
 static struct device *next_device(struct klist_iter *i)
+#endif
 {
 	struct klist_node *n = klist_next(i);
 	struct device *dev = NULL;
@@ -1517,9 +1526,9 @@ struct device *device_create(struct class *class, struct device *parent,
 }
 EXPORT_SYMBOL_GPL(device_create);
 
-static int __match_devt(struct device *dev, void *data)
+static int __match_devt(struct device *dev, const void *data)
 {
-	dev_t *devt = data;
+	const dev_t *devt = data;
 
 	return dev->devt == *devt;
 }

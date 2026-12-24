@@ -12,6 +12,8 @@
 #include <linux/gfp.h>
 #include <linux/smp.h>
 #include <linux/cpu.h>
+#include <linux/sched.h>
+#include <linux/nmi.h>
 
 #ifdef CONFIG_USE_GENERIC_SMP_HELPERS
 static struct {
@@ -93,22 +95,245 @@ static int __cpuinit init_call_single_data(void)
 }
 early_initcall(init_call_single_data);
 
+#define CPU_UNSPEC (-1)
+
+#define CSD_LOCK_TIMEOUT 500ULL      /* Locking timeout in ms */
+#define CSD_LOCK_TIMEOUT_MAXRETRY 3  /* How often to retry an IPI on timeout */
+
+/* Print this ID in every printk line we output, to be able to easily sort them apart: */
+static atomic_t csd_bug_count = ATOMIC_INIT(0);
+static DEFINE_PER_CPU(bool, csd_locked_up);
+
+static bool csd_is_queued_on(struct call_single_data *csd, int cpu)
+{
+	struct call_single_queue *dst =
+		&per_cpu(call_single_queue, cpu);
+	struct call_single_data *queued_csd;
+	unsigned long flags;
+	bool csd_found;
+
+	csd_found = false;
+	raw_spin_lock_irqsave(&dst->lock, flags);
+	list_for_each_entry(queued_csd, &dst->list, list) {
+		if (queued_csd == csd) {
+			csd_found = true;
+			break;
+		}
+	}
+	raw_spin_unlock_irqrestore(&dst->lock, flags);
+
+	return csd_found;
+}
+
+struct csd_retry_info {
+	int id;
+	int nretries;
+};
+
+static bool csd_check_timeout(struct call_single_data *csd, int cpu,
+			      unsigned long long *ts0, struct csd_retry_info *retry)
+{
+	int this_cpu = raw_smp_processor_id();
+	unsigned long long ts1, ts_delta, ts_delta_s;
+	unsigned int ts_delta_ms;
+	bool csd_is_queued;
+
+	pr_info_once("csd: CSD deadlock debugging initiated!\n");
+
+	ts1 = div_u64(sched_clock(), 1000000);
+
+	/* Init timeout on first invocation */
+	if (unlikely(*ts0 == 0)) {
+		*ts0 = ts1;
+		return false;
+	}
+
+	ts_delta = ts1 - *ts0;
+	if (likely(ts_delta < CSD_LOCK_TIMEOUT))
+		return false;
+
+	/* Uh oh, it took too long. */
+
+	/* Panic on excessive timeout loop */
+	if (retry->nretries++ == CSD_LOCK_TIMEOUT_MAXRETRY)
+		goto panic;
+
+	if (!retry->id)
+		retry->id = atomic_inc_return(&csd_bug_count);
+
+	ts_delta_s = div_u64_rem(ts_delta, 1000, &ts_delta_ms);
+	pr_emerg("csd: Detected non-responsive CSD lock (#%d) for %pf on CPU#%02d, waiting %Lu.%03u secs for CPU#%02d\n",
+		retry->id, csd->func, this_cpu,
+		ts_delta_s, ts_delta_ms, cpu);
+
+	if (cpu < 0) {
+		csd_is_queued = false;
+	} else {
+		/* For single calls, we may be able to recover */
+		csd_is_queued = csd_is_queued_on(csd, cpu);
+		pr_emerg("csd: Locked CSD #%d %sfound in CSD queue of target CPU#%d\n",
+				retry->id,
+				csd_is_queued ? "" : "NOT ",
+				cpu);
+		per_cpu(csd_locked_up, cpu) = true;
+	}
+
+	if (retry->nretries == 1) {
+		dump_stack();
+		trigger_allbutself_cpu_backtrace();
+		add_taint(TAINT_WARN);
+	}
+
+	if (!csd_is_queued)
+		goto panic;
+
+	/* Try to recover */
+
+	pr_alert("csd: Re-sending CSD lock (#%d) IPI from CPU#%02d to CPU#%02d\n",
+			retry->id, this_cpu, cpu);
+	arch_send_call_function_single_ipi(cpu);
+
+	/* Re-init timeout */
+	*ts0 = ts1;
+
+	return true;
+panic:
+	panic("csd: CSD lockup on CPU#%d \n", this_cpu);
+	return true;
+}
+
+static void csd_end_timeout(struct call_single_data *csd, int cpu,
+			    struct csd_retry_info *retry)
+{
+	if (likely(retry->nretries == 0))
+		return;
+
+	if (cpu >= 0)
+		per_cpu(csd_locked_up, cpu) = false;
+
+	pr_warn("csd: CSD lock (#%d) on CPU#%02d got unstuck by CPU#%02d. Phew!\n",
+			retry->id, raw_smp_processor_id(), cpu);
+}
+
+enum csd_lock_context {
+	CSD_ASYNC,
+	CSD_ENTER,
+	CSD_LEAVE
+};
+
+#ifdef DEBUG_CSD_LOCKUP_TESTING
+/* Support for interactive debugging on developer machine.  Not useful on a
+ * customer's fritzbox since it requires local shell access.
+ *
+ * For testing the CSD lockup diagnostics, expose a module parameter that can
+ * be used to trigger a CSD lockup.
+ *
+ * This uses an int type to interface with the module_param API, and maps it
+ * to an atomic_t internally.
+ */
+#define DEFINE_UINT_ARG(varname, argdesc)		\
+static unsigned int varname##_arg;			\
+static atomic_t varname = ATOMIC_INIT(0);		\
+							\
+static int varname##_set_arg(const char *arg,		\
+		const struct kernel_param *kp)		\
+{							\
+	int ret;					\
+							\
+	ret = param_set_uint(arg, kp);			\
+	atomic_set(&varname, varname##_arg);		\
+							\
+	return ret;					\
+}							\
+							\
+static struct kernel_param_ops varname##_ops = {	\
+	.get = param_get_uint,				\
+	.set = varname##_set_arg,			\
+};							\
+							\
+module_param_cb(varname, &varname##_ops, &varname##_arg, 0644); \
+MODULE_PARM_DESC(varname, argdesc)
+
+DEFINE_UINT_ARG(csd_lockup_one_sync_enter,
+		"Trigger #cnt repeated CSD timeouts when entering one synchronous smp call");
+DEFINE_UINT_ARG(csd_lockup_one_sync_leave,
+		"Trigger #cnt repeated CSD timeouts when leaving one synchronous smp call");
+DEFINE_UINT_ARG(csd_lockup_one_async,
+		"Trigger #cnt repeated CSD timeouts for one async smp call");
+DEFINE_UINT_ARG(csd_forget_one_sync,
+		"Forget to enqueue the CSD of one synchronous smp call");
+DEFINE_UINT_ARG(csd_forget_one_async,
+		"Forget to enqueue the CSD of one async smp call");
+
+static bool csd_should_lockup(enum csd_lock_context ctx)
+{
+	atomic_t *ctxtab[] = {
+		[CSD_ASYNC] = &csd_lockup_one_async,
+		[CSD_ENTER] = &csd_lockup_one_sync_enter,
+		[CSD_LEAVE] = &csd_lockup_one_sync_leave,
+	};
+
+	atomic_t *val = ctxtab[ctx];
+
+	return atomic_xchg(val, 0);
+}
+
+static bool csd_should_forget(enum csd_lock_context ctx)
+{
+	atomic_t *val = ctx == CSD_ASYNC ?
+		&csd_forget_one_async : &csd_forget_one_sync;
+
+	return atomic_xchg(val, 0);
+}
+#else
+static bool csd_should_lockup(enum csd_lock_context ctx) { return false; }
+static bool csd_should_forget(enum csd_lock_context ctx) { return false; }
+#endif
+
 /*
  * csd_lock/csd_unlock used to serialize access to per-cpu csd resources
  *
  * For non-synchronous ipi calls the csd can still be in use by the
  * previous function call. For multi-cpu calls its even more interesting
  * as we'll have to ensure no other cpu is observing our csd.
+ *
+ * ( The overhead of deadlock detection is not a big problem, this is a
+ *   cpu_relax() loop that is actively wasting CPU cycles to poll for
+ *   completion. )
  */
-static void csd_lock_wait(struct call_single_data *data)
+static void csd_lock_wait(struct call_single_data *csd, int cpu,
+			  enum csd_lock_context ctx)
 {
-	while (data->flags & CSD_FLAG_LOCK)
+	struct csd_retry_info retry = {0};
+	unsigned long long ts0 = 0;
+	unsigned int do_lockup = 0;
+	bool timeout;
+
+	/* Lockup injection test? */
+	if (cpu >= 0)
+		do_lockup = csd_should_lockup(ctx);
+	if (do_lockup)
+		pr_alert("csd: Initiating %s CSD lockup loop test on %s (%u iterations)\n",
+				ctx == CSD_ASYNC ? "async" : "sync",
+				ctx == CSD_LEAVE ? "leave" : "enter",
+				do_lockup);
+
+	while (ACCESS_ONCE(csd->flags) & CSD_FLAG_LOCK || do_lockup) {
+		timeout = csd_check_timeout(csd, cpu, &ts0, &retry);
+		if (unlikely(timeout && do_lockup)) {
+			--do_lockup;
+			pr_alert("csd: lockup test timeout (#%u remaining)\n", do_lockup);
+		}
 		cpu_relax();
+	}
+
+	csd_end_timeout(csd, cpu, &retry);
 }
 
-static void csd_lock(struct call_single_data *data)
+static void csd_lock(struct call_single_data *data, int cpu,
+		     enum csd_lock_context ctx)
 {
-	csd_lock_wait(data);
+	csd_lock_wait(data, cpu, ctx);
 	data->flags = CSD_FLAG_LOCK;
 
 	/*
@@ -140,8 +365,16 @@ static
 void generic_exec_single(int cpu, struct call_single_data *data, int wait)
 {
 	struct call_single_queue *dst = &per_cpu(call_single_queue, cpu);
+	enum csd_lock_context ctx = wait ? CSD_ENTER : CSD_ASYNC;
 	unsigned long flags;
 	int ipi;
+
+	if (csd_should_forget(ctx)) {
+		pr_alert("csd: Forgetting %s CSD calling %pf on CPU#%d\n",
+				ctx == CSD_ASYNC ? "async" : "sync",
+				data->func, cpu);
+		goto leave_wait;
+	}
 
 	raw_spin_lock_irqsave(&dst->lock, flags);
 	ipi = list_empty(&dst->list);
@@ -159,11 +392,15 @@ void generic_exec_single(int cpu, struct call_single_data *data, int wait)
 	 * locking and barrier primitives. Generic code isn't really
 	 * equipped to do the right thing...
 	 */
+
+	/* AVM: We're seeing lockups here, so better safe than sorry */
+	smp_mb();
+
 	if (ipi)
 		arch_send_call_function_single_ipi(cpu);
-
+leave_wait:
 	if (wait)
-		csd_lock_wait(data);
+		csd_lock_wait(data, cpu, CSD_LEAVE);
 }
 
 /*
@@ -255,6 +492,10 @@ void generic_smp_call_function_single_interrupt(void)
 	unsigned int data_flags;
 	LIST_HEAD(list);
 
+	if (__get_cpu_var(csd_locked_up))
+		printk("CSD: Function call IPI callback on CPU#%d\n",
+				raw_smp_processor_id());
+
 	/*
 	 * Shouldn't receive this interrupt on a cpu that is not yet online.
 	 */
@@ -329,11 +570,12 @@ int smp_call_function_single(int cpu, smp_call_func_t func, void *info,
 	} else {
 		if ((unsigned)cpu < nr_cpu_ids && cpu_online(cpu)) {
 			struct call_single_data *data = &d;
+			enum csd_lock_context ctx = wait ? CSD_ENTER : CSD_ASYNC;
 
 			if (!wait)
 				data = &__get_cpu_var(csd_data);
 
-			csd_lock(data);
+			csd_lock(data, cpu, ctx);
 
 			data->func = func;
 			data->info = info;
@@ -425,7 +667,9 @@ void __smp_call_function_single(int cpu, struct call_single_data *data,
 		data->func(data->info);
 		local_irq_restore(flags);
 	} else {
-		csd_lock(data);
+		enum csd_lock_context ctx = wait ? CSD_ENTER : CSD_ASYNC;
+
+		csd_lock(data, cpu, ctx);
 		generic_exec_single(cpu, data, wait);
 	}
 	put_cpu();
@@ -482,7 +726,7 @@ void smp_call_function_many(const struct cpumask *mask,
 	}
 
 	data = &__get_cpu_var(cfd_data);
-	csd_lock(&data->csd);
+	csd_lock(&data->csd, CPU_UNSPEC, wait ? CSD_ENTER : CSD_ASYNC);
 
 	/* This BUG_ON verifies our reuse assertions and can be removed */
 	BUG_ON(atomic_read(&data->refs) || !cpumask_empty(data->cpumask));
@@ -554,7 +798,7 @@ void smp_call_function_many(const struct cpumask *mask,
 
 	/* Optionally wait for the CPUs to complete */
 	if (wait)
-		csd_lock_wait(&data->csd);
+		csd_lock_wait(&data->csd, CPU_UNSPEC, CSD_LEAVE);
 }
 EXPORT_SYMBOL(smp_call_function_many);
 

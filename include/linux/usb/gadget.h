@@ -140,6 +140,7 @@ struct usb_ep_ops {
  */
 struct usb_ep {
 	void			*driver_data;
+        unsigned int            private_data;
 
 	const char		*name;
 	const struct usb_ep_ops	*ops;

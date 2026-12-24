@@ -154,7 +154,7 @@ static inline int numa_node_id(void)
  */
 #define numa_node_id numa_node_id
 
-static inline int early_cpu_to_node(int cpu)
+static inline int early_cpu_to_node(int cpu __attribute__((unused)))
 {
 	return 0;
 }
@@ -177,7 +177,7 @@ extern const struct cpumask *cpu_coregroup_mask(int cpu);
 #define arch_provides_topology_pointers		yes
 #endif
 
-static inline void arch_fix_phys_package_id(int num, u32 slot)
+static inline void arch_fix_phys_package_id(int num __attribute__((unused)), u32 slot __attribute__((unused)))
 {
 }
 
@@ -194,11 +194,11 @@ void x86_pci_root_bus_res_quirks(struct pci_bus *b);
 extern int get_mp_bus_to_node(int busnum);
 extern void set_mp_bus_to_node(int busnum, int node);
 #else
-static inline int get_mp_bus_to_node(int busnum)
+static inline int get_mp_bus_to_node(int busnum __attribute__((unused)))
 {
 	return 0;
 }
-static inline void set_mp_bus_to_node(int busnum, int node)
+static inline void set_mp_bus_to_node(int busnum __attribute__((unused)), int node __attribute__((unused)))
 {
 }
 #endif

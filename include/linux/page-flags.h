@@ -173,7 +173,7 @@ static inline int __TestClearPage##uname(struct page *page)		\
 	__SETPAGEFLAG(uname, lname)  __CLEARPAGEFLAG(uname, lname)
 
 #define PAGEFLAG_FALSE(uname) 						\
-static inline int Page##uname(struct page *page) 			\
+static inline int Page##uname(struct page *page __attribute__((unused))) 			\
 			{ return 0; }
 
 #define TESTSCFLAG(uname, lname)					\
@@ -235,6 +235,9 @@ PAGEFLAG(MappedToDisk, mappedtodisk)
 PAGEFLAG(Reclaim, reclaim) TESTCLEARFLAG(Reclaim, reclaim)
 PAGEFLAG(Readahead, reclaim)		/* Reminder to do async read-ahead */
 
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
 #ifdef CONFIG_HIGHMEM
 /*
  * Must use a macro here due to header dependency issues. page_zone() is not
@@ -245,12 +248,15 @@ PAGEFLAG(Readahead, reclaim)		/* Reminder to do async read-ahead */
 PAGEFLAG_FALSE(HighMem)
 #endif
 
+
 #ifdef CONFIG_SWAP
 PAGEFLAG(SwapCache, swapcache)
 #else
 PAGEFLAG_FALSE(SwapCache)
 	SETPAGEFLAG_NOOP(SwapCache) CLEARPAGEFLAG_NOOP(SwapCache)
 #endif
+
+#pragma GCC diagnostic pop
 
 PAGEFLAG(Unevictable, unevictable) __CLEARPAGEFLAG(Unevictable, unevictable)
 	TESTCLEARFLAG(Unevictable, unevictable)
@@ -426,12 +432,12 @@ static inline int PageTransCompound(struct page *page)
 
 #else
 
-static inline int PageTransHuge(struct page *page)
+static inline int PageTransHuge(struct page *page __attribute__((unused)))
 {
 	return 0;
 }
 
-static inline int PageTransCompound(struct page *page)
+static inline int PageTransCompound(struct page *page __attribute__((unused)))
 {
 	return 0;
 }

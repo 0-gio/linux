@@ -42,7 +42,7 @@ static inline struct device_node *pci_bus_to_OF_node(struct pci_bus *bus)
 }
 
 #else
-static inline void add_dtb(u64 data) { }
+static inline void add_dtb(u64 data __attribute__((unused))) { }
 static inline void x86_add_irq_domains(void) { }
 static inline void x86_of_pci_init(void) { }
 static inline void x86_dtb_init(void) { }
@@ -61,9 +61,14 @@ unsigned long pci_address_to_pio(phys_addr_t addr);
  * FIXME: We really should implement proper virq handling like power,
  * but that's going to be major surgery.
  */
-static inline void irq_dispose_mapping(unsigned int virq) { }
+static inline void irq_dispose_mapping(unsigned int virq __attribute__((unused))) { }
+
+extern char *prom_getenv(char *name);
 
 #define HAVE_ARCH_DEVTREE_FIXUPS
+
+struct mtd_info;
+extern int init_wlan_dect_config(struct mtd_info *mtd);
 
 #endif /* __ASSEMBLY__ */
 #endif

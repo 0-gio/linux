@@ -23,7 +23,15 @@
 #include <linux/socket.h>		/* for "struct sockaddr" et al	*/
 #include <linux/compiler.h>		/* for "__user" et al           */
 
+/* nsc@avm: gently define IFNAMSIZ is not yet done; check for consistency */
+#ifdef IFNAMSIZ
+# if IFNAMSIZ != 16
+#  error IFNAMSIZ has been defined != 16
+# endif
+#else
 #define	IFNAMSIZ	16
+#endif
+
 #define	IFALIASZ	256
 #include <linux/hdlc/ioctl.h>
 

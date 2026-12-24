@@ -278,6 +278,13 @@ static void br_multicast_del_pg(struct net_bridge *br,
 		    netif_running(br->dev))
 			mod_timer(&mp->timer, jiffies);
 
+#ifdef CONFIG_AVM_PA
+		/* Must re-learn multicast sessions because of removed port
+		 * group, otherwise avm_pa continues to forward to that port
+		 */
+		if (mp->addr.proto == htons(ETH_P_IP))
+			avm_pa_flush_multicast_sessions_for_group(mp->addr.u.ip4);
+#endif
 		return;
 	}
 
@@ -749,6 +756,14 @@ static int br_multicast_add_group(struct net_bridge *br,
 	rcu_assign_pointer(*pp, p);
 
 found:
+#ifdef CONFIG_AVM_PA
+	/* Must re-learn multicast sessions because of newly added port group,
+	 * otherwise avm_pa continues to forward only to existing egress ports
+	 * and not this one
+	 */
+	if (p->addr.proto == htons(ETH_P_IP))
+		avm_pa_flush_multicast_sessions_for_group(mp->addr.u.ip4);
+#endif
 	mod_timer(&p->timer, now + br->multicast_membership_interval);
 out:
 	err = 0;
@@ -1659,6 +1674,10 @@ void br_multicast_stop(struct net_bridge *br)
 		goto out;
 
 	br->mdb = NULL;
+
+#ifdef CONFIG_AVM_PA
+	avm_pa_flush_multicast_sessions();
+#endif
 
 	ver = mdb->ver;
 	for (i = 0; i < mdb->max; i++) {

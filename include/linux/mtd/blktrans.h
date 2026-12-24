@@ -44,6 +44,9 @@ struct mtd_blktrans_dev {
 	struct gendisk *disk;
 	struct attribute_group *disk_attributes;
 	struct task_struct *thread;
+#ifdef CONFIG_ARCH_GEN3	
+	struct semaphore 	thread_sem;
+#endif	
 	struct request_queue *rq;
 	spinlock_t queue_lock;
 	void *priv;

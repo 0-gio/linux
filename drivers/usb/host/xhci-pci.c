@@ -92,6 +92,9 @@ static int xhci_pci_setup(struct usb_hcd *hcd)
 		return 0;
 	}
 
+
+    XHCI_FWDOWNLOAD(hcd);
+
 	xhci->cap_regs = hcd->regs;
 	xhci->op_regs = hcd->regs +
 		HC_LENGTH(xhci_readl(xhci, &xhci->cap_regs->hc_capbase));
@@ -232,6 +235,8 @@ static void xhci_pci_remove(struct pci_dev *dev)
 {
 	struct xhci_hcd *xhci;
 
+	XHCI_FWUNLOAD(pci_get_drvdata(dev));
+
 	xhci = hcd_to_xhci(pci_get_drvdata(dev));
 	if (xhci->shared_hcd) {
 		usb_remove_hcd(xhci->shared_hcd);
@@ -260,6 +265,8 @@ static int xhci_pci_resume(struct usb_hcd *hcd, bool hibernated)
 {
 	struct xhci_hcd		*xhci = hcd_to_xhci(hcd);
 	int			retval = 0;
+
+	XHCI_FWRELOAD(hcd);
 
 	retval = xhci_resume(xhci, hibernated);
 	return retval;

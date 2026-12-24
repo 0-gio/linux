@@ -23,6 +23,10 @@
 #include "sdio_cis.h"
 #include "bus.h"
 
+#ifdef CONFIG_ARCH_GEN3
+extern int scan_thread_done;
+#endif
+
 #define to_mmc_driver(d)	container_of(d, struct mmc_driver, drv)
 
 static ssize_t mmc_type_show(struct device *dev,
@@ -306,6 +310,10 @@ int mmc_add_card(struct mmc_card *card)
 
 #ifdef CONFIG_DEBUG_FS
 	mmc_add_card_debugfs(card);
+#endif
+
+#if defined(CONFIG_ARCH_GEN3)
+    scan_thread_done = 1;
 #endif
 
 	ret = device_add(&card->dev);

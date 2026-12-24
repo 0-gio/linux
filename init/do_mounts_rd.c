@@ -10,7 +10,7 @@
 #include <linux/slab.h>
 
 #include "do_mounts.h"
-#include "../fs/squashfs/squashfs_fs.h"
+#include <linux/squashfs_fs.h>
 
 #include <linux/decompress/generic.h>
 

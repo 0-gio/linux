@@ -62,11 +62,11 @@ static inline void put_uts_ns(struct uts_namespace *ns)
 	kref_put(&ns->kref, free_uts_ns);
 }
 #else
-static inline void get_uts_ns(struct uts_namespace *ns)
+static inline void get_uts_ns(struct uts_namespace *ns __maybe_unused)
 {
 }
 
-static inline void put_uts_ns(struct uts_namespace *ns)
+static inline void put_uts_ns(struct uts_namespace *ns __maybe_unused)
 {
 }
 

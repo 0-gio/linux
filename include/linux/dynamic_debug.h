@@ -72,7 +72,7 @@ extern int __dynamic_pr_debug(struct _ddebug *descriptor, const char *fmt, ...)
 
 #else
 
-static inline int ddebug_remove_module(const char *mod)
+static inline int ddebug_remove_module(const char *mod __attribute__((unused)))
 {
 	return 0;
 }

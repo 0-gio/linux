@@ -17,7 +17,8 @@
 #include <linux/tracepoint.h>
 
 #ifdef CONFIG_MODULES
-
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
 struct module;
 
 #define show_module_flags(flags) __print_flags(flags, "",	\
@@ -27,7 +28,7 @@ struct module;
 
 TRACE_EVENT(module_load,
 
-	TP_PROTO(struct module *mod),
+	TP_PROTO(struct module *mod __attribute__((unused))),
 
 	TP_ARGS(mod),
 
@@ -122,6 +123,8 @@ TRACE_EVENT(module_request,
 	TP_printk("%s wait=%d call_site=%pf",
 		  __get_str(name), (int)__entry->wait, (void *)__entry->ip)
 );
+
+#pragma GCC diagnostic pop
 
 #endif /* CONFIG_MODULES */
 

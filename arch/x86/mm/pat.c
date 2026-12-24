@@ -7,6 +7,13 @@
  * Loosely based on earlier PAT patchset from Eric Biederman and Andi Kleen.
  */
 
+/******************************************************************
+ 
+ Includes Intel Corporation's changes/modifications dated: 01/2013.
+ Changed/modified portions - Copyright(c) 2013, Intel Corporation. 
+
+******************************************************************/
+
 #include <linux/seq_file.h>
 #include <linux/bootmem.h>
 #include <linux/debugfs.h>
@@ -472,6 +479,10 @@ pgprot_t phys_mem_access_prot(struct file *file, unsigned long pfn,
 	return vma_prot;
 }
 
+#ifdef CONFIG_ARCH_GEN3
+EXPORT_SYMBOL_GPL(phys_mem_access_prot);
+#endif
+
 #ifdef CONFIG_STRICT_DEVMEM
 /* This check is done in drivers/char/mem.c in case of STRICT_DEVMEM*/
 static inline int range_is_allowed(unsigned long pfn, unsigned long size)
@@ -537,6 +548,9 @@ int phys_mem_access_prot_allowed(struct file *file, unsigned long pfn,
 			     flags);
 	return 1;
 }
+#ifdef CONFIG_ARCH_GEN3
+EXPORT_SYMBOL_GPL(phys_mem_access_prot_allowed);
+#endif
 
 /*
  * Change the memory type for the physial address range in kernel identity

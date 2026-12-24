@@ -689,8 +689,8 @@ static int fuse_try_move_page(struct fuse_copy_state *cs, struct page **pagep)
 	struct page *oldpage = *pagep;
 	struct page *newpage;
 	struct pipe_buffer *buf = cs->pipebufs;
-	struct address_space *mapping;
-	pgoff_t index;
+	struct address_space *mapping __attribute__((unused));
+	pgoff_t index __attribute__((unused));
 
 	unlock_request(cs->fc, cs->req);
 	fuse_copy_finish(cs);

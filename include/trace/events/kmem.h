@@ -8,6 +8,9 @@
 #include <linux/tracepoint.h>
 #include "gfpflags.h"
 
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
 DECLARE_EVENT_CLASS(kmem_alloc,
 
 	TP_PROTO(unsigned long call_site,
@@ -302,6 +305,7 @@ TRACE_EVENT(mm_page_alloc_extfrag,
 		__entry->alloc_migratetype == __entry->fallback_migratetype)
 );
 
+#pragma GCC diagnostic pop
 #endif /* _TRACE_KMEM_H */
 
 /* This part must be outside protection */

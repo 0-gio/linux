@@ -412,4 +412,11 @@ struct vlan_ioctl_args {
 	short vlan_qos;   
 };
 
+#ifndef __KERNEL__
+#include <stdint.h>
+#endif
+
+#define AVM_REGISTER_VLAN_DEVICE
+int avm_register_vlan_device(struct net_device *real_dev, uint16_t vlan_id, const char *name, struct net_device **vlan_dev);
+
 #endif /* !(_LINUX_IF_VLAN_H_) */

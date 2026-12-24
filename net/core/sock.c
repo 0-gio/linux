@@ -732,6 +732,14 @@ set_rcvbuf:
 			sk->sk_mark = val;
 		break;
 
+	case SO_MARKTASK: /* AVM calle, for PUMA */
+		if (!capable(CAP_NET_ADMIN))
+			ret = -EPERM;
+		else {
+			current->netmark = val;
+		}
+		break;
+
 		/* We implement the SO_SNDLOWAT etc to
 		   not be settable (1003.1g 5.3) */
 	case SO_RXQ_OVFL:
@@ -961,6 +969,10 @@ int sock_getsockopt(struct socket *sock, int level, int optname,
 		v.val = !!sock_flag(sk, SOCK_RXQ_OVFL);
 		break;
 
+	case SO_MARKTASK: /* AVM calle, for PUMA */
+		v.val = current->netmark;
+		break;
+
 	default:
 		return -ENOPROTOOPT;
 	}
@@ -1135,6 +1147,7 @@ struct sock *sk_alloc(struct net *net, int family, gfp_t priority,
 		sk->sk_prot = sk->sk_prot_creator = prot;
 		sock_lock_init(sk);
 		sock_net_set(sk, get_net(net));
+	    sk->sk_mark = current->netmark; /* AVM calle */
 		atomic_set(&sk->sk_wmem_alloc, 1);
 
 		sock_update_classid(sk);

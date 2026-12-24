@@ -262,7 +262,7 @@ static struct dst_entry *sctp_v6_get_dst(struct sctp_association *asoc,
 
 	dst = ip6_route_output(&init_net, NULL, &fl6);
 	if (!dst->error) {
-		struct rt6_info *rt;
+		struct rt6_info *rt __maybe_unused;
 		rt = (struct rt6_info *)dst;
 		SCTP_DEBUG_PRINTK("rt6_dst:%pI6 rt6_src:%pI6\n",
 			&rt->rt6i_dst.addr, &rt->rt6i_src.addr);

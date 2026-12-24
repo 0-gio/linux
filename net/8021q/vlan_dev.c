@@ -32,6 +32,11 @@
 #include "vlanproc.h"
 #include <linux/if_vlan.h>
 
+
+#if defined(CONFIG_MACH_PUMA5) || defined(CONFIG_MACH_PUMA6)
+#include <mach/puma.h>
+#endif
+
 /*
  *	Rebuild the Ethernet MAC header. This is called after an ARP
  *	(or in future other address resolution) has completed on this
@@ -185,6 +190,10 @@ int vlan_skb_recv(struct sk_buff *skb, struct net_device *dev,
 
 		skb->priority = vlan_get_ingress_priority(skb->dev, vlan_tci);
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+        skb->vpid_vlan_tci = vlan_tci;
+#endif  /* CONFIG_TI_PACKET_PROCESSOR */
+
 		pr_debug("%s: priority: %u for TCI: %hu\n",
 			 __func__, skb->priority, vlan_tci);
 
@@ -241,8 +250,10 @@ err_free:
 static inline u16
 vlan_dev_get_egress_qos_mask(struct net_device *dev, struct sk_buff *skb)
 {
-	struct vlan_priority_tci_mapping *mp;
-
+#if defined(CONFIG_MACH_PUMA6)
+    return (VLAN_PRIO_MASK & (((u16)(skb->ti_meta_info)) << VLAN_PRIO_SHIFT));
+#else
+    struct vlan_priority_tci_mapping *mp;
 	mp = vlan_dev_info(dev)->egress_priority_map[(skb->priority & 0xF)];
 	while (mp) {
 		if (mp->priority == skb->priority) {
@@ -253,6 +264,7 @@ vlan_dev_get_egress_qos_mask(struct net_device *dev, struct sk_buff *skb)
 		mp = mp->next;
 	}
 	return 0;
+#endif
 }
 
 /*

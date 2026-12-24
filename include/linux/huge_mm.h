@@ -154,7 +154,7 @@ static inline struct page *compound_trans_head(struct page *page)
 #define transparent_hugepage_enabled(__vma) 0
 
 #define transparent_hugepage_flags 0UL
-static inline int split_huge_page(struct page *page)
+static inline int split_huge_page(struct page *page __attribute__((unused)))
 {
 	return 0;
 }
@@ -163,16 +163,16 @@ static inline int split_huge_page(struct page *page)
 #define wait_split_huge_page(__anon_vma, __pmd)	\
 	do { } while (0)
 #define compound_trans_head(page) compound_head(page)
-static inline int hugepage_madvise(struct vm_area_struct *vma,
-				   unsigned long *vm_flags, int advice)
+static inline int hugepage_madvise(struct vm_area_struct *vma __attribute__((unused)),
+				   unsigned long *vm_flags __attribute__((unused)), int advice __attribute__((unused)))
 {
 	BUG();
 	return 0;
 }
-static inline void vma_adjust_trans_huge(struct vm_area_struct *vma,
-					 unsigned long start,
-					 unsigned long end,
-					 long adjust_next)
+static inline void vma_adjust_trans_huge(struct vm_area_struct *vma __attribute__((unused)),
+					 unsigned long start __attribute__((unused)),
+					 unsigned long end __attribute__((unused)),
+					 long adjust_next __attribute__((unused)))
 {
 }
 #endif /* CONFIG_TRANSPARENT_HUGEPAGE */

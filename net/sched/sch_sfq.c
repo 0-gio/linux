@@ -421,9 +421,10 @@ sfq_dequeue(struct Qdisc *sch)
 	sfq_index a, next_a;
 	struct sfq_slot *slot;
 
-	/* No active slots */
-	if (q->tail == NULL)
-		return NULL;
+   /* No active slots, backport fix JZ-26841 cduerrschmidt */
+   if (q->cur_depth == 0) {
+      return NULL;
+   }
 
 next_slot:
 	a = q->tail->next;

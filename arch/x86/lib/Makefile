@@ -23,6 +23,7 @@ lib-y += memcpy_$(BITS).o
 lib-$(CONFIG_INSTRUCTION_DECODER) += insn.o inat.o
 
 obj-y += msr.o msr-reg.o msr-reg-export.o
+obj-y += avm_membench.o
 
 ifeq ($(CONFIG_X86_32),y)
         obj-y += atomic64_32.o

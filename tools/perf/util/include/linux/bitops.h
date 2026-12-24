@@ -27,6 +27,7 @@ static __always_inline int test_bit(unsigned int nr, const unsigned long *addr)
 
 static inline unsigned long hweight_long(unsigned long w)
 {
+#error
 	return sizeof(w) == 4 ? hweight32(w) : hweight64(w);
 }
 

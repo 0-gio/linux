@@ -475,6 +475,15 @@ config PCH_PHUB
 	  To compile this driver as a module, choose M here: the module will
 	  be called pch_phub.
 
+config CE_MAILBOX 
+        tristate "Mailbox support for Intel CE2600 platform"
+        depends on ARCH_GEN3
+        depends on HW_MUTEXES
+        default y
+         ---help---
+          This is a simple mailbox driver support for communication between NPCPU and APPCPU processor
+          If unsure, say Y.
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"

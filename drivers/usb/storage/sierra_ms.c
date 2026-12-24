@@ -129,7 +129,7 @@ int sierra_ms_init(struct us_data *us)
 	struct swoc_info *swocInfo;
 	struct usb_device *udev;
 	struct Scsi_Host *sh;
-	struct scsi_device *sd;
+	struct scsi_device *sd __maybe_unused;
 
 	retries = 3;
 	result = 0;

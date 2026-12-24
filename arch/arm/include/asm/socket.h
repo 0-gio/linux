@@ -62,4 +62,6 @@
 
 #define SO_RXQ_OVFL             40
 
+#define SO_MARKTASK             50  /* AVM calle */
+
 #endif /* _ASM_SOCKET_H */

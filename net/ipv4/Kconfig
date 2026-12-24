@@ -14,6 +14,12 @@ config IP_MULTICAST
 	  <file:Documentation/networking/multicast.txt>. For most people, it's
 	  safe to say N.
 
+config IP_MULTICAST_FASTFORWARD
+	tristate "IP: fast multicasting forwarding (AVM)"
+	depends on IP_MULTICAST
+	help
+	  This code is for fast forwarding of UDP multicast streams.
+
 config IP_ADVANCED_ROUTER
 	bool "IP: advanced router"
 	---help---
@@ -622,5 +628,13 @@ config TCP_MD5SIG
 	  RFC2385 specifies a method of giving MD5 protection to TCP sessions.
 	  Its main (only?) use is to protect BGP sessions between core routers
 	  on the Internet.
+
+	  If unsure, say N.
+
+config AVM_PUMA6_ARP_REPLY_SPOOF
+	bool "AVM: spoof ARP reply for ARP request for other core's ip address"
+	---help---
+	  On ARP request for ip address of other core, generate ARP reply
+	  localy.
 
 	  If unsure, say N.

@@ -385,8 +385,8 @@ static inline unsigned int dquot_generic_flag(unsigned int flags, int type)
 extern void quota_send_warning(short type, unsigned int id, dev_t dev,
 			       const char warntype);
 #else
-static inline void quota_send_warning(short type, unsigned int id, dev_t dev,
-				      const char warntype)
+static inline void quota_send_warning(short type __attribute__((unused)), unsigned int id __attribute__((unused)), dev_t dev __attribute__((unused)),
+				      const char warntype __attribute__((unused)))
 {
 	return;
 }

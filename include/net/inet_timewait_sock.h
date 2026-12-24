@@ -215,7 +215,7 @@ extern void inet_twsk_purge(struct inet_hashinfo *hashinfo,
 			    struct inet_timewait_death_row *twdr, int family);
 
 static inline
-struct net *twsk_net(const struct inet_timewait_sock *twsk)
+struct net *twsk_net(const struct inet_timewait_sock *twsk __attribute__((unused)))
 {
 #ifdef CONFIG_NET_NS
 	return rcu_dereference_raw(twsk->tw_net); /* protected by locking, */
@@ -227,7 +227,7 @@ struct net *twsk_net(const struct inet_timewait_sock *twsk)
 }
 
 static inline
-void twsk_net_set(struct inet_timewait_sock *twsk, struct net *net)
+void twsk_net_set(struct inet_timewait_sock *twsk __attribute__((unused)), struct net *net __attribute__((unused)))
 {
 #ifdef CONFIG_NET_NS
 	rcu_assign_pointer(twsk->tw_net, net);

@@ -43,6 +43,19 @@ static inline bool trigger_all_cpu_backtrace(void)
 }
 #endif
 
+#ifdef arch_trigger_allbutself_cpu_backtrace
+static inline bool trigger_allbutself_cpu_backtrace(void)
+{
+	arch_trigger_allbutself_cpu_backtrace();
+	return true;
+}
+#else
+static inline bool trigger_allbutself_cpu_backtrace(void)
+{
+	return false;
+}
+#endif
+
 #ifdef CONFIG_LOCKUP_DETECTOR
 int hw_nmi_is_cpu_stuck(struct pt_regs *);
 u64 hw_nmi_get_sample_period(void);
