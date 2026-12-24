@@ -632,14 +632,14 @@ static inline struct lruvec *mem_cgroup_page_lruvec(struct page *page,
 	return &pgdat->lruvec;
 }
 
-static inline bool mm_match_cgroup(struct mm_struct *mm,
-		struct mem_cgroup *memcg)
+static inline bool mm_match_cgroup(struct mm_struct *mm __maybe_unused,
+		struct mem_cgroup *memcg __maybe_unused)
 {
 	return true;
 }
 
-static inline bool task_in_mem_cgroup(struct task_struct *task,
-				      const struct mem_cgroup *memcg)
+static inline bool task_in_mem_cgroup(struct task_struct *task __maybe_unused,
+				      const struct mem_cgroup *memcg __maybe_unused)
 {
 	return true;
 }
@@ -705,7 +705,7 @@ static inline unsigned long mem_cgroup_get_limit(struct mem_cgroup *memcg)
 }
 
 static inline void
-mem_cgroup_print_oom_info(struct mem_cgroup *memcg, struct task_struct *p)
+mem_cgroup_print_oom_info(struct mem_cgroup *memcg __maybe_unused, struct task_struct *p __maybe_unused)
 {
 }
 
@@ -729,12 +729,12 @@ static inline void mem_cgroup_oom_disable(void)
 {
 }
 
-static inline bool task_in_memcg_oom(struct task_struct *p)
+static inline bool task_in_memcg_oom(struct task_struct *p __maybe_unused)
 {
 	return false;
 }
 
-static inline bool mem_cgroup_oom_synchronize(bool wait)
+static inline bool mem_cgroup_oom_synchronize(bool wait __maybe_unused)
 {
 	return false;
 }
@@ -750,8 +750,8 @@ static inline void mem_cgroup_inc_page_stat(struct page *page,
 {
 }
 
-static inline void mem_cgroup_dec_page_stat(struct page *page,
-					    enum mem_cgroup_stat_index idx)
+static inline void mem_cgroup_dec_page_stat(struct page *page __maybe_unused,
+					    enum mem_cgroup_stat_index idx __maybe_unused)
 {
 }
 
@@ -763,12 +763,12 @@ unsigned long mem_cgroup_soft_limit_reclaim(pg_data_t *pgdat, int order,
 	return 0;
 }
 
-static inline void mem_cgroup_split_huge_fixup(struct page *head)
+static inline void mem_cgroup_split_huge_fixup(struct page *head __maybe_unused)
 {
 }
 
 static inline
-void mem_cgroup_count_vm_event(struct mm_struct *mm, enum vm_event_item idx)
+void mem_cgroup_count_vm_event(struct mm_struct *mm __maybe_unused, enum vm_event_item idx __maybe_unused)
 {
 }
 #endif /* CONFIG_MEMCG */
