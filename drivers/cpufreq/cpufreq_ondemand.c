@@ -422,7 +422,8 @@ static void dbs_check_cpu(struct cpu_dbs_info_s *this_dbs_info)
 		if (unlikely(!wall_time || wall_time < idle_time))
 			continue;
 
-		load = 100 * (wall_time - idle_time) / wall_time;
+		load = ( 100 * (wall_time - idle_time) ) / wall_time;
+		/*--- printk("[%s] wall_time=%u, idle_time=%u, cur_idle_time=%llu, load=%u \n", __FUNCTION__, wall_time, idle_time, cur_idle_time, load); ---*/
 
 		freq_avg = __cpufreq_driver_getavg(policy, j);
 		if (freq_avg <= 0)
