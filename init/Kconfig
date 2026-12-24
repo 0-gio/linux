@@ -4,7 +4,8 @@ config ARCH
 
 config KERNELVERSION
 	string
-	option env="KERNELVERSION"
+	default "2.6.28.8"
+#	option env="KERNELVERSION"
 
 config DEFCONFIG_LIST
 	string
@@ -798,6 +799,16 @@ config PROFILING
 	help
 	  Say Y here to enable the extended profiling support mechanisms used
 	  by profilers such as OProfile.
+
+config AVM_ENHANCED
+	bool "AVM collection of various enhanced kernel-features"
+	help
+	  Be aware: For compatibility reasons AVM_ENHANCED currently selects a
+	  list of other (smaller) AVM kernel enhancements.
+
+config AVM_SIMPLE_PROFILING
+    bool "Enable AVM Simple Profiling"
+    default n
 
 #
 # Place an empty function call at each tracepoint site. Can be

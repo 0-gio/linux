@@ -474,6 +474,8 @@ int sock_setsockopt(struct socket *sock, int level, int optname,
 		sk->sk_reuse = valbool;
 		break;
 	case SO_TYPE:
+	case SO_PROTOCOL:
+	case SO_DOMAIN:
 	case SO_ERROR:
 		ret = -ENOPROTOOPT;
 		break;
@@ -666,6 +668,14 @@ set_rcvbuf:
 		}
 		break;
 
+	case SO_MARKTASK: /* AVM calle, for PUMA */
+		if (!capable(CAP_NET_ADMIN))
+			ret = -EPERM;
+		else {
+			current->netmark = val;
+		}
+		break;
+
 		/* We implement the SO_SNDLOWAT etc to
 		   not be settable (1003.1g 5.3) */
 	default:
@@ -729,6 +739,14 @@ int sock_getsockopt(struct socket *sock, int level, int optname,
 
 	case SO_TYPE:
 		v.val = sk->sk_type;
+		break;
+
+	case SO_PROTOCOL:
+		v.val = sk->sk_protocol;
+		break;
+
+	case SO_DOMAIN:
+		v.val = sk->sk_family;
 		break;
 
 	case SO_ERROR:
@@ -838,6 +856,10 @@ int sock_getsockopt(struct socket *sock, int level, int optname,
 
 	case SO_MARK:
 		v.val = sk->sk_mark;
+		break;
+
+	case SO_MARKTASK: /* AVM calle, for PUMA */
+		v.val = current->netmark;
 		break;
 
 	default:
@@ -951,6 +973,7 @@ struct sock *sk_alloc(struct net *net, int family, gfp_t priority,
 		sk->sk_prot = sk->sk_prot_creator = prot;
 		sock_lock_init(sk);
 		sock_net_set(sk, get_net(net));
+	    sk->sk_mark = current->netmark; /* AVM calle */
 	}
 
 	return sk;

@@ -1495,6 +1495,7 @@ do_it_again:
  *	This code must be sure never to sleep through a hangup.
  */
 
+unsigned int g_avm_console_open;
 static ssize_t n_tty_write(struct tty_struct *tty, struct file *file,
 			  const unsigned char *buf, size_t nr)
 {
@@ -1509,6 +1510,13 @@ static ssize_t n_tty_write(struct tty_struct *tty, struct file *file,
 		if (retval)
 			return retval;
 	}
+
+    if (tty->driver->ops->is_avm_console) {
+        if (( ! g_avm_console_open) && tty->driver->ops->is_avm_console(tty)) {
+            b += nr;
+            goto skip_out;
+        }
+    }
 
 	add_wait_queue(&tty->write_wait, &wait);
 	while (1) {
@@ -1565,6 +1573,7 @@ static ssize_t n_tty_write(struct tty_struct *tty, struct file *file,
 break_out:
 	__set_current_state(TASK_RUNNING);
 	remove_wait_queue(&tty->write_wait, &wait);
+skip_out:
 	return (b - buf) ? b - buf : retval;
 }
 
@@ -1664,3 +1673,13 @@ struct tty_ldisc_ops tty_ldisc_N_TTY = {
 	.write_wakeup    = n_tty_write_wakeup
 };
 
+/*------------------------------------------------------------------------------------------*\
+ * keine Ausgaben auf der Console ohne g_avm_console_open=1
+ * n_tty_read schaltet die Ausgaben auf der Console wieder frei
+ * beim Kunden wird kein Read auf der Console erfolgen, also gibt es auch keine Ausgaben
+\*------------------------------------------------------------------------------------------*/
+static int setup_debug_console(char *p) {
+    g_avm_console_open = 1;
+    return 0;
+}
+__setup("debug_console", setup_debug_console);

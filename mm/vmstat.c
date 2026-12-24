@@ -47,6 +47,14 @@ void all_vm_events(unsigned long *ret)
 	put_online_cpus();
 }
 EXPORT_SYMBOL_GPL(all_vm_events);
+#if defined(CONFIG_AVM_POWERMETER)
+/**--------------------------------------------------------------------------------**\
+ * unprotected - for bh/irq-context 
+\**--------------------------------------------------------------------------------**/
+void __all_vm_events(unsigned long *ret) {
+    sum_vm_events(ret, &cpu_online_map);
+}
+#endif/*--- #if defined(CONFIG_AVM_POWERMETER) ---*/
 
 #ifdef CONFIG_HOTPLUG
 /*

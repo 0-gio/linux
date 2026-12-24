@@ -402,8 +402,9 @@ sfq_dequeue(struct Qdisc *sch)
 	sfq_index a, old_a;
 
 	/* No active slots */
-	if (q->tail == SFQ_DEPTH)
+	if (q->max_depth == 0) {
 		return NULL;
+	}
 
 	a = old_a = q->next[q->tail];
 
