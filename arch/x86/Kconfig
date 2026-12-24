@@ -1,3 +1,8 @@
+#
+# Includes Intel Corporation's changes/modifications dated: 2017-2018.
+# Changed/modified portions - Copyright (c) 2017,2018 Intel Corporation.
+#
+
 # Select 32 or 64 bit
 config 64BIT
 	bool "64-bit kernel" if ARCH = "x86"
@@ -115,7 +120,6 @@ config X86
 	select HAVE_FUNCTION_TRACER
 	select HAVE_GCC_PLUGINS
 	select HAVE_GENERIC_DMA_COHERENT	if X86_32
-	select HAVE_HW_BREAKPOINT
 	select HAVE_IDE
 	select HAVE_IOREMAP_PROT
 	select HAVE_IRQ_EXIT_ON_IRQ_STACK	if X86_64
@@ -133,7 +137,6 @@ config X86
 	select HAVE_LIVEPATCH			if X86_64
 	select HAVE_MEMBLOCK
 	select HAVE_MEMBLOCK_NODE_MAP
-	select HAVE_MIXED_BREAKPOINTS_REGS
 	select HAVE_NMI
 	select HAVE_OPROFILE
 	select HAVE_OPTPROBES
@@ -153,7 +156,6 @@ config X86
 	select MODULES_USE_ELF_REL		if X86_32
 	select OLD_SIGACTION			if X86_32
 	select OLD_SIGSUSPEND3			if X86_32 || IA32_EMULATION
-	select PERF_EVENTS
 	select RTC_LIB
 	select RTC_MC146818_LIB
 	select SPARSE_IRQ
@@ -527,6 +529,265 @@ config X86_INTEL_CE
 	  This option compiles in support for the CE4100 SOC for settop
 	  boxes and media devices.
 
+config NET_SUBSYSTEM
+    bool "Net IP controller support for Intel CE2600 platform"
+        depends on X86_PUMA7
+        select NET
+        select ACPI
+        select HW_MAILBOX
+        default y
+        ---help---
+          This is the NET-IP subsystem support for Intel CE2600 platform.
+
+config NET_SUBSYSTEM_SYSFS
+    bool "Sysfs interface for Net IP controller"
+        depends on NET_SUBSYSTEM
+        depends on NETDEVICES
+        default y
+        ---help---
+          Exposes sysfs interface to get and set NET-IP subsystem attributes.
+
+config NETIP_SERVICES_ON_ATOM
+    bool "Net IP services controlled by Atom SW components"
+        depends on NET_SUBSYSTEM
+        ---help---
+          Enables including of Net IP services in configure message that are
+          running on Atom.
+
+
+#
+# WiFi Proxy network device driver configuration
+#
+
+menu "Intel Puma7 WiFi proxy support"
+config WIFI_PROXY
+        bool "WiFi proxy network device driver"
+        default n
+        depends on X86_PUMA7 && INTEL_KERNEL_PP_DRIVER_LOCAL
+        ---help---
+          If PP to WiFi devices communication is needed
+          then select yes.
+          else, select no.
+
+config WIFI_PROXY_DEBUG
+        bool "Enable WiFi proxy FW debugging"
+        default n
+        depends on WIFI_PROXY
+        ---help---
+          Enable WiFi proxy FW debugging
+
+config WIFI_PROXY_DEBUG_BUFF_SIZE
+        int "Debug buffer size, number of debug messages"
+        default 256
+        depends on WIFI_PROXY_DEBUG
+        ---help---
+          Configure extra shared memory for debugging, default 2MB for PUMA6_SOC, 512KB for PUMA5_SOC
+
+config WIFI_PROXY_EMULATOR
+        tristate "WiFi proxy emulator"
+        default n
+        depends on WIFI_PROXY_DEBUG
+        ---help---
+          If wifi proxy emulator is needed
+          then select yes.
+          else, select no.
+endmenu
+
+#
+# WiFi Debug network device driver configuration
+#
+
+menu "Intel Puma7 WiFi Debug support"
+config WIFI_DEBUG
+        bool "WiFi Debug network device driver"
+        default n
+        depends on X86_PUMA7
+        ---help---
+          If want enable WiFi debug then select yes.
+          else, select no.
+endmenu
+
+menu "Intel Puma7 LitePath Support"
+    config PUMA_LITEPATH
+       bool "Configures Partial Offload feature in LitePath"
+       depends on X86_PUMA7
+       default n
+       ---help---
+          Configures the Partial Offload features in the LitePath.
+          This feature turns on the LitePath support logic for
+          WiFi Access Point driver that wishes to use Partial
+          Offload feature.
+    config WIFI_MUX
+       tristate "Enable WiFi Mux driver."
+       depends on PUMA_LITEPATH
+       default n
+       ---help---
+          Builds WiFi Mux driver, which is interface between datapipe
+          and wifi litepath abstraction layer, used by datapipe driver to
+          bypass the first wifi packet from linux network stack thereby
+          reducing the load on host CPU.
+    config CONNECT_ADP_WIFI_MUX
+       bool "Connect Datapipe driver with Wifi Mux driver."
+       depends on WIFI_MUX
+       default n
+       ---help---
+          Register Datapipe driver with Wifi Mux driver. ADP driver
+          and WiFi Mux drivers are connected only when the Gateway
+          is on Atom CPU. This enables the Datapipe driver to register
+          callbacks that can be called from WiFi Mux driver to send
+          and receive network packets.
+endmenu
+
+menu  "Intel PUMA7 AVALANCHE support"
+config ARM_AVALANCHE_PDSP
+	bool "PDSP General Driver"
+	default n
+    config ARM_AVALANCHE_PDSP_PP
+        bool "TI Packet processor support for net-infra structure"
+        depends on X86_PUMA7
+	depends on ARM_AVALANCHE_PDSP
+        default n
+    config  TI_PACKET_PROCESSOR
+        bool "Packet processor data pipe"
+        depends on ARM_AVALANCHE_PDSP_PP
+        select INET
+        default n
+	---help---
+	  Say yes here to enable the TI packet processor
+	  The TIPP implements packet filtering and logging rules
+	  and is part of the netfilter framework.
+	  Package is part of the P7 platform netfiltering capabilities.
+    config TI_PACKET_PROCESSOR_STATS
+        bool "Packet processor stats"
+        depends on TI_PACKET_PROCESSOR
+        default n
+	---help---
+	  Say yes here to enable the TI packet processor stats feature
+	  TIPP_STATS implements a feature that allows the reading of
+	  TIPP filters.
+	  Package is part of the P7 platform netfiltering capabilities.
+    config INTEL_KERNEL_SKB_COOKIE
+        bool "Support Aggregated SKB Cookie"
+	depends on TI_PACKET_PROCESSOR
+        default n
+        ---help---
+	  Allow support of the aggregated cookie inside SKB
+
+    config X86_AVALANCHE_SOC
+        bool "Packet processor data pipe support"
+        depends on TI_PACKET_PROCESSOR
+        default n
+	---help---
+	  Say yes here to enable X86_AVALANCHE_SOC support
+	  X86_AVALANCHE_SOC implements packet processing features
+	  used by the Puma7 SoC.
+	  Package is part of the P7 platform packet processing capabilities.
+    config TI_META_DATA
+        bool "Packet processor meta data support"
+        depends on X86_AVALANCHE_SOC
+        default n
+
+        
+
+endmenu
+
+choice
+	prompt "Intel PUMA7 AVALANCHE SOC Type"
+	depends on X86_PUMA7
+	default MACH_PUMA7
+	help
+	  Select the Intel BoardBand SoC Type that you want the kernel port for.
+	  If unsure, contact your software vendor.
+
+config MACH_PUMA5
+	bool "Puma5 SOC"
+
+config MACH_PUMA6
+	bool "Puma6 SOC"
+
+config MACH_PUMA7
+	bool "Puma7 SOC"
+
+endchoice
+
+# Get to know the reference board the user wants to compile for
+choice
+	prompt "Puma7 reference board type"
+	depends on MACH_PUMA7
+	default MACH_PUMA7_BOARD
+	help
+	  Select the Puma7 Ref. Design Board that you are using. If you
+	  are not using any of these, choose the one closest to your
+	  design and make modifications to the kernel as required.
+
+config MACH_PUMA7_FPGA
+	bool "Puma7 FPGA Board"
+
+config MACH_PUMA7_BOARD
+	bool "Puma7 Board"
+
+endchoice
+config HW_MUTEXES
+	bool "MUTEX controller support for Intel Puma7 platform"
+	depends on X86_PUMA7
+	default y
+	---help---
+	This is the MUTEX controller support for Intel CE2600 platform.
+	If unsure, say Y.
+choice
+	depends on HW_MUTEXES
+	prompt "MUTEX controller support for Intel CE2600 platform"
+	default MUTEX_FIFO
+	help
+	Allows the configuration of the MUTEX controller working mode in Intel CE platform
+
+config MUTEX_FIFO
+	bool "FIFO scheduler"
+	help
+	Mutex works in FIFO scheduler mode, which is the default behaviour
+
+config  MUTEX_NULL
+	bool "Null scheduler"
+	help
+	Mutex works in Null scheduler mode
+
+config MUTEX_POLLING
+	bool "Polling mode"
+	help
+	works in polling mode, interrupt is disabled
+endchoice
+
+config X86_PUMA7
+	bool "Puma7 Architecture Support"
+	select PCI
+	select REGULATOR
+	select IOSF_MBI
+	select HW_MUTEXES
+	select NET_SUBSYSTEM
+	default y
+	---help---
+	Enables all config options necessary for Puma7 SoC support.
+	Features include but are not limited to:
+	HW_MUTEXES, DWC_QOS, NET_SUBSYSTEM, HW_MAILBOX, CE_MAILBOX, MRPC,
+	ARM_AVALANCHE, INTEL_CHT_PHY, INTEL_ISS, MMC_SDHCI_ACPI_POWER_ON,
+	GMIN_INTEL_MID, GPIO_INTELCE2700, INTEL_MEI_TXE, REGULATOR_INT34D9,
+	PUMA_THERMAL, BRIDGE_EBT_FORWARD, SPI_INTEL_SPI_PLATFORM
+
+config HW_MAILBOX
+        bool "HW Mailbox support for Intel CE2600 platform"
+        depends on NET_SUBSYSTEM
+        default y
+	---help---
+	This is the HW Mailbox support for Intel CE2600 platform.
+	If unsure, say Y.
+
+config X86_INTEL_CE2700
+        bool "Intel CE2700 Platform Support"
+        depends on X86_PUMA7
+        default y
+	---help---
+	Select to build a kernel capable of supporting CE2700 platform drivers.
+
 config X86_INTEL_MID
 	bool "Intel MID platform support"
 	depends on X86_EXTENDED_PLATFORM
@@ -577,6 +838,14 @@ config MLX_PLATFORM
 
 	  Otherwise, say N.
 
+config GMIN_INTEL_MID
+	bool "G-Min minimal INTEL_MID support"
+	depends on X86_PUMA7
+	---help---
+	  Select Y to build a kernel capable of booting on G-Min
+	  enabled devices without the full INTEL_MID/SFI firmware
+	  stack.
+
 config X86_INTEL_LPSS
 	bool "Intel Low Power Subsystem Support"
 	depends on X86 && ACPI
@@ -603,6 +872,8 @@ config X86_AMD_PLATFORM_DEVICE
 config IOSF_MBI
 	tristate "Intel SoC IOSF Sideband support for SoC platforms"
 	depends on PCI
+	select PUMA_ACPI
+	default y
 	---help---
 	  This option enables sideband register access support for Intel SoC
 	  platforms. On these platforms the IOSF sideband is used in lieu of
@@ -703,6 +974,15 @@ config SCHED_OMIT_FRAME_POINTER
 
 	  If in doubt, say "Y".
 
+config HW_BREAKPOINTS
+       bool "Enable hardware breakpoints support" if EXPERT
+       default y
+       select HAVE_HW_BREAKPOINT
+       select HAVE_MIXED_BREAKPOINTS_REGS
+       ---help---
+         Enable support for x86 hardware breakpoints for debuggers
+         and perf.  This will implicitly enable perf-events.
+
 menuconfig HYPERVISOR_GUEST
 	bool "Linux guest support"
 	---help---
@@ -795,6 +1075,14 @@ endif #HYPERVISOR_GUEST
 
 config NO_BOOTMEM
 	def_bool y
+	bool "Disable Bootmem code"
+        ---help---
+          Use early_res directly instead of bootmem before slab is ready.
+                - allocator (buddy) [generic]
+                - early allocator (bootmem) [generic]
+                - very early allocator (reserve_early*()) [x86]
+                - very very early allocator (early brk model) [x86]
+          So reduce one layer between early allocator to final allocator
 
 source "arch/x86/Kconfig.cpu"
 
@@ -995,6 +1283,15 @@ config X86_LOCAL_APIC
 config X86_IO_APIC
 	def_bool y
 	depends on X86_LOCAL_APIC || X86_UP_IOAPIC
+
+config INTEL_PCI_MULTI_MSI
+	bool "PCI multiple MSI support for x86 (EXPERIMENTAL)"
+	depends on X86 && PCI_MSI
+	default n
+	---help---
+	   This allows device drivers use multiple MSIs
+
+	   If unsure, say N.
 
 config X86_REROUTE_FOR_BROKEN_BOOT_IRQS
 	bool "Reroute for broken boot IRQs"
@@ -2779,3 +3076,5 @@ source "crypto/Kconfig"
 source "arch/x86/kvm/Kconfig"
 
 source "lib/Kconfig"
+
+source "arch/x86/pp_init/Kconfig"

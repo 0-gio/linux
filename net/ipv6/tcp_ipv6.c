@@ -1419,6 +1419,10 @@ lookup:
 		goto no_tcp_socket;
 
 process:
+#ifdef CONFIG_AVM_PA
+	avm_pa_add_local_session(skb, sk);
+#endif
+
 	if (sk->sk_state == TCP_TIME_WAIT)
 		goto do_time_wait;
 

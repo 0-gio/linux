@@ -452,6 +452,27 @@ config FUJITSU_ES
 	  This driver provides support for Extended Socket network device
           on Extended Partitioning of FUJITSU PRIMEQUEST 2000 E2 series.
 
+config LTQ_PPA_API_DIRECTPATH
+	bool "Enables Litepath API"
+	depends on PUMA_LITEPATH
+	default n
+	help
+	  Configures API support for partial offload. This symbol
+	  enables the WiFi Access Point driver to make use of
+	  the Directpath API exposed by LitePath for Partial
+	  Offload.
+
+config LTQ_PPA_API_DIRECTPATH_HAS_NEW_API
+	bool "Enables Litepath Extended API"
+	depends on PUMA_LITEPATH
+	default n
+	help
+	  Configures new API support for partial offload. This
+	  symbol enables the WiFi Access Point driver to make use
+	  of the Directpath extended API that make use of PUMA7
+	  Partial Offload feature.
+
 source "drivers/net/hyperv/Kconfig"
+source "drivers/net/nlaudio/Kconfig"
 
 endif # NETDEVICES

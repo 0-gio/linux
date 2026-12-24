@@ -1,6 +1,12 @@
 #
 # Makefile for the Linux networking core.
 #
+# 
+# Includes Intel Corporation's changes/modifications dated: 2018.
+# Changed/modified portions - Copyright (c) 2018, Intel Corporation
+# 
+
+ccflags-y += -Werror
 
 obj-y := sock.o request_sock.o skbuff.o datagram.o stream.o scm.o \
 	 gen_stats.o gen_estimator.o net_namespace.o secure_seq.o flow_dissector.o
@@ -8,8 +14,9 @@ obj-y := sock.o request_sock.o skbuff.o datagram.o stream.o scm.o \
 obj-$(CONFIG_SYSCTL) += sysctl_net_core.o
 
 obj-y		     += dev.o ethtool.o dev_addr_lists.o dst.o netevent.o \
-			neighbour.o rtnetlink.o utils.o link_watch.o filter.o \
+			neighbour.o rtnetlink.o utils.o link_watch.o filter.o ti_dev.o \
 			sock_diag.o dev_ioctl.o tso.o sock_reuseport.o
+
 
 obj-$(CONFIG_XFRM) += flow.o
 obj-y += net-sysfs.o
@@ -27,3 +34,4 @@ obj-$(CONFIG_LWTUNNEL) += lwtunnel.o
 obj-$(CONFIG_DST_CACHE) += dst_cache.o
 obj-$(CONFIG_HWBM) += hwbm.o
 obj-$(CONFIG_NET_DEVLINK) += devlink.o
+obj-$(CONFIG_AVM_GENERIC_CONNTRACK) += generic-ct.o

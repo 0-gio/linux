@@ -15,6 +15,9 @@
 #include <linux/nmi.h>
 
 #include <asm/stacktrace.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 void stack_type_str(enum stack_type type, const char **begin, const char **end)
 {
@@ -145,17 +148,25 @@ void show_stack_log_lvl(struct task_struct *task, struct pt_regs *regs,
 		touch_nmi_watchdog();
 	}
 	pr_cont("\n");
+#if defined(CONFIG_AVM_ENHANCED)
+	show_stacktrace_memoryclassifier(regs);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	show_trace_log_lvl(task, regs, sp, log_lvl);
 
 	put_task_stack(task);
 }
 
-
-void show_regs(struct pt_regs *regs)
+void show_task_regs(struct task_struct *task, struct pt_regs *regs)
 {
 	int i;
 
-	show_regs_print_info(KERN_EMERG);
+	if (!task)
+		task = current;
+
+	show_regs_print_info(KERN_EMERG, task);
+#if defined(CONFIG_AVM_ENHANCED)
+	show_register_memoryclassifier(regs);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	__show_regs(regs, !user_mode(regs));
 
 	/*
@@ -169,7 +180,7 @@ void show_regs(struct pt_regs *regs)
 		u8 *ip;
 
 		pr_emerg("Stack:\n");
-		show_stack_log_lvl(current, regs, NULL, KERN_EMERG);
+		show_stack_log_lvl(task, regs, NULL, KERN_EMERG);
 
 		pr_emerg("Code:");
 
@@ -192,6 +203,11 @@ void show_regs(struct pt_regs *regs)
 		}
 	}
 	pr_cont("\n");
+}
+
+void show_regs(struct pt_regs *regs)
+{
+	show_task_regs(NULL, regs);
 }
 
 int is_valid_bugaddr(unsigned long ip)

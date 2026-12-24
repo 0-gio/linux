@@ -10,6 +10,10 @@
  *
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2019.
+ * Changed/modified portions - Copyright (c) 2019, Intel Corporation.
+ */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/capability.h>
@@ -524,6 +528,10 @@ static netdev_tx_t __gre6_xmit(struct sk_buff *skb,
 
 	if (tunnel->parms.o_flags & TUNNEL_SEQ)
 		tunnel->o_seqno++;
+
+	/* Check if headroom is enough */
+	if (skb_cow_head(skb, dev->hard_header_len ?: tunnel->hlen))
+		return -ENOMEM;
 
 	/* Push GRE header. */
 	protocol = (dev->type == ARPHRD_ETHER) ? htons(ETH_P_TEB) : proto;

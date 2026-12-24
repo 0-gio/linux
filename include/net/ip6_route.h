@@ -127,6 +127,7 @@ struct rt6_info *addrconf_dst_alloc(struct inet6_dev *idev,
 struct rt6_info *ip6_dst_alloc(struct net *net, struct net_device *dev,
 			       int flags);
 
+void ip6_dst_destroy(struct dst_entry *dst);
 /*
  *	support functions for ND
  *

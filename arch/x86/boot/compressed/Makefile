@@ -110,7 +110,8 @@ quiet_cmd_check-and-link-vmlinux = LD      $@
 $(obj)/vmlinux: $(vmlinux-objs-y) FORCE
 	$(call if_changed,check-and-link-vmlinux)
 
-OBJCOPYFLAGS_vmlinux.bin :=  -R .comment -S
+# fuer dissassemble-helper in avmterm:
+OBJCOPYFLAGS_vmlinux.bin :=  -R .comment -S -K kallsyms_names -K kallsyms_token_table -K kallsyms_token_index -K kallsyms_num_syms -K kallsyms_addresses
 $(obj)/vmlinux.bin: vmlinux FORCE
 	$(call if_changed,objcopy)
 

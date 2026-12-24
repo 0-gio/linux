@@ -36,7 +36,7 @@ unsigned long __read_mostly watchdog_enabled = SOFT_WATCHDOG_ENABLED;
 int __read_mostly nmi_watchdog_enabled;
 int __read_mostly soft_watchdog_enabled;
 int __read_mostly watchdog_user_enabled;
-int __read_mostly watchdog_thresh = 10;
+int __read_mostly watchdog_thresh = 5;
 
 #ifdef CONFIG_SMP
 int __read_mostly sysctl_softlockup_all_cpu_backtrace;
@@ -251,6 +251,8 @@ void __weak watchdog_nmi_disable(unsigned int cpu)
 {
 }
 
+extern void avm_log_nmi_tstmps(void); /* watchdog_hld.c */
+
 static int watchdog_enable_all_cpus(void);
 static void watchdog_disable_all_cpus(void);
 
@@ -264,6 +266,8 @@ static enum hrtimer_restart watchdog_timer_fn(struct hrtimer *hrtimer)
 
 	if (atomic_read(&watchdog_park_in_progress) != 0)
 		return HRTIMER_NORESTART;
+
+	avm_log_nmi_tstmps();
 
 	/* kick the hardlockup detector */
 	watchdog_interrupt_count();
@@ -335,9 +339,21 @@ static enum hrtimer_restart watchdog_timer_fn(struct hrtimer *hrtimer)
 			}
 		}
 
+		if (IS_ENABLED(CONFIG_AVM_ENHANCED) && softlockup_panic) {
+			console_verbose();
+			printk_avm_console_bend(0); /* force serial-output */
+		}
+
 		pr_emerg("BUG: soft lockup - CPU#%d stuck for %us! [%s:%d]\n",
 			smp_processor_id(), duration,
 			current->comm, task_pid_nr(current));
+
+		if (IS_ENABLED(CONFIG_AVM_ENHANCED) && IS_ENABLED(CONFIG_SMP) &&
+		    softlockup_panic) {
+			/*--- get information about all cpus ! ---*/
+			BUG();
+		}
+
 		__this_cpu_write(softlockup_task_ptr_saved, current);
 		print_modules();
 		print_irqtrace_events(current);

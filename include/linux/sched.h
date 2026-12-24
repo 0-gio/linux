@@ -362,6 +362,7 @@ static inline void show_state(void)
 }
 
 extern void show_regs(struct pt_regs *);
+extern void show_task_regs(struct task_struct *, struct pt_regs *);
 
 /*
  * TASK is a pointer to the task whose backtrace we want to see (or NULL for current
@@ -1239,7 +1240,7 @@ struct io_context;			/* See blkdev.h */
 #ifdef ARCH_HAS_PREFETCH_SWITCH_STACK
 extern void prefetch_stack(struct task_struct *t);
 #else
-static inline void prefetch_stack(struct task_struct *t) { }
+static inline void prefetch_stack(struct task_struct *t __maybe_unused) { }
 #endif
 
 struct audit_context;		/* See audit.c */
@@ -3597,7 +3598,7 @@ static inline void inc_syscw(struct task_struct *tsk)
 #ifdef CONFIG_MEMCG
 extern void mm_update_next_owner(struct mm_struct *mm);
 #else
-static inline void mm_update_next_owner(struct mm_struct *mm)
+static inline void mm_update_next_owner(struct mm_struct *mm __maybe_unused)
 {
 }
 #endif /* CONFIG_MEMCG */
