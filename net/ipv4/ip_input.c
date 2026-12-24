@@ -285,6 +285,8 @@ static inline int ip_rcv_finish(struct sk_buff *skb)
 	struct iphdr *iph = skb->nh.iph;
 	int err;
 
+    skb_trace(skb, 15);
+
 	/*
 	 *	Initialise the virtual path cache for the packet. It describes
 	 *	how the packet travels inside Linux networking.
