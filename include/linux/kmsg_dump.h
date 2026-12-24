@@ -70,6 +70,10 @@ int kmsg_dump_register(struct kmsg_dumper *dumper);
 int kmsg_dump_unregister(struct kmsg_dumper *dumper);
 
 const char *kmsg_dump_reason_str(enum kmsg_dump_reason reason);
+
+#if defined(CONFIG_AVM_DEBUG)
+bool kmsg_dump_get_buffer_nocontext(bool syslog, char *buf, size_t size, size_t *len);
+#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
 #else
 static inline void kmsg_dump(enum kmsg_dump_reason reason)
 {
