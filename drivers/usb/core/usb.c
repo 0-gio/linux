@@ -41,6 +41,11 @@
 #include <linux/mm.h>
 #include <linux/dma-mapping.h>
 
+#if defined(CONFIG_MACH_AR934x) || \
+    defined(CONFIG_MACH_QCA955x)
+#include <atheros.h>
+#endif
+
 #include "hcd.h"
 #include "usb.h"
 
@@ -1070,6 +1075,8 @@ static int __init usb_init(void)
 		return 0;
 	}
 
+	tp_init_usb_led_timer();
+	
 	retval = usb_debugfs_init();
 	if (retval)
 		goto out;
@@ -1140,6 +1147,8 @@ static void __exit usb_exit(void)
 	bus_unregister(&usb_bus_type);
 	ksuspend_usb_cleanup();
 	usb_debugfs_cleanup();
+
+	tp_del_usb_led_timer();	
 }
 
 subsys_initcall(usb_init);
