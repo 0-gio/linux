@@ -16,6 +16,7 @@
 #include <linux/bitmap.h>
 #include <linux/irqdomain.h>
 #include <linux/sysfs.h>
+#include <avm/profile/profile.h>
 
 #include "internals.h"
 
@@ -643,7 +644,9 @@ int generic_handle_irq(unsigned int irq)
 
 	if (!desc)
 		return -EINVAL;
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)desc, irq);
 	generic_handle_irq_desc(desc);
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)desc, irq);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(generic_handle_irq);

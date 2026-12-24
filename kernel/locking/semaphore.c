@@ -260,3 +260,16 @@ static noinline void __sched __up(struct semaphore *sem)
 	waiter->up = true;
 	wake_up_process(waiter->task);
 }
+
+#ifdef CONFIG_AVM_FASTIRQ
+struct task_struct *__rte_sem_partial_wake(struct semaphore *sem)
+{
+	struct semaphore_waiter *waiter = list_first_entry(&sem->wait_list,
+						struct semaphore_waiter, list);
+
+	list_del(&waiter->list);
+	waiter->up = true;
+
+	return waiter->task;
+}
+#endif

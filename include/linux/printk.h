@@ -170,6 +170,9 @@ int vprintk(const char *fmt, va_list args);
 asmlinkage __printf(1, 2) __cold
 int printk(const char *fmt, ...);
 
+asmlinkage __printf(1, 0)
+int vprintk(const char *fmt, va_list args);
+
 /*
  * Special printk facility for scheduler/timekeeping use only, _DO_NOT_USE_ !
  */
@@ -194,6 +197,10 @@ devkmsg_sysctl_set_loglvl(struct ctl_table *table, int write, void __user *buf,
 
 extern void wake_up_klogd(void);
 
+#ifdef CONFIG_QCA_MINIDUMP
+extern void get_log_buf_info(uint64_t *log_buf, uint64_t *log_buf_len);
+#endif /* CONFIG_QCA_MINIDUMP */
+
 char *log_buf_addr_get(void);
 u32 log_buf_len_get(void);
 void log_buf_vmcoreinfo_setup(void);
@@ -217,6 +224,20 @@ int printk(const char *s, ...)
 }
 static inline __printf(1, 2) __cold
 int printk_deferred(const char *s, ...)
+{
+	return 0;
+}
+
+static inline __printf(5, 0) __cold
+int vprintk_emit(int facility __maybe_unused, int level __maybe_unused,
+		 const char *dict __maybe_unused, size_t dictlen __maybe_unused,
+		 const char *fmt __maybe_unused, va_list args __maybe_unused)
+{
+	return 0;
+}
+
+static inline __printf(1, 2) __cold
+int printk_sched(const char *s __maybe_unused, ...)
 {
 	return 0;
 }

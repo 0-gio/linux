@@ -222,6 +222,13 @@ enum nand_ecc_algo {
  */
 #define NAND_KEEP_TIMINGS	0x00800000
 
+/*
+ * NAND SPI device uses two planes and needs to set a plane select bit on
+ * "program load" commands according to the page which will be written by
+ * the "program execute" command
+ */
+#define NAND_MXIC_PLANE_SELECT 0x01000000
+
 /* Cell info constants */
 #define NAND_CI_CHIPNR_MSK	0x03
 #define NAND_CI_CELLTYPE_MSK	0x0C

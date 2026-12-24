@@ -21,6 +21,8 @@ menuconfig ISDN
 
 if ISDN
 
+source "drivers/isdn/capi_oslib/Kconfig"
+
 source "drivers/isdn/capi/Kconfig"
 
 source "drivers/isdn/mISDN/Kconfig"

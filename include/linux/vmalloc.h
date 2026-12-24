@@ -233,6 +233,10 @@ pcpu_free_vm_areas(struct vm_struct **vms, int nr_vms)
 #define VMALLOC_TOTAL 0UL
 #endif
 
+#if defined(CONFIG_AVM_ENHANCED) 
+int get_used_vmalloc_mem(void);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED)  ---*/
+
 int register_vmap_purge_notifier(struct notifier_block *nb);
 int unregister_vmap_purge_notifier(struct notifier_block *nb);
 
