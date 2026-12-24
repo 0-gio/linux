@@ -84,6 +84,10 @@ void (*board_nmi_handler_setup)(void);
 void (*board_ejtag_handler_setup)(void);
 void (*board_bind_eic_interrupt)(int irq, int regset);
 
+static unsigned int error_epc;
+#if defined(CONFIG_AVM_WATCHDOG)
+unsigned int avm_nmi_taken;
+#endif
 
 static void show_raw_backtrace(unsigned long reg29)
 {
@@ -98,13 +102,20 @@ static void show_raw_backtrace(unsigned long reg29)
 		unsigned long __user *p =
 			(unsigned long __user *)(unsigned long)sp++;
 		if (__get_user(addr, p)) {
-			printk(" (Bad stack address)");
+			printk("\n");
+			printk(KERN_ERR " (Bad stack address)");
 			break;
 		}
-		if (__kernel_text_address(addr))
-			print_ip_sym(addr);
+		if (__kernel_text_address(addr)) {
+			/*--- printk(KERN_ERR " %s/%d", __FUNCTION__, __LINE__); ---*/
+            /*--- printk(KERN_ERR); ---*/
+            printk(KERN_ERR "[<%p>] %pS\n", (void *)addr, (void *)addr);
+			/*--- print_ip_sym(addr); ---*/
+        }
+			/*--- printk("\n"); ---*/
+			/*--- printk(KERN_ERR " %s/%d", __FUNCTION__, __LINE__); ---*/
 	}
-	printk("\n");
+	/*--- printk("\n"); ---*/
 }
 
 #ifdef CONFIG_KALLSYMS
@@ -223,7 +234,7 @@ static void show_code(unsigned int __user *pc)
 static void __show_regs(const struct pt_regs *regs)
 {
 	const int field = 2 * sizeof(unsigned long);
-	unsigned int cause = regs->cp0_cause;
+	unsigned int cause = regs->cp0_cause, exc_code;
 	int i;
 
 	printk("Cpu %d\n", smp_processor_id());
@@ -251,6 +262,12 @@ static void __show_regs(const struct pt_regs *regs)
 #endif
 	printk("Hi    : %0*lx\n", field, regs->hi);
 	printk("Lo    : %0*lx\n", field, regs->lo);
+#if defined(__mips_dsp)
+	printk("ac1Hi: %0*lx ac1Lo: %0*lx\n", field, regs->ac1hi, field, regs->ac1lo);
+	printk("ac2Hi: %0*lx ac2Lo: %0*lx\n", field, regs->ac2hi, field, regs->ac2lo);
+	printk("ac3Hi: %0*lx ac3Lo: %0*lx\n", field, regs->ac3hi, field, regs->ac3lo);
+	printk("dspcontrol: %0*lx\n", field, regs->dspctrl);
+#endif/*--- #if defined(__mips_dsp) ---*/
 
 	/*
 	 * Saved cp0 registers
@@ -306,11 +323,27 @@ static void __show_regs(const struct pt_regs *regs)
 	}
 	printk("\n");
 
-	printk("Cause : %08x\n", cause);
+	exc_code = (cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE;
+	printk("Cause : %08x exc_code:%d %s\n", cause, exc_code,
+                exc_code == 1 ? "Mod"  :
+                exc_code == 2 ? "TLBL" :
+                exc_code == 3 ? "TLBS" :
+                exc_code == 4 ? "AdEL" :
+                exc_code == 5 ? "AdES" :
+                exc_code == 6 ? "IBE"  :
+                exc_code == 7 ? "DBE"  :
+                exc_code == 25 ? "Thread"  :
+                exc_code == 31 ? "CacheErr"  : ""
+                );
 
 	cause = (cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE;
-	if (1 <= cause && cause <= 5)
+	if (1 <= exc_code && exc_code <= 5) {
 		printk("BadVA : %0*lx\n", field, regs->cp0_badvaddr);
+    }
+	printk("epc   : %0*lx %pS\n", field, regs->cp0_epc, (void *) regs->cp0_epc);
+	printk("errepc: %08lx %pS\n", error_epc ? error_epc : read_c0_errorepc(), (void *)(error_epc ? error_epc : read_c0_errorepc()));
+	printk("    %s\n", print_tainted());
+	printk("ra    : %0*lx %pS\n", field, regs->regs[31], (void *) regs->regs[31]);
 
 	printk("PrId  : %08x (%s)\n", read_c0_prid(),
 	       cpu_name_string());
@@ -436,6 +469,7 @@ asmlinkage void do_be(struct pt_regs *regs)
 	    == NOTIFY_STOP)
 		return;
 
+    avm_nmi_taken = ~0xdeadbabe;
 	die_if_kernel("Oops", regs);
 	force_sig(SIGBUS, current);
 }
@@ -927,6 +961,11 @@ asmlinkage void do_mdmx(struct pt_regs *regs)
 	force_sig(SIGILL, current);
 }
 
+
+
+/*
+ * Called with interrupts disabled.
+ */
 asmlinkage void do_watch(struct pt_regs *regs)
 {
 	u32 cause;
@@ -946,9 +985,12 @@ asmlinkage void do_watch(struct pt_regs *regs)
 	 */
 	if (test_tsk_thread_flag(current, TIF_LOAD_WATCH)) {
 		mips_read_watch_registers();
+ 		local_irq_enable();
 		force_sig(SIGTRAP, current);
-	} else
+	} else {
 		mips_clear_watch_registers();
+ 		local_irq_enable();
+    }
 }
 
 asmlinkage void do_mcheck(struct pt_regs *regs)
@@ -1208,14 +1250,74 @@ void ejtag_exception_handler(struct pt_regs *regs)
 /*
  * NMI exception handler.
  */
+#include <asm/current.h>
+#include <linux/sched.h>
+#if defined(CONFIG_AVM_WATCHDOG)
+#include <linux/ar7wdt.h>
+#endif
 NORET_TYPE void ATTRIB_NORET nmi_exception_handler(struct pt_regs *regs)
 {
+    static struct pt_regs tmp_regs;
+    struct task_struct *curr;
+    unsigned int status;
+    extern void ar7wdt_hw_trigger(void);
+
 	bust_spinlocks(1);
-	printk("NMI taken!!!!\n");
+
+#if defined(CONFIG_AVM_WATCHDOG)
+    extern void set_reboot_status_to_NMI(void);
+    AVM_WATCHDOG_emergency_retrigger();
+    set_reboot_status_to_NMI();
+#endif
+
+    status = read_c0_status();
+    status &= ~(1 << 0);  /* disable all interrupts */
+    status &= ~(1 << 19); /* reset NMI status */
+    status &= ~(1 << 22); /* bootstap bit BEV zurücksetzen */
+    write_c0_status(status);
+
+    if(error_epc == 0) {
+        printk(KERN_EMERG "\nHardwareWatchDog - NMI taken!!!!\n");
+#if defined(CONFIG_AVM_WATCHDOG)
+        avm_nmi_taken = 0xdeadbabe;
+#endif
+        /*--------------------------------------------------------------------------------*\
+        im NMI-Kontext funktionieren Symbolausfloesungen auf virtuelle Adressen nicht 
+        (ausser sie stehen bereits im TLB):
+        -> NMI verlassen und error_epc=nmi_exception_handler -> retrigger im normalen Kontext 
+        \*--------------------------------------------------------------------------------*/
+        error_epc = read_c0_errorepc();
+        memcpy(&tmp_regs, regs, sizeof(tmp_regs));
+        write_c0_errorepc(nmi_exception_handler);
+        write_c0_epc(nmi_exception_handler);  /*--- eigentlich nicht notwendig, sollte aber auch nicht schaden ... ---*/
+
+        return;
+    }
+
+    regs = &tmp_regs;
+#if defined(CONFIG_MACH_FUSIV)
+    curr = get_current();
+    if (curr) {
+	    printk(KERN_EMERG "<current pid %d name %s>\n", curr->pid, curr->comm);
+    } else {
+        printk(KERN_EMERG "<no current found>\n");
+    }
+
+    restore_printk();
+
+	show_stacktrace(curr, regs);
+
+    panic("HardwareWatchDog");
+#endif
+
 	die("NMI", regs);
 }
 
+#if defined(CONFIG_AMAZON_S) || defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#define VECTORSPACING 0x200	/* for EI/VI mode */
+#else /*--- #if defined(CONFIG_AMAZON_S) || defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
 #define VECTORSPACING 0x100	/* for EI/VI mode */
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_AMAZON_S) || defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
 
 unsigned long ebase;
 unsigned long exception_handlers[32];
@@ -1302,6 +1404,9 @@ static void *set_vi_srs_handler(int n, vi_handler_t addr, int srs)
 		const int lui_offset = &except_vec_vi_lui - vec_start;
 		const int ori_offset = &except_vec_vi_ori - vec_start;
 
+		printk("VEC%d:- vec dst: 0x%x, vec src: 0x%x, handler_len: %d bytes\n",n, (unsigned int)b, (unsigned int)vec_start, handler_len);
+		printk("srs: %d, srssets: %d\n",srs, srssets);
+		printk("handler: 0x%lx\n",handler);
 		if (handler_len > VECTORSPACING) {
 			/*
 			 * Sigh... panicing won't help as the console
@@ -1496,7 +1601,15 @@ void __cpuinit per_cpu_trap_init(void)
 		write_c0_ebase(ebase);
 		/* Setting vector spacing enables EI/VI mode  */
 		change_c0_intctl(0x3e0, VECTORSPACING);
+#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
+	/*
+	 * Workaround fuer Maschinen ohne Exception-Vektortabelle, siehe trap_init()
+	 */
+	} else {
+		write_c0_ebase (ebase);
+#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 	}
+
 	if (cpu_has_divec) {
 		if (cpu_has_mipsmt) {
 			unsigned int vpflags = dvpe();
@@ -1561,7 +1674,11 @@ void __init set_handler(unsigned long offset, void *addr, unsigned long size)
 static char panic_null_cerr[] __cpuinitdata =
 	"Trying to set NULL cache error exception handler";
 
-/* Install uncached CPU exception handler */
+/*
+ * Install uncached CPU exception handler.
+ * This is suitable only for the cache error exception which is the only
+ * exception handler that is being run uncached.
+ */
 void __cpuinit set_uncached_handler(unsigned long offset, void *addr,
 	unsigned long size)
 {
@@ -1571,8 +1688,19 @@ void __cpuinit set_uncached_handler(unsigned long offset, void *addr,
 #ifdef CONFIG_64BIT
 	unsigned long uncached_ebase = TO_UNCAC(ebase);
 #endif
+#if 0
 	if (cpu_has_mips_r2)
 		ebase += (read_c0_ebase() & 0x3ffff000);
+#endif
+	if (cpu_has_mips_r2)
+	{
+		/* Fix ported from linux-2.6.29. Otherwise, 'ebase'
+		 * gets updated erroneously, making it out-of-sync with
+		 * the value set earlier in CP0_EBASE register.
+		 */
+		//ebase += (read_c0_ebase() & 0x3ffff000);
+		uncached_ebase += (read_c0_ebase() & 0x3ffff000);
+	}
 
 	if (!addr)
 		panic(panic_null_cerr);
@@ -1604,12 +1732,39 @@ void __init trap_init(void)
 		return;	/* Already done */
 #endif
 
-	if (cpu_has_veic || cpu_has_vint)
-		ebase = (unsigned long) alloc_bootmem_low_pages(0x200 + VECTORSPACING*64);
-	else {
-		ebase = CAC_BASE;
-		if (cpu_has_mips_r2)
-			ebase += (read_c0_ebase() & 0x3ffff000);
+	if (cpu_has_veic ) printk("[%s] cpu_has_veic \n", __FUNCTION__);
+	if (cpu_has_vint) printk("[%s] cpu_has_vint\n", __FUNCTION__);
+	if (cpu_has_ejtag ) printk("[%s] cpu_has_ejtag \n", __FUNCTION__);
+	if (cpu_has_watch) printk("[%s] cpu_has_watch\n", __FUNCTION__);
+	if (cpu_has_divec) printk("[%s] cpu_has_divec\n", __FUNCTION__);
+	if (cpu_has_vtag_icache ) printk("[%s] cpu_has_vtag_icache \n", __FUNCTION__);
+	if (cpu_has_fpu ) printk("[%s] cpu_has_fpu \n", __FUNCTION__);
+	if (cpu_has_nofpuex) printk("[%s] cpu_has_nofpuex\n", __FUNCTION__);
+	if (cpu_has_mcheck) printk("[%s] cpu_has_mcheck\n", __FUNCTION__);
+	if (cpu_has_mipsmt) printk("[%s] cpu_has_mipsmt\n", __FUNCTION__);
+	if (cpu_has_vce) printk("[%s] cpu_has_vce\n", __FUNCTION__);
+	if (cpu_has_4kex) printk("[%s] cpu_has_4kex\n", __FUNCTION__);
+
+ 	if (cpu_has_veic || cpu_has_vint) {
+ 		unsigned long size = 0x200 + VECTORSPACING*64;
+ 		ebase = (unsigned long)
+ 			__alloc_bootmem(size, 1 << fls(size), 0);
+ 	} else {
+        /*--------------------------------------------------------------------------------------*\
+         * MaPom: was sollte dieser Code ?????????????
+         * TKL: auf Maschinen ohne Exception-Vektortabelle die Adresse des einzigen Vektors
+         *      aus dem Register lesen und ueber die globale Variable ebase bekannt geben.
+         *      Funktioniert nicht auf UR8 wegen krummer CAC_BASE.
+        \*--------------------------------------------------------------------------------------*/
+        /*--- ebase = CAC_BASE; ---*/
+        /*--- if (cpu_has_mips_r2) ---*/
+        /*--- ebase += (read_c0_ebase() & 0x3ffff000); ---*/
+
+        /*--------------------------------------------------------------------------------------*\
+         * ACHTUNG: neue Adresse muss in per_cpu_trap_init() in cp0_ebase eingetragen werden!
+        \*--------------------------------------------------------------------------------------*/
+ 	    unsigned long size = 0x200 + VECTORSPACING;
+ 		ebase = (unsigned long)__alloc_bootmem(size, 1 << 16, 0);
 	}
 
 	per_cpu_trap_init();
@@ -1647,9 +1802,9 @@ void __init trap_init(void)
 		int nvec = cpu_has_veic ? 64 : 8;
 		for (i = 0; i < nvec; i++)
 			set_vi_handler(i, NULL);
-	}
-	else if (cpu_has_divec)
+	} else if (cpu_has_divec) {
 		set_handler(0x200, &except_vec4, 0x8);
+    }
 
 	/*
 	 * Some CPUs can enable/disable for cache parity detection, but does

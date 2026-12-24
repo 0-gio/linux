@@ -18,6 +18,12 @@
 
 #include "internals.h"
 
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+extern int loggerProfile(unsigned long event);
+#endif
+
+static int nestedInterrupt;
+
 /**
  * handle_bad_irq - handle spurious and unhandled irqs
  * @irq:       the interrupt number
@@ -46,7 +52,7 @@ void handle_bad_irq(unsigned int irq, struct irq_desc *desc)
  *
  * Controller mappings for all interrupt sources:
  */
-int nr_irqs = NR_IRQS;
+unsigned int nr_irqs = NR_IRQS;
 EXPORT_SYMBOL_GPL(nr_irqs);
 
 struct irq_desc irq_desc[NR_IRQS] __cacheline_aligned_in_smp = {
@@ -133,13 +139,40 @@ irqreturn_t no_action(int cpl, void *dev_id)
 irqreturn_t handle_IRQ_event(unsigned int irq, struct irqaction *action)
 {
 	irqreturn_t ret, retval = IRQ_NONE;
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+        int profileResult;
+#endif
 	unsigned int status = 0;
+#ifdef CONFIG_FUSIV_SOFTIRQ_CPU_UTILIZATION_FIX
+	unsigned long start_cycles=0,end_cycles=0, cycles_used=0;
+#endif
+
+
+#ifdef CONFIG_FUSIV_SOFTIRQ_CPU_UTILIZATION_FIX
+	if (in_softirq ())
+	{
+		if (!nestedInterrupt)
+		{
+			start_cycles = GET_CYCLE_COUNTER ();
+		}
+		nestedInterrupt++;
+	}
+
+#endif
 
 	if (!(action->flags & IRQF_DISABLED))
 		local_irq_enable_in_hardirq();
 
 	do {
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+                profileResult = loggerProfile(action->handler);
+#endif
+
 		ret = action->handler(irq, action->dev_id);
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+                if(profileResult == 0)
+                        loggerProfile(action->handler);
+#endif
 		if (ret == IRQ_HANDLED)
 			status |= action->flags;
 		retval |= ret;
@@ -149,6 +182,19 @@ irqreturn_t handle_IRQ_event(unsigned int irq, struct irqaction *action)
 	if (status & IRQF_SAMPLE_RANDOM)
 		add_interrupt_randomness(irq);
 	local_irq_disable();
+
+#ifdef CONFIG_FUSIV_SOFTIRQ_CPU_UTILIZATION_FIX
+	if (in_softirq ())
+	{
+		nestedInterrupt--;
+		if (!nestedInterrupt)
+		{
+			end_cycles = GET_CYCLE_COUNTER();
+			cycles_used += (start_cycles <= end_cycles)?(end_cycles-start_cycles):(end_cycles + (0xffffffff-start_cycles));
+			fusiv_irq_softirq_stats[0].hardirq_cycles += cycles_used;
+		}
+	}
+#endif
 
 	return retval;
 }
@@ -173,8 +219,11 @@ unsigned int __do_IRQ(unsigned int irq)
 
 	kstat_incr_irqs_this_cpu(irq, desc);
 
+    /*--- printk("I"); ---*/
+
 	if (CHECK_IRQ_PER_CPU(desc->status)) {
 		irqreturn_t action_ret;
+        /*--- printk("perCPU "); ---*/
 
 		/*
 		 * No locking required for CPU-local interrupts:
