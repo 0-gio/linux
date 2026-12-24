@@ -17,6 +17,9 @@
 #include <asm/watch.h>
 
 unsigned int vced_count, vcei_count;
+#ifdef CONFIG_PROC_FS
+extern unsigned long unaligned_instructions;
+#endif
 
 static const char *cpu_name[] = {
 	[CPU_UNKNOWN]	= "unknown",
@@ -116,6 +119,7 @@ static int show_cpuinfo(struct seq_file *m, void *v)
 	              cpu_data[n].udelay_val / (500000/HZ),
 	              (cpu_data[n].udelay_val / (5000/HZ)) % 100);
 	seq_printf(m, "wait instruction\t: %s\n", cpu_wait ? "yes" : "no");
+	seq_printf(m, "unaligned_instructions \t: %d\n", unaligned_instructions);
 	seq_printf(m, "microsecond timers\t: %s\n",
 	              cpu_has_counter ? "yes" : "no");
 	seq_printf(m, "tlb_entries\t\t: %d\n", cpu_data[n].tlbsize);

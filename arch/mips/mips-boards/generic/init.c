@@ -24,7 +24,9 @@
 #include <linux/kernel.h>
 
 #include <asm/bootinfo.h>
+#ifdef CONFIG_MIPS_GT64120
 #include <asm/gt64120.h>
+#endif
 #include <asm/io.h>
 #include <asm/system.h>
 #include <asm/cacheflush.h>
@@ -35,7 +37,10 @@
 #include <asm/mips-boards/bonito64.h>
 #include <asm/mips-boards/msc01_pci.h>
 
+#ifdef CONFIG_MIPS_MALTA
 #include <asm/mips-boards/malta.h>
+#endif
+#include <linux/env.h>
 
 #ifdef CONFIG_KGDB
 extern int rs_kgdb_hook(int, int);
@@ -47,13 +52,14 @@ extern char saa9730_getDebugChar(void);
 #endif
 
 int prom_argc;
-int *_prom_argv, *_prom_envp;
+int *_prom_argv;
+/*--- , *_prom_envp; ---*/
 
 /*
  * YAMON (32-bit PROM) pass arguments and environment as 32-bit pointer.
  * This macro take care of sign extension, if running in 64-bit mode.
  */
-#define prom_envp(index) ((char *)(long)_prom_envp[(index)])
+/*--- #define prom_envp(index) ((char *)(long)_prom_envp[(index)]) ---*/
 
 int init_debug = 0;
 
@@ -69,6 +75,7 @@ unsigned long _pcictrl_gt64120;
 /* MIPS System controller register base */
 unsigned long _pcictrl_msc;
 
+#if 0
 char *prom_getenv(char *envname)
 {
 	/*
@@ -90,6 +97,7 @@ char *prom_getenv(char *envname)
 
 	return NULL;
 }
+#endif
 
 static inline unsigned char str2hexnum(unsigned char c)
 {
@@ -248,23 +256,64 @@ void __init mips_ejtag_setup (void)
 	flush_icache_range((unsigned long)base, (unsigned long)base + 0x80);
 }
 
+/*------------------------------------------------------------------------------------------*\
+ * der Urlader übergibt dem Kernel 4 Parameter
+ *      fw_arg0 = argc
+ *      fw_arg1 = argv[]
+ *      fw_arg2 = penvironment
+ *      fw_arg3 = pConfig - z.Z. nur beim UR8
+\*------------------------------------------------------------------------------------------*/
+static char env_buffer[2048];
+#define DEBUG_PROM_INIT
 void __init prom_init(void)
 {
 	u32 start, map, mask, data;
+    char *p;
+#if defined(DEBUG_PROM_INIT)
+    int i;
+#endif
 
 	prom_argc = fw_arg0;
 	_prom_argv = (int *) fw_arg1;
-	_prom_envp = (int *) fw_arg2;
 
+#if defined(DEBUG_PROM_INIT)
+    prom_printf("[prom_init] 0\n");
+#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
+
+#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
+    env_buffer[0] = '\0';
+    p = env_buffer;
+#if defined(DEBUG_PROM_INIT)
+    for(i = 0 ; i < prom_argc ; i++) {
+        prom_printf("[prom_init] argv[%u]=%s\n", i, _prom_argv[i]);
+    }
+#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
+
+    env_init((int *)fw_arg2, ENV_LOCATION_FLASH);
+#if defined(CONFIG_MIPS_UR8)
+#if defined(DEBUG_PROM_INIT)
+    prom_printf("[prom_init] fw_arg3 0x%x\n", fw_arg3);
+#endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
+    set_wlan_dect_config_address((unsigned int *)fw_arg3);
+#endif
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
+
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
 	mips_display_message("LINUX");
 
 #ifdef CONFIG_MIPS_SEAD
 	set_io_port_base(KSEG1);
+#elif defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+	set_io_port_base(KSEG1); 
 #else
 	/*
 	 * early setup of _pcictrl_bonito so that we can determine
 	 * the system controller on a CORE_EMUL board
 	 */
+#if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_MIPS_UR8)
 	_pcictrl_bonito = (unsigned long)ioremap(BONITO_REG_BASE, BONITO_REG_SIZE);
 
 	mips_revision_corid = MIPS_REVISION_CORID;
@@ -301,7 +350,11 @@ void __init prom_init(void)
 			GT_WRITE(GT_PCI0IOREMAP_OFS, map);
 		}
 
+#ifdef CONFIG_MIPS_MALTA
 		set_io_port_base(MALTA_GT_PORT_BASE);
+#else
+		set_io_port_base((unsigned long)ioremap(0, 0x20000000));
+#endif
 		break;
 
 	case MIPS_REVISION_CORID_CORE_EMUL_BON:
@@ -330,7 +383,11 @@ void __init prom_init(void)
 			BONITO_BONGENCFG_BYTESWAP;
 #endif
 
+#ifdef CONFIG_MIPS_MALTA
 		set_io_port_base(MALTA_BONITO_PORT_BASE);
+#else
+		set_io_port_base((unsigned long)ioremap(0, 0x20000000));
+#endif
 		break;
 
 	case MIPS_REVISION_CORID_CORE_MSC:
@@ -370,7 +427,11 @@ void __init prom_init(void)
 		MSC_WRITE(MSC01_PCI_CFG, data);
 		mb();
 
+#ifdef CONFIG_MIPS_MALTA
 		set_io_port_base(MALTA_MSC_PORT_BASE);
+#else
+		set_io_port_base((unsigned long)ioremap(0, 0x20000000));
+#endif
 		break;
 
 	default:
@@ -379,6 +440,7 @@ void __init prom_init(void)
 		while(1);   /* We die here... */
 	}
 #endif
+#endif /*--- #if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_MIPS_UR8) ---*/
 	board_nmi_handler_setup = mips_nmi_setup;
 	board_ejtag_handler_setup = mips_ejtag_setup;
 

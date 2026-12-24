@@ -19,6 +19,7 @@
  * version 2.2
  */
 
+#include <linux/module.h>
 #include <linux/types.h>
 #include <linux/sched.h>
 #include <linux/timer.h>
@@ -97,7 +98,7 @@ unsigned int ip_ct_tcp_timeout_close __read_mostly =        10 SECS;
    to ~13-30min depending on RTO. */
 unsigned int ip_ct_tcp_timeout_max_retrans __read_mostly =   5 MINS;
  
-static const unsigned int * tcp_timeouts[]
+const unsigned int * tcp_timeouts[]
 = { NULL,                              /*      TCP_CONNTRACK_NONE */
     &ip_ct_tcp_timeout_syn_sent,       /*      TCP_CONNTRACK_SYN_SENT, */
     &ip_ct_tcp_timeout_syn_recv,       /*      TCP_CONNTRACK_SYN_RECV, */
@@ -1007,12 +1008,14 @@ static int tcp_packet(struct ip_conntrack *conntrack,
 		/* Keep compilers happy. */
 		break;
 	}
+#if !defined(CONFIG_FUSIV_KERNEL_AP_2_AP) && !defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
 
 	if (!tcp_in_window(&conntrack->proto.tcp, dir, index, 
 			   skb, iph, th)) {
 		write_unlock_bh(&tcp_lock);
 		return -NF_ACCEPT;
 	}
+#endif
     in_window:
 	/* From now on we have got in-window packets */	
 	conntrack->proto.tcp.last_index = index;
@@ -1171,3 +1174,5 @@ struct ip_conntrack_protocol ip_conntrack_protocol_tcp =
 	.nfattr_to_tuple	= ip_ct_port_nfattr_to_tuple,
 #endif
 };
+
+EXPORT_SYMBOL(tcp_timeouts);

@@ -134,11 +134,24 @@ struct tag_acorn {
 	u8 adfsdrives;
 };
 
+/* TI OMAP specific information */
+#define ATAG_BOARD       0x414f4d50
+
+struct tag_omap {
+	u8 data[0];
+};
+
 /* footbridge memory clock, see arch/arm/mach-footbridge/arch.c */
 #define ATAG_MEMCLK	0x41000402
 
 struct tag_memclk {
 	u32 fmemclk;
+};
+
+#define ATAG_ENVP   0x41000403
+
+struct tag_envp {
+    u32 envp;
 };
 
 struct tag {
@@ -153,11 +166,17 @@ struct tag {
 		struct tag_revision	revision;
 		struct tag_videolfb	videolfb;
 		struct tag_cmdline	cmdline;
+        struct tag_envp     envp;
 
 		/*
 		 * Acorn specific
 		 */
 		struct tag_acorn	acorn;
+
+		/*
+		 * OMAP specific
+                 */
+                struct tag_omap         omap;
 
 		/*
 		 * DC21285 specific

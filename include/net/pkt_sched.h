@@ -1,7 +1,7 @@
 #ifndef __NET_PKT_SCHED_H
 #define __NET_PKT_SCHED_H
 
-#include <linux/jiffies.h>
+#include <linux/ktime.h>
 #include <net/sch_generic.h>
 
 struct qdisc_walker
@@ -206,6 +206,24 @@ psched_tod_diff(int delta_sec, int bound)
 #define	PSCHED_AUDIT_TDIFF(t)
 
 #endif /* !CONFIG_NET_SCH_CLK_GETTIMEOFDAY */
+
+#ifdef CONFIG_NET_SCH_CLK_HIGHRESTIMER
+/* Avoid doing 64 bit divide by 1000 */
+#define PSCHED_US2NS(x)         ((s64)(x) << 10)
+#define PSCHED_NS2US(x)         ((x) >> 10)
+
+#define PSCHED_TICKS_PER_SEC    PSCHED_NS2US(NSEC_PER_SEC)
+#define PSCHED_PASTPERFECT      0
+#define PSCHED_US2JIFFIE(usecs) usecs_to_jiffies(usecs)
+#define PSCHED_JIFFIE2US(delay) jiffies_to_usecs(delay)
+
+static inline psched_time_t psched_get_time(void)
+{
+    return PSCHED_NS2US(ktime_to_ns(ktime_get()));
+}
+#define PSCHED_GET_TIME(stamp) do { stamp = psched_get_time(); } while (0)
+
+#endif /* CONFIG_NET_SCH_CLK_HIGHRESTIMER */
 
 extern struct Qdisc_ops pfifo_qdisc_ops;
 extern struct Qdisc_ops bfifo_qdisc_ops;

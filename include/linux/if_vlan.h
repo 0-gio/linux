@@ -117,6 +117,9 @@ struct vlan_dev_info {
 	unsigned long cnt_inc_headroom_on_tx; /* How many times did we have to grow the skb on TX. */
 	unsigned long cnt_encap_on_xmit;      /* How many times did we have to encapsulate the skb on TX. */
 	struct net_device_stats dev_stats; /* Device stats (rx-bytes, tx-pkts, etc...) */
+#if defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN) || defined(CONFIG_FUSIV_KERNEL_POLICY_VLAN_MODULE)
+	unsigned short txAction;	/*whether to tag(1) the packet or untag(0) the packet */
+#endif
 };
 
 #define VLAN_DEV_INFO(x) ((struct vlan_dev_info *)(x->priv))

@@ -55,6 +55,12 @@ static unsigned int share_irqs = SERIAL8250_SHARE_IRQS;
 
 static unsigned int nr_uarts = CONFIG_SERIAL_8250_RUNTIME_UARTS;
 
+#if defined(CONFIG_SERIAL_8250_CONSOLE_MUTE)
+static unsigned int avm_serial_mute_flag = 1;
+#else /*--- #if defined(CONFIG_SERIAL_8250_CONSOLE_MUTE) ---*/
+static unsigned int avm_serial_mute_flag = 0;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_SERIAL_8250_CONSOLE_MUTE) ---*/
+
 /*
  * Debugging.
  */
@@ -103,6 +109,20 @@ static unsigned int nr_uarts = CONFIG_SERIAL_8250_RUNTIME_UARTS;
 #define SERIAL_PORT_DFNS
 #endif
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int setup_avm_mute_flag(char *p) {
+    /*--- prom_printf("[setup_avm_mute_flag] str=\"%s\"\n", p); ---*/
+    if(p) {
+        avm_serial_mute_flag = simple_strtol(p, NULL, 0);
+        /*--- prom_printf("[setup_avm_mute_flag] avm_mute_flag = 0x%x\n", avm_serial_mute_flag); ---*/
+    }
+    return 0;
+}
+
+__setup("mute=", setup_avm_mute_flag);
+
+
 static const struct old_serial_port old_serial_port[] = {
 	SERIAL_PORT_DFNS /* defined in asm/serial.h */
 };
@@ -115,6 +135,31 @@ static const struct old_serial_port old_serial_port[] = {
 static unsigned long probe_rsa[PORT_RSA_MAX];
 static unsigned int probe_rsa_count;
 #endif /* CONFIG_SERIAL_8250_RSA  */
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+/*--- #if defined(CONFIG_ARM) ---*/
+#define USE_TEST_AND_SET
+/*--- #endif ---*/ /*--- #if CONFIG_ARM ---*/
+#if defined(USE_TEST_AND_SET) 
+#if defined(CONFIG_ARM)
+#include <asm/arch/hardware.h>
+#endif /*--- #if defined(CONFIG_ARM) ---*/
+#include <asm/atomic.h>
+/*--- #include <asm/arch/gpio.h> ---*/
+
+int atomic_test_and_set(volatile unsigned int *ptr) {
+	unsigned long flags;
+	unsigned int old;
+	raw_local_irq_save(flags);
+    old = *ptr;
+    *ptr = 1;
+	raw_local_irq_restore(flags);
+    return old;
+}
+
+#endif /*--- #if defined(USE_TEST_AND_SET) ---*/
 
 struct uart_8250_port {
 	struct uart_port	port;
@@ -130,6 +175,7 @@ struct uart_8250_port {
 	unsigned char		mcr_mask;	/* mask of user bits */
 	unsigned char		mcr_force;	/* mask of forced bits */
 	unsigned char		lsr_break_flag;
+    volatile unsigned int tx_busy;
 
 	/*
 	 * We provide a per-port pm hook.
@@ -174,6 +220,27 @@ static const struct serial8250_config uart_config[] = {
 		.fifo_size	= 16,
 		.tx_loadsz	= 16,
 		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_10,
+		.flags		= UART_CAP_FIFO,
+	},
+	[PORT_OHIO] = {
+		.name		= "OHIO_UART",
+		.fifo_size	= 16,
+		.tx_loadsz	= 16,
+		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_00,
+		.flags		= UART_CAP_FIFO,
+	},
+	[PORT_UR8] = {
+		.name		= "UR8_UART",
+		.fifo_size	= 16,
+		.tx_loadsz	= 16,
+		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_00,
+		.flags		= UART_CAP_FIFO,
+	},
+	[PORT_DAVINCI] = {
+		.name		= "DAVINCI_UART",
+		.fifo_size	= 16,
+		.tx_loadsz	= 16,
+		.fcr		= UART_FCR_ENABLE_FIFO | UART_FCR_R_TRIG_00 | UART_FCR_DMA_SELECT,
 		.flags		= UART_CAP_FIFO,
 	},
 	[PORT_CIRRUS] = {
@@ -566,6 +633,7 @@ static int size_fifo(struct uart_8250_port *up)
 	serial_dl_write(up, old_dl);
 	serial_outp(up, UART_LCR, old_lcr);
 
+
 	return count;
 }
 
@@ -736,7 +804,11 @@ static void autoconfig_16550a(struct uart_8250_port *up)
 	unsigned char status1, status2;
 	unsigned int iersave;
 
+#ifdef CONFIG_ARCH_DAVINCI
+	up->port.type = PORT_DAVINCI;
+#else /*--- #ifdef CONFIG_ARCH_DAVINCI ---*/
 	up->port.type = PORT_16550A;
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_ARCH_DAVINCI ---*/
 	up->capabilities |= UART_CAP_FIFO;
 
 	/*
@@ -1104,10 +1176,12 @@ static void autoconfig_irq(struct uart_8250_port *up)
 
 static inline void __stop_tx(struct uart_8250_port *p)
 {
+#if !defined(USE_TEST_AND_SET)
 	if (p->ier & UART_IER_THRI) {
 		p->ier &= ~UART_IER_THRI;
 		serial_out(p, UART_IER, p->ier);
 	}
+#endif /*--- #if !defined(USE_TEST_AND_SET) ---*/
 }
 
 static void serial8250_stop_tx(struct uart_port *port)
@@ -1131,6 +1205,12 @@ static void serial8250_start_tx(struct uart_port *port)
 {
 	struct uart_8250_port *up = (struct uart_8250_port *)port;
 
+#if defined(CONFIG_DAVINCI_DRM_KUNDENVERSION)   /*--- keine Ausgaben auf der seriellen ---*/
+    if (port->irq == IRQ_UARTINT0) 
+        return;
+#endif
+
+#if !defined(USE_TEST_AND_SET)
 	if (!(up->ier & UART_IER_THRI)) {
 		up->ier |= UART_IER_THRI;
 		serial_out(up, UART_IER, up->ier);
@@ -1139,10 +1219,20 @@ static void serial8250_start_tx(struct uart_port *port)
 			unsigned char lsr, iir;
 			lsr = serial_in(up, UART_LSR);
 			iir = serial_in(up, UART_IIR);
-			if (lsr & UART_LSR_TEMT && iir & UART_IIR_NO_INT)
+			if ((lsr & UART_LSR_TEMT) && (iir & UART_IIR_NO_INT))
 				transmit_chars(up);
 		}
 	}
+#else /*--- #if !defined(USE_TEST_AND_SET) ---*/
+    if((avm_serial_mute_flag & 0x01) == 0) {
+        if(atomic_test_and_set(&up->tx_busy) == 0) {
+            /*--- gpio_set(0); ---*/
+            transmit_chars(up);
+        }
+    } else {  /*--- wird sowieso verworfen ---*/
+        transmit_chars(up);
+    }
+#endif /*--- #else ---*/ /*--- #if !defined(USE_TEST_AND_SET) ---*/
 
 	/*
 	 * Re-enable the transmitter if we disabled it.
@@ -1197,8 +1287,7 @@ receive_chars(struct uart_8250_port *up, int *status)
 		}
 #endif
 
-		if (unlikely(lsr & (UART_LSR_BI | UART_LSR_PE |
-				    UART_LSR_FE | UART_LSR_OE))) {
+		if (unlikely(lsr & (UART_LSR_BI | UART_LSR_PE | UART_LSR_FE | UART_LSR_OE))) {
 			/*
 			 * For statistics only
 			 */
@@ -1247,42 +1336,77 @@ receive_chars(struct uart_8250_port *up, int *status)
 	*status = lsr;
 }
 
+    /*--------------------------------------------------------------------------------------*\
+     * echte serielle
+    \*--------------------------------------------------------------------------------------*/
 static void transmit_chars(struct uart_8250_port *up)
 {
-	struct circ_buf *xmit = &up->port.info->xmit;
-	int count;
+    struct circ_buf *xmit = &up->port.info->xmit;
+    if((avm_serial_mute_flag & 0x01) == 0) {
+        int count;
 
-	if (up->port.x_char) {
-		serial_outp(up, UART_TX, up->port.x_char);
-		up->port.icount.tx++;
-		up->port.x_char = 0;
-		return;
-	}
-	if (uart_tx_stopped(&up->port)) {
-		serial8250_stop_tx(&up->port);
-		return;
-	}
-	if (uart_circ_empty(xmit)) {
-		__stop_tx(up);
-		return;
-	}
+#if defined(USE_TEST_AND_SET)
+        up->ier &= ~UART_IER_THRI;
+        serial_out(up, UART_IER, up->ier);
+#endif /*--- #if defined(USE_TEST_AND_SET) ---*/
 
-	count = up->tx_loadsz;
-	do {
-		serial_out(up, UART_TX, xmit->buf[xmit->tail]);
-		xmit->tail = (xmit->tail + 1) & (UART_XMIT_SIZE - 1);
-		up->port.icount.tx++;
-		if (uart_circ_empty(xmit))
-			break;
-	} while (--count > 0);
+        if (up->port.x_char) {
+            serial_outp(up, UART_TX, up->port.x_char);
+            up->port.icount.tx++;
+            up->port.x_char = 0;
+#if defined(USE_TEST_AND_SET)
+            up->ier |= UART_IER_THRI;
+            serial_out(up, UART_IER, up->ier);
+#endif /*--- #if defined(USE_TEST_AND_SET) ---*/
+            return;
+        }
+        if (uart_tx_stopped(&up->port)) {
+            serial8250_stop_tx(&up->port);
+            printk("??? stoped ????\n");
+            return;
+        }
+        if (uart_circ_empty(xmit)) {
+            __stop_tx(up);
+#if defined(USE_TEST_AND_SET)
+            /*--- gpio_clear(0); ---*/
+            up->tx_busy = 0;
+#endif /*--- #if defined(USE_TEST_AND_SET) ---*/
+            return;
+        }
 
-	if (uart_circ_chars_pending(xmit) < WAKEUP_CHARS)
-		uart_write_wakeup(&up->port);
+        count = up->tx_loadsz;
+        do {
+            serial_out(up, UART_TX, xmit->buf[xmit->tail]);
+            xmit->tail = (xmit->tail + 1) & (UART_XMIT_SIZE - 1);
+            up->port.icount.tx++;
+            if (uart_circ_empty(xmit))
+                break;
+        } while (--count > 0);
 
-	DEBUG_INTR("THRE...");
+        if (uart_circ_chars_pending(xmit) < WAKEUP_CHARS)
+            uart_write_wakeup(&up->port);
 
-	if (uart_circ_empty(xmit))
-		__stop_tx(up);
+        DEBUG_INTR("THRE...");
+        /*--- printk("[THRE] ..."); ---*/
+
+        if (uart_circ_empty(xmit))
+            __stop_tx(up);
+
+#if defined(USE_TEST_AND_SET)
+        up->ier |= UART_IER_THRI;
+        serial_out(up, UART_IER, up->ier);
+#endif /*--- #if defined(USE_TEST_AND_SET) ---*/
+    } else {
+        if (up->port.x_char) {
+            up->port.icount.tx++;
+            up->port.x_char = 0;
+        }
+        while(xmit->tail != xmit->head) {
+            up->port.icount.tx++;
+            xmit->tail++;
+            xmit->tail &= (UART_XMIT_SIZE - 1);
+        }
+    }
 }
 
 static unsigned int check_modem_status(struct uart_8250_port *up)
@@ -1321,6 +1445,10 @@ serial8250_handle_port(struct uart_8250_port *up)
 
 	if (status & UART_LSR_DR)
 		receive_chars(up, &status);
+#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)
+    if (status & UART_LSR_BI)
+		receive_chars(up, &status);
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
 	check_modem_status(up);
 	if (status & UART_LSR_THRE)
 		transmit_chars(up);
@@ -1383,7 +1511,11 @@ static irqreturn_t serial8250_interrupt(int irq, void *dev_id)
 
 	DEBUG_INTR("end.\n");
 
+#ifdef CONFIG_ARCH_OMAP15XX
+	return IRQ_HANDLED;	/* FIXME: iir status not ready on 1510 */
+#else
 	return IRQ_RETVAL(handled);
+#endif
 }
 
 /*
@@ -1426,8 +1558,7 @@ static int serial_link_irq_chain(struct uart_8250_port *up)
 		i->head = &up->list;
 		spin_unlock_irq(&i->lock);
 
-		ret = request_irq(up->port.irq, serial8250_interrupt,
-				  irq_flags, "serial", i);
+        ret = request_irq(up->port.irq, serial8250_interrupt, irq_flags, "serial", i);
 		if (ret < 0)
 			serial_do_unlink(i, up);
 	}
@@ -1654,7 +1785,7 @@ static int serial8250_startup(struct uart_port *port)
 	iir = serial_in(up, UART_IIR);
 	serial_outp(up, UART_IER, 0);
 
-	if (lsr & UART_LSR_TEMT && iir & UART_IIR_NO_INT) {
+	if ((lsr & UART_LSR_TEMT) && (iir & UART_IIR_NO_INT)) {
 		if (!(up->bugs & UART_BUG_TXEN)) {
 			up->bugs |= UART_BUG_TXEN;
 			pr_debug("ttyS%d - enabling bad tx status workarounds\n",
@@ -1766,6 +1897,8 @@ static void
 serial8250_set_termios(struct uart_port *port, struct termios *termios,
 		       struct termios *old)
 {
+// #if defined(CONFIG_M68EZ328) || defined(CONFIG_M68VZ328)
+#if !defined(CONFIG_MACH_ADI_FUSIV) && !defined(CONFIG_MACH_IKAN_MIPS) /*setup in loader */
 	struct uart_8250_port *up = (struct uart_8250_port *)port;
 	unsigned char cval, fcr = 0;
 	unsigned long flags;
@@ -1798,6 +1931,10 @@ serial8250_set_termios(struct uart_port *port, struct termios *termios,
 		cval |= UART_LCR_SPAR;
 #endif
 
+#if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8)  
+    /*--- es wird kein autoconfig verwendet! ---*/
+	up->capabilities = uart_config[up->port.type].flags;
+#endif/*--- #if defined(CONFIG_MIPS_OHIO) || defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_UR8) ---*/
 	/*
 	 * Ask the core to calculate the divisor for us.
 	 */
@@ -1880,6 +2017,8 @@ serial8250_set_termios(struct uart_port *port, struct termios *termios,
 	if (up->capabilities & UART_CAP_UUE)
 		up->ier |= UART_IER_UUE | UART_IER_RTOIE;
 
+    up->ier &= ~(UART_IER_MSI | 0);
+
 	serial_out(up, UART_IER, up->ier);
 
 	if (up->capabilities & UART_CAP_EFR) {
@@ -1930,10 +2069,24 @@ serial8250_set_termios(struct uart_port *port, struct termios *termios,
 			/* emulated UARTs (Lucent Venus 167x) need two steps */
 			serial_outp(up, UART_FCR, UART_FCR_ENABLE_FIFO);
 		}
+
+		/* Note that we need to set ECB to access write water mark
+		 * bits. First allow FCR tx fifo write, then set fcr with
+		 * possible TX fifo settings. */
+		if (uart_config[up->port.type].flags & UART_CAP_EFR) {
+			serial_outp(up, UART_LCR, 0xbf);	/* Access EFR */
+			serial_outp(up, UART_EFR, UART_EFR_ECB);
+			serial_outp(up, UART_LCR, 0x0);		/* Access FCR */
+			serial_outp(up, UART_FCR, fcr);
+			serial_outp(up, UART_LCR, 0xbf);	/* Access EFR */
+			serial_outp(up, UART_EFR, 0);
+			serial_outp(up, UART_LCR, cval);	/* Access FCR */
+        } else
 		serial_outp(up, UART_FCR, fcr);		/* set fcr */
 	}
 	serial8250_set_mctrl(&up->port, up->port.mctrl);
 	spin_unlock_irqrestore(&up->port.lock, flags);
+#endif
 }
 
 static void
@@ -1955,6 +2108,11 @@ static int serial8250_request_std_resource(struct uart_8250_port *up)
 {
 	unsigned int size = 8 << up->port.regshift;
 	int ret = 0;
+
+#ifdef CONFIG_ARCH_OMAP
+	if (is_omap_port((unsigned int)up->port.membase))
+		size = 0x16 << up->port.regshift;
+#endif
 
 	switch (up->port.iotype) {
 	case UPIO_AU:
@@ -2153,9 +2311,11 @@ static void __init serial8250_isa_init_ports(void)
 	static int first = 1;
 	int i;
 
+
 	if (!first)
 		return;
 	first = 0;
+
 
 	for (i = 0; i < nr_uarts; i++) {
 		struct uart_8250_port *up = &serial8250_ports[i];
@@ -2243,8 +2403,10 @@ static void serial8250_console_putchar(struct uart_port *port, int ch)
 {
 	struct uart_8250_port *up = (struct uart_8250_port *)port;
 
-	wait_for_xmitr(up, UART_LSR_THRE);
-	serial_out(up, UART_TX, ch);
+    if((avm_serial_mute_flag & 0x01) == 0) {
+        wait_for_xmitr(up, UART_LSR_THRE);
+        serial_out(up, UART_TX, ch);
+    }
 }
 
 /*
@@ -2298,8 +2460,13 @@ serial8250_console_write(struct console *co, const char *s, unsigned int count)
 
 static int serial8250_console_setup(struct console *co, char *options)
 {
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS ) /*setup in loader */
+        /* use whatever bootloader settting */
+        return 0;
+#else
 	struct uart_port *port;
-	int baud = 9600;
+	/*--- int baud = 9600; ---*/
+	int baud = 115200;
 	int bits = 8;
 	int parity = 'n';
 	int flow = 'n';
@@ -2311,6 +2478,7 @@ static int serial8250_console_setup(struct console *co, char *options)
 	 */
 	if (co->index >= nr_uarts)
 		co->index = 0;
+
 	port = &serial8250_ports[co->index].port;
 	if (!port->iobase && !port->membase)
 		return -ENODEV;
@@ -2319,6 +2487,7 @@ static int serial8250_console_setup(struct console *co, char *options)
 		uart_parse_options(options, &baud, &parity, &bits, &flow);
 
 	return uart_set_options(port, co, baud, parity, bits, flow);
+#endif
 }
 
 static struct uart_driver serial8250_reg;
@@ -2380,11 +2549,11 @@ int __init serial8250_start_console(struct uart_port *port, char *options)
 
 static struct uart_driver serial8250_reg = {
 	.owner			= THIS_MODULE,
-	.driver_name		= "serial",
+	.driver_name	= "serial",
 	.dev_name		= "ttyS",
 	.major			= TTY_MAJOR,
 	.minor			= 64,
-	.nr			= UART_NR,
+	.nr			    = UART_NR,
 	.cons			= SERIAL8250_CONSOLE,
 };
 
@@ -2602,6 +2771,7 @@ int serial8250_register_port(struct uart_port *port)
 		if (port->dev)
 			uart->port.dev = port->dev;
 
+
 		ret = uart_add_one_port(&serial8250_reg, &uart->port);
 		if (ret == 0)
 			ret = uart->port.line;
@@ -2637,14 +2807,17 @@ void serial8250_unregister_port(int line)
 }
 EXPORT_SYMBOL(serial8250_unregister_port);
 
-static int __init serial8250_init(void)
+#if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_ARCH_DAVINCI) && !defined(CONFIG_MIPS_UR8)
+static 
+#endif /*--- #if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_ARCH_DAVINCI) && !defined(CONFIG_MIPS_UR8) ---*/
+int __init serial8250_init(void)
 {
 	int ret, i;
 
 	if (nr_uarts > UART_NR)
 		nr_uarts = UART_NR;
 
-	printk(KERN_INFO "Serial: 8250/16550 driver $Revision: 1.90 $ "
+	printk(KERN_INFO "Serial: 8250/16550 driver $Revision: 1.3 $ "
 		"%d ports, IRQ sharing %sabled\n", nr_uarts,
 		share_irqs ? "en" : "dis");
 
@@ -2705,7 +2878,7 @@ EXPORT_SYMBOL(serial8250_suspend_port);
 EXPORT_SYMBOL(serial8250_resume_port);
 
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Generic 8250/16x50 serial driver $Revision: 1.90 $");
+MODULE_DESCRIPTION("Generic 8250/16x50 serial driver $Revision: 1.3 $");
 
 module_param(share_irqs, uint, 0644);
 MODULE_PARM_DESC(share_irqs, "Share IRQs with other non-8250/16x50 devices"

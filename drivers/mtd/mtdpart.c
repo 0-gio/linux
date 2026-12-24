@@ -413,10 +413,10 @@ int add_mtd_partitions(struct mtd_info *master,
 		/* let's do some sanity checks */
 		if (slave->offset >= master->size) {
 				/* let's register it anyway to preserve ordering */
+			printk ("mtd: master size 0x%x slave offset 0x%x\n", master->size, slave->offset);
+			printk ("mtd: partition \"%s\" is out of reach -- disabled\n", parts[i].name);
 			slave->offset = 0;
 			slave->mtd.size = 0;
-			printk ("mtd: partition \"%s\" is out of reach -- disabled\n",
-				parts[i].name);
 		}
 		if (slave->offset + slave->mtd.size > master->size) {
 			slave->mtd.size = master->size - slave->offset;

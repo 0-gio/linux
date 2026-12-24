@@ -55,6 +55,9 @@
 #else
 #define DEBUGP(format, args...)
 #endif
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        void (*ap2apRouteFlowDelete_ptr)(void *) = NULL;
+#endif
 
 DEFINE_RWLOCK(ip_conntrack_lock);
 
@@ -225,8 +228,10 @@ __ip_conntrack_expect_find(const struct ip_conntrack_tuple *tuple)
 	struct ip_conntrack_expect *i;
 	
 	list_for_each_entry(i, &ip_conntrack_expect_list, list) {
-		if (ip_ct_tuple_mask_cmp(tuple, &i->tuple, &i->mask))
+		if (ip_ct_tuple_mask_cmp(tuple, &i->tuple, &i->mask)) {
+			atomic_inc(&i->use);
 			return i;
+		}
 	}
 	return NULL;
 }
@@ -239,8 +244,6 @@ ip_conntrack_expect_find(const struct ip_conntrack_tuple *tuple)
 	
 	read_lock_bh(&ip_conntrack_lock);
 	i = __ip_conntrack_expect_find(tuple);
-	if (i)
-		atomic_inc(&i->use);
 	read_unlock_bh(&ip_conntrack_lock);
 
 	return i;
@@ -312,6 +315,14 @@ destroy_conntrack(struct nf_conntrack *nfct)
 	DEBUGP("destroy_conntrack(%p)\n", ct);
 	IP_NF_ASSERT(atomic_read(&nfct->use) == 0);
 	IP_NF_ASSERT(!timer_pending(&ct->timeout));
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        if(ap2apRouteFlowDelete_ptr != NULL)
+        {
+                (*ap2apRouteFlowDelete_ptr)(ct);
+        }
+        else
+                printk("\ndestroy_conntrack: ap2ap_lkm not initialized properly. ..\n");
+#endif
 
 	ip_conntrack_event(IPCT_DESTROY, ct);
 	set_bit(IPS_DYING_BIT, &ct->status);
@@ -1542,3 +1553,6 @@ err_unreg_sockopt:
 
 	return -ENOMEM;
 }
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        EXPORT_SYMBOL(ap2apRouteFlowDelete_ptr);
+#endif

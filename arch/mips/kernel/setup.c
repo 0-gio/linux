@@ -223,11 +223,7 @@ disable:
 
 #else  /* !CONFIG_BLK_DEV_INITRD */
 
-static unsigned long __init init_initrd(void)
-{
-	return 0;
-}
-
+#define init_initrd()		0
 #define finalize_initrd()	do {} while (0)
 
 #endif
@@ -298,6 +294,7 @@ static void __init bootmem_init(void)
 	/*
 	 * Initialize the boot-time allocator with low memory only.
 	 */
+
 	bootmap_size = init_bootmem(mapstart, highest);
 
 	/*
@@ -402,8 +399,12 @@ static void __init arch_mem_init(char **cmdline_p)
 {
 	extern void plat_mem_setup(void);
 
+#if defined(CONFIG_MIPS_FUSIV)
 	/* call board setup routine */
+	// Fusiv plat_mem_setup();
+#else /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 	plat_mem_setup();
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 
 	printk("Determined physical RAM map:\n");
 	print_memory_map();

@@ -160,12 +160,12 @@ void release_fiq(struct fiq_handler *f)
 
 void enable_fiq(int fiq)
 {
-	enable_irq(fiq + FIQ_START);
+	enable_irq(fiq /* + FIQ_START */);
 }
 
 void disable_fiq(int fiq)
 {
-	disable_irq(fiq + FIQ_START);
+	disable_irq(fiq  /*+ FIQ_START */);
 }
 
 EXPORT_SYMBOL(set_fiq_handler);
@@ -180,3 +180,5 @@ void __init init_FIQ(void)
 {
 	no_fiq_insn = *(unsigned long *)0xffff001c;
 }
+
+arch_initcall(init_FIQ);

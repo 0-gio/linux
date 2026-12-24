@@ -1035,9 +1035,12 @@ __stubs_start:
  * other mode than FIQ...  Ok you can switch to another mode, but you can't
  * get out of that mode without clobbering one register.
  */
+    .globl vector_fiq
 vector_fiq:
 	disable_fiq
 	subs	pc, lr, #4
+    nop
+    nop
 
 /*=============================================================================
  * Address exception handler

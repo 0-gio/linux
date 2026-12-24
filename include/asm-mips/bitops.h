@@ -18,8 +18,13 @@
 #if (_MIPS_SZLONG == 32)
 #define SZLONG_LOG 5
 #define SZLONG_MASK 31UL
+#ifdef CONFIG_MACH_ADI_FUSIV
+#define __LL		"lw	"
+#define __SC		"sw	"
+#else
 #define __LL		"ll	"
 #define __SC		"sc	"
+#endif
 #define cpu_to_lelongp(x) cpu_to_le32p((__u32 *) (x))
 #elif (_MIPS_SZLONG == 64)
 #define SZLONG_LOG 6

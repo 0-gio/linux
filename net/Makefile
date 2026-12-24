@@ -23,6 +23,7 @@ ifneq ($(CONFIG_IPV6),)
 obj-y				+= ipv6/
 endif
 obj-$(CONFIG_PACKET)		+= packet/
+obj-y                           += seclib/
 obj-$(CONFIG_NET_KEY)		+= key/
 obj-$(CONFIG_NET_SCHED)		+= sched/
 obj-$(CONFIG_BRIDGE)		+= bridge/

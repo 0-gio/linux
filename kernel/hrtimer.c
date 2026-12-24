@@ -45,7 +45,7 @@
  *
  * returns the time in ktime_t format
  */
-static ktime_t ktime_get(void)
+ktime_t ktime_get(void)
 {
 	struct timespec now;
 
@@ -53,6 +53,7 @@ static ktime_t ktime_get(void)
 
 	return timespec_to_ktime(now);
 }
+EXPORT_SYMBOL_GPL(ktime_get);
 
 /**
  * ktime_get_real - get the real (wall-) time in ktime_t format
@@ -86,13 +87,13 @@ static DEFINE_PER_CPU(struct hrtimer_base, hrtimer_bases[MAX_HRTIMER_BASES]) =
 {
 	{
 		.index = CLOCK_REALTIME,
-		.get_time = &ktime_get_real,
 		.resolution = KTIME_REALTIME_RES,
+		.get_time = &ktime_get_real
 	},
 	{
 		.index = CLOCK_MONOTONIC,
-		.get_time = &ktime_get,
 		.resolution = KTIME_MONOTONIC_RES,
+		.get_time = &ktime_get
 	},
 };
 

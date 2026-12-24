@@ -37,7 +37,7 @@ static inline unsigned long hweight_long(unsigned long w)
  * @word: value to rotate
  * @shift: bits to roll
  */
-static inline __u32 rol32(__u32 word, unsigned int shift)
+static inline unsigned int rol32(unsigned int word, unsigned int shift)
 {
 	return (word << shift) | (word >> (32 - shift));
 }
@@ -48,7 +48,7 @@ static inline __u32 rol32(__u32 word, unsigned int shift)
  * @word: value to rotate
  * @shift: bits to roll
  */
-static inline __u32 ror32(__u32 word, unsigned int shift)
+static inline unsigned int ror32(unsigned int word, unsigned int shift)
 {
 	return (word >> shift) | (word << (32 - shift));
 }

@@ -24,7 +24,24 @@
 static inline int should_deliver(const struct net_bridge_port *p, 
 				 const struct sk_buff *skb)
 {
-	return (skb->dev != p->dev && p->state == BR_STATE_FORWARDING);
+/*------------------------------------------------------------------------------------------*\
+ * original stand da: return (skb->dev != p->dev && p->state == BR_STATE_FORWARDING);
+\*------------------------------------------------------------------------------------------*/
+        if (skb->dev == p->dev ||
+            p->state != BR_STATE_FORWARDING)
+                return 0;
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS )
+        if (skb->dev && p->dev)
+        {
+            if ((strncmp(skb->dev->name, "nas", 3) == 0) &&
+                (strncmp(p->dev->name, "nas", 3) == 0))
+            {
+                return 0;
+            }
+        }
+#endif
+
+        return 1;
 }
 
 static inline unsigned packet_length(const struct sk_buff *skb)
@@ -158,3 +175,10 @@ void br_flood_forward(struct net_bridge *br, struct sk_buff *skb, int clone)
 {
 	br_flood(br, skb, clone, __br_forward);
 }
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
+EXPORT_SYMBOL(br_flood_forward);
+EXPORT_SYMBOL(br_forward_finish);
+#endif
+#if CONFIG_MCAST_AP_SUPPORT
+EXPORT_SYMBOL(br_forward);
+#endif

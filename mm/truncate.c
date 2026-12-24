@@ -281,6 +281,7 @@ unlock:
 	}
 	return ret;
 }
+EXPORT_SYMBOL(invalidate_mapping_pages); /* AVM for fuse.ko */
 
 unsigned long invalidate_inode_pages(struct address_space *mapping)
 {

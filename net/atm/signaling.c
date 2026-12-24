@@ -256,7 +256,9 @@ static struct atm_dev sigd_dev = {
 	.ops =		&sigd_dev_ops,
 	.type =		"sig",
 	.number =	999,
-	.lock =		SPIN_LOCK_UNLOCKED
+	.lock =		SPIN_LOCK_UNLOCKED,
+    .dev_data = 0,
+    .phy_data = 0
 };
 
 

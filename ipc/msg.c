@@ -36,6 +36,7 @@
 #include <linux/seq_file.h>
 #include <linux/mutex.h>
 #include <linux/nsproxy.h>
+#include <linux/grsecurity.h>
 
 #include <asm/current.h>
 #include <asm/uaccess.h>
@@ -52,7 +53,7 @@ struct msg_receiver {
 	long			r_msgtype;
 	long			r_maxsize;
 
-	struct msg_msg		*volatile r_msg;
+	volatile struct msg_msg	*r_msg;
 };
 
 /* one msg_sender for each sleeping sender */
@@ -124,7 +125,6 @@ void msg_exit_ns(struct ipc_namespace *ns)
 	}
 	mutex_unlock(&msg_ids(ns).mutex);
 
-	ipc_fini_ids(ns->ids[IPC_MSG_IDS]);
 	kfree(ns->ids[IPC_MSG_IDS]);
 	ns->ids[IPC_MSG_IDS] = NULL;
 }
@@ -287,6 +287,8 @@ asmlinkage long sys_msgget(key_t key, int msgflg)
 		msg_unlock(msq);
 	}
 	mutex_unlock(&msg_ids(ns).mutex);
+
+	gr_log_msgget(ret, msgflg);
 
 	return ret;
 }
@@ -554,6 +556,7 @@ asmlinkage long sys_msgctl(int msqid, int cmd, struct msqid_ds __user *buf)
 		break;
 	}
 	case IPC_RMID:
+		gr_log_msgrm(ipcp->uid, ipcp->cuid);
 		freeque(ns, msq, msqid);
 		break;
 	}

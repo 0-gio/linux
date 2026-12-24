@@ -12,13 +12,14 @@ int ip_route_me_harder(struct sk_buff **pskb, unsigned addr_type)
 {
 	struct iphdr *iph = (*pskb)->nh.iph;
 	struct rtable *rt;
-	struct flowi fl = {};
+	struct flowi fl;
 	struct dst_entry *odst;
 	unsigned int hh_len;
 
 	if (addr_type == RTN_UNSPEC)
 		addr_type = inet_addr_type(iph->saddr);
 
+    memset(&fl, 0, sizeof(struct flowi));
 	/* some non-standard hacks like ipt_REJECT.c:send_reset() can cause
 	 * packets with foreign saddr to appear on the NF_IP_LOCAL_OUT hook.
 	 */

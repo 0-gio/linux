@@ -145,6 +145,9 @@ int br_handle_frame(struct net_bridge_port *p, struct sk_buff **pskb)
 
 		if (!compare_ether_addr(p->br->dev->dev_addr, dest))
 			skb->pkt_type = PACKET_HOST;
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)//ADI PPPOE Relay
+                strcpy(p->br->in_dev_name, skb->dev->name);
+#endif
 
 		NF_HOOK(PF_BRIDGE, NF_BR_PRE_ROUTING, skb, skb->dev, NULL,
 			br_handle_frame_finish);
@@ -155,3 +158,7 @@ err:
 	kfree_skb(skb);
 	return 1;
 }
+
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE) || defined(CONFIG_MCAST_AP_SUPPORT)
+EXPORT_SYMBOL(br_pass_frame_up);
+#endif

@@ -12,6 +12,15 @@ obj-$(CONFIG_SENSORS_PCF8574)	+= pcf8574.o
 obj-$(CONFIG_SENSORS_PCF8591)	+= pcf8591.o
 obj-$(CONFIG_ISP1301_OMAP)	+= isp1301_omap.o
 obj-$(CONFIG_TPS65010)		+= tps65010.o
+obj-$(CONFIG_SENSORS_TLV320AIC23) += tlv320aic23.o
+obj-$(CONFIG_GPIOEXPANDER_OMAP)	+= gpio_expander_omap.o
+obj-$(CONFIG_MENELAUS)		+= menelaus.o
+obj-$(CONFIG_RTC_X1205_I2C)	+= x1205.o
+
+adv7520nk-objs :=  adv7520nk_core.o adv7520nk_chrdev.o
+obj-$(CONFIG_SENSORS_ADV7520NK_HDMI_AVM) += adv7520nk.o
+
+
 
 ifeq ($(CONFIG_I2C_DEBUG_CHIP),y)
 EXTRA_CFLAGS += -DDEBUG

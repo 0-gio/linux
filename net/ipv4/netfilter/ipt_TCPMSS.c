@@ -76,11 +76,26 @@ ipt_tcpmss_target(struct sk_buff **pskb,
 				       dst_mtu((*pskb)->dst));
 			return NF_DROP; /* or IPT_CONTINUE ?? */
 		}
-
-		newmss = dst_mtu((*pskb)->dst) - sizeof(struct iphdr) -
-						 sizeof(struct tcphdr);
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_FUSIV)
+        /*** PPPoE MTU problem . TCPMSS change is done only in one
+             direction i.e on destination mtu. The MSS has to adjusted
+             based on both incoming and outgoing interface's mtu values **/
+        if (in && out) {
+            if (in->mtu < out->mtu)
+                newmss = in->mtu - sizeof(struct iphdr) - sizeof(struct tcphdr);
+            else
+                newmss = out->mtu - sizeof(struct iphdr) - sizeof(struct tcphdr);
+        }
+        else
+            newmss = dst_mtu((*pskb)->dst) - sizeof(struct iphdr) - sizeof(struct tcphdr);
 	} else
 		newmss = tcpmssinfo->mss;
+#else /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+    }
+	newmss = dst_mtu((*pskb)->dst) - sizeof(struct iphdr) - sizeof(struct tcphdr);
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 
  	opt = (u_int8_t *)tcph;
 	for (i = sizeof(struct tcphdr); i < tcph->doff*4; i += optlen(opt, i)) {
@@ -153,6 +168,8 @@ ipt_tcpmss_target(struct sk_buff **pskb,
 }
 
 #define TH_SYN 0x02
+
+static inline int find_syn_match(const struct ipt_entry_match *m);
 
 static inline int find_syn_match(const struct ipt_entry_match *m)
 {

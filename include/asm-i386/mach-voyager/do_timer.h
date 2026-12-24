@@ -5,7 +5,7 @@ static inline void do_timer_interrupt_hook(void)
 {
 	do_timer(1);
 #ifndef CONFIG_SMP
-	update_process_times(user_mode_vm(irq_regs));
+	update_process_times(user_mode(irq_regs));
 #endif
 
 	voyager_timer_interrupt();

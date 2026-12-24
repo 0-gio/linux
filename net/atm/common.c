@@ -30,6 +30,10 @@
 #include "addr.h"		/* address registry */
 #include "signaling.h"		/* for WAITING and sigd_attach */
 
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
+extern int (*AtmUpdateNewVCInfo_ptr)(int encap, struct atm_vcc *atmvcc, int moduleId, char *ifname);
+extern int (*AtmDeleteVCInfo_ptr)(short vpi,int vci);
+#endif
 
 #if 0
 #define DPRINTK(format,args...) printk(KERN_DEBUG format,##args)
@@ -172,6 +176,10 @@ static void vcc_destroy_socket(struct sock *sk)
 	set_bit(ATM_VF_CLOSE, &vcc->flags);
 	clear_bit(ATM_VF_READY, &vcc->flags);
 	if (vcc->dev) {
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
+        if (AtmDeleteVCInfo_ptr)
+           (*AtmDeleteVCInfo_ptr)(vcc->vpi, vcc->vci);
+#endif
 		if (vcc->dev->ops->close)
 			vcc->dev->ops->close(vcc);
 		if (vcc->push)
@@ -185,6 +193,7 @@ static void vcc_destroy_socket(struct sock *sk)
 		module_put(vcc->dev->ops->owner);
 		atm_dev_put(vcc->dev);
 	}
+	printk(KERN_DEBUG "vcc_release(%d,%d) done.", vcc->vpi, vcc->vci);
 
 	vcc_remove_socket(sk);
 }
@@ -402,6 +411,11 @@ static int __vcc_connect(struct atm_vcc *vcc, struct atm_dev *dev, short vpi,
 		if ((error = dev->ops->open(vcc)))
 			goto fail;
 	}
+#if defined(CONFIG_MACH_ADI_FUSIV) || defined(CONFIG_MACH_IKAN_MIPS)
+	if (AtmUpdateNewVCInfo_ptr)
+       (*AtmUpdateNewVCInfo_ptr)(0, vcc, 0, "atm");
+#endif
+	printk(KERN_DEBUG "vcc_connect(%d,%d) done.", vcc->vpi, vcc->vci);
 	return 0;
 
 fail:

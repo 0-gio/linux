@@ -657,7 +657,7 @@ static int nfsd_fill_super(struct super_block * sb, void * data, int silent)
 		[NFSD_Leasetime] = {"nfsv4leasetime", &transaction_ops, S_IWUSR|S_IRUSR},
 		[NFSD_RecoveryDir] = {"nfsv4recoverydir", &transaction_ops, S_IWUSR|S_IRUSR},
 #endif
-		/* last one */ {""}
+		/* last one */ {"", 0, 0}
 	};
 	return simple_fill_super(sb, 0x6e667364, nfsd_files);
 }

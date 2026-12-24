@@ -468,16 +468,22 @@ __uart_put_char(struct uart_port *port, struct circ_buf *circ, unsigned char c)
 	spin_unlock_irqrestore(&port->lock, flags);
 }
 
+#if defined(CONFIG_DAVINCI_DRM_KUNDENVERSION)
+#include <asm/irq.h>
+#endif
 static void uart_put_char(struct tty_struct *tty, unsigned char ch)
 {
 	struct uart_state *state = tty->driver_data;
 
-	__uart_put_char(state->port, &state->info->xmit, ch);
+#if defined(CONFIG_DAVINCI_DRM_KUNDENVERSION)   /*--- keine Ausgaben auf der seriellen ---*/
+    if (state->port->irq != IRQ_UARTINT0) 
+#endif
+        __uart_put_char(state->port, &state->info->xmit, ch);
 }
 
 static void uart_flush_chars(struct tty_struct *tty)
 {
-	uart_start(tty);
+        uart_start(tty);
 }
 
 static int
@@ -500,6 +506,13 @@ uart_write(struct tty_struct *tty, const unsigned char *buf, int count)
 
 	port = state->port;
 	circ = &state->info->xmit;
+
+#if defined(CONFIG_DAVINCI_DRM_KUNDENVERSION)   /*--- keine Ausgaben auf der seriellen ---*/
+    if (port->irq == IRQ_UARTINT0) {
+        circ->head = circ->tail;
+        return count;
+    }
+#endif
 
 	if (!circ->buf)
 		return 0;
@@ -2112,8 +2125,9 @@ uart_configure_port(struct uart_driver *drv, struct uart_state *state,
 		 * Power down all ports by default, except the
 		 * console if we have one.
 		 */
-		if (!uart_console(port))
+		if (!uart_console(port)) {
 			uart_change_pm(state, 3);
+        }
 	}
 }
 

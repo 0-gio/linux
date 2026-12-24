@@ -19,6 +19,7 @@ struct resource {
 	resource_size_t end;
 	const char *name;
 	unsigned long flags;
+    int (*alloc)(resource_size_t, resource_size_t, unsigned long);
 	struct resource *parent, *sibling, *child;
 };
 
@@ -93,6 +94,22 @@ struct resource_list {
 /* PC/ISA/whatever - the normal PC address spaces: IO and memory */
 extern struct resource ioport_resource;
 extern struct resource iomem_resource;
+#ifdef CONFIG_MIPS_UR8
+extern struct resource nwss_tx_queue_resource;
+extern struct resource nwss_tx_completion_queue_resource;
+extern struct resource nwss_rx_queue_resource;
+extern struct resource nwss_free_buffer_queue_resource;
+extern struct resource nwss_free_packet_queue_resource;
+extern struct resource gpio_resource;
+extern struct resource timer_resource;
+#endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
+#if defined(CONFIG_ARCH_DAVINCI)
+extern struct resource gpio_resource;
+extern struct resource timer_resource;
+#endif /*--- #if defined(CONFIG_ARCH_DAVINCI) ---*/
+#ifdef CONFIG_MIPS_FUSIV
+extern struct resource gpio_resource;
+#endif/*--- #ifdef CONFIG_MIPS_FUSIV ---*/
 
 extern int request_resource(struct resource *root, struct resource *new);
 extern struct resource * ____request_resource(struct resource *root, struct resource *new);

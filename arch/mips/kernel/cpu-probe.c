@@ -29,6 +29,30 @@
  * the CPU very much.
  */
 void (*cpu_wait)(void) = NULL;
+extern void checkidleparam(void);
+
+
+#if defined(CONFIG_MIPS_FUSIV)
+static inline void cpu_probe_fusiv(struct cpuinfo_mips *c)
+{
+        int chipid;
+        chipid =*((int*) 0xb900003c);
+
+        printk("fusiv-chip-id: 0x%x\n", chipid);
+        switch (chipid) {
+            case 0x6834:
+            case 0x6833:
+            default:
+                /*--- c->processor_id = (chipid <<16 )| PRID_IMP_ADI_FUSIV; ---*/
+//cp0id + chip id for CPU
+                c->cputype = CPU_R3000;
+                c->isa_level = MIPS_CPU_ISA_I;
+                c->options = MIPS_CPU_TLB;
+                c->tlbsize = 64;
+                break;
+        }
+}
+#endif /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 
 static void r3081_wait(void)
 {
@@ -146,6 +170,7 @@ static inline void check_wait(void)
 	case CPU_74K:
  	case CPU_PR4450:
 		cpu_wait = r4k_wait;
+        checkidleparam();
 		printk(" available.\n");
 		break;
 	case CPU_TX49XX:
@@ -231,6 +256,7 @@ static inline int __cpu_has_fpu(void)
 
 static inline void cpu_probe_legacy(struct cpuinfo_mips *c)
 {
+    printk("mips-cpu-id: 0x%x\n", c->processor_id);
 	switch (c->processor_id & 0xff00) {
 	case PRID_IMP_R2000:
 		c->cputype = CPU_R2000;
@@ -476,6 +502,41 @@ static inline void cpu_probe_legacy(struct cpuinfo_mips *c)
 		             MIPS_CPU_LLSC;
 		c->tlbsize = 64;
 		break;
+#if defined(CONFIG_MIPS_FUSIV)
+        case PRID_IMP_ADI_FUSIV:
+            printk("mips-cpu-id: ADI_FUSIV\n", c->processor_id);
+            c->cputype   = CPU_24K;
+            c->isa_level = MIPS_CPU_ISA_I;
+            c->options = MIPS_CPU_TLB;
+
+                    MIPS_CPU_TLB		    | /* CPU has TLB */
+                    /*--- MIPS_CPU_4KEX		    | ---*/ /* "R4K" exception model */
+                    MIPS_CPU_3K_CACHE	    | /* R3000-style caches */
+                    /*--- MIPS_CPU_4K_CACHE	    | ---*/ /* R4000-style caches */
+                    /*--- MIPS_CPU_TX39_CACHE	    | ---*/ /* TX3900-style caches */
+                    /*--- MIPS_CPU_SB1_CACHE	    | ---*/ /* SB1-style caches */
+                    /*--- MIPS_CPU_FPU		    | ---*/ /* CPU has FPU */
+                    /*--- MIPS_CPU_32FPR		    | ---*/ /* 32 dbl. prec. FP registers */
+                    MIPS_CPU_COUNTER	    | /* Cycle count/compare */
+                    MIPS_CPU_WATCH		    | /* watchpoint registers */
+                    /*--- MIPS_CPU_DIVEC		    | ---*/ /* dedicated interrupt vector */
+                    /*--- MIPS_CPU_VCE		    | ---*/ /* virt. coherence conflict possible */
+                    /*--- MIPS_CPU_CACHE_CDEX_P	| ---*/ /* Create_Dirty_Exclusive CACHE op */
+                    /*--- MIPS_CPU_CACHE_CDEX_S	| ---*/ /* ... same for seconary cache ... */
+                    /*--- MIPS_CPU_MCHECK		    | ---*/ /* Machine check exception */
+                    MIPS_CPU_EJTAG		    | /* EJTAG exception */
+                    /*--- MIPS_CPU_NOFPUEX	    | ---*/ /* no FPU exception */
+                    MIPS_CPU_LLSC		    | /* CPU has ll/sc instructions */
+                    /*--- MIPS_CPU_INCLUSIVE_CACHES | ---*/ /* P-cache subset enforced */
+                    /*--- MIPS_CPU_PREFETCH	    | ---*/ /* CPU has usable prefetch */
+                    /*--- MIPS_CPU_VINT		    | ---*/ /* CPU supports MIPSR2 vectored interrupts */
+                    /*--- MIPS_CPU_VEIC		    | ---*/ /* CPU supports MIPSR2 external interrupt controller mode */
+                    0;
+            c->tlbsize = 64;
+
+            /*--- cpu_probe_fusiv(c); ---*/
+            break;
+#endif /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 	}
 }
 
@@ -527,26 +588,39 @@ unknown:
 	panic(unknown_isa, config0);
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static inline unsigned int decode_config1(struct cpuinfo_mips *c)
 {
 	unsigned int config1;
 
 	config1 = read_c0_config1();
 
-	if (config1 & MIPS_CONF1_MD)
+	if (config1 & MIPS_CONF1_MD) {
+        printk("mips-config1: MDMX implemented\n");
 		c->ases |= MIPS_ASE_MDMX;
-	if (config1 & MIPS_CONF1_WR)
+    }
+	if (config1 & MIPS_CONF1_WR) {
 		c->options |= MIPS_CPU_WATCH;
-	if (config1 & MIPS_CONF1_CA)
+        printk("mips-config1: watch registers implemented\n");
+    }
+	if (config1 & MIPS_CONF1_CA) {
 		c->ases |= MIPS_ASE_MIPS16;
-	if (config1 & MIPS_CONF1_EP)
+        printk("mips-config1: MIPS16 implemented\n");
+    }
+	if (config1 & MIPS_CONF1_EP) {
 		c->options |= MIPS_CPU_EJTAG;
+        printk("mips-config1: JTAG pressent\n");
+    }
 	if (config1 & MIPS_CONF1_FP) {
+        printk("mips-config1: floating point unit pressent\n");
 		c->options |= MIPS_CPU_FPU;
 		c->options |= MIPS_CPU_32FPR;
 	}
-	if (cpu_has_tlb)
+	if (cpu_has_tlb) {
 		c->tlbsize = ((config1 & MIPS_CONF1_TLBS) >> 25) + 1;
+        printk("mips-config1: TLB size %d\n", c->tlbsize);
+    }
 
 	return config1 & MIPS_CONF_M;
 }
@@ -557,8 +631,10 @@ static inline unsigned int decode_config2(struct cpuinfo_mips *c)
 
 	config2 = read_c0_config2();
 
-	if (config2 & MIPS_CONF2_SL)
+	if (config2 & MIPS_CONF2_SL) {
+        printk("mips-config2: no secondary cache\n");
 		c->scache.flags &= ~MIPS_CACHE_NOT_PRESENT;
+    }
 
 	return config2 & MIPS_CONF_M;
 }
@@ -569,16 +645,26 @@ static inline unsigned int decode_config3(struct cpuinfo_mips *c)
 
 	config3 = read_c0_config3();
 
-	if (config3 & MIPS_CONF3_SM)
+	if (config3 & MIPS_CONF3_SM) {
+        printk("mips-config3: Smart MIPS implmented\n");
 		c->ases |= MIPS_ASE_SMARTMIPS;
-	if (config3 & MIPS_CONF3_DSP)
+    }
+	if (config3 & MIPS_CONF3_DSP) {
+        printk("mips-config3: DSP ASE implmented\n");
 		c->ases |= MIPS_ASE_DSP;
-	if (config3 & MIPS_CONF3_VINT)
+    }
+	if (config3 & MIPS_CONF3_VINT) {
+        printk("mips-config3: Vectored interrupts implmented\n");
 		c->options |= MIPS_CPU_VINT;
-	if (config3 & MIPS_CONF3_VEIC)
+    }
+	if (config3 & MIPS_CONF3_VEIC) {
+        printk("mips-config3: External interrupt controller is implmented\n");
 		c->options |= MIPS_CPU_VEIC;
-	if (config3 & MIPS_CONF3_MT)
-                c->ases |= MIPS_ASE_MIPSMT;
+    }
+	if (config3 & MIPS_CONF3_MT) {
+        printk("mips-config3: MIPS MT (multithreading) implmented\n");
+        c->ases |= MIPS_ASE_MIPSMT;
+    }
 
 	return config3 & MIPS_CONF_M;
 }
@@ -628,6 +714,7 @@ static inline void cpu_probe_mips(struct cpuinfo_mips *c)
 	case PRID_IMP_24K:
 	case PRID_IMP_24KE:
 		c->cputype = CPU_24K;
+        printk("cpu-type: MIPS24k(e)\n");
 		break;
 	case PRID_IMP_25KF:
 		c->cputype = CPU_25KF;
@@ -734,9 +821,11 @@ __init void cpu_probe(void)
 	c->processor_id = read_c0_prid();
 	switch (c->processor_id & 0xff0000) {
 	case PRID_COMP_LEGACY:
+        printk("cpu-probe: Manufacturer legacy\n");
 		cpu_probe_legacy(c);
 		break;
 	case PRID_COMP_MIPS:
+        printk("cpu-probe: Manufacturer MIPS\n");
 		cpu_probe_mips(c);
 		break;
 	case PRID_COMP_ALCHEMY:
@@ -752,6 +841,7 @@ __init void cpu_probe(void)
 		cpu_probe_philips(c);
 		break;
 	default:
+        printk("cpu-probe: Manufacturer unknown\n");
 		c->cputype = CPU_UNKNOWN;
 	}
 	if (c->options & MIPS_CPU_FPU) {

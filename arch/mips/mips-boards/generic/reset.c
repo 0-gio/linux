@@ -30,6 +30,18 @@
 #if defined(CONFIG_MIPS_ATLAS)
 #include <asm/mips-boards/atlas.h>
 #endif
+#if defined(CONFIG_MIPS_OHIO)
+#include <asm/mips-boards/ohio.h>
+#include <asm/mach-ohio/hw_reset.h>
+#endif /*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+#if defined(CONFIG_MIPS_AR7)
+#include <asm/mips-boards/ar7.h>
+#include <asm/mach-ar7/hw_reset.h>
+#endif /*--- #if defined(CONFIG_MIPS_AR7) ---*/
+#if defined(CONFIG_MIPS_UR8)
+#include <asm/mips-boards/ur8.h>
+#include <asm/mach-ur8/hw_reset.h>
+#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
 static void mips_machine_restart(char *command);
 static void mips_machine_halt(void);
@@ -37,20 +49,59 @@ static void mips_machine_halt(void);
 static void atlas_machine_power_off(void);
 #endif
 
-static void mips_machine_restart(char *command)
-{
-        volatile unsigned int *softres_reg = (unsigned int *)ioremap (SOFTRES_REG, sizeof(unsigned int));
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
+static void mips_machine_restart(char *command) {
+    /*--- prom_printf("mips_machine_restart %s\n", command); ---*/
+#if defined(CONFIG_MIPS_OHIO)
+    struct _hw_reset *reset = (struct _hw_reset *)OHIO_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#elif defined(CONFIG_MIPS_AR7)
+    struct _hw_reset *reset = (struct _hw_reset *)AR7_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#elif defined(CONFIG_MIPS_UR8)
+    struct _hw_reset *reset = (struct _hw_reset *)UR8_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#else /*--- #if defined(CONFIG_MIPS_OHIO) und andere ---*/
+    volatile unsigned int *softres_reg = (unsigned int *)ioremap (SOFTRES_REG, sizeof(unsigned int));
 
 	*softres_reg = GORESET;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO)  und andere---*/
 }
 
-static void mips_machine_halt(void)
-{
-        volatile unsigned int *softres_reg = (unsigned int *)ioremap (SOFTRES_REG, sizeof(unsigned int));
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
+static void mips_machine_halt(void) {
+#if defined(CONFIG_MIPS_OHIO)
+    struct _hw_reset *reset = (struct _hw_reset *)OHIO_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#elif defined(CONFIG_MIPS_AR7)
+    struct _hw_reset *reset = (struct _hw_reset *)AR7_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#elif defined(CONFIG_MIPS_UR8)
+    struct _hw_reset *reset = (struct _hw_reset *)UR8_RESET_BASE;
+    reset->reset_ctrl.Bits.swr1 = 1;
+    for( ;; )
+        printk(".");
+#else /*--- #if defined(CONFIG_MIPS_OHIO) und andere ---*/
+    volatile unsigned int *softres_reg = (unsigned int *)ioremap (SOFTRES_REG, sizeof(unsigned int));
 
 	*softres_reg = GORESET;
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_OHIO) und andere ---*/
 }
 
+/*-------------------------------------------------------------------------------------*\
+\*-------------------------------------------------------------------------------------*/
 #if defined(CONFIG_MIPS_ATLAS)
 static void atlas_machine_power_off(void)
 {

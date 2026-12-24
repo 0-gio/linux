@@ -1177,10 +1177,7 @@ static int st_open(struct inode *inode, struct file *filp)
 		goto err_out;
 	if ((filp->f_flags & O_NONBLOCK) == 0 &&
 	    retval != CHKRES_READY) {
-		if (STp->ready == NO_TAPE)
-			retval = (-ENOMEDIUM);
-		else
-			retval = (-EIO);
+		retval = (-EIO);
 		goto err_out;
 	}
 	return 0;

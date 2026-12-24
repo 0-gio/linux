@@ -155,6 +155,16 @@ config USB_LH7A40X
 	select USB_GADGET_SELECTED
 
 
+# built in ../musb along with host support
+config USB_GADGET_MUSB_HDRC
+	boolean "Inventra HDRC USB Peripheral (TI, ...)"
+	depends on USB_MUSB_HDRC && (USB_MUSB_PERIPHERAL || USB_MUSB_OTG)
+	select USB_GADGET_DUALSPEED
+	select USB_GADGET_SELECTED
+	help
+	  This OTG-capable silicon IP is used in dual designs including
+	  the TI DaVinci, OMAP 243x, OMAP 343x, and TUSB 6010.
+
 config USB_GADGET_OMAP
 	boolean "OMAP USB Device Controller"
 	depends on ARCH_OMAP
@@ -174,6 +184,17 @@ config USB_OMAP
 	tristate
 	depends on USB_GADGET_OMAP
 	default USB_GADGET
+	select USB_GADGET_SELECTED
+
+config USB_GADGET_VOX160
+        boolean "IKANOS VX160"
+        help
+    This driver provides USB Device Controller driver for IKanos's VX160
+
+config USB_VOX160
+        tristate
+        depends on USB_GADGET_VOX160
+        default USB_GADGET
 	select USB_GADGET_SELECTED
 
 config USB_OTG

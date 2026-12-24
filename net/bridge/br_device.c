@@ -21,6 +21,11 @@
 #include <asm/uaccess.h>
 #include "br_private.h"
 
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
+void (*br_handle_mcast_frame_ptr)
+     (struct net_bridge *br, struct sk_buff *skb) = NULL;
+
+#endif
 static struct net_device_stats *br_dev_get_stats(struct net_device *dev)
 {
 	struct net_bridge *br = netdev_priv(dev);
@@ -40,6 +45,17 @@ int br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	skb->mac.raw = skb->data;
 	skb_pull(skb, ETH_HLEN);
 
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
+        if (dest[0] == 1)
+        {
+           if (br->mfdb)
+           {
+              if (br_handle_mcast_frame_ptr)
+                br_handle_mcast_frame_ptr(br , skb);
+              return 0;
+           }
+        }
+#endif
 	if (dest[0] & 1) 
 		br_flood_deliver(br, skb, 0);
 	else if ((dst = __br_fdb_get(br, dest)) != NULL)
@@ -81,29 +97,6 @@ static int br_change_mtu(struct net_device *dev, int new_mtu)
 
 	dev->mtu = new_mtu;
 	return 0;
-}
-
-/* Allow setting mac address of pseudo-bridge to be same as
- * any of the bound interfaces
- */
-static int br_set_mac_address(struct net_device *dev, void *p)
-{
-	struct net_bridge *br = netdev_priv(dev);
-	struct sockaddr *addr = p;
-	struct net_bridge_port *port;
-	int err = -EADDRNOTAVAIL;
-
-	spin_lock_bh(&br->lock);
-	list_for_each_entry(port, &br->port_list, list) {
-		if (!compare_ether_addr(port->dev->dev_addr, addr->sa_data)) {
-			br_stp_change_bridge_id(br, addr->sa_data);
-			err = 0;
-			break;
-		}
-	}
-	spin_unlock_bh(&br->lock);
-
-	return err;
 }
 
 static void br_getinfo(struct net_device *dev, struct ethtool_drvinfo *info)
@@ -164,6 +157,29 @@ static struct ethtool_ops br_ethtool_ops = {
 	.set_tso = br_set_tso,
 };
 
+static int br_set_mac_address(struct net_device *dev, void *addr_struct_p)
+{
+        struct net_bridge *br;
+        struct sockaddr *addr = (struct sockaddr *)(addr_struct_p);
+        unsigned char br_mac_zero[6] = {0,0,0,0,0,0};
+
+        br = dev->priv;
+        spin_lock_bh(&br->lock);
+
+        if (!memcmp(addr->sa_data, br_mac_zero, ETH_ALEN)) {
+                if (br->automatic_mac_disabled) {
+                        br->automatic_mac_disabled = 0;
+                        br_stp_recalculate_bridge_id(br);
+                }
+        } else {
+                br->automatic_mac_disabled = 1;
+                br_stp_set_bridge_id(br, addr->sa_data);
+        }
+        spin_unlock_bh(&br->lock);
+
+        return 0;
+}
+
 void br_dev_setup(struct net_device *dev)
 {
 	memset(dev->dev_addr, 0, ETH_ALEN);
@@ -183,7 +199,20 @@ void br_dev_setup(struct net_device *dev)
 	dev->tx_queue_len = 0;
 	dev->set_mac_address = br_set_mac_address;
 	dev->priv_flags = IFF_EBRIDGE;
+	/* == AVM/SK 20080529 == 
+	 * Reserve extra space for WLAN header to avoid
+	 * skb copy.
+	 */
+	dev->hard_header_len = ETH_HLEN + 40;
+#if 0
+	dev->hard_header_len = ETH_HLEN;
+#endif
 
  	dev->features = NETIF_F_SG | NETIF_F_FRAGLIST | NETIF_F_HIGHDMA |
  			NETIF_F_TSO | NETIF_F_NO_CSUM | NETIF_F_GSO_ROBUST;
 }
+
+
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
+EXPORT_SYMBOL(br_handle_mcast_frame_ptr);
+#endif

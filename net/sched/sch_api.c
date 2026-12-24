@@ -837,6 +837,7 @@ static int tc_dump_qdisc(struct sk_buff *skb, struct netlink_callback *cb)
 			continue;
 		if (idx > s_idx)
 			s_q_idx = 0;
+		/*--- read_lock_bh(&qdisc_tree_lock); FUSIV meinte dass dieses hier hin sollte  CHECK! ---*/
 		read_lock(&qdisc_tree_lock);
 		q_idx = 0;
 		list_for_each_entry(q, &dev->qdisc_list, list) {
@@ -846,11 +847,13 @@ static int tc_dump_qdisc(struct sk_buff *skb, struct netlink_callback *cb)
 			}
 			if (tc_fill_qdisc(skb, q, q->parent, NETLINK_CB(cb->skb).pid,
 					  cb->nlh->nlmsg_seq, NLM_F_MULTI, RTM_NEWQDISC) <= 0) {
+		        /*--- read_unlock_bh(&qdisc_tree_lock); FUSIV meinte dass dieses hier hin sollte  CHECK! ---*/
 				read_unlock(&qdisc_tree_lock);
 				goto done;
 			}
 			q_idx++;
 		}
+        /*--- read_unlock_bh(&qdisc_tree_lock); FUSIV meinte dass dieses hier hin sollte  CHECK! ---*/
 		read_unlock(&qdisc_tree_lock);
 	}
 
@@ -1150,6 +1153,38 @@ reclassify:
 	return -1;
 }
 
+#ifdef CONFIG_NET_SCH_CLK_HIGHRESTIMER
+
+#ifdef CONFIG_PROC_FS
+static int psched_show(struct seq_file *seq, void *v)
+{
+	struct timespec ts;
+
+	hrtimer_get_res(CLOCK_MONOTONIC, &ts);
+	seq_printf(seq, "%08x %08x %08x %08x\n",
+		   (u32)NSEC_PER_USEC, (u32)PSCHED_US2NS(1),
+		   1000000,
+		   (u32)NSEC_PER_SEC/(u32)ktime_to_ns(timespec_to_ktime(ts)));
+
+	return 0;
+}
+
+static int psched_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, psched_show, PDE(inode)->data);
+}
+
+static const struct file_operations psched_fops = {
+	.owner = THIS_MODULE,
+	.open = psched_open,
+	.read  = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+#endif /* CONFIG_PROC_FS */
+
+#else /* !CONFIG_NET_SCH_CLK_HIGHRESTIMER */
+
 static int psched_us_per_tick = 1;
 static int psched_tick_per_us = 1;
 
@@ -1176,6 +1211,7 @@ static struct file_operations psched_fops = {
 	.release = single_release,
 };	
 #endif
+#endif /* CONFIG_NET_SCH_CLK_HIGHRESTIMER */
 
 #ifdef CONFIG_NET_SCH_CLK_CPU
 psched_tdiff_t psched_clock_per_hz;
@@ -1239,6 +1275,7 @@ int __init psched_calibrate_clock(void)
 }
 #endif
 
+
 static int __init pktsched_init(void)
 {
 	struct rtnetlink_link *link_p;
@@ -1249,6 +1286,8 @@ static int __init pktsched_init(void)
 #elif defined(CONFIG_NET_SCH_CLK_JIFFIES)
 	psched_tick_per_us = HZ<<PSCHED_JSCALE;
 	psched_us_per_tick = 1000000;
+#elif defined(CONFIG_NET_SCH_CLK_HIGHRESTIMER)
+    printk(KERN_INFO "pktsched: using high resolution timer\n");
 #endif
 
 	link_p = rtnetlink_links[PF_UNSPEC];

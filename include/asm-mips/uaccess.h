@@ -385,7 +385,26 @@ extern void __put_user_unknown(void);
 #endif
 
 extern size_t __copy_user(void *__to, const void *__from, size_t __n);
+#ifdef CONFIG_MACH_ADI_FUSIV
 
+#define __invoke_copy_to_user(to,from,n)				\
+({									\
+	register void __user *__cu_to_r __asm__ ("$4");			\
+	register const void *__cu_from_r __asm__ ("$5");		\
+	register long __cu_len_r __asm__ ("$6");			\
+									\
+	__cu_to_r = (to);						\
+	__cu_from_r = (from);						\
+	__cu_len_r = (n);						\
+	__asm__ __volatile__(						\
+	__MODULE_JAL(__copy_user)					\
+	: "+r" (__cu_to_r), "+r" (__cu_from_r), "+r" (__cu_len_r)	\
+	:								\
+	: "$8", "$9", "$10", "$11", "$12", "$13","$14", "$15", "$24", "$31",		\
+	  "memory");							\
+	__cu_len_r;							\
+})
+#else
 #define __invoke_copy_to_user(to,from,n)				\
 ({									\
 	register void __user *__cu_to_r __asm__ ("$4");			\
@@ -403,6 +422,7 @@ extern size_t __copy_user(void *__to, const void *__from, size_t __n);
 	  "memory");							\
 	__cu_len_r;							\
 })
+#endif
 
 /*
  * __copy_to_user: - Copy a block of data into user space, with less checking.
@@ -464,6 +484,30 @@ extern size_t __copy_user(void *__to, const void *__from, size_t __n);
 	__cu_len;							\
 })
 
+#ifdef CONFIG_MACH_ADI_FUSIV
+#define __invoke_copy_from_user(to,from,n)				\
+({									\
+	register void *__cu_to_r __asm__ ("$4");			\
+	register const void __user *__cu_from_r __asm__ ("$5");		\
+	register long __cu_len_r __asm__ ("$6");			\
+									\
+	__cu_to_r = (to);						\
+	__cu_from_r = (from);						\
+	__cu_len_r = (n);						\
+	__asm__ __volatile__(						\
+	".set\tnoreorder\n\t"						\
+	__MODULE_JAL(__copy_user)					\
+	".set\tnoat\n\t"						\
+	__UA_ADDU "\t$1, %1, %2\n\t"					\
+	".set\tat\n\t"							\
+	".set\treorder"							\
+	: "+r" (__cu_to_r), "+r" (__cu_from_r), "+r" (__cu_len_r)	\
+	:								\
+	: "$8", "$9", "$10", "$11", "$12", "$13","$14", "$15", "$24", "$31",		\
+	  "memory");							\
+	__cu_len_r;							\
+})
+#else
 #define __invoke_copy_from_user(to,from,n)				\
 ({									\
 	register void *__cu_to_r __asm__ ("$4");			\
@@ -486,6 +530,7 @@ extern size_t __copy_user(void *__to, const void *__from, size_t __n);
 	  "memory");							\
 	__cu_len_r;							\
 })
+#endif
 
 /*
  * __copy_from_user: - Copy a block of data from user space, with less checking. * @to:   Destination address, in kernel space.

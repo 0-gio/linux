@@ -6,6 +6,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/module.h>
 #include <linux/types.h>
 #include <linux/sched.h>
 #include <linux/timer.h>
@@ -314,3 +315,5 @@ struct ip_conntrack_protocol ip_conntrack_protocol_icmp =
 	.nfattr_to_tuple	= icmp_nfattr_to_tuple,
 #endif
 };
+
+EXPORT_SYMBOL(ip_ct_icmp_timeout);

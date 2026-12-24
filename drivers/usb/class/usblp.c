@@ -217,7 +217,7 @@ static const struct quirk_printer_struct quirk_printers[] = {
 	{ 0x0409, 0xbef4, USBLP_QUIRK_BIDIR }, /* NEC Picty760 (HP OEM) */
 	{ 0x0409, 0xf0be, USBLP_QUIRK_BIDIR }, /* NEC Picty920 (HP OEM) */
 	{ 0x0409, 0xf1be, USBLP_QUIRK_BIDIR }, /* NEC Picty800 (HP OEM) */
-	{ 0, 0 }
+	{ 0, 0, 0 }
 };
 
 static int usblp_select_alts(struct usblp *usblp);
@@ -310,6 +310,7 @@ unplug:
  * Get and print printer errors.
  */
 
+#ifdef DEBUG
 static const char *usblp_messages[] = { "ok", "out of paper", "off-line", "on fire" };
 
 static int usblp_check_status(struct usblp *usblp, int err)
@@ -339,6 +340,7 @@ static int usblp_check_status(struct usblp *usblp, int err)
 
 	return newerr;
 }
+#endif
 
 static int handle_bidir (struct usblp *usblp)
 {
@@ -679,14 +681,20 @@ static ssize_t usblp_write(struct file *file, const char __user *buffer, size_t 
 			return writecount ? writecount : -ENODEV;
 		}
 
+		/*Disable check status for all printers in case of blacklist 
+		 * is not up to data. =SK= 20060606*/
 		if (usblp->writeurb->status != 0) {
+#if 0
 			if (usblp->quirks & USBLP_QUIRK_BIDIR) {
+#endif
 				if (!usblp->wcomplete)
 					err("usblp%d: error %d writing to printer",
 						usblp->minor, usblp->writeurb->status);
 				err = usblp->writeurb->status;
+#if 0
 			} else
 				err = usblp_check_status(usblp, err);
+#endif
 			up (&usblp->sem);
 
 			/* if the fault was due to disconnect, let khubd's
@@ -722,7 +730,6 @@ static ssize_t usblp_write(struct file *file, const char __user *buffer, size_t 
 		usblp->wcomplete = 0;
 		err = usb_submit_urb(usblp->writeurb, GFP_KERNEL);
 		if (err) {
-			usblp->wcomplete = 1;
 			if (err != -ENOMEM)
 				count = -EIO;
 			else
@@ -1203,6 +1210,8 @@ static int usblp_suspend (struct usb_interface *intf, pm_message_t message)
 	down (&usblp->sem);
 	/* we take no more IO */
 	usblp->sleeping = 1;
+	/* we wait for anything printing */
+	wait_event (usblp->wait, usblp->wcomplete || !usblp->present);
 	usblp_unlink_urbs(usblp);
 	up (&usblp->sem);
 	mutex_unlock (&usblp_mutex);
@@ -1234,7 +1243,7 @@ static struct usb_device_id usblp_ids [] = {
 	{ USB_INTERFACE_INFO(7, 1, 1) },
 	{ USB_INTERFACE_INFO(7, 1, 2) },
 	{ USB_INTERFACE_INFO(7, 1, 3) },
-	{ }						/* Terminating entry */
+	{ .match_flags = 0 }						/* Terminating entry */
 };
 
 MODULE_DEVICE_TABLE (usb, usblp_ids);

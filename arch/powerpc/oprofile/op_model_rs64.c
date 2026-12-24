@@ -102,7 +102,7 @@ static void rs64_reg_setup(struct op_counter_config *ctr,
 	/* XXX setup user and kernel profiling */
 }
 
-static void rs64_cpu_setup(struct op_counter_config *ctr)
+static void rs64_cpu_setup(void *unused)
 {
 	unsigned int mmcr0;
 

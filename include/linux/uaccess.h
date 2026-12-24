@@ -34,9 +34,12 @@ static inline unsigned long __copy_from_user_nocache(void *to,
 #define probe_kernel_address(addr, retval)		\
 	({						\
 		long ret;				\
+		mm_segment_t old_fs = get_fs();		\
 							\
 		inc_preempt_count();			\
+		set_fs(KERNEL_DS);			\
 		ret = __get_user(retval, addr);		\
+		set_fs(old_fs);				\
 		dec_preempt_count();			\
 		ret;					\
 	})

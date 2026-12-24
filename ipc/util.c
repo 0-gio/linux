@@ -301,7 +301,7 @@ static int grow_ary(struct ipc_ids* ids, int newsize)
 	 */
 	rcu_assign_pointer(ids->entries, new);
 
-	__ipc_fini_ids(ids, old);
+	ipc_rcu_putref(old);
 	return newsize;
 }
 

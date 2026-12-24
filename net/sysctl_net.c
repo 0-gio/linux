@@ -52,5 +52,5 @@ struct ctl_table net_table[] = {
 		.child		= tr_table,
 	},
 #endif
-	{ 0 },
+	{ .ctl_name  = NULL }
 };

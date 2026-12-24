@@ -18,6 +18,10 @@
 
 #include "internals.h"
 
+#if CONFIG_FUSIV_KERNEL_PROFILER_MODULE
+#include "../../../fusiv_src/kernel/profiler/perftimer.h"
+#endif
+
 /**
  * handle_bad_irq - handle spurious and unhandled irqs
  * @irq:       the interrupt number
@@ -130,6 +134,10 @@ irqreturn_t no_action(int cpl, void *dev_id)
 irqreturn_t handle_IRQ_event(unsigned int irq, struct irqaction *action)
 {
 	irqreturn_t ret, retval = IRQ_NONE;
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+	int profileResult;
+#endif
+
 	unsigned int status = 0;
 
 	handle_dynamic_tick(action);
@@ -138,7 +146,14 @@ irqreturn_t handle_IRQ_event(unsigned int irq, struct irqaction *action)
 		local_irq_enable_in_hardirq();
 
 	do {
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+		profileResult = loggerProfile(action->handler);
+#endif
 		ret = action->handler(irq, action->dev_id);
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+		if(profileResult == 0)
+			loggerProfile(action->handler);
+#endif
 		if (ret == IRQ_HANDLED)
 			status |= action->flags;
 		retval |= ret;
@@ -231,10 +246,10 @@ fastcall unsigned int __do_IRQ(unsigned int irq)
 		spin_unlock(&desc->lock);
 
 		action_ret = handle_IRQ_event(irq, action);
-		if (!noirqdebug)
-			note_interrupt(irq, desc, action_ret);
 
 		spin_lock(&desc->lock);
+		if (!noirqdebug)
+			note_interrupt(irq, desc, action_ret);
 		if (likely(!(desc->status & IRQ_PENDING)))
 			break;
 		desc->status &= ~IRQ_PENDING;

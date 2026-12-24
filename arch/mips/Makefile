@@ -63,9 +63,7 @@ cflags-y		+= -mabi=64
 ifdef CONFIG_BUILD_ELF64
 cflags-y		+= $(call cc-option,-mno-explicit-relocs)
 else
-# -msym32 can not be used for modules since they are loaded into XKSEG
-CFLAGS_MODULE		+= $(call cc-option,-mno-explicit-relocs)
-CFLAGS_KERNEL		+= $(call cc-option,-msym32)
+cflags-y		+= $(call cc-option,-msym32)
 endif
 endif
 
@@ -111,7 +109,8 @@ cflags-$(CONFIG_SB1XXX_CORELIS)	+= $(call cc-option,-mno-sched-prolog) \
 #
 # CPU-dependent compiler/assembler options for optimization.
 #
-cflags-$(CONFIG_CPU_R3000)	+= -march=r3000
+#cflags-$(CONFIG_CPU_R3000)	+= -march=r3000
+cflags-$(CONFIG_CPU_R3000)	+= $(call cc-option,-march=lx4189,-mcpu=mips1)
 cflags-$(CONFIG_CPU_TX39XX)	+= -march=r3900
 cflags-$(CONFIG_CPU_R6000)	+= -march=r6000 -Wa,--trap
 cflags-$(CONFIG_CPU_R4300)	+= -march=r4300 -Wa,--trap
@@ -156,6 +155,37 @@ libs-$(CONFIG_SIBYTE_CFE)	+= arch/mips/sibyte/cfe/
 #
 # Board-dependent options and extra files
 #
+# IKANOS Fusiv family
+#
+core-$(CONFIG_MACH_IKAN_MIPS)   += arch/mips/ikan_mips/
+cflags-$(CONFIG_MACH_IKAN_MIPS)+= -Iinclude/asm-mips/mach-ikan_mips
+#libs-$(MACH_IKAN_MIPS) += arch/mips/
+load-$(CONFIG_MACH_IKAN_MIPS)   += 0xffffffff80010000
+ifdef CONFIG_MACH_IKAN_MIPS
+adiimage: vmlinux
+	$(Q)$(MAKE) $(build)=arch/mips/ikan_mips/bootimg $@
+#adiimage: vmlinux
+#       @ echo Creating IKANOS Boot Image1...
+#       $(Q)$(MAKE) arch/mips/ikan_fusiv/bootimg, $@
+#       $(call descend,arch/mips/ikan_fusiv/bootimg,$@)
+#       @ echo Creating IKANOS Boot Image2...
+endif
+
+# ADI Fusiv family
+#
+core-$(CONFIG_MACH_ADI_FUSIV)   += arch/mips/adi_fusiv/
+cflags-$(CONFIG_MACH_ADI_FUSIV)+= -Iinclude/asm-mips/mach-adi_fusiv
+#libs-$(MACH_ADI_FUSIV) += arch/mips/
+load-$(CONFIG_MACH_ADI_FUSIV)   += 0xffffffff80010000
+ifdef CONFIG_MACH_ADI_FUSIV
+adiimage: vmlinux
+	$(Q)$(MAKE) $(build)=arch/mips/adi_fusiv/bootimg $@
+#adiimage: vmlinux
+#       @ echo Creating ADI Boot Image1...
+#       $(Q)$(MAKE) arch/mips/adi_fusiv/bootimg, $@
+#       $(call descend,arch/mips/adi_fusiv/bootimg,$@)
+#       @ echo Creating ADI Boot Image2...
+endif
 
 #
 # Acer PICA 61, Mips Magnum 4000 and Olivetti M700.
@@ -323,6 +353,30 @@ load-$(CONFIG_MIPS_MALTA)	+= 0xffffffff80100000
 core-$(CONFIG_MIPS_SEAD)	+= arch/mips/mips-boards/sead/
 cflags-$(CONFIG_MIPS_SEAD)	+= -Iinclude/asm-mips/mach-mips
 load-$(CONFIG_MIPS_SEAD)	+= 0xffffffff80100000
+
+#
+# MIPS OHIO board
+#
+core-$(CONFIG_MIPS_OHIO)	+= arch/mips/mips-boards/ohio/
+cflags-$(CONFIG_MIPS_OHIO)	+= -Iinclude/asm-mips/mach-ohio
+cflags-$(CONFIG_MIPS_OHIO)	+= -Iinclude/asm-mips/mach-mips
+load-$(CONFIG_MIPS_OHIO)	+= 0xffffffff94000000
+
+#
+# MIPS AR7 board
+#
+core-$(CONFIG_MIPS_AR7)		+= arch/mips/mips-boards/ar7/
+cflags-$(CONFIG_MIPS_AR7)	+= -Iinclude/asm-mips/mach-ar7
+cflags-$(CONFIG_MIPS_AR7)	+= -Iinclude/asm-mips/mach-mips
+load-$(CONFIG_MIPS_AR7)		+= 0xffffffff94000000
+
+#
+# MIPS UR8 board
+#
+core-$(CONFIG_MIPS_UR8)	+= arch/mips/mips-boards/ur8/
+cflags-$(CONFIG_MIPS_UR8)	+= -Iinclude/asm-mips/mach-ur8
+cflags-$(CONFIG_MIPS_UR8)	+= -Iinclude/asm-mips/mach-mips
+load-$(CONFIG_MIPS_UR8)	+= 0xffffffff94000000
 
 #
 # MIPS SIM

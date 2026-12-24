@@ -105,8 +105,9 @@ int jffs2_scan_medium(struct jffs2_sb_info *c)
 			c->mtd->unpoint(c->mtd, flashbuf, 0, c->mtd->size);
 			flashbuf = NULL;
 		}
-		if (ret)
-			D1(printk(KERN_DEBUG "MTD point failed %d\n", ret));
+		if (ret) {
+			D1(printk(KERN_DEBUG "MTD point failed %d\n", ret));;
+        }
 	}
 #endif
 	if (!flashbuf) {
@@ -841,8 +842,9 @@ scan_more:
 			break;
 
 		case JFFS2_NODETYPE_PADDING:
-			if (jffs2_sum_active())
+			if (jffs2_sum_active()) {
 				jffs2_sum_add_padding_mem(s, je32_to_cpu(node->totlen));
+            }
 			if ((err = jffs2_scan_dirty_space(c, jeb, PAD(je32_to_cpu(node->totlen)))))
 				return err;
 			ofs += PAD(je32_to_cpu(node->totlen));

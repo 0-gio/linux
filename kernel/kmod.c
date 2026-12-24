@@ -307,14 +307,14 @@ int call_usermodehelper_pipe(char *path, char **argv, char **envp,
 		return 0;
 
 	f = create_write_pipe();
-	if (IS_ERR(f))
-		return PTR_ERR(f);
+	if (!f)
+		return -ENOMEM;
 	*filp = f;
 
 	f = create_read_pipe(f);
-	if (IS_ERR(f)) {
+	if (!f) {
 		free_write_pipe(*filp);
-		return PTR_ERR(f);
+		return -ENOMEM;
 	}
 	sub_info.stdin = f;
 

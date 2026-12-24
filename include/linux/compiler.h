@@ -53,14 +53,6 @@ extern void __chk_io_ptr(void __iomem *);
 # include <linux/compiler-intel.h>
 #endif
 
-/*
- * Generic compiler-dependent macros required for kernel
- * build go below this comment. Actual compiler/compiler version
- * specific implementations come from the above header files
- */
-
-#define likely(x)	__builtin_expect(!!(x), 1)
-#define unlikely(x)	__builtin_expect(!!(x), 0)
 
 /* Optimization barrier */
 #ifndef barrier
@@ -75,6 +67,16 @@ extern void __chk_io_ptr(void __iomem *);
 #endif
 
 #endif /* __KERNEL__ */
+
+/*
+ * Generic compiler-dependent macros required for kernel
+ * build go below this comment. Actual compiler/compiler version
+ * specific implementations come from the above header files
+ */
+
+#define likely(x)	__builtin_expect(!!(x), 1)
+#define unlikely(x)	__builtin_expect(!!(x), 0)
+
 
 #endif /* __ASSEMBLY__ */
 

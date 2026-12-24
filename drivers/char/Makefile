@@ -68,6 +68,7 @@ obj-$(CONFIG_GEN_RTC)		+= genrtc.o
 obj-$(CONFIG_EFI_RTC)		+= efirtc.o
 obj-$(CONFIG_SGI_DS1286)	+= ds1286.o
 obj-$(CONFIG_SGI_IP27_RTC)	+= ip27-rtc.o
+obj-$(CONFIG_OMAP_RTC)		+= omap-rtc.o
 obj-$(CONFIG_DS1302)		+= ds1302.o
 ifeq ($(CONFIG_GENERIC_NVRAM),y)
   obj-$(CONFIG_NVRAM)	+= generic_nvram.o
@@ -91,15 +92,26 @@ obj-$(CONFIG_GPIO_VR41XX)	+= vr41xx_giu.o
 obj-$(CONFIG_TANBAC_TB0219)	+= tb0219.o
 obj-$(CONFIG_TELCLOCK)		+= tlclk.o
 
+obj-$(CONFIG_AVM_NET_TRACE) += avm_net_trace/
 obj-$(CONFIG_WATCHDOG)		+= watchdog/
 obj-$(CONFIG_MWAVE)		+= mwave/
 obj-$(CONFIG_AGP)		+= agp/
 obj-$(CONFIG_DRM)		+= drm/
 obj-$(CONFIG_PCMCIA)		+= pcmcia/
 obj-$(CONFIG_IPMI_HANDLER)	+= ipmi/
+obj-$(CONFIG_AVM_AUDIO)		+= audio/
 
 obj-$(CONFIG_HANGCHECK_TIMER)	+= hangcheck-timer.o
 obj-$(CONFIG_TCG_TPM)		+= tpm/
+obj-$(CONFIG_DAVINCI_RTC)	+= davinci-rtc.o
+obj-$(CONFIG_TFFS)		+= tffs-2.0/
+obj-$(CONFIG_AVM_PIGLET_NOEMIF)    += Piglet_noemif/
+# obj-$(CONFIG_AVM_AUDIO)     += audio/
+obj-$(CONFIG_AVM_POWER)     += avm_power/
+obj-$(CONFIG_AVM_SAMMEL)    += avm_new/
+obj-$(CONFIG_UBIK2)		    += ubik2/
+obj-$(CONFIG_AVM_FLASH_UPDATE)	+= flash_update/
+obj-$(CONFIG_AVM_DECT_IO)	+= dect_io/
 
 # Files generated that shall be removed upon make clean
 clean-files := consolemap_deftbl.c defkeymap.c

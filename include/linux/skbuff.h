@@ -86,9 +86,83 @@
 
 struct net_device;
 
+/* Structure Definition for QoS */
+#if defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS) || defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS_MODULE)
+typedef struct
+{
+  /* Action */
+  unsigned char  qos_map;              /* QoS Mapping Information   */
+  unsigned char  qos_mark;             /* QoS Marking Information   */
+
+  /* Information */
+  unsigned char  qos_drop_prob;        /* QoS Drop Probability      */
+  unsigned char  qos_cos;              /* QoS VLAN-COS value        */
+  unsigned char  qos_priority;         /* QoS Traffic Priority      */
+  unsigned char  qos_marking_priority; /* QoS Marking Info          */
+}QoSFlowInfo_t;
+#endif
+
+
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+/* This file is modified with new ADI ap-ap frame work */
+/* apEntryInfo structure is defined here */
+
+struct apEntryInfo {
+        void           *RftPtrs[3];
+        unsigned short hashValue[3];
+        unsigned char  apId[3];
+        unsigned long  adi_nfmark;
+        unsigned long  pktCount[3];
+};
+
+struct apFlowInfo {
+        unsigned char rxApId;
+        unsigned char txApId;
+
+        struct net_device *rxDev;
+        struct net_device *txDev;
+
+        struct nf_conntrack     *nfct;
+
+        unsigned short hash;
+
+        unsigned short flags1;
+        unsigned short flags2;
+
+        // For ADSL modules like PPPoE, PPPoA, IPoA
+        int sessionId;
+        int connId;
+        char encap;
+
+#if defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS) || defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS_MODULE)
+		    QoSFlowInfo_t qosInfo; /* For IPQOS  */
+#endif
+
+        struct net_device *postRtDev;
+        unsigned char controlFlags;
+#ifdef CONFIG_BRIDGE
+        struct net_bridge_fdb_entry *smac_entry;
+        struct net_bridge_fdb_entry *dmac_entry;
+#endif
+
+        unsigned int txHandle;
+        unsigned int rxHandle;
+        void* neigh;
+#if defined(CONFIG_FUSIV_KERNEL_PERI_AP) || defined(CONFIG_FUSIV_KERNEL_PERI_AP_MODULE)
+        void *wlanNode;
+        unsigned char wlanFlags;
+        unsigned char secHdrLen;
+        void *secKey;
+#endif
+};
+#endif
+
 #ifdef CONFIG_NETFILTER
 struct nf_conntrack {
 	atomic_t use;
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        struct apEntryInfo apEntryData;
+#endif
 	void (*destroy)(struct nf_conntrack *);
 };
 
@@ -270,6 +344,21 @@ struct sk_buff {
 	 * first. This is owned by whoever has the skb queued ATM.
 	 */
 	char			cb[48];
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+    char                    encap;
+    struct                  apFlowInfo apFlowData; /* ADI Structure for
+                                                        * AP-AP fast path */
+#else
+#if defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS) || defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS_MODULE)
+    QoSFlowInfo_t  qosInfo; /* QoS Info structure when AP is disabled */
+#endif
+#endif
+
+#if defined(CONFIG_FUSIV_ENABLE_AP_MBUF) || defined(CONFIG_FUSIV_ENABLE_MBUF_AP)
+        /* Specific to FUSIV, used to map AP cluster to SK BUF and Vice
+           versa. */
+        unsigned char*          apAllocAddr;
+#endif
 
 	unsigned int		len,
 				data_len,
@@ -310,6 +399,10 @@ struct sk_buff {
 	__u32			secmark;
 #endif
 
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
+    void *destructor_info;
+    unsigned long uniq_id;
 
 	/* These elements must be at the end, see alloc_skb() for details.  */
 	unsigned int		truesize;
@@ -372,7 +465,7 @@ extern void	      skb_truesize_bug(struct sk_buff *skb);
 
 static inline void skb_truesize_check(struct sk_buff *skb)
 {
-	if (unlikely((int)skb->truesize < sizeof(struct sk_buff) + skb->len))
+	if (unlikely(skb->truesize < sizeof(struct sk_buff) + skb->len))
 		skb_truesize_bug(skb);
 }
 
@@ -402,6 +495,15 @@ extern void	      skb_abort_seq_read(struct skb_seq_state *st);
 extern unsigned int   skb_find_text(struct sk_buff *skb, unsigned int from,
 				    unsigned int to, struct ts_config *config,
 				    struct ts_state *state);
+#ifdef CONFIG_AVM_SIMPLE_PROFILING
+# include <linux/avm_profile.h>
+# define skb_trace(skb, where)  					\
+	do {								\
+		avm_simple_profiling_skb((unsigned int)__builtin_return_address(0), where, skb);		\
+	} while (0)
+#else
+# define skb_trace(skb, where)	do { } while (0)
+#endif
 
 /* Internal */
 #define skb_shinfo(SKB)		((struct skb_shared_info *)((SKB)->end))

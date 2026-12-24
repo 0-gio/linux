@@ -235,11 +235,11 @@ typedef struct {
 static _cdef cdef[] =
 {
     /*00 */ 
- {_CEND},
+ {typ:_CEND},
     /*01 */ 
- {_CEND},
+ {typ:_CEND},
     /*02 */ 
- {_CEND},
+ {typ:_CEND},
     /*03 */ 
  {_CDWORD, offsetof(_cmsg, adr.adrController)},
     /*04 */ 

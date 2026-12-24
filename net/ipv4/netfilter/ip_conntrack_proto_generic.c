@@ -6,6 +6,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/module.h>
 #include <linux/types.h>
 #include <linux/sched.h>
 #include <linux/timer.h>
@@ -73,3 +74,5 @@ struct ip_conntrack_protocol ip_conntrack_generic_protocol =
 	.packet			= packet,
 	.new			= new,
 };
+
+EXPORT_SYMBOL(ip_ct_generic_timeout);

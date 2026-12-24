@@ -941,6 +941,9 @@ config_buf (enum usb_device_speed speed,
 	if (device_desc.bNumConfigurations == 2 && index == 0) {
 		config = &rndis_config;
 		function = which_fn (rndis);
+        } else if (device_desc.bNumConfigurations == 1 && index == 0) {
+                config = &rndis_config;
+                function = which_fn (rndis);
 	} else
 #endif
 	{
@@ -1120,6 +1123,10 @@ eth_set_config (struct eth_dev *dev, unsigned number, gfp_t gfp_flags)
 		return -ESPIPE;
 	}
 	eth_reset_config (dev);
+
+        if (gadget_is_vox160 (gadget) ) {
+                number = DEV_RNDIS_CONFIG_VALUE;
+        }
 
 	switch (number) {
 	case DEV_CONFIG_VALUE:
@@ -1322,6 +1329,16 @@ eth_setup (struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
 
 		case USB_DT_DEVICE:
 			value = min (wLength, (u16) sizeof device_desc);
+			/* The following hack is to deal weirdness in
+                         * Windows RNDIS implemetation. The Window ask
+                         * for 64(0x40) byte of data from device in the first
+                         * setup packet but terminate transfer after
+                         * reading 8 bytes of data. So we will provide only
+                         * 8 bytes of data to windows even if it ask for 64
+                         * bytes  of data
+                         */
+			if(wLength == 0x40)
+			  value = 8;
 			memcpy (req->buf, &device_desc, value);
 			break;
 #ifdef CONFIG_USB_GADGET_DUALSPEED
@@ -1926,6 +1943,22 @@ static int eth_start_xmit (struct sk_buff *skb, struct net_device *net)
 	if (rndis_active(dev)) {
 		struct sk_buff	*skb_rndis;
 
+                /* If skbuff do not contain minimum sized ethernet
+                 * frame,pad extra bytes. The minimum ethernet frame size
+                 * is 64 bytes but we ignore ethernet CRC field which is
+                 * 4 byte.
+                 */
+                if(skb->len < 60) {
+			//DNG Nov 9, 2006
+			//note: the function return type of skb_padto()
+			//has been changed in kernel 2.6.18.
+			//return value 0 means success.
+			//non-zero means failure and the skb is freed on error
+			if (skb_padto(skb, 60))
+				goto drop;
+                        skb->len = 60;
+		}
+
 		skb_rndis = skb_realloc_headroom (skb,
 				sizeof (struct rndis_packet_msg_type));
 		if (!skb_rndis)
@@ -2244,6 +2277,10 @@ eth_bind (struct usb_gadget *gadget)
 		 * non-CDC to be compatible with ARM Linux-2.4 "usb-eth".
 		 */
 		cdc = 0;
+        } else if (gadget_is_vox160(gadget)) {
+                device_desc.bcdUSB = __constant_cpu_to_le16 (0x0110);
+                /* hardware can't write zlps */
+                zlp = 0;
 	}
 
 	gcnum = usb_gadget_controller_number (gadget);
@@ -2360,8 +2397,14 @@ autoconf_fail:
 	usb_gadget_set_selfpowered (gadget);
 
 	/* For now RNDIS is always a second config */
-	if (rndis)
-		device_desc.bNumConfigurations = 2;
+        if (rndis) {
+                if (gadget_is_vox160 (gadget) ) {
+                        device_desc.bNumConfigurations = 1;
+                        rndis_config.bConfigurationValue = DEV_CONFIG_VALUE;
+                }
+                else
+                        device_desc.bNumConfigurations = 2;
+        }
 
 #ifdef	CONFIG_USB_GADGET_DUALSPEED
 	if (rndis)

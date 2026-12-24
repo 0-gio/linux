@@ -52,7 +52,7 @@ struct unwind_frame_info
 static inline void arch_unw_init_frame_info(struct unwind_frame_info *info,
                                             /*const*/ struct pt_regs *regs)
 {
-	if (user_mode_vm(regs))
+	if (user_mode(regs))
 		info->regs = *regs;
 	else {
 		memcpy(&info->regs, regs, offsetof(struct pt_regs, esp));
@@ -69,8 +69,8 @@ static inline void arch_unw_init_blocked(struct unwind_frame_info *info)
 	__get_user(info->regs.ebp, (long *)info->task->thread.esp);
 	info->regs.esp = info->task->thread.esp;
 	info->regs.xss = __KERNEL_DS;
-	info->regs.xds = __USER_DS;
-	info->regs.xes = __USER_DS;
+	info->regs.xds = __KERNEL_DS;
+	info->regs.xes = __KERNEL_DS;
 }
 
 extern asmlinkage int arch_unwind_init_running(struct unwind_frame_info *,
@@ -82,9 +82,9 @@ static inline int arch_unw_user_mode(const struct unwind_frame_info *info)
 {
 #if 0 /* This can only work when selector register and EFLAGS saves/restores
          are properly annotated (and tracked in UNW_REGISTER_INFO). */
-	return user_mode_vm(&info->regs);
+	return user_mode(&info->regs);
 #else
-	return info->regs.eip < PAGE_OFFSET
+	return (info->regs.eip < PAGE_OFFSET && (info->regs.xcs & 0xFFFF) != __KERNEL_CS)
 	       || (info->regs.eip >= __fix_to_virt(FIX_VDSO)
 	            && info->regs.eip < __fix_to_virt(FIX_VDSO) + PAGE_SIZE)
 	       || info->regs.esp < PAGE_OFFSET;

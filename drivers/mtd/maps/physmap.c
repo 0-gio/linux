@@ -142,6 +142,14 @@ static int physmap_flash_probe(struct platform_device *dev)
 		return 0;
 	}
 
+    if (physmap_data->probes) {
+        err = parse_mtd_partitions(info->mtd, physmap_data->probes, &info->parts, 0);
+        if (err > 0) {
+            add_mtd_partitions(info->mtd, info->parts, err);
+            return 0;
+        }
+    }
+
 	if (physmap_data->nr_parts) {
 		printk(KERN_NOTICE "Using physmap partition information\n");
 		add_mtd_partitions(info->mtd, physmap_data->parts,
@@ -202,8 +210,10 @@ static struct platform_driver physmap_flash_driver = {
 
 #ifdef CONFIG_MTD_PHYSMAP_LEN
 #if CONFIG_MTD_PHYSMAP_LEN != 0
+#ifndef CONFIG_ARCH_DAVINCI
 #warning using PHYSMAP compat code
 #define PHYSMAP_COMPAT
+#endif /*--- #ifndef CONFIG_ARCH_DAVINCI ---*/
 #endif
 #endif
 

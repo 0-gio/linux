@@ -114,8 +114,17 @@ void __init cpu_cache_init(void)
 {
 	if (cpu_has_3k_cache) {
 		extern void __weak r3k_cache_init(void);
+                #ifdef CONFIG_MACH_ADI_FUSIV
+                extern void ld_mmu_lx4189(void); 
 
-		r3k_cache_init();
+                if((current_cpu_data.processor_id & 0xFFFF) ==PRID_IMP_ADI_FUSIV)
+                {
+                        ld_mmu_lx4189();
+                        printk("Fusiv LX4189 CACHES \n");
+                }
+                else
+                #endif
+		   r3k_cache_init();
 		return;
 	}
 	if (cpu_has_6k_cache) {

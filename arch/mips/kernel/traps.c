@@ -112,12 +112,12 @@ static void show_backtrace(struct task_struct *task, struct pt_regs *regs)
 		show_raw_backtrace(sp);
 		return;
 	}
-	printk("Call Trace:\n");
+	__printk(KERN_ERR "Call Trace:\n");
 	do {
 		print_ip_sym(pc);
 		pc = unwind_stack(task, &sp, pc, &ra);
 	} while (pc);
-	printk("\n");
+	__printk(KERN_ERR "\n");
 }
 
 /*
@@ -303,6 +303,7 @@ void show_registers(struct pt_regs *regs)
 	show_code((unsigned int *) regs->cp0_epc);
 	printk("\n");
 }
+EXPORT_SYMBOL(show_registers);
 
 static DEFINE_SPINLOCK(die_lock);
 
@@ -1081,12 +1082,17 @@ void *set_except_vector(int n, void *addr)
 {
 	unsigned long handler = (unsigned long) addr;
 	unsigned long old_handler = exception_handlers[n];
+    extern char except_vec4_lui, except_vec4_ori, except_vec4;      /* genex.S */
 
 	exception_handlers[n] = handler;
 	if (n == 0 && cpu_has_divec) {
-		*(volatile u32 *)(ebase + 0x200) = 0x08000000 |
-		                                 (0x03ffffff & (handler >> 2));
-		flush_icache_range(ebase + 0x200, ebase + 0x204);
+		*(volatile u32 *)(&except_vec4_lui - &except_vec4 + ebase + 0x200) = 
+            (*(volatile u32 *)(&except_vec4_lui - &except_vec4 + ebase + 0x200) & 0xffff0000) |
+            ((handler >> 16) & 0xffff);
+		*(volatile u32 *)(&except_vec4_ori - &except_vec4 + ebase + 0x200) = 
+            (*(volatile u32 *)(&except_vec4_ori - &except_vec4 + ebase + 0x200) & 0xffff0000) |
+            (handler & 0xffff);
+		flush_icache_range(ebase + 0x200, ebase + 0x210);
 	}
 	return (void *)old_handler;
 }
@@ -1111,7 +1117,7 @@ static struct shadow_registers {
 static void mips_srs_init(void)
 {
 	shadow_registers.sr_supported = ((read_c0_srsctl() >> 26) & 0x0f) + 1;
-	printk(KERN_INFO "%ld MIPSR2 register sets available\n",
+	printk(KERN_INFO "%d MIPSR2 register sets available\n",
 	       shadow_registers.sr_supported);
 	shadow_registers.sr_allocated = 1;	/* Set 0 used by kernel */
 }
@@ -1372,7 +1378,12 @@ void __init per_cpu_trap_init(void)
 		write_c0_ebase (ebase);
 		/* Setting vector spacing enables EI/VI mode  */
 		change_c0_intctl (0x3e0, VECTORSPACING);
+#if defined(CONFIG_FUSIV_VX180)
+    } else {
+		write_c0_ebase (ebase);
+#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 	}
+
 	if (cpu_has_divec) {
 		if (cpu_has_mipsmt) {
 			unsigned int vpflags = dvpe();
@@ -1473,7 +1484,7 @@ void __init trap_init(void)
 			set_vi_handler(i, NULL);
 	}
 	else if (cpu_has_divec)
-		set_handler(0x200, &except_vec4, 0x8);
+		set_handler(0x200, &except_vec4, 0x10);
 
 	/*
 	 * Some CPUs can enable/disable for cache parity detection, but does

@@ -29,5 +29,5 @@ struct ctl_table tr_table[] = {
 		.proc_handler	= &proc_dointvec
 	},
 #endif /* CONFIG_TR */
-	{ 0 },
+    { .ctl_name = 0 }
 };

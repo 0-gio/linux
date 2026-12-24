@@ -84,6 +84,19 @@ static struct ppp_channel_ops pppoe_chan_ops;
 static int pppoe_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg);
 static int pppoe_xmit(struct ppp_channel *chan, struct sk_buff *skb);
 static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb);
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+//extern unsigned char gbEnablePPPoERelay;
+//extern int relayGotDiscoveryPacket(struct sk_buff *skb,
+//                          struct net_device *dev,
+//                          struct packet_type *pt);
+//extern int relayGotSessionPacket(struct sk_buff *skb,
+//                          struct net_device *dev,
+//                          struct packet_type *pt);
+
+unsigned char gbEnablePPPoERelay = 0;
+int (*relayGotDiscoveryPacket_ptr)(struct sk_buff *skb, struct net_device *dev,struct packet_type *pt)=NULL;
+int (*relayGotSessionPacket_ptr)(struct sk_buff *skb,struct net_device *dev, struct packet_type *pt)=NULL;
+#endif
 
 static const struct proto_ops pppoe_ops;
 static DEFINE_RWLOCK(pppoe_hash_lock);
@@ -382,6 +395,20 @@ static int pppoe_rcv(struct sk_buff *skb,
 {
 	struct pppoe_hdr *ph;
 	struct pppox_sock *po;
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+  if(relayGotSessionPacket_ptr == NULL)
+  {
+        printk("\npppoe: pppoerelay module not initialized properly...\n");
+        return 0;
+  }
+  if( ( gbEnablePPPoERelay ) && ( (*relayGotSessionPacket_ptr)(skb,dev,pt) == 0) )
+  {
+  //  printk("PPPOE  Relay Sess Packet : FAILURE\n");
+       return 0;
+  }
+  else
+  {
+#endif
 
 	if (!pskb_may_pull(skb, sizeof(struct pppoe_hdr)))
 		goto drop;
@@ -398,6 +425,9 @@ drop:
 	kfree_skb(skb);
 out:
 	return NET_RX_DROP;
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+   }
+#endif
 }
 
 /************************************************************************
@@ -414,6 +444,17 @@ static int pppoe_disc_rcv(struct sk_buff *skb,
 {
 	struct pppoe_hdr *ph;
 	struct pppox_sock *po;
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+   if(relayGotDiscoveryPacket_ptr == NULL)
+        printk("\npppoe: pppoerealay module not initialized properly\n");
+   if( ( gbEnablePPPoERelay )&& ((*relayGotDiscoveryPacket_ptr)(skb,dev,pt) == 0))
+   {
+   // printk("PPPOE Relay Disc packet\n");
+        goto abort;
+   }
+    else
+    {
+#endif
 
 	if (!pskb_may_pull(skb, sizeof(struct pppoe_hdr)))
 		goto abort;
@@ -451,6 +492,9 @@ abort:
 	kfree_skb(skb);
 out:
 	return NET_RX_SUCCESS; /* Lies... :-) */
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+    }
+#endif
 }
 
 static struct packet_type pppoes_ptype = {
@@ -861,10 +905,11 @@ static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb)
 		/* Make a clone so as to not disturb the original skb,
 		 * give dev_queue_xmit something it can free.
 		 */
-		skb2 = skb_clone(skb, GFP_ATOMIC);
-
-		if (skb2 == NULL)
-			goto abort;
+                /* BUGZILLA #4898 */
+		//skb2 = skb_clone(skb, GFP_ATOMIC);
+		skb2 = skb;
+		//if (skb2 == NULL)
+		//	goto abort;
 	}
 
 	ph = (struct pppoe_hdr *) skb_push(skb2, sizeof(struct pppoe_hdr));
@@ -885,9 +930,15 @@ static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb)
 	 */
 
 	if (dev_queue_xmit(skb2) < 0)
+	{
+		printk("__pppoe_xmit(): dev_queue_xmit() FAILED\n");
 		goto abort;
+	}
 
-	kfree_skb(skb);
+	/* BUGZILLA #4898 -- if the skb2 is a copy due to no space for the header, we still need to free skb */
+	if(skb2 != skb)	
+	   kfree_skb(skb);
+
 	return 1;
 
 abort:
@@ -1093,6 +1144,55 @@ static struct pppox_proto pppoe_proto = {
 };
 
 
+int isPPPModTypePPPoE(struct ppp_channel *pppchan)
+{
+    if ((pppchan->ops) &&
+        (pppchan->ops->start_xmit) &&
+        (pppchan->ops->start_xmit == pppoe_xmit))
+        return 1;
+
+    return 0;
+}
+
+char *getPPPoEIfName(struct ppp_channel *pppchan)
+{
+    struct sock *sk = (struct sock *) pppchan->private;
+    struct pppox_sock *po;
+
+    if (!sk)
+        return NULL;
+
+    po = pppox_sk(sk);
+
+    if (!po)
+        return NULL;
+
+    if (po->pppoe_dev)
+        return po->pppoe_dev->name;
+
+    return NULL;
+}
+
+int getPPPoESessIdAndAddr(struct ppp_channel *pppchan, unsigned char *addr)
+{
+    struct sock *sk = (struct sock *) pppchan->private;
+    struct pppox_sock *po;
+    int result;
+
+    if (!sk)
+        return 0;
+
+    po = pppox_sk(sk);
+
+    if (!po)
+        return 0;
+
+    for (result = 0; result < 6; result++)
+        addr[result] = po->pppoe_pa.remote[result];
+
+    return po->pppoe_pa.sid;
+}
+
 static int __init pppoe_init(void)
 {
 	int err = proto_register(&pppoe_sk_proto, 0);
@@ -1133,7 +1233,16 @@ static void __exit pppoe_exit(void)
 module_init(pppoe_init);
 module_exit(pppoe_exit);
 
+EXPORT_SYMBOL(isPPPModTypePPPoE);
+EXPORT_SYMBOL(getPPPoEIfName);
+EXPORT_SYMBOL(getPPPoESessIdAndAddr);
+
 MODULE_AUTHOR("Michal Ostrowski <mostrows@speakeasy.net>");
 MODULE_DESCRIPTION("PPP over Ethernet driver");
 MODULE_LICENSE("GPL");
 MODULE_ALIAS_NETPROTO(PF_PPPOX);
+#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_MODULE)
+EXPORT_SYMBOL(gbEnablePPPoERelay);
+EXPORT_SYMBOL(relayGotDiscoveryPacket_ptr);
+EXPORT_SYMBOL(relayGotSessionPacket_ptr);
+#endif

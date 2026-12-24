@@ -274,7 +274,22 @@ struct usb_ep * __devinit usb_ep_autoconfig (
 		ep = find_ep (gadget, "ep1-bulk");
 		if (ep && ep_matches (gadget, ep, desc))
 			return ep;
-	}
+	} 
+      	else if (gadget_is_vox160 (gadget)) {
+                if(USB_ENDPOINT_XFER_BULK == type) {
+                        ep = find_ep (gadget, "ep2in-bulk");
+                        if (ep && ep_matches (gadget, ep, desc))
+                                return ep;
+                        ep = find_ep (gadget, "ep3out-bulk");
+                        if (ep && ep_matches (gadget, ep, desc))
+                                return ep;
+                } else if (USB_ENDPOINT_XFER_INT == type) {
+                        /* single buffering is enough */
+                        ep = find_ep (gadget, "ep1in-int");
+                        if (ep && ep_matches (gadget, ep, desc))
+                                return ep;
+                }
+        }
 
 	/* Second, look at endpoints until an unclaimed one looks usable */
 	list_for_each_entry (ep, &gadget->ep_list, ep_list) {

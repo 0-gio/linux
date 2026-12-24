@@ -75,13 +75,13 @@ static struct sock *mroute_socket;
    Note that the changes are semaphored via rtnl_lock.
  */
 
-static DEFINE_RWLOCK(mrt_lock);
+DEFINE_RWLOCK(mrt_lock);
 
 /*
  *	Multicast router control variables
  */
 
-static struct vif_device vif_table[MAXVIFS];		/* Devices 		*/
+struct vif_device vif_table[MAXVIFS];		/* Devices 		*/
 static int maxvif;
 
 #define VIF_EXISTS(idx) (vif_table[idx].dev != NULL)
@@ -113,6 +113,9 @@ static int ipmr_fill_mroute(struct sk_buff *skb, struct mfc_cache *c, struct rtm
 
 #ifdef CONFIG_IP_PIMSM_V2
 static struct net_protocol pim_protocol;
+#endif
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+int (*ap2apMcastRtPortForwarded_ptr)(struct sk_buff* , int) = NULL;
 #endif
 
 static struct timer_list ipmr_expire_timer;
@@ -462,7 +465,7 @@ static int vif_add(struct vifctl *vifc, int mrtsock)
 	return 0;
 }
 
-static struct mfc_cache *ipmr_cache_find(__be32 origin, __be32 mcastgrp)
+struct mfc_cache *ipmr_cache_find(__be32 origin, __be32 mcastgrp)
 {
 	int line=MFC_HASH(mcastgrp,origin);
 	struct mfc_cache *c;
@@ -698,6 +701,34 @@ static int ipmr_mfc_delete(struct mfcctl *mfc)
 	int line;
 	struct mfc_cache *c, **cp;
 
+#if defined(CONFIG_MIPS_FUSIV)
+//IKANOS IGMPRT temp patch starts 
+        if (mfc->mfcc_origin.s_addr == 0)
+        {
+            for (line = 0; line < MFC_LINES; line ++)
+            {
+                for (cp=&mfc_cache_array[line]; (c=*cp) != NULL; cp = &c->next)
+                {
+                    if (c->mfc_mcastgrp == mfc->mfcc_mcastgrp.s_addr)
+                        break;
+                }
+
+                if (c)
+                {
+                    write_lock_bh(&mrt_lock);
+                    *cp = c->next;
+                    write_unlock_bh(&mrt_lock);
+
+                    kmem_cache_free(mrt_cachep, c);
+                    return 0;
+                }
+            }
+
+            return 0;
+        }
+//IKANOS IGMPRT temp patch ends
+#endif /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+
 	line=MFC_HASH(mfc->mfcc_mcastgrp.s_addr, mfc->mfcc_origin.s_addr);
 
 	for (cp=&mfc_cache_array[line]; (c=*cp) != NULL; cp = &c->next) {
@@ -718,6 +749,34 @@ static int ipmr_mfc_add(struct mfcctl *mfc, int mrtsock)
 {
 	int line;
 	struct mfc_cache *uc, *c, **cp;
+
+#if defined(CONFIG_MIPS_FUSIV)
+//IKANOS IGMPRT temp patch starts 
+        if (mfc->mfcc_origin.s_addr == 0)
+        {
+            for (line = 0; line < MFC_LINES; line ++)
+            {
+                for (cp=&mfc_cache_array[line]; (c=*cp) != NULL; cp = &c->next)
+                {
+                    if (c->mfc_mcastgrp == mfc->mfcc_mcastgrp.s_addr)
+                        break;
+                }
+
+                if (c)
+                {
+                    write_lock_bh(&mrt_lock);
+                    c->mfc_parent = mfc->mfcc_parent;
+                    ipmr_update_thresholds(c, mfc->mfcc_ttls);
+                    if (!mrtsock)
+                        c->mfc_flags |= MFC_STATIC;
+                    write_unlock_bh(&mrt_lock);
+                }
+            }
+
+            return 0;
+        }
+//IKANOS IGMPRT temp patch ends
+#endif /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 
 	line=MFC_HASH(mfc->mfcc_mcastgrp.s_addr, mfc->mfcc_origin.s_addr);
 
@@ -1305,12 +1364,19 @@ static int ip_mr_forward(struct sk_buff *skb, struct mfc_cache *cache, int local
 	 */
 	for (ct = cache->mfc_un.res.maxvif-1; ct >= cache->mfc_un.res.minvif; ct--) {
 		if (skb->nh.iph->ttl > cache->mfc_un.res.ttls[ct]) {
-			if (psend != -1) {
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+                   if (ap2apMcastRtPortForwarded_ptr)
+                   {
+                     if (ap2apMcastRtPortForwarded_ptr(skb , ct) == 0)
+                       continue;
+                   }
+#endif
+		   if (psend != -1) {
 				struct sk_buff *skb2 = skb_clone(skb, GFP_ATOMIC);
 				if (skb2)
 					ipmr_queue_xmit(skb2, cache, psend);
-			}
-			psend=ct;
+		    }
+		     psend=ct;
 		}
 	}
 	if (psend != -1) {
@@ -1403,7 +1469,7 @@ int ip_mr_input(struct sk_buff *skb)
 
 	read_unlock(&mrt_lock);
 
-	if (local)
+  	if (local)
 		return ip_local_deliver(skb);
 
 	return 0;
@@ -1910,3 +1976,10 @@ void __init ip_mr_init(void)
 	proc_net_fops_create("ip_mr_cache", 0, &ipmr_mfc_fops);
 #endif	
 }
+
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+EXPORT_SYMBOL(ipmr_cache_find);
+EXPORT_SYMBOL(vif_table);
+EXPORT_SYMBOL(ap2apMcastRtPortForwarded_ptr);
+EXPORT_SYMBOL(mrt_lock);
+#endif

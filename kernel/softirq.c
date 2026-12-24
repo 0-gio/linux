@@ -18,7 +18,14 @@
 #include <linux/rcupdate.h>
 #include <linux/smp.h>
 
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+#include "../../fusiv_src/kernel/profiler/perftimer.h"
+#endif
+
 #include <asm/irq.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#include <linux/avm_profile.h>
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 /*
    - No shared variables, all the data are CPU local.
    - If a softirq needs serialization, let it serialize itself
@@ -60,6 +67,17 @@ static inline void wakeup_softirqd(void)
 	if (tsk && tsk->state != TASK_RUNNING)
 		wake_up_process(tsk);
 }
+#if defined(CONFIG_FUSIV_MIPS_BASED_VOICE) || defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE) || defined(CONFIG_FUSIV_DSP_BASED_VOICE)
+int is_softirqd(struct task_struct *currentTask)
+{
+  struct task_struct *tsk = __get_cpu_var(ksoftirqd);
+  if(tsk == currentTask)
+    return 1;
+  else
+    return 0;
+}
+EXPORT_SYMBOL(is_softirqd);
+#endif
 
 /*
  * This one is for softirq.c-internal use,
@@ -201,7 +219,12 @@ EXPORT_SYMBOL(local_bh_enable_ip);
  * we want to handle softirqs as soon as possible, but they
  * should not be able to lock up the box.
  */
+#if defined(CONFIG_FUSIV_MIPS_BASED_VOICE) || defined(CONFIG_FUSIV_DSP_BASED_VOICE)
+#define MAX_SOFTIRQ_RESTART 1
+#else
 #define MAX_SOFTIRQ_RESTART 10
+#endif
+
 
 asmlinkage void __do_softirq(void)
 {
@@ -227,7 +250,13 @@ restart:
 
 	do {
 		if (pending & 1) {
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+            avm_simple_profiling_log(avm_profile_data_type_sw_irq_begin, (unsigned int)(h->action), (unsigned int)h);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 			h->action(h);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+            avm_simple_profiling_log(avm_profile_data_type_sw_irq_end, (unsigned int)(h->action), (unsigned int)h);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 			rcu_bh_qsctr_inc(cpu);
 		}
 		h++;
@@ -237,8 +266,11 @@ restart:
 	local_irq_disable();
 
 	pending = local_softirq_pending();
+
+#if !defined(CONFIG_FUSIV_MIPS_BASED_VOICE) && !defined(CONFIG_FUSIV_DSP_BASED_VOICE)
 	if (pending && --max_restart)
 		goto restart;
+#endif
 
 	if (pending)
 		wakeup_softirqd();
@@ -370,6 +402,10 @@ static void tasklet_action(struct softirq_action *a)
 {
 	struct tasklet_struct *list;
 
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+	int profileResult ;
+#endif
+
 	local_irq_disable();
 	list = __get_cpu_var(tasklet_vec).list;
 	__get_cpu_var(tasklet_vec).list = NULL;
@@ -384,7 +420,20 @@ static void tasklet_action(struct softirq_action *a)
 			if (!atomic_read(&t->count)) {
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED, &t->state))
 					BUG();
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+                avm_simple_profiling_log(avm_profile_data_type_tasklet_begin, (unsigned int)t->func, t->data);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+				profileResult = loggerProfile(t->func);
+#endif
 				t->func(t->data);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+                avm_simple_profiling_log(avm_profile_data_type_tasklet_end, (unsigned int)t->func, t->data);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+				if(profileResult == 0)
+			            profileResult = loggerProfile(t->func);
+#endif
 				tasklet_unlock(t);
 				continue;
 			}
@@ -402,6 +451,9 @@ static void tasklet_action(struct softirq_action *a)
 static void tasklet_hi_action(struct softirq_action *a)
 {
 	struct tasklet_struct *list;
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+	int profileResult;
+#endif
 
 	local_irq_disable();
 	list = __get_cpu_var(tasklet_hi_vec).list;
@@ -417,7 +469,21 @@ static void tasklet_hi_action(struct softirq_action *a)
 			if (!atomic_read(&t->count)) {
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED, &t->state))
 					BUG();
+
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+ 				profileResult = loggerProfile(t->func);
+#endif
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+               avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_begin, (unsigned int)t->func, t->data);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				t->func(t->data);
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+ 				if(profileResult == 0)
+ 					profileResult = loggerProfile(t->func);
+#endif
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+                avm_simple_profiling_log(avm_profile_data_type_hi_tasklet_end, (unsigned int)t->func, t->data);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				tasklet_unlock(t);
 				continue;
 			}

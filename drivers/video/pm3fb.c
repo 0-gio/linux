@@ -3510,7 +3510,7 @@ int __init pm3fb_init(void)
 {
 	DTRACE;
 
-	DPRINTK(2, "This is pm3fb.c, CVS version: $Header: /cvsroot/linux/drivers/video/pm3fb.c,v 1.1 2002/02/25 19:11:06 marcelo Exp $");
+	DPRINTK(2, "This is pm3fb.c, CVS version: $Header: /cvshome/linux/linux-2.6.18/drivers/video/pm3fb.c,v 1.1.1.1 2006/10/26 13:22:33 sedara Exp $");
 
 	pm3fb_real_setup(g_options);
 

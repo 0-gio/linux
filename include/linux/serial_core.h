@@ -39,7 +39,10 @@
 #define PORT_RSA	13
 #define PORT_NS16550A	14
 #define PORT_XSCALE	15
-#define PORT_MAX_8250	15	/* max port ID */
+#define PORT_OHIO   16	/*--- mosty like 16550A ---*/
+#define PORT_UR8   17	/*--- mosty like 16550A ---*/
+#define PORT_DAVINCI   18	/*--- mosty like 16550A ---*/
+#define PORT_MAX_8250	18	/* max port ID */
 
 /*
  * ARM specific type numbers.  These are not currently guaranteed

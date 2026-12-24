@@ -189,10 +189,18 @@ NESTED(kernel_entry, 16, sp)			# kernel entry point
 
 	MTC0		zero, CP0_CONTEXT	# clear context register
 	PTR_LA		$28, init_thread_union
-	PTR_LI		sp, _THREAD_SIZE - 32
-	PTR_ADDU	sp, $28
+	PTR_ADDIU	sp, $28, _THREAD_SIZE - 32
 	set_saved_sp	sp, t0, t1
 	PTR_SUBU	sp, 4 * SZREG		# init stack pointer
+
+###################### Notwendig fuer GDB
+    li  t0, 0x800002f0
+    la  t1, swapper_pg_dir
+    sw  t1, 0(t0)
+    addiu t0, 4
+    la  t1, pgd_current
+    sw  t1, 0(t0)
+###################### Notwendig fuer GDB
 
 	j		start_kernel
 	END(kernel_entry)

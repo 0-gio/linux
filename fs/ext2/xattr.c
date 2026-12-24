@@ -206,8 +206,9 @@ bad_block:	ext2_error(inode->i_sb, "ext2_xattr_get",
 			goto bad_block;
 		entry = next;
 	}
-	if (ext2_xattr_cache_insert(bh))
+	if (ext2_xattr_cache_insert(bh)) {
 		ea_idebug(inode, "cache insert failed");
+    }
 	error = -ENODATA;
 	goto cleanup;
 found:
@@ -219,8 +220,9 @@ found:
 	    le16_to_cpu(entry->e_value_offs) + size > inode->i_sb->s_blocksize)
 		goto bad_block;
 
-	if (ext2_xattr_cache_insert(bh))
+	if (ext2_xattr_cache_insert(bh)) {
 		ea_idebug(inode, "cache insert failed");
+    }
 	if (buffer) {
 		error = -ERANGE;
 		if (size > buffer_size)
@@ -290,8 +292,9 @@ bad_block:	ext2_error(inode->i_sb, "ext2_xattr_list",
 			goto bad_block;
 		entry = next;
 	}
-	if (ext2_xattr_cache_insert(bh))
+	if (ext2_xattr_cache_insert(bh)) {
 		ea_idebug(inode, "cache insert failed");
+    }
 
 	/* list the attribute names */
 	for (entry = FIRST_ENTRY(bh); !IS_LAST_ENTRY(entry);

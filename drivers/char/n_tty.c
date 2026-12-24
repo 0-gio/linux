@@ -1545,21 +1545,21 @@ static unsigned int normal_poll(struct tty_struct * tty, struct file * file, pol
 }
 
 struct tty_ldisc tty_ldisc_N_TTY = {
-	TTY_LDISC_MAGIC,	/* magic */
-	"n_tty",		/* name */
-	0,			/* num */
-	0,			/* flags */
-	n_tty_open,		/* open */
-	n_tty_close,		/* close */
-	n_tty_flush_buffer,	/* flush_buffer */
-	n_tty_chars_in_buffer,	/* chars_in_buffer */
-	read_chan,		/* read */
-	write_chan,		/* write */
-	n_tty_ioctl,		/* ioctl */
-	n_tty_set_termios,	/* set_termios */
-	normal_poll,		/* poll */
-	NULL,			/* hangup */
-	n_tty_receive_buf,	/* receive_buf */
-	n_tty_write_wakeup	/* write_wakeup */
+	.magic              = TTY_LDISC_MAGIC,	/* magic */
+	.name               = "n_tty",		/* name */
+	.num                = 0,			/* num */
+	.flags              = 0,			/* flags */
+	.open               = n_tty_open,		/* open */
+	.close              = n_tty_close,		/* close */
+	.flush_buffer       = n_tty_flush_buffer,	/* flush_buffer */
+	.chars_in_buffer    = n_tty_chars_in_buffer,	/* chars_in_buffer */
+	.read               = read_chan,		/* read */
+	.write              = write_chan,		/* write */
+	.ioctl              = n_tty_ioctl,		/* ioctl */
+	.set_termios        = n_tty_set_termios,	/* set_termios */
+	.poll               = normal_poll,		/* poll */
+	.hangup             = NULL,			/* hangup */
+	.receive_buf        = n_tty_receive_buf,	/* receive_buf */
+	.write_wakeup       = n_tty_write_wakeup	/* write_wakeup */
 };
 

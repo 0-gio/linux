@@ -186,7 +186,7 @@ config VIDEO_KS0127
 
 config VIDEO_SAA7110
 	tristate "Philips SAA7110 video decoder"
-	depends on VIDEO_V4L1 && I2C
+	depends on VIDEO_V4L1
 	---help---
 	  Support for the Philips SAA7110 video decoders.
 
@@ -755,5 +755,7 @@ source "drivers/media/video/zc0301/Kconfig"
 source "drivers/media/video/pwc/Kconfig"
 
 endmenu # V4L USB devices
+
+source drivers/media/video/omap/Kconfig
 
 endmenu

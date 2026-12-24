@@ -133,6 +133,17 @@ MODULE_PARM_DESC (park, "park setting; 1-3 back-to-back async packets");
 #include "ehci.h"
 #include "ehci-dbg.c"
 
+/* ADI's VOX160 USB host controller do not interface with PCI bus */
+#ifdef CONFIG_FUSIV_VX160
+#undef  CONFIG_PCI
+#endif
+
+/* Ikanos's IKF68XX USB host controller do not interface with PCI bus */
+#ifdef CONFIG_FUSIV_VX180
+#undef  CONFIG_PCI
+#endif
+
+
 /*-------------------------------------------------------------------------*/
 
 /*
@@ -491,11 +502,14 @@ static int ehci_run (struct usb_hcd *hcd)
 	u32			temp;
 	u32			hcc_params;
 
+#if !defined(CONFIG_MACH_ADI_FUSIV) && !defined(CONFIG_MACH_IKAN_MIPS)
 	/* EHCI spec section 4.1 */
 	if ((retval = ehci_reset(ehci)) != 0) {
 		ehci_mem_cleanup(ehci);
 		return retval;
 	}
+#endif /*--- #if !defined(CONFIG_MACH_ADI_FUSIV) && !defined(CONFIG_MACH_IKAN_MIPS) ---*/
+
 	writel(ehci->periodic_dma, &ehci->regs->frame_list);
 	writel((u32)ehci->async->qh_dma, &ehci->regs->async_next);
 
@@ -894,6 +908,17 @@ MODULE_LICENSE ("GPL");
 #include "ehci-au1xxx.c"
 #define	PLATFORM_DRIVER		ehci_hcd_au1xxx_driver
 #endif
+
+#ifdef CONFIG_FUSIV_VX160
+#include "ehci-vox160.c"
+#define	PLATFORM_DRIVER	        ehci_hcd_vox160_driver	
+#endif
+
+#ifdef CONFIG_FUSIV_VX180
+#include "ehci-ikf68xx.c"
+#define	PLATFORM_DRIVER	        ehci_hcd_ikf68xx_driver	
+#endif
+
 
 #if !defined(PCI_DRIVER) && !defined(PLATFORM_DRIVER)
 #error "missing bus glue for ehci-hcd"

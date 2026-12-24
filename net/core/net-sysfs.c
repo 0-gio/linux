@@ -238,7 +238,7 @@ static struct class_device_attribute net_class_attributes[] = {
 	__ATTR(tx_queue_len, S_IRUGO | S_IWUSR, show_tx_queue_len,
 	       store_tx_queue_len),
 	__ATTR(weight, S_IRUGO | S_IWUSR, show_weight, store_weight),
-	{}
+	{ {0, 0, 0} , 0, 0 }
 };
 
 /* Show a given an attribute in the statistics group */

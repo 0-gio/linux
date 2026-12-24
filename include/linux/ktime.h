@@ -264,6 +264,7 @@ static inline u64 ktime_to_ns(const ktime_t kt)
 #define KTIME_REALTIME_RES	(ktime_t){ .tv64 = TICK_NSEC }
 #define KTIME_MONOTONIC_RES	(ktime_t){ .tv64 = TICK_NSEC }
 
+extern ktime_t ktime_get(void);
 /* Get the monotonic time in timespec format: */
 extern void ktime_get_ts(struct timespec *ts);
 

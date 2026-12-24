@@ -132,7 +132,12 @@
 #ifdef CONFIG_MIPS_UNCACHED
 #define PAGE_CACHABLE_DEFAULT	_CACHE_UNCACHED
 #elif defined(CONFIG_DMA_NONCOHERENT)
+#ifdef CONFIG_FUSIV_VX180_WRITE_THRU
+/* This is to enable cache write thru mode */
+#define PAGE_CACHABLE_DEFAULT   0
+#else
 #define PAGE_CACHABLE_DEFAULT	_CACHE_CACHABLE_NONCOHERENT
+#endif
 #elif defined(CONFIG_CPU_RM9000)
 #define PAGE_CACHABLE_DEFAULT	_CACHE_CWB
 #else
@@ -144,5 +149,7 @@
 #else
 #define CONF_CM_DEFAULT		(PAGE_CACHABLE_DEFAULT >> 9)
 #endif
-
+#if defined(CONFIG_CPU_R3000)
+#define _CACHE_CACHABLE_COW         (1<<11)
+#endif
 #endif /* _ASM_PGTABLE_BITS_H */

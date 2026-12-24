@@ -225,6 +225,8 @@ static inline void dst_set_expires(struct dst_entry *dst, int timeout)
 /* Output packet to network from transport.  */
 static inline int dst_output(struct sk_buff *skb)
 {
+	skb_trace(skb, 17);
+
 	return skb->dst->output(skb);
 }
 
@@ -232,6 +234,8 @@ static inline int dst_output(struct sk_buff *skb)
 static inline int dst_input(struct sk_buff *skb)
 {
 	int err;
+
+	skb_trace(skb, 16);
 
 	for (;;) {
 		err = skb->dst->input(skb);

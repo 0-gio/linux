@@ -142,6 +142,16 @@ static void ohci_stop (struct usb_hcd *hcd);
 #include "ohci-mem.c"
 #include "ohci-q.c"
 
+/* ADI's VOX160 USB host controller do not interface with PCI bus */
+#ifdef CONFIG_FUSIV_VX160
+#undef  CONFIG_PCI
+#endif
+
+/* Ikanos's iIKF68XX USB host controller do not interface with PCI bus */
+#ifdef CONFIG_FUSIV_VX180
+#undef  CONFIG_PCI
+#endif
+
 
 /*
  * On architectures with edge-triggered interrupts we must never return
@@ -715,6 +725,13 @@ static irqreturn_t ohci_irq (struct usb_hcd *hcd)
 		return IRQ_NOTMINE;
 	}
 
+	if (ints & OHCI_INTR_RHSC) {
+		ohci_vdbg (ohci, "rhsc\n");
+		ohci->next_statechange = jiffies + STATECHANGE_DELAY;
+		ohci_writel (ohci, OHCI_INTR_RHSC, &regs->intrstatus);
+		usb_hcd_poll_rh_status(hcd);
+	}
+
 	if (ints & OHCI_INTR_UE) {
 		disable (ohci);
 		ohci_err (ohci, "OHCI Unrecoverable Error, disabled\n");
@@ -724,21 +741,9 @@ static irqreturn_t ohci_irq (struct usb_hcd *hcd)
 		ohci_usb_reset (ohci);
 	}
 
-	if (ints & OHCI_INTR_RHSC) {
-		ohci_vdbg(ohci, "rhsc\n");
-		ohci->next_statechange = jiffies + STATECHANGE_DELAY;
-		ohci_writel(ohci, OHCI_INTR_RD | OHCI_INTR_RHSC,
-				&regs->intrstatus);
-		usb_hcd_poll_rh_status(hcd);
-	}
-
-	/* For connect and disconnect events, we expect the controller
-	 * to turn on RHSC along with RD.  But for remote wakeup events
-	 * this might not happen.
-	 */
-	else if (ints & OHCI_INTR_RD) {
-		ohci_vdbg(ohci, "resume detect\n");
-		ohci_writel(ohci, OHCI_INTR_RD, &regs->intrstatus);
+	if (ints & OHCI_INTR_RD) {
+		ohci_vdbg (ohci, "resume detect\n");
+		ohci_writel (ohci, OHCI_INTR_RD, &regs->intrstatus);
 		hcd->poll_rh = 1;
 		if (ohci->autostop) {
 			spin_lock (&ohci->lock);
@@ -943,6 +948,15 @@ MODULE_LICENSE ("GPL");
 #include "ohci-pnx4008.c"
 #endif
 
+#ifdef CONFIG_FUSIV_VX160
+#include "ohci-vox160.c"
+#endif
+
+#ifdef CONFIG_FUSIV_VX180
+#include "ohci-ikf68xx.c"
+#endif
+
+
 #if !(defined(CONFIG_PCI) \
       || defined(CONFIG_SA1111) \
       || defined(CONFIG_ARCH_S3C2410) \
@@ -955,6 +969,8 @@ MODULE_LICENSE ("GPL");
       || defined (CONFIG_ARCH_AT91RM9200) \
       || defined (CONFIG_ARCH_AT91SAM9261) \
       || defined (CONFIG_ARCH_PNX4008) \
+      || defined (CONFIG_FUSIV_VX160) \
+      || defined (CONFIG_FUSIV_VX180) \
 	)
 #error "missing bus glue for ohci-hcd"
 #endif

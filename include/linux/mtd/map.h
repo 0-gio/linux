@@ -412,6 +412,11 @@ static inline void inline_map_copy_to(struct map_info *map, unsigned long to, co
 	memcpy_toio(map->virt + to, from, len);
 }
 
+#ifdef CONFIG_MTD_PAGEDMAP
+extern void paged_map_init(struct map_info *);
+extern void paged_map_exit(struct map_info *);
+#endif /*--- #ifdef CONFIG_MTD_PAGEDMAP ---*/
+
 #ifdef CONFIG_MTD_COMPLEX_MAPPINGS
 #define map_read(map, ofs) (map)->read(map, ofs)
 #define map_copy_from(map, to, from, len) (map)->copy_from(map, to, from, len)

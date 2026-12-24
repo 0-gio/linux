@@ -113,6 +113,13 @@
 #define gadget_is_mpc8272(g)	0
 #endif
 
+#ifdef CONFIG_USB_GADGET_VOX160
+#define gadget_is_vox160(g)     !strcmp("vox160-udc", (g)->name)
+#else
+#define gadget_is_vox160(g)     0
+#endif
+
+
 // CONFIG_USB_GADGET_SX2
 // CONFIG_USB_GADGET_AU1X00
 // ...
@@ -169,5 +176,7 @@ static inline int usb_gadget_controller_number(struct usb_gadget *gadget)
 		return 0x16;
 	else if (gadget_is_mpc8272(gadget))
 		return 0x17;
+	else if (gadget_is_vox160(gadget))
+		return 0x18;
 	return -ENOENT;
 }

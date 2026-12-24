@@ -78,13 +78,13 @@ static inline void print_symbol(const char *fmt, unsigned long addr)
 #ifndef CONFIG_64BIT
 #define print_ip_sym(ip)		\
 do {					\
-	printk("[<%08lx>]", ip);	\
+	__printk(KERN_ERR "[<%08lx>]", ip);	\
 	print_symbol(" %s\n", ip);	\
 } while(0)
 #else
 #define print_ip_sym(ip)		\
 do {					\
-	printk("[<%016lx>]", ip);	\
+	__printk(KERN_ERR "[<%016lx>]", ip);	\
 	print_symbol(" %s\n", ip);	\
 } while(0)
 #endif

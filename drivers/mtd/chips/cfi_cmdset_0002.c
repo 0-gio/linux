@@ -643,7 +643,7 @@ static void __xipram xip_enable(struct map_info *map, struct flchip *chip,
 	struct cfi_private *cfi = map->fldrv_priv;
 
 	if (chip->state != FL_POINT && chip->state != FL_READY) {
-		map_write(map, CMD(0xf0), adr);
+		map_write(map, CMD(0xF0), adr);
 		chip->state = FL_READY;
 	}
 	(void) map_read(map, adr);
@@ -710,7 +710,7 @@ static void __xipram xip_udelay(struct map_info *map, struct flchip *chip,
 				break;
 			chip->state = FL_XIP_WHILE_ERASING;
 			chip->erase_suspended = 1;
-			map_write(map, CMD(0xf0), adr);
+			map_write(map, CMD(0xF0), adr);
 			(void) map_read(map, adr);
 			asm volatile (".rep 8; nop; .endr");
 			local_irq_enable();
@@ -828,7 +828,7 @@ static inline int do_read_onechip(struct map_info *map, struct flchip *chip, lof
 	}
 
 	if (chip->state != FL_POINT && chip->state != FL_READY) {
-		map_write(map, CMD(0xf0), cmd_addr);
+		map_write(map, CMD(0xF0), cmd_addr);
 		chip->state = FL_READY;
 	}
 

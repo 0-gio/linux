@@ -72,6 +72,9 @@ struct buffer_head {
 	struct address_space *b_assoc_map;	/* mapping this buffer is
 						   associated with */
 	atomic_t b_count;		/* users using this buffer_head */
+#if defined(CONFIG_SQUASHFS_CRYPT)
+    unsigned int squashfs_flags;
+#endif /*--- #if defined(CONFIG_SQUASHFS_CRYPT) ---*/
 };
 
 /*

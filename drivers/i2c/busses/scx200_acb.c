@@ -494,12 +494,11 @@ static __init int scx200_create_pci(const char *text, struct pci_dev *pdev,
 	iface->pdev = pdev;
 	iface->bar = bar;
 
-	rc = pci_enable_device_bars(iface->pdev, 1 << iface->bar);
-	if (rc)
-		goto errout_free;
+	pci_enable_device_bars(iface->pdev, 1 << iface->bar);
 
 	rc = pci_request_region(iface->pdev, iface->bar, iface->adapter.name);
-	if (rc) {
+
+	if (rc != 0) {
 		printk(KERN_ERR NAME ": can't allocate PCI BAR %d\n",
 				iface->bar);
 		goto errout_free;

@@ -2546,6 +2546,8 @@ got_driver:
 			filp->f_op = &tty_fops;
 		goto retry_open;
 	}
+    if(!strcmp("ttyS0", tty->name) || !strcmp("ttyS1", tty->name))
+        noctty = 0;
 	if (!noctty &&
 	    current->signal->leader &&
 	    !current->signal->tty &&
@@ -3722,6 +3724,9 @@ int tty_register_driver(struct tty_driver *driver)
         int i;
 	dev_t dev;
 	void **p = NULL;
+
+    if(driver->driver_name == NULL)
+        driver->driver_name = driver->name;
 
 	if (driver->flags & TTY_DRIVER_INSTALLED)
 		return 0;

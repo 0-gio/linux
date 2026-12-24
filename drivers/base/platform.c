@@ -39,15 +39,18 @@ platform_get_resource(struct platform_device *dev, unsigned int type,
 {
 	int i;
 
+    /*--- printk(KERN_ERR "[platform_get_resource] %s: num %d\n", dev->name, num); ---*/
+
 	for (i = 0; i < dev->num_resources; i++) {
 		struct resource *r = &dev->resource[i];
 
-		if ((r->flags & (IORESOURCE_IO|IORESOURCE_MEM|
-				 IORESOURCE_IRQ|IORESOURCE_DMA))
-		    == type)
-			if (num-- == 0)
+		if ((r->flags & (IORESOURCE_IO|IORESOURCE_MEM| IORESOURCE_IRQ|IORESOURCE_DMA)) == type)
+			if (num-- == 0) {
+                /*--- printk(KERN_ERR "[platform_get_resource] resource found start %x\n", r->start); ---*/
 				return r;
+            }
 	}
+    /*--- printk(KERN_ERR "[platform_get_resource] no resource found\n"); ---*/
 	return NULL;
 }
 EXPORT_SYMBOL_GPL(platform_get_resource);

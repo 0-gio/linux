@@ -40,11 +40,17 @@
 #include <asm/div64.h>
 #include <asm/timex.h>
 #include <asm/io.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#include <linux/avm_profile.h>
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 u64 jiffies_64 __cacheline_aligned_in_smp = INITIAL_JIFFIES;
 
 EXPORT_SYMBOL(jiffies_64);
 
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+#include "../../fusiv_src/kernel/profiler/perftimer.h"
+#endif
 /*
  * per-CPU timer vector definitions:
  */
@@ -442,7 +448,13 @@ static inline void __run_timers(tvec_base_t *base)
 			spin_unlock_irq(&base->lock);
 			{
 				int preempt_count = preempt_count();
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+                avm_simple_profiling_log(avm_profile_data_type_timer_begin, (unsigned int)fn, 0);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				fn(data);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+                avm_simple_profiling_log(avm_profile_data_type_timer_end, (unsigned int)fn, 0);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 				if (preempt_count != preempt_count()) {
 					printk(KERN_WARNING "huh, entered %p "
 					       "with preempt_count %08x, exited"
@@ -1032,10 +1044,20 @@ EXPORT_SYMBOL(xtime_lock);
 static void run_timer_softirq(struct softirq_action *h)
 {
 	tvec_base_t *base = __get_cpu_var(tvec_bases);
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+    int profileResult;
+    profileResult = loggerProfile(run_timer_softirq);
+#endif
 
  	hrtimer_run_queues();
 	if (time_after_eq(jiffies, base->timer_jiffies))
 		__run_timers(base);
+
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+    if(profileResult == 0)
+        profileResult = loggerProfile(run_timer_softirq);
+#endif
+
 }
 
 /*
@@ -1476,6 +1498,7 @@ void __init init_timers(void)
 	register_cpu_notifier(&timers_nb);
 	open_softirq(TIMER_SOFTIRQ, run_timer_softirq, NULL);
 }
+
 
 #ifdef CONFIG_TIME_INTERPOLATION
 

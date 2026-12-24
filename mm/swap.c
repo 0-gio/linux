@@ -174,8 +174,8 @@ EXPORT_SYMBOL(mark_page_accessed);
  * lru_cache_add: add a page to the page lists
  * @page: the page to add
  */
-static DEFINE_PER_CPU(struct pagevec, lru_add_pvecs) = { 0, };
-static DEFINE_PER_CPU(struct pagevec, lru_add_active_pvecs) = { 0, };
+static DEFINE_PER_CPU(struct pagevec, lru_add_pvecs) = { .nr = 0, };
+static DEFINE_PER_CPU(struct pagevec, lru_add_active_pvecs) = { .nr = 0, };
 
 void fastcall lru_cache_add(struct page *page)
 {

@@ -354,8 +354,9 @@ static int nfs_show_stats(struct seq_file *m, struct vfsmount *mnt)
 	int i, cpu;
 	struct nfs_server *nfss = NFS_SB(mnt->mnt_sb);
 	struct rpc_auth *auth = nfss->client->cl_auth;
-	struct nfs_iostats totals = { };
+	struct nfs_iostats totals;
 
+    memset(&totals, 0, sizeof(struct nfs_iostats));
 	seq_printf(m, "statvers=%s", NFS_IOSTAT_VERS);
 
 	/*

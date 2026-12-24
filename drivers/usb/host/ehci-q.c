@@ -966,8 +966,14 @@ static void end_unlink_async (struct ehci_hcd *ehci)
 {
 	struct ehci_qh		*qh = ehci->reclaim;
 	struct ehci_qh		*next;
+	int temp;
 
 	timer_action_done (ehci, TIMER_IAA_WATCHDOG);
+
+	#ifdef CONFIG_FUSIV_VX160
+        if((temp = readl (&ehci->regs->async_next)) == qh->qh_dma)
+                writel ((u32)ehci->async->qh_dma, &ehci->regs->async_next);
+	#endif
 
 	// qh->hw_next = cpu_to_le32 (qh->qh_dma);
 	qh->qh_state = QH_STATE_IDLE;

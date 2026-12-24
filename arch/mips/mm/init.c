@@ -333,6 +333,10 @@ void __init paging_init(void)
 	low = max_low_pfn;
 	high = highend_pfn;
 
+#ifdef VX180A
+#define CONFIG_ISA
+#endif
+
 #ifdef CONFIG_ISA
 	if (low < max_dma)
 		zones_size[ZONE_DMA] = low;

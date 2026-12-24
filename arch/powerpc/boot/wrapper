@@ -179,11 +179,11 @@ if [ -z "$cacheit" ]; then
 fi
 
 if [ -n "$initrd" ]; then
-    addsec $tmp "$initrd" $isection
+    addsec $tmp "$initrd" initrd
 fi
 
 if [ -n "$dtb" ]; then
-    addsec $tmp "$dtb" .kernel:dtb
+    addsec $tmp "$dtb" dtb
 fi
 
 if [ "$platform" != "miboot" ]; then

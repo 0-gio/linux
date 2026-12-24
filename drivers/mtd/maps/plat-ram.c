@@ -190,7 +190,11 @@ static int platram_probe(struct platform_device *pdev)
 
 	/* remap the memory area */
 
+#if defined (CONFIG_MIPS)
 	info->map.virt = ioremap(res->start, info->map.size);
+#else
+	info->map.virt = ioremap_read_only(res->start, info->map.size);
+#endif
 	dev_dbg(&pdev->dev, "virt %p, %lu bytes\n", info->map.virt, info->map.size);
 
 	if (info->map.virt == NULL) {
@@ -198,6 +202,8 @@ static int platram_probe(struct platform_device *pdev)
 		err = -EIO;
 		goto exit_free;
 	}
+
+    printk("[simple_map_init] bankwidth %u\n", info->map.bankwidth);
 
 	simple_map_init(&info->map);
 

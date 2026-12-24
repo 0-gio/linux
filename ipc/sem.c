@@ -83,6 +83,7 @@
 #include <linux/seq_file.h>
 #include <linux/mutex.h>
 #include <linux/nsproxy.h>
+#include <linux/grsecurity.h>
 
 #include <asm/uaccess.h>
 #include "util.h"
@@ -161,7 +162,6 @@ void sem_exit_ns(struct ipc_namespace *ns)
 	}
 	mutex_unlock(&sem_ids(ns).mutex);
 
-	ipc_fini_ids(ns->ids[IPC_SEM_IDS]);
 	kfree(ns->ids[IPC_SEM_IDS]);
 	ns->ids[IPC_SEM_IDS] = NULL;
 }
@@ -296,6 +296,9 @@ asmlinkage long sys_semget (key_t key, int nsems, int semflg)
 	}
 
 	mutex_unlock(&sem_ids(ns).mutex);
+
+	gr_log_semget(err, semflg);
+
 	return err;
 }
 
@@ -897,6 +900,7 @@ static int semctl_down(struct ipc_namespace *ns, int semid, int semnum,
 
 	switch(cmd){
 	case IPC_RMID:
+		gr_log_semrm(ipcp->uid, ipcp->cuid);
 		freeary(ns, sma, semid);
 		err = 0;
 		break;
