@@ -96,6 +96,8 @@ obj-$(CONFIG_GPIO_VR41XX)	+= vr41xx_giu.o
 obj-$(CONFIG_GPIO_TB0219)	+= tb0219.o
 obj-$(CONFIG_TELCLOCK)		+= tlclk.o
 
+obj-$(CONFIG_AVM_NET_TRACE)	+= avm_net_trace/
+obj-$(CONFIG_TFFS)      += tffs-2.0/
 obj-$(CONFIG_MWAVE)		+= mwave/
 obj-$(CONFIG_AGP)		+= agp/
 obj-$(CONFIG_PCMCIA)		+= pcmcia/
@@ -103,6 +105,14 @@ obj-$(CONFIG_IPMI_HANDLER)	+= ipmi/
 
 obj-$(CONFIG_HANGCHECK_TIMER)	+= hangcheck-timer.o
 obj-$(CONFIG_TCG_TPM)		+= tpm/
+
+obj-$(CONFIG_AVM_FLASH_UPDATE)	+= flash_update/
+obj-$(CONFIG_AVM_PIGLET_NOEMIF)    += Piglet_noemif/
+obj-$(CONFIG_AVM_DECT_IO)    += dect_io/
+obj-$(CONFIG_AVM_SAMMEL)    += avm_new/
+obj-$(CONFIG_AVM_POWER)     += avm_power/
+obj-$(CONFIG_UBIK2)		    += echo_lib_ubik2/
+obj-$(CONFIG_UBIK2)    += ubik2/
 
 obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
 
@@ -133,3 +143,5 @@ $(obj)/defkeymap.c: $(obj)/%.c: $(src)/%.map
 	rm $@.tmp
 
 endif
+
+include $(TOPDIR)//drivers/char/Makefile.ifx

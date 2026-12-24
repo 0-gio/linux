@@ -1321,7 +1321,25 @@ static int __init setcoherentio(char *str)
 
 __setup("coherentio", setcoherentio);
 #endif
-
+/*--- #define DISPLAY_CACHE_ENTRIES ---*/
+#if defined(DISPLAY_CACHE_ENTRIES)
+#define CACHE_DISPLAY(a) printk("%s waysize: %d, sets: %d, ways: %d, linesz: %d, waybit: %d, flags: %d\n", #a, \
+                                                                    current_cpu_data.a.waysize, \
+                                                                    current_cpu_data.a.sets, \
+                                                                    current_cpu_data.a.ways, \
+                                                                    current_cpu_data.a.linesz, \
+                                                                    current_cpu_data.a.waybit, \
+                                                                    current_cpu_data.a.flags \
+                            );
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void display_cache_value(void) {
+    CACHE_DISPLAY(scache);
+    CACHE_DISPLAY(icache);
+    CACHE_DISPLAY(dcache);
+    CACHE_DISPLAY(tcache);
+}
+#endif/*--- #if defined(DISPLAY_CACHE_ENTRIES) ---*/
 void __cpuinit r4k_cache_init(void)
 {
 	extern void build_clear_page(void);
@@ -1329,6 +1347,14 @@ void __cpuinit r4k_cache_init(void)
 	extern char __weak except_vec2_generic;
 	extern char __weak except_vec2_sb1;
 	struct cpuinfo_mips *c = &current_cpu_data;
+
+    /*--------------------------------------------------------------------------------------*\
+     * ENABLE for write back allocate
+    \*--------------------------------------------------------------------------------------*/
+#ifdef CONFIG_VR9
+	_page_cachable_default = _CACHE_CACHABLE_NONCOHERENT;
+	change_c0_config(CONF_CM_CMASK, _page_cachable_default >> _CACHE_SHIFT);
+#endif /*--- #ifdef CONFIG_VR9 ---*/
 
 	switch (c->cputype) {
 	case CPU_SB1:
@@ -1400,4 +1426,7 @@ void __cpuinit r4k_cache_init(void)
 	local_r4k___flush_cache_all(NULL);
 #endif
 	coherency_setup();
+#if defined(DISPLAY_CACHE_ENTRIES)
+    display_cache_value();
+#endif/*--- #if defined(DISPLAY_CACHE_ENTRIES) ---*/
 }
