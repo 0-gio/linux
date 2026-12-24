@@ -191,7 +191,7 @@ static void watchdog_smp_panic(int cpu, u64 tb)
 	 * before anything actually goes out to console.
 	 */
 	if (sysctl_hardlockup_all_cpu_backtrace)
-		trigger_allbutself_cpu_backtrace();
+		trigger_allbutcpu_cpu_backtrace(cpu);
 
 	if (hardlockup_panic)
 		nmi_panic(NULL, "Hard LOCKUP");
@@ -316,7 +316,7 @@ void soft_nmi_interrupt(struct pt_regs *regs)
 		wd_smp_unlock(&flags);
 
 		if (sysctl_hardlockup_all_cpu_backtrace)
-			trigger_allbutself_cpu_backtrace();
+			trigger_allbutcpu_cpu_backtrace(cpu);
 
 		if (hardlockup_panic)
 			nmi_panic(regs, "Hard LOCKUP");

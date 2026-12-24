@@ -40,6 +40,7 @@
 #include <net/addrconf.h>
 
 #include <trace/events/neigh.h>
+#include "ecnt_net_core.h"
 
 #define DEBUG
 #define NEIGH_DEBUG 1
@@ -3606,35 +3607,52 @@ static struct neigh_sysctl_table {
 		NEIGH_SYSCTL_UNRES_QLEN_REUSED_ENTRY(QUEUE_LEN, QUEUE_LEN_BYTES, "unres_qlen"),
 		NEIGH_SYSCTL_MS_JIFFIES_REUSED_ENTRY(RETRANS_TIME_MS, RETRANS_TIME, "retrans_time_ms"),
 		NEIGH_SYSCTL_MS_JIFFIES_REUSED_ENTRY(BASE_REACHABLE_TIME_MS, BASE_REACHABLE_TIME, "base_reachable_time_ms"),
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT)
+		[NEIGH_VAR_DEFAULT_ROUTE] = {
+			.procname = "default_route",
+			.maxlen = 64,
+			.mode = 0644,
+			.proc_handler = proc_dostring,
+		},
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_CEROUTER)
+		[NEIGH_VAR_RA_FLAGS] = {
+			.procname = "ra_flags",
+			.maxlen = sizeof(int),
+			.mode = 0644,
+			.proc_handler = proc_dointvec,
+		},
+#endif
+
 		[NEIGH_VAR_GC_INTERVAL] = {
-			.procname	= "gc_interval",
-			.maxlen		= sizeof(int),
-			.mode		= 0644,
-			.proc_handler	= proc_dointvec_jiffies,
+			.procname = "gc_interval",
+			.maxlen = sizeof(int),
+			.mode = 0644,
+			.proc_handler = proc_dointvec_jiffies,
 		},
 		[NEIGH_VAR_GC_THRESH1] = {
-			.procname	= "gc_thresh1",
-			.maxlen		= sizeof(int),
-			.mode		= 0644,
-			.extra1		= SYSCTL_ZERO,
-			.extra2		= SYSCTL_INT_MAX,
-			.proc_handler	= proc_dointvec_minmax,
+			.procname = "gc_thresh1",
+			.maxlen = sizeof(int),
+			.mode = 0644,
+			.extra1 = SYSCTL_ZERO,
+			.extra2 = SYSCTL_INT_MAX,
+			.proc_handler = proc_dointvec_minmax,
 		},
 		[NEIGH_VAR_GC_THRESH2] = {
-			.procname	= "gc_thresh2",
-			.maxlen		= sizeof(int),
-			.mode		= 0644,
-			.extra1		= SYSCTL_ZERO,
-			.extra2		= SYSCTL_INT_MAX,
-			.proc_handler	= proc_dointvec_minmax,
+			.procname = "gc_thresh2",
+			.maxlen = sizeof(int),
+			.mode = 0644,
+			.extra1 = SYSCTL_ZERO,
+			.extra2 = SYSCTL_INT_MAX,
+			.proc_handler = proc_dointvec_minmax,
 		},
 		[NEIGH_VAR_GC_THRESH3] = {
-			.procname	= "gc_thresh3",
-			.maxlen		= sizeof(int),
-			.mode		= 0644,
-			.extra1		= SYSCTL_ZERO,
-			.extra2		= SYSCTL_INT_MAX,
-			.proc_handler	= proc_dointvec_minmax,
+			.procname = "gc_thresh3",
+			.maxlen = sizeof(int),
+			.mode = 0644,
+			.extra1 = SYSCTL_ZERO,
+			.extra2 = SYSCTL_INT_MAX,
+			.proc_handler = proc_dointvec_minmax,
 		},
 		{},
 	},
@@ -3672,6 +3690,8 @@ int neigh_sysctl_register(struct net_device *dev, struct neigh_parms *p,
 		t->neigh_vars[NEIGH_VAR_GC_THRESH2].data = &tbl->gc_thresh2;
 		t->neigh_vars[NEIGH_VAR_GC_THRESH3].data = &tbl->gc_thresh3;
 	}
+
+	ecnt_neighbour_sysctl_register_inline_hook(t->neigh_vars, p, dev);
 
 	if (handler) {
 		/* RetransTime */

@@ -640,4 +640,17 @@ static inline int uart_handle_break(struct uart_port *port)
 					 !((cflag) & CLOCAL))
 
 void uart_get_rs485_mode(struct device *dev, struct serial_rs485 *rs485conf);
+
+/* for Piglet - serial_core.c */
+#if IS_ENABLED(CONFIG_AVM_TTY_POLLING)
+struct polling_tty_port;
+
+struct polling_tty_port *avm_tty_poll_acquire(const char *ttyname);
+int  avm_tty_poll_configure(struct polling_tty_port *pport, int baud,
+			    int parity, int bits, int flow);
+void avm_tty_poll_release(struct polling_tty_port *pport);
+int  avm_tty_poll_get_char(struct polling_tty_port *pport);
+void avm_tty_poll_put_char(struct polling_tty_port *pport, unsigned char c);
+#endif
+
 #endif /* LINUX_SERIAL_CORE_H */

@@ -53,6 +53,11 @@
 #include <linux/seq_file.h>
 #include <trace/events/skb.h>
 #include "udp_impl.h"
+#include "ecnt_net_ipv6.h"
+
+#include <avm/pa/avm_pa.h>
+
+#include <ecnt_hook/ecnt_hook_net.h>
 
 static void udpv6_destruct_sock(struct sock *sk)
 {
@@ -383,6 +388,8 @@ try_again:
 	if (np->rxopt.all)
 		ip6_datagram_recv_common_ctl(sk, msg, skb);
 
+	ecnt_udpv6_recvmsg_inline_hook(msg, sk, skb, inet, is_udp4);
+
 	if (is_udp4) {
 		if (inet->cmsg_flags)
 			ip_cmsg_recv_offset(msg, sk, skb,
@@ -617,10 +624,13 @@ static __inline__ int udpv6_err(struct sk_buff *skb,
 static int udpv6_queue_rcv_one_skb(struct sock *sk, struct sk_buff *skb)
 {
 	struct udp_sock *up = udp_sk(sk);
+	struct net *net = dev_net(skb->dev);
 	int is_udplite = IS_UDPLITE(sk);
 
 	if (!xfrm6_policy_check(sk, XFRM_POLICY_IN, skb))
 		goto drop;
+
+	avm_pa_add_local_session(AVM_PA_NET_IP6_DEVINFO(net), skb, sk);
 
 	if (static_branch_unlikely(&udpv6_encap_needed_key) && up->encap_type) {
 		int (*encap_rcv)(struct sock *sk, struct sk_buff *skb);
@@ -896,6 +906,9 @@ int __udp6_lib_rcv(struct sk_buff *skb, struct udp_table *udptable,
 	if (udp6_csum_init(skb, uh, proto))
 		goto csum_error;
 
+	if (ecnt_udp6_lib_rcv_inline_hook(skb, uh, proto) == ECNT_RETURN_DROP)
+		goto discard;
+
 	/* Check if the socket is already available, e.g. due to early demux */
 	sk = skb_steal_sock(skb);
 	if (sk) {
@@ -1029,8 +1042,14 @@ void udp_v6_early_demux(struct sk_buff *skb)
 
 INDIRECT_CALLABLE_SCOPE int udpv6_rcv(struct sk_buff *skb)
 {
+	struct net_data_s net_data;
+
+	net_data.pskb = &skb;
+	ECNT_UDPV6_RCV_HOOK(ECNT_NET_UDPV6_RCV, &net_data);
+
 	return __udp6_lib_rcv(skb, &udp_table, IPPROTO_UDP);
 }
+EXPORT_SYMBOL(udpv6_rcv);
 
 /*
  * Throw away all pending data and cancel the corking. Socket is locked.
@@ -1121,6 +1140,7 @@ static int udp_v6_send_skb(struct sk_buff *skb, struct flowi6 *fl6,
 {
 	struct sock *sk = skb->sk;
 	struct udphdr *uh;
+	struct inet_sock *inet = inet_sk(sk);
 	int err = 0;
 	int is_udplite = IS_UDPLITE(sk);
 	__wsum csum = 0;
@@ -1187,6 +1207,7 @@ csum_partial:
 		uh->check = CSUM_MANGLED_0;
 
 send:
+	ecnt_udp_v6_push_pending_frames_inline_hook(inet, sk, skb);
 	err = ip6_send_skb(skb);
 	if (err) {
 		if (err == -ENOBUFS && !inet6_sk(sk)->recverr) {
@@ -1371,6 +1392,8 @@ do_udp_sendmsg:
 		fl6.flowlabel = np->flow_label;
 		connected = true;
 	}
+
+	ecnt_udpv6_sendmsg_inline_hook(&fl6, sk);
 
 	if (!fl6.flowi6_oif)
 		fl6.flowi6_oif = sk->sk_bound_dev_if;

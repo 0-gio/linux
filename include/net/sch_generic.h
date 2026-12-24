@@ -490,8 +490,9 @@ static inline bool lockdep_tcf_proto_is_locked(struct tcf_proto *tp)
 
 static inline void qdisc_cb_private_validate(const struct sk_buff *skb, int sz)
 {
+#ifdef __OPTIMIZE__
 	struct qdisc_skb_cb *qcb;
-
+#endif
 	BUILD_BUG_ON(sizeof(skb->cb) < offsetof(struct qdisc_skb_cb, data) + sz);
 	BUILD_BUG_ON(sizeof(qcb->data) < sz);
 }

@@ -727,6 +727,9 @@ device_initcall(register_warn_debugfs);
  */
 __visible void __stack_chk_fail(void)
 {
+#ifdef CONFIG_STACKPROTECTOR_BUG_ON_FAIL
+	BUG();
+#endif
 	panic("stack-protector: Kernel stack is corrupted in: %pB",
 		__builtin_return_address(0));
 }

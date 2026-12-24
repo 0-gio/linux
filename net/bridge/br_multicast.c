@@ -32,7 +32,10 @@
 #include <net/addrconf.h>
 #endif
 
+#include <avm/pa/avm_pa.h>
+
 #include "br_private.h"
+#include "ecnt_br.h"
 
 static const struct rhashtable_params br_mdb_rht_params = {
 	.head_offset = offsetof(struct net_bridge_mdb_entry, rhnode),
@@ -45,19 +48,36 @@ static void br_multicast_start_querier(struct net_bridge *br,
 				       struct bridge_mcast_own_query *query);
 static void br_multicast_add_router(struct net_bridge *br,
 				    struct net_bridge_port *port);
-static void br_ip4_multicast_leave_group(struct net_bridge *br,
-					 struct net_bridge_port *port,
-					 __be32 group,
-					 __u16 vid,
-					 const unsigned char *src);
+void br_ip4_multicast_leave_group(struct net_bridge *br,
+				  struct net_bridge_port *port,
+				  __be32 group,
+				  __u16 vid,
+				  const unsigned char *src);
 
 static void __del_port_router(struct net_bridge_port *p);
 #if IS_ENABLED(CONFIG_IPV6)
-static void br_ip6_multicast_leave_group(struct net_bridge *br,
-					 struct net_bridge_port *port,
-					 const struct in6_addr *group,
-					 __u16 vid, const unsigned char *src);
+void br_ip6_multicast_leave_group(struct net_bridge *br,
+				  struct net_bridge_port *port,
+				  const struct in6_addr *group,
+				  __u16 vid, const unsigned char *src);
 #endif
+
+static inline int br_ip_equal(const struct br_ip *a, const struct br_ip *b)
+{
+	if (a->proto != b->proto)
+		return 0;
+	if (a->vid != b->vid)
+		return 0;
+	switch (a->proto) {
+	case htons(ETH_P_IP):
+		return a->u.ip4 == b->u.ip4;
+#if IS_ENABLED(CONFIG_IPV6)
+	case htons(ETH_P_IPV6):
+		return ipv6_addr_equal(&a->u.ip6, &b->u.ip6);
+#endif
+	}
+	return 0;
+}
 
 static struct net_bridge_mdb_entry *br_mdb_ip_get_rcu(struct net_bridge *br,
 						      struct br_ip *dst)
@@ -113,10 +133,16 @@ struct net_bridge_mdb_entry *br_mdb_get(struct net_bridge *br,
 {
 	struct br_ip ip;
 
+	if (ecnt_br_get_snooping_state_inline_hook(br, skb->protocol, vid))
+		return NULL;
+
 	if (!br_opt_get(br, BROPT_MULTICAST_ENABLED))
 		return NULL;
 
 	if (BR_INPUT_SKB_CB(skb)->igmp)
+		return NULL;
+
+	if (ECNT_RETURN == ecnt_br_mdb_get_inline_hook(skb))
 		return NULL;
 
 	memset(&ip, 0, sizeof(ip));
@@ -163,8 +189,8 @@ out:
 	spin_unlock(&br->multicast_lock);
 }
 
-static void br_multicast_del_pg(struct net_bridge *br,
-				struct net_bridge_port_group *pg)
+void br_multicast_del_pg(struct net_bridge *br,
+			 struct net_bridge_port_group *pg)
 {
 	struct net_bridge_mdb_entry *mp;
 	struct net_bridge_port_group *p;
@@ -185,6 +211,15 @@ static void br_multicast_del_pg(struct net_bridge *br,
 		del_timer(&p->timer);
 		br_mdb_notify(br->dev, p->port, &pg->addr, RTM_DELMDB,
 			      p->flags);
+
+		ecnt_br_multicast_del_pg_inline_hook(br, pg);
+
+		/* Must re-learn multicast sessions because of removed port
+		 * group, otherwise avm_pa continues to forward to that port.
+		 */
+		if (p->addr.proto == htons(ETH_P_IP))
+			avm_pa_flush_multicast_sessions_for_group(pg->addr.u.ip4);
+
 		kfree_rcu(p, rcu);
 
 		if (!mp->ports && !mp->host_joined &&
@@ -436,6 +471,20 @@ static struct sk_buff *br_multicast_alloc_query(struct net_bridge *br,
 	return NULL;
 }
 
+struct net_bridge_mdb_entry *br_multicast_get_group(
+	struct net_bridge *br, struct net_bridge_port *port,
+	struct br_ip *group, int hash)
+{
+	struct net_bridge_mdb_entry *mp;
+
+	hlist_for_each_entry(mp, &br->mdb_list, mdb_node) {
+		if (unlikely(br_ip_equal(group, &mp->addr)))
+			return mp;
+	}
+	return NULL;
+}
+EXPORT_SYMBOL(br_multicast_get_group);
+
 struct net_bridge_mdb_entry *br_multicast_new_group(struct net_bridge *br,
 						    struct br_ip *group)
 {
@@ -483,6 +532,8 @@ struct net_bridge_port_group *br_multicast_new_port_group(
 	if (unlikely(!p))
 		return NULL;
 
+	ecnt_br_multicast_new_port_group_inline_hook(port, group, p);
+
 	p->addr = *group;
 	p->port = port;
 	p->flags = flags;
@@ -497,7 +548,7 @@ struct net_bridge_port_group *br_multicast_new_port_group(
 
 	return p;
 }
-
+extern int isWiFiInterface(struct net_device *dev);
 static bool br_port_group_equal(struct net_bridge_port_group *p,
 				struct net_bridge_port *port,
 				const unsigned char *src)
@@ -505,7 +556,7 @@ static bool br_port_group_equal(struct net_bridge_port_group *p,
 	if (p->port != port)
 		return false;
 
-	if (!(port->flags & BR_MULTICAST_TO_UNICAST))
+	if (!isWiFiInterface(port->dev) && !(port->flags & BR_MULTICAST_TO_UNICAST))
 		return true;
 
 	return ether_addr_equal(src, p->eth_addr);
@@ -557,6 +608,11 @@ static int br_multicast_add_group(struct net_bridge *br,
 		br_multicast_host_join(mp, true);
 		goto out;
 	}
+	/*here walk around kenel process, if any change ,be careful*/
+	if (ECNT_CONTINUE != ecnt_br_multicast_add_group_inline_hook(mp, port, group, br, now, src))
+		goto err;
+	else
+		goto out;
 
 	for (pp = &mp->ports;
 	     (p = mlock_dereference(*pp, br)) != NULL;
@@ -571,10 +627,17 @@ static int br_multicast_add_group(struct net_bridge *br,
 	if (unlikely(!p))
 		goto err;
 	rcu_assign_pointer(*pp, p);
+	/* Must re-learn multicast sessions because of newly added port group,
+	 * otherwise avm_pa continues to forward only to existing egress ports and
+	 * not this one
+	 */
+	if (group->proto == htons(ETH_P_IP))
+		avm_pa_flush_multicast_sessions_for_group(group->u.ip4);
 	br_mdb_notify(br->dev, port, group, RTM_NEWMDB, 0);
 
 found:
 	mod_timer(&p->timer, now + br->multicast_membership_interval);
+
 out:
 	err = 0;
 
@@ -583,11 +646,11 @@ err:
 	return err;
 }
 
-static int br_ip4_multicast_add_group(struct net_bridge *br,
-				      struct net_bridge_port *port,
-				      __be32 group,
-				      __u16 vid,
-				      const unsigned char *src)
+int br_ip4_multicast_add_group(struct net_bridge *br,
+			       struct net_bridge_port *port,
+			       __be32 group,
+			       __u16 vid,
+			       const unsigned char *src)
 {
 	struct br_ip br_group;
 
@@ -603,11 +666,11 @@ static int br_ip4_multicast_add_group(struct net_bridge *br,
 }
 
 #if IS_ENABLED(CONFIG_IPV6)
-static int br_ip6_multicast_add_group(struct net_bridge *br,
-				      struct net_bridge_port *port,
-				      const struct in6_addr *group,
-				      __u16 vid,
-				      const unsigned char *src)
+int br_ip6_multicast_add_group(struct net_bridge *br,
+			       struct net_bridge_port *port,
+			       const struct in6_addr *group,
+			       __u16 vid,
+			       const unsigned char *src)
 {
 	struct br_ip br_group;
 
@@ -621,6 +684,7 @@ static int br_ip6_multicast_add_group(struct net_bridge *br,
 
 	return br_multicast_add_group(br, port, &br_group, src);
 }
+EXPORT_SYMBOL(br_ip6_multicast_add_group);
 #endif
 
 static void br_multicast_router_expired(struct timer_list *t)
@@ -715,6 +779,9 @@ static void __br_multicast_send_query(struct net_bridge *br,
 {
 	struct sk_buff *skb;
 	u8 igmp_type;
+
+	if (ecnt_br_get_snooping_state_inline_hook(br, ip->proto, ip->vid))
+		return;
 
 	skb = br_multicast_alloc_query(br, ip, &igmp_type);
 	if (!skb)
@@ -929,6 +996,10 @@ static int br_ip4_multicast_igmp3_report(struct net_bridge *br,
 	__be32 group;
 	u16 nsrcs;
 
+	/*ecnt_dp_hook*/
+	if (ecnt_br_ip4_igmp3_report_inline_hook(skb, br, port, vid, &err) != ECNT_CONTINUE)
+		return err;
+
 	ih = igmpv3_report_hdr(skb);
 	num = ntohs(ih->ngrec);
 	len = skb_transport_offset(skb) + sizeof(*ih);
@@ -966,6 +1037,7 @@ static int br_ip4_multicast_igmp3_report(struct net_bridge *br,
 		     type == IGMPV3_MODE_IS_INCLUDE) &&
 		    nsrcs == 0) {
 			br_ip4_multicast_leave_group(br, port, group, vid, src);
+			skb->igmp_leave_drop_flag = ecnt_br_drop_ip4_leave_pg_hook(br, group, vid);
 		} else {
 			err = br_ip4_multicast_add_group(br, port, group, vid,
 							 src);
@@ -992,6 +1064,9 @@ static int br_ip6_multicast_mld2_report(struct net_bridge *br,
 	int len;
 	int num;
 	int err = 0;
+
+	err = ecnt_br_ip6_multicast_mld2_report_inline_hook(br, port, skb, vid);
+	return err;
 
 	if (!ipv6_mc_may_pull(skb, sizeof(*icmp6h)))
 		return -EINVAL;
@@ -1044,6 +1119,7 @@ static int br_ip6_multicast_mld2_report(struct net_bridge *br,
 		    nsrcs == 0) {
 			br_ip6_multicast_leave_group(br, port, &grec->grec_mca,
 						     vid, src);
+			skb->igmp_leave_drop_flag = ecnt_br_drop_ip6_leave_pg_hook(br, &grec->grec_mca, vid);
 		} else {
 			err = br_ip6_multicast_add_group(br, port,
 							 &grec->grec_mca, vid,
@@ -1395,13 +1471,21 @@ br_multicast_leave_group(struct net_bridge *br,
 	if (!mp)
 		goto out;
 
-	if (port && (port->flags & BR_MULTICAST_FAST_LEAVE)) {
+	if (port && (port->flags & BR_MULTICAST_FAST_LEAVE
+#if IS_ENABLED(CONFIG_TCSUPPORT_IGMPSNOOPING_ENHANCE)
+		     || (br->quick_leave && !isWiFiInterface(port->dev)) /*ecnt_dp_hook*/
+#endif
+		     )) {
 		struct net_bridge_port_group __rcu **pp;
 
 		for (pp = &mp->ports;
 		     (p = mlock_dereference(*pp, br)) != NULL;
 		     pp = &p->next) {
 			if (!br_port_group_equal(p, port, src))
+				continue;
+
+			/*ecnt_dp_hook*/
+			if (ecnt_br_multicast_leave_inline_hook(p, port) != ECNT_CONTINUE)
 				continue;
 
 			if (p->flags & MDB_PG_FLAGS_PERMANENT)
@@ -1480,14 +1564,15 @@ br_multicast_leave_group(struct net_bridge *br,
 		break;
 	}
 out:
+	ecnt_br_multicast_leave_group_inline_hook(br, port, group);
 	spin_unlock(&br->multicast_lock);
 }
 
-static void br_ip4_multicast_leave_group(struct net_bridge *br,
-					 struct net_bridge_port *port,
-					 __be32 group,
-					 __u16 vid,
-					 const unsigned char *src)
+void br_ip4_multicast_leave_group(struct net_bridge *br,
+				  struct net_bridge_port *port,
+				  __be32 group,
+				  __u16 vid,
+				  const unsigned char *src)
 {
 	struct br_ip br_group;
 	struct bridge_mcast_own_query *own_query;
@@ -1507,11 +1592,11 @@ static void br_ip4_multicast_leave_group(struct net_bridge *br,
 }
 
 #if IS_ENABLED(CONFIG_IPV6)
-static void br_ip6_multicast_leave_group(struct net_bridge *br,
-					 struct net_bridge_port *port,
-					 const struct in6_addr *group,
-					 __u16 vid,
-					 const unsigned char *src)
+void br_ip6_multicast_leave_group(struct net_bridge *br,
+				  struct net_bridge_port *port,
+				  const struct in6_addr *group,
+				  __u16 vid,
+				  const unsigned char *src)
 {
 	struct br_ip br_group;
 	struct bridge_mcast_own_query *own_query;
@@ -1529,6 +1614,7 @@ static void br_ip6_multicast_leave_group(struct net_bridge *br,
 	br_multicast_leave_group(br, port, &br_group, &br->ip6_other_query,
 				 own_query, src);
 }
+EXPORT_SYMBOL(br_ip6_multicast_leave_group);
 #endif
 
 static void br_multicast_err_count(const struct net_bridge *br,
@@ -1601,6 +1687,9 @@ static int br_multicast_ipv4_rcv(struct net_bridge *br,
 	struct igmphdr *ih;
 	int err;
 
+	if (ECNT_RETURN == ecnt_br_mdb_get_inline_hook(skb))
+		return 0;
+
 	err = ip_mc_check_igmp(skb);
 
 	if (err == -ENOMSG) {
@@ -1623,6 +1712,17 @@ static int br_multicast_ipv4_rcv(struct net_bridge *br,
 	src = eth_hdr(skb)->h_source;
 	BR_INPUT_SKB_CB(skb)->igmp = ih->type;
 
+	/*ecnt_br_multicast_ipv4_rcv_inline_hook*/
+	{
+		struct sk_buff *skb2 = skb;
+		int ret;
+		ret = ecnt_br_multicast_ipv4_rcv_inline_hook(port, skb, skb2, ip_hdr(skb), ih, &err);
+		if (ret != ECNT_CONTINUE) {
+			err = -EINVAL;
+			goto out;
+		}
+	}
+
 	switch (ih->type) {
 	case IGMP_HOST_MEMBERSHIP_REPORT:
 	case IGMPV2_HOST_MEMBERSHIP_REPORT:
@@ -1637,9 +1737,11 @@ static int br_multicast_ipv4_rcv(struct net_bridge *br,
 		break;
 	case IGMP_HOST_LEAVE_MESSAGE:
 		br_ip4_multicast_leave_group(br, port, ih->group, vid, src);
+		skb->igmp_leave_drop_flag = ecnt_br_drop_ip4_leave_pg_hook(br, ih->group, vid);
 		break;
 	}
 
+out:
 	br_multicast_count(br, port, skb, BR_INPUT_SKB_CB(skb)->igmp,
 			   BR_MCAST_DIR_RX);
 
@@ -1664,6 +1766,10 @@ static int br_multicast_ipv6_rcv(struct net_bridge *br,
 {
 	const unsigned char *src;
 	struct mld_msg *mld;
+
+	if (ECNT_RETURN == ecnt_br_multicast_ipv6_rcv_prehandle_inline_hook(ipv6_hdr(skb)))
+		return 0;
+
 	int err;
 
 	err = ipv6_mc_check_mld(skb);
@@ -1684,6 +1790,17 @@ static int br_multicast_ipv6_rcv(struct net_bridge *br,
 	mld = (struct mld_msg *)skb_transport_header(skb);
 	BR_INPUT_SKB_CB(skb)->igmp = mld->mld_type;
 
+	/*ecnt_br_multicast_ipv6_rcv_inline_hook*/
+	{
+		struct sk_buff *skb2 = skb;
+		int ret;
+		ret = ecnt_br_multicast_ipv6_rcv_inline_hook(port, skb, skb2, mld->mld_type, &err);
+		if (ECNT_RETURN_DROP == ret) {
+			err = -EINVAL;
+			goto out;
+		}
+	}
+
 	switch (mld->mld_type) {
 	case ICMPV6_MGM_REPORT:
 		src = eth_hdr(skb)->h_source;
@@ -1700,9 +1817,11 @@ static int br_multicast_ipv6_rcv(struct net_bridge *br,
 	case ICMPV6_MGM_REDUCTION:
 		src = eth_hdr(skb)->h_source;
 		br_ip6_multicast_leave_group(br, port, &mld->mld_mca, vid, src);
+		skb->igmp_leave_drop_flag = ecnt_br_drop_ip6_leave_pg_hook(br, &mld->mld_mca, vid);
 		break;
 	}
 
+out:
 	br_multicast_count(br, port, skb, BR_INPUT_SKB_CB(skb)->igmp,
 			   BR_MCAST_DIR_RX);
 
@@ -1717,6 +1836,15 @@ int br_multicast_rcv(struct net_bridge *br, struct net_bridge_port *port,
 
 	BR_INPUT_SKB_CB(skb)->igmp = 0;
 	BR_INPUT_SKB_CB(skb)->mrouters_only = 0;
+
+	ret = ecnt_br_multicast_rcv_inline_hook(br, skb, vid);
+	if (ECNT_RETURN_DROP == ret)
+		return -EINVAL;
+	else
+		ret = 0;
+
+	if (ecnt_br_get_snooping_state_inline_hook(br, skb->protocol, vid))
+		return 0;
 
 	if (!br_opt_get(br, BROPT_MULTICAST_ENABLED))
 		return 0;
@@ -1804,6 +1932,8 @@ void br_multicast_init(struct net_bridge *br)
 		    br_ip6_multicast_query_expired, 0);
 #endif
 	INIT_HLIST_HEAD(&br->mdb_list);
+
+	ecnt_br_multicast_init_inline_hook(br);
 }
 
 static void br_ip4_multicast_join_snoopers(struct net_bridge *br)
@@ -1902,6 +2032,8 @@ void br_multicast_dev_del(struct net_bridge *br)
 {
 	struct net_bridge_mdb_entry *mp;
 	struct hlist_node *tmp;
+
+	avm_pa_flush_multicast_sessions();
 
 	spin_lock_bh(&br->multicast_lock);
 	hlist_for_each_entry_safe(mp, tmp, &br->mdb_list, mdb_node) {
@@ -2028,7 +2160,16 @@ int br_multicast_toggle(struct net_bridge *br, unsigned long val)
 	struct net_bridge_port *port;
 	bool change_snoopers = false;
 
+	ecnt_br_multicast_toggle_inline_hook(val);
+
 	spin_lock_bh(&br->multicast_lock);
+	if (!ecnt_br_set_snooping_state_inline_hook(br, val)) {
+		if (br->multicast_disabled == !val)
+			goto unlock;
+
+		br->multicast_disabled = !val;
+	}
+
 	if (!!br_opt_get(br, BROPT_MULTICAST_ENABLED) == !!val)
 		goto unlock;
 

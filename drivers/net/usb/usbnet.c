@@ -33,6 +33,8 @@
 #include <linux/slab.h>
 #include <linux/kernel.h>
 #include <linux/pm_runtime.h>
+#include <avm/pa/avm_pa.h>
+#include "ecnt_usb.h"
 
 #define DRIVER_VERSION		"22-Aug-2005"
 
@@ -340,6 +342,8 @@ void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 	memset (skb->cb, 0, sizeof (struct skb_data));
 
 	if (skb_defer_rx_timestamp(skb))
+		return;
+	if (ECNT_RETURN == ecnt_usbnet_skb_return_inline_hook(skb))
 		return;
 
 	status = netif_rx (skb);
@@ -1378,6 +1382,9 @@ netdev_tx_t usbnet_start_xmit (struct sk_buff *skb,
 		}
 	}
 
+	if (ECNT_RETURN_DROP == ecnt_usbnet_start_xmit_inline_hook(skb))
+		goto drop;
+
 	if (!(urb = usb_alloc_urb (0, GFP_ATOMIC))) {
 		netif_dbg(dev, tx_err, dev->net, "no urb\n");
 		goto drop;
@@ -1744,6 +1751,8 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		/* heuristic: rename to "eth%d" if we are not sure this link
 		 * is two-host (these links keep "usb%d")
 		 */
+
+#if 0
 		if ((dev->driver_info->flags & FLAG_ETHER) != 0 &&
 		    !usbnet_needs_usb_name_format(dev, net))
 			strscpy(net->name, "eth%d", sizeof(net->name));
@@ -1753,6 +1762,7 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		/* WWAN devices should always be named "wwan%d" */
 		if ((dev->driver_info->flags & FLAG_WWAN) != 0)
 			strscpy(net->name, "wwan%d", sizeof(net->name));
+#endif
 
 		/* devices that cannot do ARP */
 		if ((dev->driver_info->flags & FLAG_NOARP) != 0)
@@ -1832,6 +1842,8 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 
 	if (dev->driver_info->flags & FLAG_LINK_INTR)
 		usbnet_link_change(dev, 0, 0);
+
+	avm_pa_dev_register(dev->net);
 
 	return 0;
 

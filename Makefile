@@ -472,22 +472,27 @@ USERINCLUDE    := \
 		-I$(objtree)/arch/$(SRCARCH)/include/generated/uapi \
 		-I$(srctree)/include/uapi \
 		-I$(objtree)/include/generated/uapi \
-                -include $(srctree)/include/linux/kconfig.h
+                -include $(srctree)/include/linux/kconfig.h \
+		$(USERINCLUDE_AVM_SUBPROJECTS)
 
 # Use LINUXINCLUDE when you must reference the include/ directory.
 # Needed to be compatible with the O= option
 LINUXINCLUDE    := \
 		-I$(srctree)/arch/$(SRCARCH)/include \
 		-I$(objtree)/arch/$(SRCARCH)/include/generated \
+		-I$(srctree)/include/global_inc \
+		-I$(srctree)/include/global_inc/version \
+		-I$(srctree)/include/global_inc/modules \
 		$(if $(building_out_of_srctree),-I$(srctree)/include) \
 		-I$(objtree)/include \
+		$(LINUXINCLUDE_AVM_SUBPROJECTS) \
 		$(USERINCLUDE)
 
 KBUILD_AFLAGS   := -D__ASSEMBLY__ -fno-PIE
 KBUILD_CFLAGS   := -Wall -Wundef -Werror=strict-prototypes -Wno-trigraphs \
 		   -fno-strict-aliasing -fno-common -fshort-wchar -fno-PIE \
-		   -Werror=implicit-function-declaration -Werror=implicit-int \
-		   -Werror=return-type -Wno-format-security \
+		   -Werror=implicit-int \
+		   -Wno-format-security \
 		   -std=gnu89
 KBUILD_CPPFLAGS := -D__KERNEL__
 KBUILD_AFLAGS_KERNEL :=
@@ -925,7 +930,7 @@ KBUILD_CFLAGS   += $(call cc-option,-fconserve-stack)
 KBUILD_CFLAGS   += $(call cc-option,-Werror=date-time)
 
 # enforce correct pointer usage
-KBUILD_CFLAGS   += $(call cc-option,-Werror=incompatible-pointer-types)
+# KBUILD_CFLAGS   += $(call cc-option,-Werror=incompatible-pointer-types)
 
 # Require designated initializers for all marked structures
 KBUILD_CFLAGS   += $(call cc-option,-Werror=designated-init)
@@ -944,6 +949,11 @@ include scripts/Makefile.ubsan
 KBUILD_CPPFLAGS += $(KCPPFLAGS)
 KBUILD_AFLAGS   += $(KAFLAGS)
 KBUILD_CFLAGS   += $(KCFLAGS)
+
+ifneq ($(AIROHA_SDK_TCSUPPORT_COMPAT)$(AIROHA_SDK_CONFIG_TCSUPPORT_COMPAT),)
+include sdk_tcsupport_compat.mk
+KBUILD_CFLAGS   += $(BSP_CFLAGS)
+endif
 
 KBUILD_LDFLAGS_MODULE += --build-id
 LDFLAGS_vmlinux += --build-id
@@ -1124,6 +1134,16 @@ vmlinux: scripts/link-vmlinux.sh autoksyms_recursive $(vmlinux-deps) FORCE
 	+$(call if_changed,link-vmlinux)
 
 targets := vmlinux
+linux.7z: vmlinux
+#	$(STRIP) -o vmlinux.strip vmlinux
+	$(OBJCOPY) -O binary vmlinux linux.bin
+ifdef RDKB_BUILD
+	xz --format=lzma --compress --keep linux.bin
+	mv linux.bin.lzma linux.7z
+else
+	../tools/lzma e linux.bin linux.7z
+	../tools/trx/trx -f linux.7z -o linux.7z.trx -c ../tools/trx/trx_config
+endif
 
 # The actual objects are generated when descending,
 # make sure no implicit rule kicks in
@@ -1250,6 +1270,7 @@ headers: $(version_h) scripts_unifdef uapi-asm-generic archheaders archscripts
 	  $(error Headers not exportable for the $(SRCARCH) architecture))
 	$(Q)$(MAKE) $(hdr-inst)=include/uapi
 	$(Q)$(MAKE) $(hdr-inst)=arch/$(SRCARCH)/include/uapi
+	$(Q)$(MAKE) lisi-headers
 
 # Deprecated. It is no-op now.
 PHONY += headers_check
@@ -1429,6 +1450,9 @@ CLEAN_FILES += modules.builtin.modinfo
 MRPROPER_DIRS  += include/config include/generated          \
 		  arch/$(SRCARCH)/include/generated .tmp_objdiff \
 		  debian/ snap/ tar-install/
+MRPROPER_DIRS  += avm/make/generated/
+MRPROPER_FILES += .kernelvariables
+MRPROPER_FILES += .kernelvariables.old
 MRPROPER_FILES += .config .config.old .version \
 		  Module.symvers \
 		  signing_key.pem signing_key.priv signing_key.x509	\
@@ -1882,6 +1906,8 @@ existing-targets := $(wildcard $(sort $(targets)))
 
 endif # config-targets
 endif # mixed-build
+
+-include $(srctree)/avm/make/generated/linux.make
 endif # need-sub-make
 
 PHONY += FORCE

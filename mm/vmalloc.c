@@ -1369,6 +1369,54 @@ static struct vmap_area *find_vmap_area(unsigned long addr)
 	return va;
 }
 
+/**
+ * get_vmap_area - find the vmap @addr is inside of and return its
+ * configuration
+ * @addr: virtual address to find the vmap for
+ * @start: store the vstart of the vmap
+ * @size: store the size of the vmap
+ * @caller: store the caller, who allocated the vmap
+ * @vm_flags: store the flags used on allocation
+ *
+ * Return: Zero on success. Negative value on error. The values stored in the
+ * result pointers are only valid in the success case.
+ */
+int get_vmap_area(unsigned long addr, unsigned long *start,
+		  unsigned long *size, unsigned long *caller,
+		  unsigned long *vm_flags)
+{
+	struct vmap_area *va;
+	unsigned long flags;
+	int ret = 0;
+
+	if (!is_vmalloc_addr((void *)addr))
+		return -ERANGE;
+
+	if (!spin_trylock_irqsave(&vmap_area_lock, flags))
+		return -EBUSY;
+
+	va = __find_vmap_area(addr);
+	if (!va || !va->vm) {
+		ret = -EINVAL;
+		goto exit;
+	}
+
+	if (virt_addr_valid(va->vm)) {
+		*caller = (unsigned long)va->vm->caller;
+		*vm_flags = va->vm->flags;
+	} else {
+		*caller = 0;
+		*vm_flags = VM_INVALID;
+	}
+
+	*size = va->va_end - va->va_start;
+	*start = va->va_start;
+
+exit:
+	spin_unlock_irqrestore(&vmap_area_lock, flags);
+	return ret;
+}
+
 /*** Per cpu kva allocator ***/
 
 /*

@@ -121,7 +121,7 @@ static int __init cbe_ptcal_enable_on_node(int nid, int order)
 	area->order = order;
 	area->pages = __alloc_pages_node(area->nid,
 						GFP_KERNEL|__GFP_THISNODE,
-						area->order);
+						area->order, _RET_IP_);
 
 	if (!area->pages) {
 		printk(KERN_WARNING "%s: no page on node %d\n",

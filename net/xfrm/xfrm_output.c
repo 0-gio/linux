@@ -15,8 +15,18 @@
 #include <net/dst.h>
 #include <net/inet_ecn.h>
 #include <net/xfrm.h>
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+#include <ecnt_hook/ecnt_hook_ipsec.h>
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+#include <ecnt_hook/ecnt_hook_crypto.h>
+#endif
+#include <linux/indirect_call_wrapper.h>
+#include <avm/pa/avm_pa.h>
 
 #include "xfrm_inout.h"
+
+static struct avm_pa_dev_info xfrm_out_dev_info __read_mostly;
 
 static int xfrm_output2(struct net *net, struct sock *sk, struct sk_buff *skb);
 static int xfrm_inner_extract_output(struct xfrm_state *x, struct sk_buff *skb);
@@ -193,11 +203,20 @@ static int xfrm4_tunnel_encap_add(struct xfrm_state *x, struct sk_buff *skb)
 	struct dst_entry *dst = skb_dst(skb);
 	struct iphdr *top_iph;
 	int flags;
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+	int header_len;
+#endif
 
 	skb_set_inner_network_header(skb, skb_network_offset(skb));
 	skb_set_inner_transport_header(skb, skb_transport_offset(skb));
 
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+	header_len = x->props.header_len;
+	CRYPTO_API_GET_XFRM_HEADER_LEN(ECNT_CRYPTO, x, &header_len);
+	skb_set_network_header(skb, -header_len);
+#else
 	skb_set_network_header(skb, -x->props.header_len);
+#endif
 	skb->mac_header = skb->network_header +
 			  offsetof(struct iphdr, protocol);
 	skb->transport_header = skb->network_header + sizeof(*top_iph);
@@ -395,6 +414,14 @@ static int xfrm_outer_mode_output(struct xfrm_state *x, struct sk_buff *skb)
 
 	return -EOPNOTSUPP;
 }
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+/* xfrm_outer_mode_output is a static function, so make a function to export it */
+int arht_xfrm_outer_mode_output(struct xfrm_state *x, struct sk_buff *skb)
+{
+	return xfrm_outer_mode_output(x, skb);
+}
+EXPORT_SYMBOL(arht_xfrm_outer_mode_output);
+#endif
 
 #if IS_ENABLED(CONFIG_NET_PKTGEN)
 int pktgen_xfrm_outer_mode_output(struct xfrm_state *x, struct sk_buff *skb)
@@ -412,6 +439,12 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 
 	if (err <= 0)
 		goto resume;
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+	err = CRYPTO_API_ESP_OUTPUT_PT_LEARN(ECNT_CRYPTO, x, skb);
+	if (err != ECNT_CONTINUE)
+		return err;
+#endif
 
 	do {
 		err = xfrm_skb_check_space(skb);
@@ -465,8 +498,19 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 		} else {
 			/* Inner headers are invalid now. */
 			skb->encapsulation = 0;
-
-			err = x->type->output(x, skb);
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+			if ((x->alg_soe_support == ALG_SOE_SUPPORT) && (x->props.mode == XFRM_MODE_TUNNEL)) {
+				err = IPSEC_API_SEND_PACKET_TO_SOE(skb, x, ENCR_DIR);
+				if (err == ECNT_HOOK_ERROR) {
+					err = NET_XMIT_DROP;
+					goto error_nolock;
+				}
+			} else {
+#endif
+				err = x->type->output(x, skb);
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+			}
+#endif
 			if (err == -EINPROGRESS)
 				goto out;
 		}
@@ -502,10 +546,22 @@ int xfrm_output_resume(struct sk_buff *skb, int err)
 	struct net *net = xs_net(skb_dst(skb)->xfrm);
 
 	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
-		nf_reset_ct(skb);
+		nf_reset_no_generic_ct(skb);
 
-		err = skb_dst(skb)->ops->local_out(net, skb->sk, skb);
-		if (unlikely(err != 1))
+		if (!skb_dst(skb)->xfrm) {
+			/* Now encrypted, try to accelerate the other half.
+			 * The skb must be reset to allow for a secondary session.
+			 */
+			avm_pa_reset_skb(skb);
+		}
+		/* We want to invert the likely indication because avm_pa
+		 * very likely accelerates the packet. We take the opportunity
+		 * and do a direct call optimization as well.
+		 */
+		err = INDIRECT_CALL_INET(skb_dst(skb)->ops->local_out,
+					 __ip6_local_out, __ip_local_out,
+					 net, skb->sk, skb);
+		if (likely(err != 1)) /* likely accelerated by avm_pa */
 			goto out;
 
 		if (!skb_dst(skb)->xfrm)
@@ -569,6 +625,8 @@ int xfrm_output(struct sock *sk, struct sk_buff *skb)
 	int err;
 
 	secpath_reset(skb);
+
+	avm_pa_add_xfrm_session(&xfrm_out_dev_info, skb, skb_dst(skb)->xfrm);
 
 	if (xfrm_dev_offload_ok(skb, x)) {
 		struct sec_path *sp;
@@ -658,3 +716,32 @@ void xfrm_local_error(struct sk_buff *skb, int mtu)
 	}
 }
 EXPORT_SYMBOL_GPL(xfrm_local_error);
+
+static void xfrm_out_transmit(void *arg, struct sk_buff *skb)
+{
+	int ret;
+
+	ret = xfrm_output(NULL, skb);
+	if (unlikely(ret < 0))
+		net_err_ratelimited("%s failed: %d\n", __func__, ret);
+}
+
+static void __init xfrm_output_avm_pa_register(void)
+{
+	struct avm_pa_pid_cfg cfg = {0};
+	int ret;
+
+	snprintf(cfg.name, sizeof(cfg.name), "xfrm_out");
+	cfg.framing = avm_pa_framing_ipdev;
+	cfg.default_mtu = 0xffff;
+	cfg.tx_func = xfrm_out_transmit;
+	ret = avm_pa_dev_pid_register(&xfrm_out_dev_info, &cfg);
+	if (ret < 0)
+		pr_err("%s: failed to register avm_pa pid %s: %d\n",
+		       __func__, cfg.name, ret);
+}
+
+void __init xfrm_output_init(void)
+{
+	xfrm_output_avm_pa_register();
+}

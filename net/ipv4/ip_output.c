@@ -83,6 +83,11 @@
 #include <linux/netlink.h>
 #include <linux/tcp.h>
 
+#include <avm/pa/avm_pa.h>
+
+#include <ecnt_hook/ecnt_hook_net.h>
+#include <ecnt_hook/ecnt_hook_crypto.h>
+
 static int
 ip_fragment(struct net *net, struct sock *sk, struct sk_buff *skb,
 	    unsigned int mtu,
@@ -112,6 +117,9 @@ int __ip_local_out(struct net *net, struct sock *sk, struct sk_buff *skb)
 
 	skb->protocol = htons(ETH_P_IP);
 
+	if (avm_pa_dev_local_out(AVM_PA_NET_IP_DEVINFO(net), skb) == AVM_PA_RX_STOLEN)
+		return 0;
+
 	return nf_hook(NFPROTO_IPV4, NF_INET_LOCAL_OUT,
 		       net, sk, skb, NULL, skb_dst(skb)->dev,
 		       dst_output);
@@ -120,6 +128,14 @@ int __ip_local_out(struct net *net, struct sock *sk, struct sk_buff *skb)
 int ip_local_out(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
 	int err;
+	struct net_data_s net_data;
+	int ret = -1;
+
+	net_data.pskb = &skb;
+	ret = ECNT_IP_OUTPUT_HOOK(ECNT_NET_IP_LOCAL_OUT, &net_data);
+	if (ECNT_RETURN == ret) {
+		return ret;
+	}
 
 	err = __ip_local_out(net, sk, skb);
 	if (likely(err == 1))
@@ -307,6 +323,9 @@ static int __ip_finish_output(struct net *net, struct sock *sk, struct sk_buff *
 	}
 #endif
 	mtu = ip_skb_dst_mtu(sk, skb);
+#if IS_ENABLED(CONFIG_TCSUPPORT_MTK_CRYPTO_DRIVER)
+	CRYPTO_API_ESP_ADATPDER_SET(ECNT_CRYPTO, skb);
+#endif
 	if (skb_is_gso(skb))
 		return ip_finish_output_gso(net, sk, skb, mtu);
 
@@ -565,6 +584,9 @@ static void ip_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 
 #ifdef CONFIG_NET_SCHED
 	to->tc_index = from->tc_index;
+#endif
+#ifdef CONFIG_AVM_PA
+	memcpy(AVM_PKT_INFO(to), AVM_PKT_INFO(from), sizeof(*AVM_PKT_INFO(to)));
 #endif
 	nf_copy(to, from);
 	skb_ext_copy(to, from);

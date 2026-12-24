@@ -92,6 +92,7 @@
 #include <net/inet_common.h>
 #include <net/ip_fib.h>
 #include <net/l3mdev.h>
+#include <avm/pa/avm_pa.h>
 
 /*
  *	Build xmit assembly blocks
@@ -1134,6 +1135,8 @@ int icmp_rcv(struct sk_buff *skb)
 			goto error;
 		}
 	}
+
+	avm_pa_add_local_session(AVM_PA_NET_IP_DEVINFO(dev_net(skb->dev)), skb, NULL);
 
 	success = icmp_pointers[icmph->type].handler(skb);
 

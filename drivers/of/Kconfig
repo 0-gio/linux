@@ -107,4 +107,9 @@ config OF_DMA_DEFAULT_COHERENT
 	# arches should select this if DMA is coherent by default for OF devices
 	bool
 
+config AVM_PROM_ENVIRONMENT
+	bool "Enable AVM EVA prom environment support"
+	help
+	  Adds support to access AVM's EVA environment variables.
+
 endif # OF

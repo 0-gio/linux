@@ -2847,6 +2847,7 @@ int dev_ethtool(struct net *net, struct ifreq *ifr)
 
 	return rc;
 }
+EXPORT_SYMBOL(dev_ethtool);
 
 struct ethtool_rx_flow_key {
 	struct flow_dissector_key_basic			basic;

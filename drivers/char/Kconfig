@@ -523,6 +523,7 @@ source "drivers/s390/char/Kconfig"
 
 source "drivers/char/xillybus/Kconfig"
 
+
 config ADI
 	tristate "SPARC Privileged ADI driver"
 	depends on SPARC64
@@ -571,5 +572,11 @@ config RANDOM_TRUST_BOOTLOADER
 	  Say Y here unless you have reason to mistrust your bootloader or
 	  believe its RNG facilities may be faulty. This may also be configured
 	  at boot time with "random.trust_bootloader=on/off".
+
+source "drivers/char/avm_new/Kconfig"
+
+source "drivers/char/tffs/Kconfig"
+
+source "drivers/char/avm_net_trace/Kconfig"
 
 endmenu

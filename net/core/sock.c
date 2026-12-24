@@ -134,6 +134,7 @@
 #include <net/bpf_sk_storage.h>
 
 #include <trace/events/sock.h>
+#include "ecnt_net_core.h"
 
 #include <net/tcp.h>
 #include <net/busy_poll.h>
@@ -1176,6 +1177,7 @@ set_rcvbuf:
 
 	default:
 		ret = -ENOPROTOOPT;
+		ecnt_sock_setsockopt_inline_hook(sk, optname, val, valbool, &ret);
 		break;
 	}
 	release_sock(sk);
@@ -1236,7 +1238,7 @@ int sock_getsockopt(struct socket *sock, int level, int optname,
 	} v;
 
 	int lv = sizeof(int);
-	int len;
+	int len, ret = 0;
 
 	if (get_user(len, optlen))
 		return -EFAULT;
@@ -1547,7 +1549,8 @@ int sock_getsockopt(struct socket *sock, int level, int optname,
 		/* We implement the SO_SNDLOWAT etc to not be settable
 		 * (1003.1g 7).
 		 */
-		return -ENOPROTOOPT;
+		ret = -ENOPROTOOPT;
+		return arht_sock_getsockopt_inline_hook(sk, optname, optval, optlen, &ret);
 	}
 
 	if (len > lv)
@@ -2015,6 +2018,9 @@ void skb_set_owner_w(struct sk_buff *skb, struct sock *sk)
 #endif
 	skb->destructor = sock_wfree;
 	skb_set_hash_from_sk(skb, sk);
+#ifdef CONFIG_AVM_SK_TC_INDEX
+	skb->tc_index = sk->sk_tc_index;
+#endif
 	/*
 	 * We used to take a refcount on sk, but following operation
 	 * is enough to guarantee sk_free() wont free this sock until
@@ -2973,6 +2979,7 @@ void sock_init_data_uid(struct socket *sock, struct sock *sk, kuid_t uid)
 
 	sk->sk_max_pacing_rate = ~0UL;
 	sk->sk_pacing_rate = ~0UL;
+	ecnt_sock_init_data_inline_hook(sock, sk);
 	WRITE_ONCE(sk->sk_pacing_shift, 10);
 	sk->sk_incoming_cpu = -1;
 

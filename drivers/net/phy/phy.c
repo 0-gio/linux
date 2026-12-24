@@ -1138,6 +1138,42 @@ int phy_get_eee_err(struct phy_device *phydev)
 }
 EXPORT_SYMBOL(phy_get_eee_err);
 
+int phy_get_phymode_eee(struct phy_device *phydev)
+{
+	int ret;
+
+	if (!phydev->drv)
+		return -EIO;
+
+	if (!phydev->drv->get_phymode_eee)
+		return -EOPNOTSUPP;
+
+	mutex_lock(&phydev->lock);
+	ret = phydev->drv->get_phymode_eee(phydev);
+	mutex_unlock(&phydev->lock);
+
+	return ret;
+}
+EXPORT_SYMBOL(phy_get_phymode_eee);
+
+int phy_set_phymode_eee(struct phy_device *phydev, bool enable)
+{
+	int ret;
+
+	if (!phydev->drv)
+		return -EIO;
+
+	if (!phydev->drv->set_phymode_eee)
+		return -EOPNOTSUPP;
+
+	mutex_lock(&phydev->lock);
+	ret = phydev->drv->set_phymode_eee(phydev, enable);
+	mutex_unlock(&phydev->lock);
+
+	return ret;
+}
+EXPORT_SYMBOL(phy_set_phymode_eee);
+
 /**
  * phy_ethtool_get_eee - get EEE supported and status
  * @phydev: target phy_device struct

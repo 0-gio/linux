@@ -368,7 +368,8 @@ static int profile_prepare_cpu(unsigned int cpu)
 		if (per_cpu(cpu_profile_hits, cpu)[i])
 			continue;
 
-		page = __alloc_pages_node(node, GFP_KERNEL | __GFP_ZERO, 0);
+		page = __alloc_pages_node(node, GFP_KERNEL | __GFP_ZERO, 0,
+					  _RET_IP_);
 		if (!page) {
 			profile_dead_cpu(cpu);
 			return -ENOMEM;

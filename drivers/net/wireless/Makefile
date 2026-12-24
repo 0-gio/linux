@@ -29,3 +29,35 @@ obj-$(CONFIG_USB_NET_RNDIS_WLAN)	+= rndis_wlan.o
 obj-$(CONFIG_MAC80211_HWSIM)	+= mac80211_hwsim.o
 
 obj-$(CONFIG_VIRT_WIFI)	+= virt_wifi.o
+
+ifeq ($(CONFIG_TCSUPPORT_OPENWRT),y)
+ifeq ($(CONFIG_TCSUPPORT_WLAN_MT7612_BUILD_IN),y)
+obj-y	+= $(MT7612_MODULES)/
+endif
+ifeq ($(CONFIG_TCSUPPORT_WLAN_MT7613_BUILD_IN),y)
+obj-y	+= $(MT7613_MODULES)/embedded/
+endif
+ifeq ($(CONFIG_TCSUPPORT_WLAN_MT7615_BUILD_IN),y)
+obj-y	+= $(MT7615_MODULES)/embedded/
+endif
+else
+ifeq ($(CONFIG_TCSUPPORT_WLAN_MT7612_BUILD_IN),y)
+obj-y	+= ../../../../modules/private/wifi/$(MT7612_MODULES)/
+endif
+
+ifeq ($(CONFIG_TCSUPPORT_WLAN_MT7613_BUILD_IN),y)
+obj-y	+= MT76XX/
+endif
+
+ifeq ($(CONFIG_TCSUPPORT_WLAN_MT7615_BUILD_IN),y)
+obj-y	+= MT76XX/
+endif
+
+ifeq ($(CONFIG_TCSUPPORT_WLAN_MT7916_BUILD_IN),y)
+obj-y	+= MT79XX/
+endif
+
+ifeq ($(CONFIG_TCSUPPORT_WLAN_MT7915_BUILD_IN),y)
+obj-y	+= MT79XX/
+endif
+endif

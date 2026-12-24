@@ -34,6 +34,7 @@ static void blktrans_dev_release(struct kref *kref)
 	blk_cleanup_queue(dev->rq);
 	blk_mq_free_tag_set(dev->tag_set);
 	kfree(dev->tag_set);
+	kfree(dev->disk->part0.info);
 	put_disk(dev->disk);
 	list_del(&dev->list);
 	kfree(dev);
@@ -402,6 +403,13 @@ int add_mtd_blktrans_dev(struct mtd_blktrans_dev *new)
 		goto error2;
 
 	new->disk = gd;
+
+	struct partition_meta_info *pinfo = alloc_part_info(gd);
+	if (!pinfo)
+		goto error3;
+
+	strcpy(pinfo->volname, new->mtd->name);
+	gd->part0.info = pinfo;
 	gd->private_data = new;
 	gd->major = tr->major;
 	gd->first_minor = (new->devnum) << tr->part_bits;
@@ -428,14 +436,14 @@ int add_mtd_blktrans_dev(struct mtd_blktrans_dev *new)
 
 	new->tag_set = kzalloc(sizeof(*new->tag_set), GFP_KERNEL);
 	if (!new->tag_set)
-		goto error3;
+		goto error4;
 
 	new->rq = blk_mq_init_sq_queue(new->tag_set, &mtd_mq_ops, 2,
 				BLK_MQ_F_SHOULD_MERGE | BLK_MQ_F_BLOCKING);
 	if (IS_ERR(new->rq)) {
 		ret = PTR_ERR(new->rq);
 		new->rq = NULL;
-		goto error4;
+		goto error5;
 	}
 
 	if (tr->flush)
@@ -465,14 +473,16 @@ int add_mtd_blktrans_dev(struct mtd_blktrans_dev *new)
 		WARN_ON(ret);
 	}
 	return 0;
-error4:
-	kfree(new->tag_set);
-error3:
-	put_disk(new->disk);
-error2:
-	list_del(&new->list);
-error1:
-	return ret;
+ error5:
+	 kfree(new->tag_set);
+ error4:
+	 kfree(new->disk->part0.info);
+ error3:
+	 put_disk(new->disk);
+ error2:
+	 list_del(&new->list);
+ error1:
+	 return ret;
 }
 
 int del_mtd_blktrans_dev(struct mtd_blktrans_dev *old)

@@ -28,3 +28,6 @@ subdir-y += synaptics
 subdir-y += ti
 subdir-y += xilinx
 subdir-y += zte
+subdir-y += an7583
+subdir-y += en7581
+subdir-y += avm

@@ -210,7 +210,7 @@ endif
 endif
 
 config PHYLINK
-	tristate
+	tristate "PHYlink models the link between the PHY and MAC"
 	depends on NETDEVICES
 	select PHYLIB
 	select SWPHY

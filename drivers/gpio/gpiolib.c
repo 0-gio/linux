@@ -1587,6 +1587,27 @@ int devm_gpiochip_add_data(struct device *dev, struct gpio_chip *chip,
 }
 EXPORT_SYMBOL_GPL(devm_gpiochip_add_data);
 
+#if IS_ENABLED(CONFIG_GPIOLIB_AVM_EXTENSION)
+struct gpio_chip *gpiochip_avm_find_by_name(const char *name)
+{
+	struct gpio_device *gdev;
+	struct gpio_chip *chip = NULL;
+	unsigned long flags;
+
+	spin_lock_irqsave(&gpio_lock, flags);
+	list_for_each_entry(gdev, &gpio_devices, list)
+		if (gdev->chip && !strcmp(gdev->chip->label, name)) {
+			chip = gdev->chip;
+			break;
+		}
+
+	spin_unlock_irqrestore(&gpio_lock, flags);
+
+	return chip;
+}
+EXPORT_SYMBOL(gpiochip_avm_find_by_name);
+#endif
+
 /**
  * gpiochip_find() - iterator for locating a specific gpio_chip
  * @data: data to pass to match function
@@ -2927,7 +2948,16 @@ EXPORT_SYMBOL_GPL(gpiochip_free_own_desc);
  * rely on gpio_request() having been called beforehand.
  */
 
-static int gpio_set_config(struct gpio_chip *gc, unsigned offset,
+static int gpio_do_set_config(struct gpio_chip *gc, unsigned int offset,
+			      enum pin_config_param mode)
+{
+	if (!gc->set_config)
+		return -ENOTSUPP;
+
+	return gc->set_config(gc, offset, mode);
+}
+
+static int gpio_set_config(struct gpio_chip *gc, unsigned int offset,
 			   enum pin_config_param mode)
 {
 	unsigned long config;
@@ -2944,7 +2974,7 @@ static int gpio_set_config(struct gpio_chip *gc, unsigned offset,
 	}
 
 	config = PIN_CONF_PACKED(mode, arg);
-	return gc->set_config ? gc->set_config(gc, offset, config) : -ENOTSUPP;
+	return gpio_do_set_config(gc, offset, mode);
 }
 
 /**
@@ -3144,6 +3174,61 @@ set_output_flag:
 }
 EXPORT_SYMBOL_GPL(gpiod_direction_output);
 
+#if IS_ENABLED(CONFIG_GPIOLIB_AVM_EXTENSION)
+int _gpiod_set_gpio_function_raw(struct gpio_desc *desc, unsigned int function)
+{
+	int ret;
+	struct gpio_chip *gc = desc->gdev->chip;
+
+	ret = gc->set_function(gc, gpio_chip_hwgpio(desc), function);
+	return 0;
+}
+
+int gpiod_set_gpio_function(struct gpio_desc *desc, unsigned int function)
+{
+	VALIDATE_DESC(desc);
+	return _gpiod_set_gpio_function_raw(desc, function);
+}
+EXPORT_SYMBOL_GPL(gpiod_set_gpio_function);
+
+int _gpiod_get_gpio_function_raw(struct gpio_desc *desc)
+{
+	int ret;
+	struct gpio_chip *gc = desc->gdev->chip;
+
+	ret = gc->get_function(gc, gpio_chip_hwgpio(desc));
+
+	return ret;
+}
+
+int gpiod_get_gpio_function(struct gpio_desc *desc)
+{
+	VALIDATE_DESC(desc);
+	return _gpiod_get_gpio_function_raw(desc);
+}
+EXPORT_SYMBOL_GPL(gpiod_get_gpio_function);
+#endif
+
+/**
+ * gpiod_set_config - sets @config for a GPIO
+ * @desc: descriptor of the GPIO for which to set the configuration
+ * @config: Same packed config format as generic pinconf
+ *
+ * Returns:
+ * 0 on success, %-ENOTSUPP if the controller doesn't support setting the
+ * configuration.
+ */
+int gpiod_set_config(struct gpio_desc *desc, unsigned long config)
+{
+	struct gpio_chip *chip;
+
+	VALIDATE_DESC(desc);
+	chip = desc->gdev->chip;
+
+	return gpio_do_set_config(chip, gpio_chip_hwgpio(desc), config);
+}
+EXPORT_SYMBOL_GPL(gpiod_set_config);
+
 /**
  * gpiod_set_debounce - sets @debounce time for a GPIO
  * @desc: descriptor of the GPIO for which to set debounce time
@@ -3155,20 +3240,10 @@ EXPORT_SYMBOL_GPL(gpiod_direction_output);
  */
 int gpiod_set_debounce(struct gpio_desc *desc, unsigned debounce)
 {
-	struct gpio_chip	*chip;
-	unsigned long		config;
-
-	VALIDATE_DESC(desc);
-	chip = desc->gdev->chip;
-	if (!chip->set || !chip->set_config) {
-		gpiod_dbg(desc,
-			  "%s: missing set() or set_config() operations\n",
-			  __func__);
-		return -ENOTSUPP;
-	}
+	unsigned long config;
 
 	config = pinconf_to_config_packed(PIN_CONFIG_INPUT_DEBOUNCE, debounce);
-	return chip->set_config(chip, gpio_chip_hwgpio(desc), config);
+	return gpiod_set_config(desc, config);
 }
 EXPORT_SYMBOL_GPL(gpiod_set_debounce);
 
@@ -3205,7 +3280,7 @@ int gpiod_set_transitory(struct gpio_desc *desc, bool transitory)
 	packed = pinconf_to_config_packed(PIN_CONFIG_PERSIST_STATE,
 					  !transitory);
 	gpio = gpio_chip_hwgpio(desc);
-	rc = chip->set_config(chip, gpio, packed);
+	rc = gpio_do_set_config(chip, gpio, packed);
 	if (rc == -ENOTSUPP) {
 		dev_dbg(&desc->gdev->dev, "Persistence not supported for GPIO %d\n",
 				gpio);
@@ -5056,9 +5131,13 @@ static int gpiolib_seq_show(struct seq_file *s, void *v)
 		seq_printf(s, ", can sleep");
 	seq_printf(s, ":\n");
 
-	if (chip->dbg_show)
+	if (chip->dbg_show) {
 		chip->dbg_show(s, chip);
-	else
+#if IS_ENABLED(CONFIG_GPIOLIB_AVM_EXTENSION)
+		/* we also want the standard gpiolib-dbg information */
+		gpiolib_dbg_show(s, gdev);
+#endif
+	} else
 		gpiolib_dbg_show(s, gdev);
 
 	return 0;

@@ -31,6 +31,9 @@
 #include <net/ip6_tunnel.h>
 #include <net/ip6_checksum.h>
 #endif
+#include <ecnt_hook/ecnt_hook_net.h>
+
+#include <ecnt_hook/ecnt_hook_net.h>
 
 #define VXLAN_VERSION	"0.1"
 
@@ -1665,6 +1668,17 @@ static int vxlan_rcv(struct sock *sk, struct sk_buff *skb)
 	void *oiph;
 	__be32 vni = 0;
 
+	int ret;
+	struct net_data_s net_data;
+
+	net_data.pskb = &skb;
+	net_data.protocol = skb->protocol;
+
+	ret = ECNT_VXLAN_GENERIC_HOOK(ECNT_NET_VXLAN_RECV, &net_data);
+	if (ECNT_RETURN_DROP == ret) {
+		goto drop;
+	}
+
 	/* Need UDP and VXLAN header to be present */
 	if (!pskb_may_pull(skb, VXLAN_HLEN))
 		goto drop;
@@ -1773,6 +1787,13 @@ static int vxlan_rcv(struct sock *sk, struct sk_buff *skb)
 	stats->rx_packets++;
 	stats->rx_bytes += skb->len;
 	u64_stats_update_end(&stats->syncp);
+
+	net_data.pskb = &skb;
+	/*ecnt_dp_hook*/
+	ret = ECNT_VXLAN_GENERIC_HOOK(ECNT_NET_VXLAN_TUNNEL_RECV, &net_data);
+	if (ECNT_RETURN == ret) {
+		return 0;
+	}
 
 	gro_cells_receive(&vxlan->gro_cells, skb);
 
@@ -2643,10 +2664,21 @@ static netdev_tx_t vxlan_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct vxlan_fdb *f;
 	struct ethhdr *eth;
 	__be32 vni = 0;
+	struct net_data_s net_data;
+	int ret;
 
 	info = skb_tunnel_info(skb);
-
 	skb_reset_mac_header(skb);
+
+	eth = eth_hdr(skb);
+	if (!is_multicast_ether_addr(eth->h_dest)) {
+		net_data.pskb = &skb;
+		ret = ECNT_VXLAN_GENERIC_HOOK(ECNT_NET_VXLAN_XMIT, &net_data);
+		if (ECNT_RETURN_DROP == ret) {
+			kfree_skb(skb);
+			return NETDEV_TX_OK;
+		}
+	}
 
 	if (vxlan->cfg.flags & VXLAN_F_COLLECT_METADATA) {
 		if (info && info->mode & IP_TUNNEL_INFO_BRIDGE &&
@@ -3591,9 +3623,15 @@ static int __vxlan_dev_create(struct net *net, struct net_device *dev,
 	bool unregister = false;
 	struct vxlan_rdst *dst;
 	int err;
-
+	struct net_data_s net_data;
 	dst = &vxlan->default_dst;
+
 	err = vxlan_dev_configure(net, dev, conf, false, extack);
+
+	net_data.device = dev;
+	net_data.vni = conf->vni;
+	ECNT_VXLAN_GENERIC_HOOK(ECNT_NET_VXLAN_NEWLINK, &net_data);
+
 	if (err)
 		return err;
 
@@ -3711,7 +3749,6 @@ static int vxlan_nl2conf(struct nlattr *tb[], struct nlattr *data[],
 
 	if (data[IFLA_VXLAN_ID]) {
 		__be32 vni = cpu_to_be32(nla_get_u32(data[IFLA_VXLAN_ID]));
-
 		if (changelink && (vni != conf->vni)) {
 			NL_SET_ERR_MSG_ATTR(extack, tb[IFLA_VXLAN_ID], "Cannot change VNI");
 			return -EOPNOTSUPP;
@@ -3961,8 +3998,9 @@ static int vxlan_newlink(struct net *src_net, struct net_device *dev,
 	int err;
 
 	err = vxlan_nl2conf(tb, data, dev, &conf, false, extack);
-	if (err)
+	if (err) {
 		return err;
+	}
 
 	return __vxlan_dev_create(src_net, dev, &conf, extack);
 }
@@ -4042,6 +4080,10 @@ static int vxlan_changelink(struct net_device *dev, struct nlattr *tb[],
 static void vxlan_dellink(struct net_device *dev, struct list_head *head)
 {
 	struct vxlan_dev *vxlan = netdev_priv(dev);
+	struct net_data_s net_data;
+
+	net_data.device = dev;
+	ECNT_VXLAN_GENERIC_HOOK(ECNT_NET_VXLAN_DELLINK, &net_data);
 
 	vxlan_flush(vxlan, true);
 

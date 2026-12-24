@@ -19,6 +19,7 @@ obj-$(CONFIG_PROC_FS) += net-procfs.o
 obj-$(CONFIG_NET_SOCK_MSG) += skmsg.o
 obj-$(CONFIG_NET_PKTGEN) += pktgen.o
 obj-$(CONFIG_NETPOLL) += netpoll.o
+obj-$(CONFIG_TCSUPPORT_QOS) += qos_type.o
 obj-$(CONFIG_FIB_RULES) += fib_rules.o
 obj-$(CONFIG_TRACEPOINTS) += net-traces.o
 obj-$(CONFIG_NET_DROP_MONITOR) += drop_monitor.o
@@ -34,4 +35,12 @@ obj-$(CONFIG_HWBM) += hwbm.o
 obj-$(CONFIG_NET_DEVLINK) += devlink.o
 obj-$(CONFIG_GRO_CELLS) += gro_cells.o
 obj-$(CONFIG_FAILOVER) += failover.o
+obj-y += ecnt_net_utility.o
+obj-y += ecnt_skb_alloc.o
 obj-$(CONFIG_BPF_SYSCALL) += bpf_sk_storage.o
+ifneq ($(strip $(CONFIG_TCSUPPORT_CT_VOIP_QOS)),)
+obj-$(CONFIG_TCSUPPORT_VOIP)	+= ecnt_voip_proc.o
+endif
+ifneq ($(strip $(CONFIG_TCSUPPORT_TEST_VWTEST)),)
+obj-y += ../../../modules/private/sw_rps_for_wifi/
+endif

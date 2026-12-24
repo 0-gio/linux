@@ -145,3 +145,16 @@ x509.genkey
 
 # Clang's compilation database file
 /compile_commands.json
+
+#
+# AVM kernel (sub)projects
+#
+
+/drivers/char/avm_net_trace/
+/drivers/char/avm_new/
+/drivers/char/avm_power/
+/drivers/char/tffs/
+/drivers/isdn/capi_oslib/
+/fs/antfs/
+/kernel/rte/
+/net/avm_pa/

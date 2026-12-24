@@ -52,6 +52,7 @@
 #include <net/netfilter/nf_nat_helper.h>
 #include <net/netns/hash.h>
 #include <net/ip.h>
+#include "ecnt_netfilter.h"
 
 #include "nf_internals.h"
 
@@ -175,6 +176,9 @@ unsigned int nf_conntrack_max __read_mostly;
 EXPORT_SYMBOL_GPL(nf_conntrack_max);
 seqcount_t nf_conntrack_generation __read_mostly;
 static unsigned int nf_conntrack_hash_rnd __read_mostly;
+
+DEFINE_PER_CPU(struct nf_conn, nf_conntrack_untracked);
+EXPORT_PER_CPU_SYMBOL(nf_conntrack_untracked);
 
 static u32 hash_conntrack_raw(const struct nf_conntrack_tuple *tuple,
 			      const struct net *net)
@@ -1484,6 +1488,7 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 
 	/* Now it is inserted into the unconfirmed list, bump refcount */
 	nf_conntrack_get(&ct->ct_general);
+	ecnt_init_conntrack_inline_hook(net, skb, ct);
 	nf_ct_add_to_unconfirmed_list(ct);
 
 	local_bh_enable();
@@ -1533,6 +1538,8 @@ resolve_normal_ct(struct nf_conn *tmpl,
 			return PTR_ERR(h);
 	}
 	ct = nf_ct_tuplehash_to_ctrack(h);
+	if (skb->dev != NULL && (!strncmp(skb->dev->name, "br", 2)))
+		ecnt_nf_conntrack_ipv6_route_hook(ct, skb);
 
 	/* It exists; we have (non-exclusive) reference. */
 	if (NF_CT_DIRECTION(h) == IP_CT_DIR_REPLY) {
@@ -2424,7 +2431,7 @@ int nf_conntrack_init_start(void)
 	unsigned long nr_pages = totalram_pages();
 	int max_factor = 8;
 	int ret = -ENOMEM;
-	int i;
+	int i, cpu;
 
 	/* struct nf_ct_ext uses u8 to store offsets/size */
 	BUILD_BUG_ON(total_extension_size() > 255u);
@@ -2506,6 +2513,7 @@ int nf_conntrack_init_start(void)
 	if (ret < 0)
 		goto err_proto;
 
+	ecnt_nf_conntrack_init_start_inline_hook(cpu);
 	conntrack_gc_work_init(&conntrack_gc_work);
 	queue_delayed_work(system_power_efficient_wq, &conntrack_gc_work.dwork, HZ);
 

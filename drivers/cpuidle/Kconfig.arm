@@ -86,3 +86,10 @@ config ARM_MVEBU_V7_CPUIDLE
 	depends on ARCH_MVEBU && !ARM64
 	help
 	  Select this to enable cpuidle on Armada 370, 38x and XP processors.
+
+config ARM_AIROHA_CPUIDLE
+	bool "CPU Idle driver for Airoha processors"
+	depends on ARCH_ECONET
+	help
+	  Select this to enable cpuidle support for airoha processors
+

@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
+
+source "drivers/tty/serial/Kconfig"
+
 config TTY
 	bool "Enable TTY" if EXPERT
 	default y

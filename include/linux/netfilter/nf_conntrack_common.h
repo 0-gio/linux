@@ -25,6 +25,22 @@ struct ip_conntrack_stat {
 
 struct nf_conntrack {
 	atomic_t use;
+	__u16 lVlanId;
+	__u16 foe_index;
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_APPROUTE) || IS_ENABLED(CONFIG_TCSUPPORT_CT_MAXNET_DPI)
+	__u8 dscp_up;
+	__u8 dscp_dw;
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_APPROUTE)
+	__u8 up_mark;
+#endif
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_APPROUTE) || IS_ENABLED(CONFIG_TCSUPPORT_CT_APPFILTER) || IS_ENABLED(CONFIG_TCSUPPORT_CT_MAXNET_DPI)
+#define DSCP_REMARK_DOWN (0x01)
+#define APPFILTER_MATCHED (0x02)
+#define APPROUTE_DOWN_NEW (0x04)
+#define DPI_DSCP_REMARK (0x08)
+	__u8 match_flag;
+#endif
 };
 
 void nf_conntrack_destroy(struct nf_conntrack *nfct);

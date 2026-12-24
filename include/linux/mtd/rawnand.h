@@ -51,21 +51,28 @@ struct nand_chip;
 #define NAND_CMD_READ0		0
 #define NAND_CMD_READ1		1
 #define NAND_CMD_RNDOUT		5
-#define NAND_CMD_PAGEPROG	0x10
 #define NAND_CMD_READOOB	0x50
+#define NAND_CMD_RNDIN 0x85
+#define NAND_CMD_PARAM 0xec
+#define NAND_CMD_GET_FEATURES 0xee
+#define NAND_CMD_SET_FEATURES 0xef
+
+#ifndef __SPI_NFI_H__
+
+#define NAND_CMD_PAGEPROG 0x10
 #define NAND_CMD_ERASE1		0x60
 #define NAND_CMD_STATUS		0x70
 #define NAND_CMD_SEQIN		0x80
-#define NAND_CMD_RNDIN		0x85
+
 #define NAND_CMD_READID		0x90
 #define NAND_CMD_ERASE2		0xd0
-#define NAND_CMD_PARAM		0xec
-#define NAND_CMD_GET_FEATURES	0xee
-#define NAND_CMD_SET_FEATURES	0xef
 #define NAND_CMD_RESET		0xff
 
 /* Extended commands for large page devices */
 #define NAND_CMD_READSTART	0x30
+
+#endif
+
 #define NAND_CMD_RNDOUTSTART	0xE0
 #define NAND_CMD_CACHEDPROG	0x15
 

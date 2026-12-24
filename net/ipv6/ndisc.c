@@ -68,6 +68,7 @@
 
 #include <linux/netfilter.h>
 #include <linux/netfilter_ipv6.h>
+#include "ecnt_net_ipv6.h"
 
 static u32 ndisc_hash(const void *pkey,
 		      const struct net_device *dev,
@@ -107,21 +108,21 @@ static const struct neigh_ops ndisc_direct_ops = {
 };
 
 struct neigh_table nd_tbl = {
-	.family =	AF_INET6,
-	.key_len =	sizeof(struct in6_addr),
-	.protocol =	cpu_to_be16(ETH_P_IPV6),
-	.hash =		ndisc_hash,
-	.key_eq =	ndisc_key_eq,
-	.constructor =	ndisc_constructor,
-	.pconstructor =	pndisc_constructor,
-	.pdestructor =	pndisc_destructor,
-	.proxy_redo =	pndisc_redo,
-	.is_multicast =	ndisc_is_multicast,
-	.allow_add  =   ndisc_allow_add,
-	.id =		"ndisc_cache",
+	.family = AF_INET6,
+	.key_len = sizeof(struct in6_addr),
+	.protocol = cpu_to_be16(ETH_P_IPV6),
+	.hash = ndisc_hash,
+	.key_eq = ndisc_key_eq,
+	.constructor = ndisc_constructor,
+	.pconstructor = pndisc_constructor,
+	.pdestructor = pndisc_destructor,
+	.proxy_redo = pndisc_redo,
+	.is_multicast = ndisc_is_multicast,
+	.allow_add = ndisc_allow_add,
+	.id = "ndisc_cache",
 	.parms = {
-		.tbl			= &nd_tbl,
-		.reachable_time		= ND_REACHABLE_TIME,
+		.tbl = &nd_tbl,
+		.reachable_time = ND_REACHABLE_TIME,
 		.data = {
 			[NEIGH_VAR_MCAST_PROBES] = 3,
 			[NEIGH_VAR_UCAST_PROBES] = 3,
@@ -134,11 +135,14 @@ struct neigh_table nd_tbl = {
 			[NEIGH_VAR_ANYCAST_DELAY] = 1 * HZ,
 			[NEIGH_VAR_PROXY_DELAY] = (8 * HZ) / 10,
 		},
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT)
+		.dlf_route = "",
+#endif
 	},
-	.gc_interval =	  30 * HZ,
-	.gc_thresh1 =	 128,
-	.gc_thresh2 =	 512,
-	.gc_thresh3 =	1024,
+	.gc_interval = 30 * HZ,
+	.gc_thresh1 = 128,
+	.gc_thresh2 = 512,
+	.gc_thresh3 = 1024,
 };
 EXPORT_SYMBOL_GPL(nd_tbl);
 
@@ -1092,6 +1096,9 @@ static void ndisc_recv_rs(struct sk_buff *skb)
 	if (!idev->cnf.forwarding)
 		goto out;
 
+	if (ECNT_RETURN_DROP == ecnt_ndisc_recv_rs_inline_hook(idev)) {
+		goto out;
+	}
 	/*
 	 * Don't update NCE if src = ::;
 	 * this implies that the source node has no ip address assigned yet.
@@ -1225,7 +1232,7 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 		return;
 	}
 
-	if (!ipv6_accept_ra(in6_dev)) {
+	if (ecnt_ndisc_router_discovery_if_inline_hook(in6_dev)) {
 		ND_PRINTK(2, info,
 			  "RA: %s, did not accept ra for dev: %s\n",
 			  __func__, skb->dev->name);
@@ -1425,7 +1432,7 @@ skip_linkparms:
 			     NDISC_ROUTER_ADVERTISEMENT, &ndopts);
 	}
 
-	if (!ipv6_accept_ra(in6_dev)) {
+	if (ecnt_ndisc_router_discovery_if_inline_hook(in6_dev)) {
 		ND_PRINTK(2, info,
 			  "RA: %s, accept_ra is false for dev: %s\n",
 			  __func__, skb->dev->name);
@@ -1518,6 +1525,8 @@ skip_routeinfo:
 	if (ndopts.nd_opts_tgt_lladdr || ndopts.nd_opts_rh) {
 		ND_PRINTK(2, warn, "RA: invalid RA options\n");
 	}
+
+	ecnt_ndisc_router_discovery_inline_hook(skb, in6_dev, ndopts, neigh);
 out:
 	fib6_info_release(rt);
 	if (neigh)

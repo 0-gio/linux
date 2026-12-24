@@ -52,9 +52,13 @@
 #include <linux/nsproxy.h>
 #include <net/net_namespace.h>
 #include <net/netns/generic.h>
+#include <ecnt_hook/ecnt_hook_net.h>
 
-#define PPP_VERSION	"2.4.2"
-
+#if IS_ENABLED(CONFIG_TCSUPPORT_L2TP_VPN_HWNAT)
+#define PPP_VERSION "2.4.5"
+#else
+#define PPP_VERSION "2.4.2"
+#endif
 /*
  * Network protocols we support.
  */
@@ -609,6 +613,31 @@ static int get_filter(void __user *arg, struct sock_filter **p)
 }
 #endif /* CONFIG_PPP_FILTER */
 
+static inline int ecnt_ppp_ondemand_inline_hook(struct ppp *ppp, unsigned int cmd, unsigned long arg, int *err)
+{
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_PPP_ONDEMAND)
+	int val;
+	void __user *argp = (void __user *)arg;
+	int __user *p = argp;
+
+	switch (cmd) {
+	case PPPIOCSONDEMAND:
+		if (get_user(val, p))
+			break;
+		ppp_lock(ppp);
+		if (ppp->dev)
+			ppp->dev->ppp_flags = val;
+		ppp_unlock(ppp);
+		*err = 0;
+		break;
+	default:
+		break;
+	}
+#endif
+
+	return ECNT_CONTINUE;
+}
+
 static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct ppp_file *pf;
@@ -850,6 +879,7 @@ static long ppp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 
 	default:
 		err = -ENOTTY;
+		ecnt_ppp_ondemand_inline_hook(ppp, cmd, arg, &err);
 	}
 
 out:
@@ -1259,6 +1289,14 @@ ppp_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct ppp *ppp = netdev_priv(dev);
 	int npi, proto;
 	unsigned char *pp;
+
+	struct net_data_s net_data;
+	int ret = -1;
+	net_data.pskb = &skb;
+	ret = ECNT_PPP_GENERIC_HOOK(ECNT_NET_PPP_XMIT, &net_data);
+	if (ECNT_RETURN_DROP == ret) {
+		goto outf;
+	}
 
 	npi = ethertype_to_npindex(ntohs(skb->protocol));
 	if (npi < 0)

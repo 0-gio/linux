@@ -25,6 +25,8 @@
 #include <linux/numa.h>
 #include <trace/events/sched.h>
 
+#include "ecnt_kernel.h"
+
 static DEFINE_SPINLOCK(kthread_create_lock);
 static LIST_HEAD(kthread_create_list);
 struct task_struct *kthreadd_task;
@@ -381,6 +383,7 @@ struct task_struct *__kthread_create_on_node(int (*threadfn)(void *data),
 		 */
 		sched_setscheduler_nocheck(task, SCHED_NORMAL, &param);
 		set_cpus_allowed_ptr(task, cpu_all_mask);
+		ecnt_reset_kthread_cpus_allowed(task);
 	}
 	kfree(create);
 	return task;

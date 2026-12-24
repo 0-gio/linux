@@ -68,6 +68,7 @@
 #include <linux/net_tstamp.h>
 #include <net/smc.h>
 #include <net/l3mdev.h>
+#include <linux/foe_hook.h>
 
 /*
  * This structure really needs to be cleaned up.
@@ -434,6 +435,9 @@ struct sock {
 	unsigned int		sk_gso_max_size;
 	gfp_t			sk_allocation;
 	__u32			sk_txhash;
+#ifdef CONFIG_AVM_SK_TC_INDEX
+	unsigned long		sk_tc_index;
+#endif
 
 	/*
 	 * Because of non atomicity rules, all
@@ -496,6 +500,22 @@ struct sock {
 #ifdef CONFIG_SECURITY
 	void			*sk_security;
 #endif
+	/* bit 0~3 for TR143
+	   bit4 is reserved */
+	/* bit5 for WAN BI */
+#define SOCK_TYPE_WAN_BI (1 << 5)
+	/* bit6 for copy skb mark to sock sk_mark(sk_mark bit0 for vlan tag type.) */
+#define SOCK_TYPE_COPY_MARK (1 << 6)
+	/* bit7 NOT USED */
+	/* bit8~10 for traffic process. */
+#define TRAFFIC_PROCESS_MASK (0x700)
+	/* bit11 save peer mac */
+#define SOCK_TYPE_RCV_MAC (1 << 11)
+	__u16 lPbit;
+	__u16 lVlanId;
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_JOYME4) || IS_ENABLED(CONFIG_TCSUPPORT_LANMGR_NG)
+	u8 hwaddr[6];
+#endif
 	struct sock_cgroup_data	sk_cgrp_data;
 	struct mem_cgroup	*sk_memcg;
 	void			(*sk_state_change)(struct sock *sk);
@@ -510,6 +530,9 @@ struct sock {
 							struct sk_buff *skb);
 #endif
 	void                    (*sk_destruct)(struct sock *sk);
+
+	struct SkbFoeInfo sk_foe_info;
+	struct ShortCutSpeedInfo sk_shortcut_info;
 	struct sock_reuseport __rcu	*sk_reuseport_cb;
 #ifdef CONFIG_BPF_SYSCALL
 	struct bpf_sk_storage __rcu	*sk_bpf_storage;

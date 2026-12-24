@@ -20,6 +20,11 @@ config MTD_BCM63XX_PARTS
 	  This provides partition parsing for BCM63xx devices with CFE
 	  bootloaders.
 
+config MTD_AIROHA_PARTS
+	tristate "AIROHA partitioning parser"
+	help
+	  This provides partition parsing for AIROHA SoC.
+
 config MTD_CMDLINE_PARTS
 	tristate "Command line partition table parsing"
 	depends on MTD

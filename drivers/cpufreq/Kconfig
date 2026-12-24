@@ -201,6 +201,16 @@ config CPU_FREQ_GOV_SCHEDUTIL
 
 comment "CPU frequency scaling drivers"
 
+config AIROHA_CPUFREQ
+	tristate "AIROHA CPUfreq driver DT based"
+	depends on OF
+	select CPUFREQ_DT_PLATDEV
+	select PM_OPP
+	help
+	  This add the CPUFreq driver support for SOCs with generic dt modification.
+
+	  If in doubt, say N.
+
 config CPUFREQ_DT
 	tristate "Generic DT based cpufreq driver"
 	depends on HAVE_CLK && OF

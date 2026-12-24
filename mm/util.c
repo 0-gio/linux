@@ -359,7 +359,7 @@ unsigned long arch_randomize_brk(struct mm_struct *mm)
 	if (!IS_ENABLED(CONFIG_64BIT) || is_compat_task())
 		return randomize_page(mm->brk, SZ_32M);
 
-	return randomize_page(mm->brk, SZ_1G);
+	return randomize_page(mm->brk, SZ_32M);
 }
 
 unsigned long arch_mmap_rnd(void)

@@ -102,6 +102,12 @@ struct nf_conn {
 
 	/* Extensions */
 	struct nf_ct_ext *ext;
+#if IS_ENABLED(CONFIG_TCSUPPORT_CT_MAXNET_DPI)
+	uint32_t layer7_id;
+	void *dpi_context;
+#endif
+	u_int16_t loport; /* Port that was requested, low or first */
+	u_int16_t hiport; /* Port that was requested, high or second */
 
 	/* Storage reserved for other modules, must be the last member */
 	union nf_conntrack_proto proto;
@@ -216,6 +222,8 @@ static inline bool nf_ct_kill(struct nf_conn *ct)
 
 /* Set all unconfirmed conntrack as dying */
 void nf_ct_unconfirmed_destroy(struct net *);
+
+DECLARE_PER_CPU(struct nf_conn, nf_conntrack_untracked);
 
 /* Iterate over all conntracks: if iter returns true, it's deleted. */
 void nf_ct_iterate_cleanup_net(struct net *net,

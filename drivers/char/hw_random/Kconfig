@@ -399,6 +399,19 @@ config HW_RANDOM_MTK
 
 	  If unsure, say Y.
 
+config HW_RANDOM_AIROHA
+	tristate "Airoha Random Number Generator support"
+	depends on HW_RANDOM
+	default y
+	---help---
+	  This driver provides kernel-side support for the Random Number
+	  Generator hardware found on Airoha SoCs.
+
+	  To compile this driver as a module, choose M here. the
+	  module will be called airoha-trng.
+
+	  If unsure, say Y.
+
 config HW_RANDOM_S390
 	tristate "S390 True Random Number Generator support"
 	depends on S390

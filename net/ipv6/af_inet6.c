@@ -77,7 +77,11 @@ static DEFINE_SPINLOCK(inetsw6_lock);
 
 struct ipv6_params ipv6_defaults = {
 	.disable_ipv6 = 0,
+#if IS_ENABLED(CONFIG_TCSUPPORT_IPV6_ENHANCEMENT)
+	.autoconf = 0,
+#else
 	.autoconf = 1,
+#endif
 };
 
 static int disable_ipv6_mod;
@@ -1147,6 +1151,7 @@ static int __init inet6_init(void)
 	if (err)
 		goto sysctl_fail;
 #endif
+	ip6_input_init();
 
 	/* ensure that ipv6 stubs are visible only after ipv6 is ready */
 	wmb();

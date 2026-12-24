@@ -766,8 +766,11 @@ static inline struct page *virt_to_head_page(const void *x)
 void __put_page(struct page *page);
 
 void put_pages_list(struct list_head *pages);
-
-void split_page(struct page *page, unsigned int order);
+void __split_page(struct page *page, unsigned int order, unsigned long pc);
+static __always_inline void split_page(struct page *page, unsigned int order)
+{
+	__split_page(page, order, _RET_IP_);
+}
 
 /*
  * Compound pages have a destructor function.  Provide a
@@ -2965,6 +2968,12 @@ static inline int seal_check_future_write(int seals, struct vm_area_struct *vma)
 
 	return 0;
 }
+
+#ifdef CONFIG_MTD_AVM_MTDRAM
+int __init avm_mtdram_mem_reserve(void);
+#else
+static inline int avm_mtdram_mem_reserve(void) { return 0; }
+#endif
 
 #endif /* __KERNEL__ */
 #endif /* _LINUX_MM_H */

@@ -112,6 +112,13 @@ int gpiod_direction_input(struct gpio_desc *desc);
 int gpiod_direction_output(struct gpio_desc *desc, int value);
 int gpiod_direction_output_raw(struct gpio_desc *desc, int value);
 
+#if IS_ENABLED(CONFIG_GPIOLIB_AVM_EXTENSION)
+int gpiod_set_gpio_function(struct gpio_desc *desc, unsigned int value);
+int _gpiod_set_gpio_function_raw(struct gpio_desc *desc, unsigned int value);
+int gpiod_get_gpio_function(struct gpio_desc *desc);
+int _gpiod_get_gpio_function_raw(struct gpio_desc *desc);
+#endif
+
 /* Value get/set from non-sleeping context */
 int gpiod_get_value(const struct gpio_desc *desc);
 int gpiod_get_array_value(unsigned int array_size,
@@ -156,6 +163,7 @@ int gpiod_set_raw_array_value_cansleep(unsigned int array_size,
 				       struct gpio_array *array_info,
 				       unsigned long *value_bitmap);
 
+int gpiod_set_config(struct gpio_desc *desc, unsigned long config);
 int gpiod_set_debounce(struct gpio_desc *desc, unsigned debounce);
 int gpiod_set_transitory(struct gpio_desc *desc, bool transitory);
 void gpiod_toggle_active_low(struct gpio_desc *desc);
@@ -464,6 +472,13 @@ static inline int gpiod_set_raw_array_value_cansleep(unsigned int array_size,
 	/* GPIO can never have been requested */
 	WARN_ON(desc_array);
 	return 0;
+}
+
+static inline int gpiod_set_config(struct gpio_desc *desc, unsigned long config)
+{
+	/* GPIO can never have been requested */
+	WARN_ON(desc);
+	return -ENOSYS;
 }
 
 static inline int gpiod_set_debounce(struct gpio_desc *desc, unsigned debounce)

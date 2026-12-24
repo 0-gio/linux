@@ -574,6 +574,17 @@ struct phy_driver {
 	void (*get_wol)(struct phy_device *dev, struct ethtool_wolinfo *wol);
 
 	/*
+	 * Some PHYs (e. g. RTL8261N) provide a proprietary phymode EEE,
+	 * allowing them to support EEE even if the MAC can't. So
+	 * get_phymode_eee PHY can be called in the ethernet driver's get_eee
+	 * function.
+	 */
+	int (*get_phymode_eee)(struct phy_device *dev);
+
+	/* See get_phymode_eee, but for en- and disabling EEE. */
+	int (*set_phymode_eee)(struct phy_device *dev, bool enable);
+
+	/*
 	 * Called to inform a PHY device driver when the core is about to
 	 * change the link state. This callback is supposed to be used as
 	 * fixup hook for drivers that need to take action when the link
@@ -1181,6 +1192,8 @@ int phy_unregister_fixup_for_uid(u32 phy_uid, u32 phy_uid_mask);
 
 int phy_init_eee(struct phy_device *phydev, bool clk_stop_enable);
 int phy_get_eee_err(struct phy_device *phydev);
+int phy_set_phymode_eee(struct phy_device *phydev, bool enable);
+int phy_get_phymode_eee(struct phy_device *phydev);
 int phy_ethtool_set_eee(struct phy_device *phydev, struct ethtool_eee *data);
 int phy_ethtool_get_eee(struct phy_device *phydev, struct ethtool_eee *data);
 int phy_ethtool_set_wol(struct phy_device *phydev, struct ethtool_wolinfo *wol);

@@ -51,6 +51,8 @@
 #include <asm/xen/hypervisor.h>
 #include <asm/mmu_context.h>
 
+#include <avm/enh/fw_info.h>
+
 static int num_standard_resources;
 static struct resource *standard_resources;
 
@@ -320,6 +322,8 @@ void __init setup_arch(char **cmdline_p)
 	efi_init();
 	arm64_memblock_init();
 
+	avm_mtdram_mem_reserve();
+
 	paging_init();
 
 	acpi_table_upgrade();
@@ -337,6 +341,8 @@ void __init setup_arch(char **cmdline_p)
 	request_standard_resources();
 
 	early_ioremap_reset();
+
+	avm_fw_info_init();
 
 	if (acpi_disabled)
 		psci_dt_init();

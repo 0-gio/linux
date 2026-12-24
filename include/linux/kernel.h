@@ -18,6 +18,7 @@
 #include <asm/div64.h>
 #include <uapi/linux/kernel.h>
 #include <asm/div64.h>
+#include <linux/ecnt_kernel.h>
 
 #define STACK_MAGIC	0xdeadbeef
 

@@ -109,6 +109,7 @@ struct memcg_cache_params {
 #include <linux/kmemleak.h>
 #include <linux/random.h>
 #include <linux/sched/mm.h>
+#include <linux/rbtree.h>
 
 /*
  * State of the slab allocator.
@@ -197,7 +198,8 @@ static inline slab_flags_t kmem_cache_flags(unsigned int object_size,
 #if defined(CONFIG_DEBUG_SLAB)
 #define SLAB_DEBUG_FLAGS (SLAB_RED_ZONE | SLAB_POISON | SLAB_STORE_USER)
 #elif defined(CONFIG_SLUB_DEBUG)
-#define SLAB_DEBUG_FLAGS (SLAB_RED_ZONE | SLAB_POISON | SLAB_STORE_USER | \
+#define SLAB_DEBUG_FLAGS (SLAB_RED_ZONE | SLAB_POISON | \
+			  SLAB_STORE_USER | SLAB_STORE_USER_LITE | \
 			  SLAB_TRACE | SLAB_CONSISTENCY_CHECKS)
 #else
 #define SLAB_DEBUG_FLAGS (0)
@@ -222,6 +224,7 @@ static inline slab_flags_t kmem_cache_flags(unsigned int object_size,
 			      SLAB_RED_ZONE | \
 			      SLAB_POISON | \
 			      SLAB_STORE_USER | \
+			      SLAB_STORE_USER_LITE | \
 			      SLAB_TRACE | \
 			      SLAB_CONSISTENCY_CHECKS | \
 			      SLAB_MEM_SPREAD | \
@@ -545,7 +548,8 @@ static inline size_t slab_ksize(const struct kmem_cache *s)
 	 * back there or track user information then we can
 	 * only use the space before that information.
 	 */
-	if (s->flags & (SLAB_TYPESAFE_BY_RCU | SLAB_STORE_USER))
+	if (s->flags & (SLAB_TYPESAFE_BY_RCU | SLAB_STORE_USER |
+			SLAB_STORE_USER_LITE))
 		return s->inuse;
 	/*
 	 * Else we can use all the padding etc for the allocation
@@ -690,5 +694,27 @@ static inline bool slab_want_init_on_free(struct kmem_cache *c)
 			 (c->flags & (SLAB_TYPESAFE_BY_RCU | SLAB_POISON)));
 	return false;
 }
+
+struct slab_alloc_entry {
+	struct rb_node node;
+	unsigned long caller;
+	unsigned int count;
+	unsigned long long sum_time;
+};
+
+struct slab_alloc_list {
+	struct rb_root root;
+	struct slab_alloc_entry entry[128];
+	unsigned int entries;
+	unsigned int ignored;	 /* not enough entries */
+	unsigned long sum_count; /* all caller-count + ignored */
+};
+
+#ifdef CONFIG_SLUB_AVM_ALLOC_LIST
+extern bool slab_track_active;
+
+void kmem_cache_top_alloc(struct kmem_cache *s,
+			  struct slab_alloc_list *top_list);
+#endif /* CONFIG_SLUB_AVM_ALLOC_LIST */
 
 #endif /* MM_SLAB_H */

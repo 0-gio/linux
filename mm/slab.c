@@ -1363,7 +1363,7 @@ static struct page *kmem_getpages(struct kmem_cache *cachep, gfp_t flags,
 
 	flags |= cachep->allocflags;
 
-	page = __alloc_pages_node(nodeid, flags, cachep->gfporder);
+	page = __alloc_pages_node(nodeid, flags, cachep->gfporder, _RET_IP_);
 	if (!page) {
 		slab_out_of_memory(cachep, flags, nodeid);
 		return NULL;

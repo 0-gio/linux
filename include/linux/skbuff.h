@@ -40,6 +40,20 @@
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
 #include <linux/netfilter/nf_conntrack_common.h>
 #endif
+#include <linux/ecnt_skbuff.h>
+
+/* Do not include avm_pa.h to avoid include cycle. Since we can't determine
+ * the size here we reserve some space, including some extra space for future
+ * extensions without having to rebuild the world.
+ *
+ * avm_pa contains a BUILD_BUG_ON() in case the reserve is too small.
+ */
+#define AVM_PA_PKT_INFO_SKB_RESERVE 256
+struct avm_pa_pkt_info;
+
+#if defined(CONFIG_AVM_PA_GENERIC_CT)
+#include <avm/pa/generic_ct.h>
+#endif
 
 /* The interface for checksum offload between the stack and networking drivers
  * is as follows...
@@ -729,6 +743,11 @@ struct sk_buff {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	unsigned long		 _nfct;
 #endif
+#ifdef CONFIG_AVM_PA_GENERIC_CT
+	struct generic_ct_data	ct_data;
+#define SKB_GENERIC_CT(skb) ((skb)->ct_data.generic_ct)
+#define SKB_GENERIC_CT_DIR(skb) ((skb)->ct_data.generic_ct_dir)
+#endif
 	unsigned int		len,
 				data_len;
 	__u16			mac_len,
@@ -851,10 +870,11 @@ struct sk_buff {
 	__u32		secmark;
 #endif
 
-	union {
-		__u32		mark;
-		__u32		reserved_tailroom;
-	};
+	/*union {*/
+	__u32 mark;
+	__u32 dropcount;
+	__u32 reserved_tailroom;
+	/*};*/
 
 	union {
 		__be16		inner_protocol;
@@ -870,9 +890,140 @@ struct sk_buff {
 	__u16			network_header;
 	__u16			mac_header;
 
+#if IS_ENABLED(CONFIG_AVM_SKB_MARK)
+	/* AVM FRITZ!OS EXTENSION */
+	__u32			fritz_os_mark;
+#endif
+
 	/* private: */
 	__u32			headers_end[0];
+
+#ifdef CONFIG_AVM_PA
+	__u8                    avm_pa[AVM_PA_PKT_INFO_SKB_RESERVE];
+#define AVM_PKT_INFO(skb)	((struct avm_pa_pkt_info *) (skb)->avm_pa)
+#else
+#define AVM_PKT_INFO(skb)	((struct avm_pa_pkt_info *) NULL)
+#endif
 	/* public: */
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+	int (*skb_recycling_callback)(struct sk_buff *skb);
+	int skb_recycling_ind;
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_RA_HWNAT)
+	char foe[8];
+	__u8 smac[6]; /* restore rx smac address */
+#endif
+#define BRIDGE_INTERFACE 1
+#define ROUTE_INTERFACE 2
+	__u8 bridge_flag;
+	unsigned long int adapterAddr; /* for crypto's private adapter address */
+	__u8 ipsec_pt_flag;
+	union {
+		struct {
+			__u16 gem_type; // 0:unicast, 1:multicast
+			__u16 gem_port; // gpon mapping gem port id
+		};
+
+		struct {
+			__u8 epon_queue;
+			__u8 epon_pbit;
+			__u16 epon_reserved;
+		};
+
+		__u32 xpon_raw_info;
+	};
+	__u32 pon_mark; // upstream use for tse/tsid, downstream use for gpon ds mapping pkt_from_wan/pkt_down_mapping_flag/down queue id.
+	__u8 v_if; // virtual interface. (GPON MAC bridge or EPON LLID)
+	__u32 pon_vlan_flag;
+	struct net_device *original_dev;
+#if IS_ENABLED(CONFIG_TCSUPPORT_PON_MAC_FILTER)
+	__u32 pon_mac_filter_flag;
+#endif
+	__u16 vlan_tags[2];
+	__u32 vlan_tag_flag;
+	__u16 pon_vlan_tpid[4]; // index = 0 mean inner tag,4 mean outer tag
+	__u16 pon_vlan_tci[4];
+	__u8 pon_tag_num;
+#if /*TCSUPPORT_COMPILE*/ !IS_ENABLED(CONFIG_TCSUPPORT_CF_ENV)
+	__u32 xpon_igmp_flag;
+#endif /*TCSUPPORT_COMPILE*/
+	/* IS_ENABLED(CONFIG_TCSUPPORT_VLAN_ACCESS_TRUNK) start */
+	struct net_device *wan_dev;
+	/* IS_ENABLED(CONFIG_TCSUPPORT_VLAN_ACCESS_TRUNK) end */
+	struct net_device *orig_dev;
+#if IS_ENABLED(CONFIG_TCSUPPORT_PORTBIND)
+#if /*TCSUPPORT_COMPILE*/ IS_ENABLED(CONFIG_TCSUPPORT_CT)
+	__u32 portbind_mark;
+#else /*TCSUPPORT_COMPILE*/
+#define MASK_ORIGIN_DEV 0x1 /* flag for port bind set origin dev name */
+#define MASK_OUT_DEV 0x2 /* flag for port bind set origin dev name */
+#define IFNAMSIZ 16
+	__u32 portbind_mark;
+	char orig_dev_name[IFNAMSIZ];
+#endif /*TCSUPPORT_COMPILE*/
+#endif
+#define PON_CLASSIFICATION_REMARK (1 << 16)
+	/*#if IS_ENABLED(CONFIG_TCSUPPORT_PON_VLAN) || IS_ENABLED(CONFIG_TCSUPPORT_PON_MAC_FILTER) || (IS_ENABLED(CONFIG_TCSUPPORT_GPON_MAPPING) && IS_ENABLED(CONFIG_TCSUPPORT_GPON_DOWNSTREAM_MAPPING))*/
+	__u8 ppe_info_flag;
+	__u16 ppe_magic;
+	__u8 ppe_ai;
+	__u16 ppe_foe_entry;
+	/*#endif*/
+
+#if /*TCSUPPORT_COMPILE*/ !IS_ENABLED(CONFIG_TCSUPPORT_CF_ENV)
+	__u16 lan_vlan_tci; // store the tci of pkt from lan port
+	__u8 lan_vlan_tci_valid; // indicate whether the above "lan_vlan_tci"field is valid
+#endif /*TCSUPPORT_COMPILE*/
+
+	/*IS_ENABLED(CONFIG_TCSUPPORT_DLF_CTRL) start*/
+	__u16 dlf_resv0; /*stroe special tag*/
+	__u32 dlf_resv1; /*store vlan1,vlan2*/
+	__u8 dlf_resv2; /*store vpm and vlan layer*/
+	/*IS_ENABLED(CONFIG_TCSUPPORT_DLF_CTRL) end*/
+	__u8 is_unknown_mul;
+
+#if /*TCSUPPORT_COMPILE*/ IS_ENABLED(CONFIG_TCSUPPORT_CT_SWQOS) || IS_ENABLED(CONFIG_TCSUPPORT_XPON_HAL_API_QOS) || IS_ENABLED(CONFIG_TCSUPPORT_XPON_HAL_API_EXT)
+	__u8 qosEnque; /*0:enqueu flag, 1: from hw_nat flag for PON, 4-7: qos queue index for PON*/
+#endif /*TCSUPPORT_COMPILE*/
+	__u8 macEnque;
+
+	/* IS_ENABLED(CONFIG_TCSUPPORT_SWNAT) */
+	int hash_index;
+	__u8 sw_nat_flag;
+	__u8 foe_tbl_index;
+	__u8 igmp_leave_drop_flag;
+	/* IS_ENABLED(CONFIG_TCSUPPORT_SWNAT) end */
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_CPU_EN7516) || IS_ENABLED(CONFIG_TCSUPPORT_CPU_EN7527) || IS_ENABLED(CONFIG_TCSUPPORT_CPU_EN7580)
+#define TSO_ENABLE_MARK 0x1
+	__u8 tso_mark;
+#endif
+	__u8 smbd_on_speed; /* 1: pkt from samba shortcut */
+	__u8 shortcut_on_speed; /* 1: pkt from app shortcut */
+	/*
+	bit0-bit3  :  queue mapping index
+	bit4-bit10 :  dscp remark
+	bit11-bit13:  xfi lan index
+	bit14: approute math
+	bit15: skb from wifi ,set in hostadpt, checked in hw_nat
+	*/
+#define APPROUTE_MATCH_BIT (1 << 14)
+#define SKB_FROM_WIFI_BIT (1 << 15)
+	__u32 mark2;
+	ecnt_sk_buff_t ecnt_sk_buff;
+
+	__u32 ecnt_asym_mark;
+	__u32 fe_resource_mark;
+
+	/* Add new elements before pAd */
+#if IS_ENABLED(CONFIG_TCSUPPORT_WLAN_SW_RPS)
+	void *pAd;
+#if IS_ENABLED(CONFIG_TCSUPPORT_CPU_EN7581)
+	__u8 rxBlk[200]; // size 200 should larger than sizeof(RX_BLK) in wifi driver
+#else
+	__u8 rxBlk[150]; // size 150 should larger than sizeof(RX_BLK) in wifi driver
+#endif
+#endif
 
 	/* These elements must be at the end, see alloc_skb() for details.  */
 	sk_buff_data_t		tail;
@@ -4097,6 +4248,28 @@ static inline void skb_remcsum_process(struct sk_buff *skb, void *ptr,
 	skb->csum = csum_add(skb->csum, delta);
 }
 
+#if IS_ENABLED(CONFIG_AVM_PA_GENERIC_CT)
+static inline void generic_ct_reset(struct sk_buff *skb)
+{
+	generic_ct_put(SKB_GENERIC_CT(skb));
+	SKB_GENERIC_CT(skb) = NULL;
+}
+
+static inline void __generic_ct_copy(struct sk_buff *dst,
+				     const struct sk_buff *src)
+{
+	SKB_GENERIC_CT(dst) = generic_ct_get(SKB_GENERIC_CT(src));
+	SKB_GENERIC_CT_DIR(dst) = SKB_GENERIC_CT_DIR(src);
+}
+
+static inline void generic_ct_copy(struct sk_buff *dst,
+				   const struct sk_buff *src)
+{
+	generic_ct_put(SKB_GENERIC_CT(dst));
+	__generic_ct_copy(dst, src);
+}
+#endif
+
 static inline struct nf_conntrack *skb_nfct(const struct sk_buff *skb)
 {
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
@@ -4230,11 +4403,19 @@ static inline void skb_ext_copy(struct sk_buff *dst, const struct sk_buff *s) {}
 static inline bool skb_has_extensions(struct sk_buff *skb) { return false; }
 #endif /* CONFIG_SKB_EXTENSIONS */
 
-static inline void nf_reset_ct(struct sk_buff *skb)
+static inline void nf_reset_no_generic_ct(struct sk_buff *skb)
 {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	nf_conntrack_put(skb_nfct(skb));
 	skb->_nfct = 0;
+#endif
+}
+
+static inline void nf_reset_ct(struct sk_buff *skb)
+{
+	nf_reset_no_generic_ct(skb);
+#ifdef CONFIG_AVM_PA_GENERIC_CT
+	generic_ct_reset(skb);
 #endif
 }
 
@@ -4245,6 +4426,114 @@ static inline void nf_reset_trace(struct sk_buff *skb)
 #endif
 }
 
+static inline void ecnt_nf_copy(struct sk_buff *dst, const struct sk_buff *src,
+				bool copy)
+{
+#if IS_ENABLED(CONFIG_TCSUPPORT_RA_HWNAT)
+	if (ra_sw_nat_hook_xfer)
+		ra_sw_nat_hook_xfer(dst, src);
+#endif
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_VLAN_ACCESS_TRUNK)
+	dst->wan_dev = src->wan_dev;
+#endif
+#if /*TCSUPPORT_COMPILE*/ IS_ENABLED(CONFIG_TCSUPPORT_CT)
+#if IS_ENABLED(CONFIG_TCSUPPORT_PORTBIND) // CONFIG_PORT_BINDING
+	dst->portbind_mark = src->portbind_mark;
+	// memcpy(dst->orig_dev_name, src->orig_dev_name, IFNAMSIZ);
+	// dst->orig_if = src->orig_if;
+	// dst->orig_dev = src->orig_dev;
+#endif
+#else /*TCSUPPORT_COMPILE*/
+#if IS_ENABLED(CONFIG_TCSUPPORT_PORTBIND) /*CONFIG_PORT_BINDING*/
+	dst->portbind_mark = src->portbind_mark;
+	memcpy(dst->orig_dev_name, src->orig_dev_name, IFNAMSIZ);
+#endif
+#endif /*TCSUPPORT_COMPILE*/
+	dst->orig_dev = src->orig_dev;
+#if IS_ENABLED(CONFIG_TCSUPPORT_VLAN_TAG) || IS_ENABLED(CONFIG_TCSUPPORT_CT_VLAN_TAG) || IS_ENABLED(CONFIG_TCSUPPORT_PON_VLAN)
+	dst->vlan_tags[0] = src->vlan_tags[0];
+	dst->vlan_tags[1] = src->vlan_tags[1];
+	dst->vlan_tag_flag = src->vlan_tag_flag;
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_PON_VLAN)
+	dst->pon_vlan_tpid[0] = src->pon_vlan_tpid[0];
+	dst->pon_vlan_tpid[1] = src->pon_vlan_tpid[1];
+	dst->pon_vlan_tpid[2] = src->pon_vlan_tpid[2];
+	dst->pon_vlan_tpid[3] = src->pon_vlan_tpid[3];
+
+	dst->pon_vlan_tci[0] = src->pon_vlan_tci[0];
+	dst->pon_vlan_tci[1] = src->pon_vlan_tci[1];
+	dst->pon_vlan_tci[2] = src->pon_vlan_tci[2];
+	dst->pon_vlan_tci[3] = src->pon_vlan_tci[3];
+
+	dst->pon_tag_num = src->pon_tag_num;
+	dst->pon_vlan_flag = src->pon_vlan_flag;
+#endif
+	dst->original_dev = src->original_dev;
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_XPON_IGMP_CHT)
+	dst->xpon_igmp_flag = src->xpon_igmp_flag;
+#endif
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_PON_MAC_FILTER)
+	dst->pon_mac_filter_flag = src->pon_mac_filter_flag;
+#endif
+#if IS_ENABLED(CONFIG_TCSUPPORT_PON_VLAN) || IS_ENABLED(CONFIG_TCSUPPORT_PON_MAC_FILTER) || (IS_ENABLED(CONFIG_TCSUPPORT_GPON_MAPPING) && IS_ENABLED(CONFIG_TCSUPPORT_GPON_DOWNSTREAM_MAPPING))
+	dst->ppe_info_flag = src->ppe_info_flag;
+	dst->ppe_magic = src->ppe_magic;
+	dst->ppe_ai = src->ppe_ai;
+	dst->ppe_foe_entry = src->ppe_foe_entry;
+#endif
+#if (IS_ENABLED(CONFIG_TCSUPPORT_WAN_GPON) || IS_ENABLED(CONFIG_TCSUPPORT_WAN_EPON))
+	dst->xpon_raw_info = src->xpon_raw_info;
+	dst->pon_mark = src->pon_mark;
+	dst->v_if = src->v_if;
+#endif
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_UPSTREAM_VLAN_POLICER)
+	dst->up_strm_policer_flag = src->up_strm_policer_flag;
+	dst->up_strm_policer_trtcm_id = src->up_strm_policer_trtcm_id;
+#endif // #if IS_ENABLED(CONFIG_TCSUPPORT_UPSTREAM_VLAN_POLICER)
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_LAN_VLAN) || IS_ENABLED(CONFIG_TCSUPPORT_LAN_VLAN_RANGE) || IS_ENABLED(CONFIG_TCSUPPORT_CMCC) || IS_ENABLED(CONFIG_TCSUPPORT_CT_CONGW_CH) || IS_ENABLED(CONFIG_TCSUPPORT_CT_VLAN_BIND)
+	dst->lan_vlan_tci = src->lan_vlan_tci;
+	dst->lan_vlan_tci_valid = src->lan_vlan_tci_valid;
+#endif
+#if /*TCSUPPORT_COMPILE*/ IS_ENABLED(CONFIG_TCSUPPORT_CT_SWQOS)
+	dst->qosEnque = src->qosEnque; /*0:enqueu flag, 1: from hw_nat flag for PON, 4-7: qos queue index for PON*/
+#endif /*TCSUPPORT_COMPILE*/
+#if IS_ENABLED(CONFIG_TCSUPPORT_RA_HWNAT)
+	dst->bridge_flag = src->bridge_flag;
+#endif
+#if /*TCSUPPORT_COMPILE*/ IS_ENABLED(CONFIG_TCSUPPORT_DLF_CTRL)
+	dst->dlf_resv0 = src->dlf_resv0;
+	dst->dlf_resv1 = src->dlf_resv1;
+	dst->dlf_resv2 = src->dlf_resv2;
+#endif /*TCSUPPORT_COMPILE*/
+#if IS_ENABLED(CONFIG_TCSUPPORT_TSO_ENABLE)
+	dst->tso_mark = src->tso_mark;
+#endif
+	dst->is_unknown_mul = src->is_unknown_mul;
+	dst->mark2 = src->mark2;
+	dst->smbd_on_speed = src->smbd_on_speed;
+	dst->shortcut_on_speed = src->shortcut_on_speed;
+
+	dst->adapterAddr = src->adapterAddr;
+	dst->ipsec_pt_flag = src->ipsec_pt_flag;
+	dst->hash_index = src->hash_index;
+	dst->sw_nat_flag = src->sw_nat_flag;
+	dst->foe_tbl_index = src->foe_tbl_index;
+	dst->igmp_leave_drop_flag = src->igmp_leave_drop_flag;
+	dst->fe_resource_mark = src->fe_resource_mark;
+	memcpy(&dst->ecnt_sk_buff, &src->ecnt_sk_buff, sizeof(ecnt_sk_buff_t));
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_ASYM_VOD)
+	dst->ecnt_asym_mark = src->ecnt_asym_mark;
+#endif
+	dst->macEnque = src->macEnque;
+}
+
 static inline void ipvs_reset(struct sk_buff *skb)
 {
 #if IS_ENABLED(CONFIG_IP_VS)
@@ -4253,7 +4542,7 @@ static inline void ipvs_reset(struct sk_buff *skb)
 }
 
 /* Note: This doesn't put any conntrack info in dst. */
-static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src,
+static inline void __nf_copy_no_generic_ct(struct sk_buff *dst, const struct sk_buff *src,
 			     bool copy)
 {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
@@ -4264,14 +4553,34 @@ static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src,
 	if (copy)
 		dst->nf_trace = src->nf_trace;
 #endif
+	ecnt_nf_copy(dst, src, copy);
 }
 
-static inline void nf_copy(struct sk_buff *dst, const struct sk_buff *src)
+/* Note: This doesn't put any conntrack and bridge info in dst. */
+static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src,
+			     bool copy)
+{
+	__nf_copy_no_generic_ct(dst, src, copy);
+#ifdef CONFIG_AVM_PA_GENERIC_CT
+	__generic_ct_copy(dst, src);
+#endif
+}
+
+static inline void nf_copy_no_generic_ct(struct sk_buff *dst,
+					 const struct sk_buff *src)
 {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	nf_conntrack_put(skb_nfct(dst));
 #endif
-	__nf_copy(dst, src, true);
+	__nf_copy_no_generic_ct(dst, src, true);
+}
+
+static inline void nf_copy(struct sk_buff *dst, const struct sk_buff *src)
+{
+	nf_copy_no_generic_ct(dst, src);
+#ifdef CONFIG_AVM_PA_GENERIC_CT
+	generic_ct_copy(dst, src);
+#endif
 }
 
 #ifdef CONFIG_NETWORK_SECMARK
@@ -4583,6 +4892,58 @@ static inline void skb_reset_redirect(struct sk_buff *skb)
 	skb->redirected = 0;
 #endif
 }
+#if IS_ENABLED(CONFIG_TCSUPPORT_MAX_PACKET_2000)
+#define SKBMGR_RX_BUF_LEN 2048
+#else
+#define SKBMGR_RX_BUF_LEN SKB_WITH_OVERHEAD(2048)
+#endif
+// use for wifi driver, size 3840 is accord to wifi driver RX_BUFFER_AGGRESIZE.
+#if IS_ENABLED(CONFIG_TCSUPPORT_MBUF_ENHANCE)
+#define SKBMGR_4K_RX_BUF_LEN SKB_WITH_OVERHEAD(4096)
+#else
+#define SKBMGR_4K_RX_BUF_LEN SKB_WITH_OVERHEAD(4352)
+#endif
+
+#if defined(CONFIG_CPU_TC3162) || defined(CONFIG_MIPS_TC3262) || IS_ENABLED(CONFIG_TCSUPPORT_ECNT_SKBMGR)
+struct sk_buff *skbmgr_alloc_skb2k(void);
+int skbmgr_recycling_callback(struct sk_buff *skb);
+
+static inline struct sk_buff *skbmgr_dev_alloc_skb2k(void)
+{
+	struct sk_buff *skb = skbmgr_alloc_skb2k();
+	if (likely(skb))
+		skb_reserve(skb, NET_SKB_PAD);
+	return skb;
+}
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_LRO_ENABLE)
+
+#define SKBMGR_LRO_RX_BUF_LEN SKB_WITH_OVERHEAD(46000)
+
+__IMEM struct sk_buff *skbmgr_alloc_skb_lro(void);
+__IMEM int skbmgr_lro_recycling_callback(struct sk_buff *skb);
+
+static inline struct sk_buff *skbmgr_dev_alloc_skb_lro(void)
+{
+	struct sk_buff *skb = skbmgr_alloc_skb_lro();
+	if (likely(skb))
+		skb_reserve(skb, NET_SKB_PAD);
+	return skb;
+}
+#endif
+
+struct sk_buff *skbmgr_alloc_skb4k(void);
+
+int skbmgr_4k_recycling_callback(struct sk_buff *skb);
+
+static inline struct sk_buff *skbmgr_dev_alloc_skb4k(void)
+{
+	struct sk_buff *skb = skbmgr_alloc_skb4k();
+	if (likely(skb))
+		skb_reserve(skb, NET_SKB_PAD);
+	return skb;
+}
+#endif
 
 #endif	/* __KERNEL__ */
 #endif	/* _LINUX_SKBUFF_H */

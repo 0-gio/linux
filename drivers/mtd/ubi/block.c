@@ -96,8 +96,8 @@ static DEFINE_IDR(ubiblock_minor_idr);
 static DEFINE_MUTEX(devices_mutex);
 static int ubiblock_major;
 
-static int __init ubiblock_set_param(const char *val,
-				     const struct kernel_param *kp)
+int __init ubiblock_set_param(const char *val,
+			      const struct kernel_param *kp)
 {
 	int i, ret;
 	size_t len;

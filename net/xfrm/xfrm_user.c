@@ -33,6 +33,9 @@
 #include <linux/in6.h>
 #endif
 #include <asm/unaligned.h>
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+#include <ecnt_hook/ecnt_hook_ipsec.h>
+#endif
 
 static int verify_one_alg(struct nlattr **attrs, enum xfrm_attr_type_t type)
 {
@@ -689,6 +692,13 @@ static int xfrm_add_sa(struct sk_buff *skb, struct nlmsghdr *nlh,
 	if (!x)
 		return err;
 
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+	x->alg_soe_support = ALG_SOE_NOT_SUPPORT;
+	x->soe_sa_id = -1; // initialized to -1
+	x->soe_sa_create = SOE_SA_NOT_CREATE; // 0: not created
+	x->soe_sa_dir = UNKNOWN_DIR;
+#endif
+
 	xfrm_state_hold(x);
 	if (nlh->nlmsg_type == XFRM_MSG_NEWSA)
 		err = xfrm_state_add(x);
@@ -710,6 +720,13 @@ static int xfrm_add_sa(struct sk_buff *skb, struct nlmsghdr *nlh,
 	c.seq = nlh->nlmsg_seq;
 	c.portid = nlh->nlmsg_pid;
 	c.event = nlh->nlmsg_type;
+
+#if IS_ENABLED(CONFIG_TCSUPPORT_SOE)
+	IPSEC_API_ALG_SOE_SUPPORT(x);
+	if ((x->alg_soe_support == ALG_SOE_SUPPORT) && (x->props.mode == XFRM_MODE_TUNNEL)) {
+		IPSEC_API_ALLOC_SOE_SA_ID(x);
+	}
+#endif
 
 	km_state_notify(x, &c);
 out:
