@@ -27,6 +27,7 @@
 #include <linux/freezer.h>
 #include <linux/random.h>
 #include <linux/pm_qos.h>
+#include <linux/usb/suspend.h>
 
 #include <asm/uaccess.h>
 #include <asm/byteorder.h>
@@ -2692,6 +2693,7 @@ static int hub_port_reset(struct usb_hub *hub, int port1,
 {
 	int i, status;
 	u16 portchange, portstatus;
+	struct usb_hcd *hcd = bus_to_hcd(hub->hdev->bus);
 
 	if (!hub_is_superspeed(hub->hdev)) {
 		if (warm) {
@@ -2699,6 +2701,10 @@ static int hub_port_reset(struct usb_hub *hub, int port1,
 						"warm reset\n");
 			return -EINVAL;
 		}
+
+		if (!hub->hdev->parent)
+			usb_host_discon(hcd->primary_hcd->susphy, true);
+
 		/* Block EHCI CF initialization during the port reset.
 		 * Some companion controllers don't like it when they mix.
 		 */
@@ -2777,8 +2783,12 @@ static int hub_port_reset(struct usb_hub *hub, int port1,
 		port1);
 
 done:
-	if (!hub_is_superspeed(hub->hdev))
+	if (!hub_is_superspeed(hub->hdev)) {
+		if (!hub->hdev->parent)
+			usb_host_discon(hcd->primary_hcd->susphy, false);
+
 		up_read(&ehci_cf_port_reset_rwsem);
+	}
 
 	return status;
 }
@@ -3019,6 +3029,7 @@ int usb_port_suspend(struct usb_device *udev, pm_message_t msg)
 	int		port1 = udev->portnum;
 	int		status;
 	bool		really_suspend = true;
+	struct		usb_hcd *hcd = bus_to_hcd(hub->hdev->bus);
 
 	/* enable remote wakeup when appropriate; this lets the device
 	 * wake up the upstream hub (including maybe the root hub).
@@ -3106,6 +3117,11 @@ int usb_port_suspend(struct usb_device *udev, pm_message_t msg)
 			/* device has up to 10 msec to fully suspend */
 			msleep(10);
 		}
+
+		if (!hub->hdev->parent)
+			usb_suspend_phy(hcd->primary_hcd->susphy,
+						udev->speed, true);
+
 		usb_set_device_state(udev, USB_STATE_SUSPENDED);
 	}
 
@@ -4331,6 +4347,8 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 	if (hcd->phy && !hdev->parent)
 		usb_phy_notify_connect(hcd->phy, udev->speed);
 
+	usb_suspend_phy(hcd->primary_hcd->susphy, udev->speed, false);
+
 	/*
 	 * Some superspeed devices have finished the link training process
 	 * and attached to a superspeed hub port, but the device descriptor
@@ -4545,6 +4563,10 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 				!(portstatus & USB_PORT_STAT_CONNECTION))
 			usb_phy_notify_disconnect(hcd->phy, udev->speed);
 		usb_disconnect(&hub->ports[port1 - 1]->child);
+
+		if (!hdev->parent && !(portstatus & USB_PORT_STAT_CONNECTION))
+			usb_suspend_phy(hcd->primary_hcd->susphy,
+						udev->speed, true);
 	}
 	clear_bit(port1, hub->change_bits);
 
@@ -4958,8 +4980,16 @@ static void hub_events(void)
 					status = hub_port_reset(hub, i,
 							NULL, HUB_BH_RESET_TIME,
 							true);
-					if (status < 0)
+					if (status < 0) {
 						hub_port_disable(hub, i, 1);
+					} else {
+						hub_port_status(hub, i,
+							&portstatus,
+							&portchange);
+						dev_err(hub_dev,
+							"force connect change port %d\n", i);
+						connect_change = 1;
+					}
 				} else {
 					usb_lock_device(udev);
 					status = usb_reset_device(udev);
