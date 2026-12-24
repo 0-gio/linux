@@ -1844,6 +1844,7 @@ static int journal_unmap_buffer(journal_t *journal, struct buffer_head *bh,
 	transaction_t *transaction;
 	struct journal_head *jh;
 	int may_free = 1;
+	int ret;
 
 	BUFFER_TRACE(bh, "entry");
 

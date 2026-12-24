@@ -313,6 +313,7 @@ static void tcp_illinois_info(struct sock *sk, u32 ext,
 			.tcpv_rttcnt = ca->cnt_rtt,
 			.tcpv_minrtt = ca->base_rtt,
 		};
+		u64 t = ca->sum_rtt;
 
 		if (info.tcpv_rttcnt > 0) {
 			u64 t = ca->sum_rtt;
