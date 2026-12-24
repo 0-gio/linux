@@ -32,6 +32,12 @@ MODULE_DESCRIPTION("SIP connection tracking helper");
 MODULE_ALIAS("ip_conntrack_sip");
 MODULE_ALIAS_NFCT_HELPER("sip");
 
+// Mason Yu. alg_onoff_20110509
+#ifdef  CONFIG_IP_NF_ALG_ONOFF
+#define PROCFS_NAME "algonoff_sip"
+ALGONOFF_INIT(sip);
+#endif
+
 #define MAX_PORTS	8
 static unsigned short ports[MAX_PORTS];
 static unsigned int ports_c;
@@ -1491,6 +1497,14 @@ static int sip_help_tcp(struct sk_buff *skb, unsigned int protoff,
 	int ret = NF_ACCEPT;
 	bool term;
 
+// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	if(!algonoff_sip) {
+		printk("ACCEPT SIP PACKET!!!\n");
+		return NF_ACCEPT;
+	}
+#endif
+
 	if (ctinfo != IP_CT_ESTABLISHED &&
 	    ctinfo != IP_CT_ESTABLISHED_REPLY)
 		return NF_ACCEPT;
@@ -1628,6 +1642,11 @@ static void nf_conntrack_sip_fini(void)
 static int __init nf_conntrack_sip_init(void)
 {
 	int i, j, ret;
+
+	// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	Alg_OnOff_init_sip();
+#endif
 
 	if (ports_c == 0)
 		ports[ports_c++] = SIP_PORT;

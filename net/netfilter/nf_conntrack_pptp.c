@@ -42,6 +42,12 @@ MODULE_DESCRIPTION("Netfilter connection tracking helper module for PPTP");
 MODULE_ALIAS("ip_conntrack_pptp");
 MODULE_ALIAS_NFCT_HELPER("pptp");
 
+// Mason Yu. alg_onoff_20110509
+#ifdef  CONFIG_IP_NF_ALG_ONOFF
+#define PROCFS_NAME "algonoff_pptp"
+ALGONOFF_INIT(pptp);
+#endif
+
 static DEFINE_SPINLOCK(nf_pptp_lock);
 
 int
@@ -523,6 +529,14 @@ conntrack_pptp_help(struct sk_buff *skb, unsigned int protoff,
 	int ret;
 	u_int16_t msg;
 
+	// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	if(!algonoff_pptp) {
+		printk("ACCEPT PPTP PACKET!!!\n");
+		return NF_ACCEPT;
+	}
+#endif
+
 	/* don't do any tracking before tcp handshake complete */
 	if (ctinfo != IP_CT_ESTABLISHED && ctinfo != IP_CT_ESTABLISHED_REPLY)
 		return NF_ACCEPT;
@@ -607,6 +621,11 @@ static struct nf_conntrack_helper pptp __read_mostly = {
 
 static int __init nf_conntrack_pptp_init(void)
 {
+	// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	Alg_OnOff_init_pptp();
+#endif
+
 	return nf_conntrack_helper_register(&pptp);
 }
 

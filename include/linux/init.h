@@ -50,6 +50,7 @@
  * correctly. For those disable special sections for const, so that other
  * architectures can annotate correctly.
  */
+
 #ifdef CONFIG_BROKEN_RODATA
 #define __constsection(x)
 #else

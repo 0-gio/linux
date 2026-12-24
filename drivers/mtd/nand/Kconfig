@@ -300,12 +300,12 @@ config MTD_NAND_SHARPSL
 	depends on ARCH_PXA
 
 config MTD_NAND_CAFE
-	tristate "NAND support for OLPC CAFÉ chip"
+	tristate "NAND support for OLPC CAF? chip"
 	depends on PCI
 	select REED_SOLOMON
 	select REED_SOLOMON_DEC16
 	help
-	  Use NAND flash attached to the CAFÉ chip designed for the OLPC
+	  Use NAND flash attached to the CAF? chip designed for the OLPC
 	  laptop.
 
 config MTD_NAND_CS553X
@@ -487,6 +487,50 @@ config MTD_NAND_SOCRATES
 	depends on SOCRATES
 	help
 	  Enables support for NAND Flash chips wired onto Socrates board.
+
+config IMAGE_HEADER_CHECK
+	tristate "Check the validity of vm.img"
+	depends on MTD_NAND
+	help
+	  It will add another header include checksum between rootfs and kernel image.
+
+	  
+config RTK_PARALLEL_NAND
+	tristate "Support for xDSL SoC Nand controller"
+	depends on MTD_NAND && RTL8685
+	help
+	  Parallel Nand Flash on xDSL platform
+	  
+choice
+	prompt "Realtek NAND Flash Controller (LUNA)"
+	depends on MTD_NAND && !RTK_PARALLEL_NAND
+
+	config MTD_NAND_LUNA
+		bool "Parallel NAND Flash Driver"
+
+	config MTD_SPI_NAND_LUNA
+		bool "SPI NAND Flash Driver"
+endchoice
+
+choice
+	prompt "SPI NAND drver version"
+	depends on MTD_SPI_NAND_LUNA
+	default RTK_SPI_NAND_GEN1
+	config RTK_SPI_NAND_GEN1
+		bool "SPI NAND driver"
+	config RTK_SPI_NAND_GEN3
+		bool "SPI NAND driver gen 3"
+endchoice
+
+config RTK_ECC_GEN1
+	depends on RTK_SPI_NAND_GEN1
+	default y
+	bool "ECC driver"
+config RTK_ECC_GEN2
+	depends on RTK_SPI_NAND_GEN3
+	bool "ECC driver gen 2"
+	default y
+
 
 config MTD_NAND_NUC900
 	tristate "Support for NAND on Nuvoton NUC9xx/w90p910 evaluation boards."

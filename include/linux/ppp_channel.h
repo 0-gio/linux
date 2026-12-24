@@ -24,6 +24,16 @@
 #include <linux/poll.h>
 #include <net/net_namespace.h>
 
+#if defined(CONFIG_RTK_FASTPATH)
+extern struct ppp_channel_ops pppoe_chan_ops;
+#ifdef CONFIG_PPTP
+extern struct ppp_channel_ops pptp_chan_ops;
+#endif
+#ifdef CONFIG_PPPOL2TP
+extern struct ppp_channel_ops pppol2tp_chan_ops;
+#endif
+#endif
+
 struct ppp_channel;
 
 struct ppp_channel_ops {

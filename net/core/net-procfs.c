@@ -187,6 +187,75 @@ static const struct file_operations dev_seq_fops = {
 	.release = seq_release_net,
 };
 
+#ifdef CONFIG_RTK_IPTUNNEL_STATES
+static void dev_ext_seq_printf_stats(struct seq_file *seq, struct net_device *dev)
+{
+	struct rtnl_link_stats64 temp;
+	const struct rtnl_link_stats64 *stats = dev_get_stats(dev, &temp);
+
+	seq_printf(seq, "%6s: %7llu %7llu %4llu %4llu %4llu %5llu %10llu %9llu %4llu %9llu "
+		   "%8llu %7llu %4llu %4llu %4llu %5llu %7llu %10llu %9llu %5llu %9llu\n",
+		   dev->name, stats->rx_bytes, stats->rx_packets,
+		   stats->rx_errors,
+		   stats->rx_dropped + stats->rx_missed_errors,
+		   stats->rx_fifo_errors,
+		   stats->rx_length_errors + stats->rx_over_errors +
+		    stats->rx_crc_errors + stats->rx_frame_errors,
+		   stats->rx_compressed, stats->rx_multicast_packets,
+		   stats->rx_unicast_packets,
+		   stats->rx_broadcast_packets,
+		   stats->tx_bytes, stats->tx_packets,
+		   stats->tx_errors, stats->tx_dropped,
+		   stats->tx_fifo_errors, stats->collisions,
+		   stats->tx_carrier_errors +
+		   stats->tx_aborted_errors +
+		   stats->tx_window_errors +
+		   stats->tx_heartbeat_errors,
+		   stats->tx_compressed,
+		   stats->tx_multicast_packets,
+		   stats->tx_unicast_packets,
+		   stats->tx_broadcast_packets);
+}
+
+/*
+ *	Called from the PROCfs module. This now uses the new arbitrary sized
+ *	/proc/net interface to create /proc/net/dev_ext
+ */
+static int dev_ext_seq_show(struct seq_file *seq, void *v)
+{
+	if (v == SEQ_START_TOKEN)
+		seq_puts(seq, "Inter-|   Receive                            "
+			      "                    		    |  Transmit\n"
+			      " face |bytes    packets errs drop fifo frame "
+			      "compressed multicast unicast broadcast|bytes    packets errs "
+			      "drop fifo colls carrier compressed multicast unicast broadcast\n");
+	else
+		dev_ext_seq_printf_stats(seq, v);
+	return 0;
+}
+
+static const struct seq_operations dev_ext_seq_ops = {
+	.start = dev_seq_start,
+	.next  = dev_seq_next,
+	.stop  = dev_seq_stop,
+	.show  = dev_ext_seq_show,
+};
+
+static int dev_ext_seq_open(struct inode *inode, struct file *file)
+{
+	return seq_open_net(inode, file, &dev_ext_seq_ops,
+			    sizeof(struct seq_net_private));
+}
+
+static const struct file_operations dev_ext_seq_fops = {
+	.owner	 = THIS_MODULE,
+	.open    = dev_ext_seq_open,
+	.read    = seq_read,
+	.llseek  = seq_lseek,
+	.release = seq_release_net,
+};
+#endif
+
 static const struct seq_operations softnet_seq_ops = {
 	.start = softnet_seq_start,
 	.next  = softnet_seq_next,
@@ -318,6 +387,10 @@ static int __net_init dev_proc_net_init(struct net *net)
 
 	if (!proc_create("dev", S_IRUGO, net->proc_net, &dev_seq_fops))
 		goto out;
+#ifdef CONFIG_RTK_IPTUNNEL_STATES
+	if (!proc_create("dev_ext", S_IRUGO, net->proc_net, &dev_ext_seq_fops))
+		goto out;
+#endif
 	if (!proc_create("softnet_stat", S_IRUGO, net->proc_net,
 			 &softnet_seq_fops))
 		goto out_dev;

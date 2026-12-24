@@ -34,6 +34,12 @@
 #include <net/netfilter/nf_conntrack_zones.h>
 #include <linux/netfilter/nf_conntrack_h323.h>
 
+// Mason Yu. alg_onoff_20110509
+#ifdef  CONFIG_IP_NF_ALG_ONOFF
+#define PROCFS_NAME "algonoff_h323"
+ALGONOFF_INIT(h323);
+#endif
+
 /* Parameters */
 static unsigned int default_rrq_ttl __read_mostly = 300;
 module_param(default_rrq_ttl, uint, 0600);
@@ -587,6 +593,14 @@ static int h245_help(struct sk_buff *skb, unsigned int protoff,
 	int datalen;
 	int dataoff;
 	int ret;
+
+// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	if(!algonoff_h323) {
+		printk("ACCEPT H245 PACKET!!!\n");
+		return NF_ACCEPT;
+	}
+#endif
 
 	/* Until there's been traffic both ways, don't look in packets. */
 	if (ctinfo != IP_CT_ESTABLISHED && ctinfo != IP_CT_ESTABLISHED_REPLY)
@@ -1162,6 +1176,14 @@ static int q931_help(struct sk_buff *skb, unsigned int protoff,
 	int datalen;
 	int dataoff;
 	int ret;
+
+// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	if(!algonoff_h323) {
+		printk("ACCEPT Q931 PACKET!!!\n");
+		return NF_ACCEPT;
+	}
+#endif
 
 	/* Until there's been traffic both ways, don't look in packets. */
 	if (ctinfo != IP_CT_ESTABLISHED && ctinfo != IP_CT_ESTABLISHED_REPLY)
@@ -1766,6 +1788,14 @@ static int ras_help(struct sk_buff *skb, unsigned int protoff,
 	int datalen = 0;
 	int ret;
 
+	// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	if(!algonoff_h323) {
+		printk("ACCEPT RAS PACKET!!!\n");
+		return NF_ACCEPT;
+	}
+#endif
+
 	pr_debug("nf_ct_ras: skblen = %u\n", skb->len);
 
 	spin_lock_bh(&nf_h323_lock);
@@ -1845,6 +1875,11 @@ static void __exit nf_conntrack_h323_fini(void)
 static int __init nf_conntrack_h323_init(void)
 {
 	int ret;
+
+// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	Alg_OnOff_init_h323();
+#endif
 
 	h323_buffer = kmalloc(65536, GFP_KERNEL);
 	if (!h323_buffer)

@@ -89,6 +89,42 @@ struct net_port_vlans {
 	u16				num_vlans;
 };
 
+#ifdef CONFIG_RTL_IGMP_SNOOPING
+
+#ifdef CONFIG_RTL_HARDWARE_MULTICAST
+extern unsigned int br_PortMask_to_switchPHYPortMask(int moduleIndex,unsigned int br_PortMask);
+extern int rtl865x_addMulticastEntry(unsigned int gip, unsigned int sip, unsigned short svid, unsigned short sport,unsigned int fwdPortMask);
+extern int rtl865x_reinitMulticast(void);
+#endif
+
+#define FDB_IGMP_EXT_NUM 8
+struct fdb_igmp_ext_entry
+{
+	int valid;
+	unsigned long ageing_time;
+	unsigned char SrcMac[6];	
+	unsigned char port;
+
+};
+
+extern void rtl8676_addAclForMldSnooping(void);
+extern void rtl8676_removeAclForMldSnooping(void);
+extern int igmpsnoopenabled;
+extern int mldSnoopEnabled;
+struct net_bridge_fdb_entry;
+void rtl_br_multicast_deliver(struct net_bridge *br, unsigned int fwdPortMask, struct sk_buff *skb, int clone);
+void rtl_br_multicast_forward(struct net_bridge *br, unsigned int fwdPortMask, struct sk_buff *skb, int clone);
+ int rtl_igmpsnoop_br_xmit_hook(struct net_bridge *br, struct sk_buff *skb, unsigned char *dest);
+void rtl_igmpsnoop_br_add_hook(const struct net_device *dev);
+void rtl_igmpsnoop_br_del_hook(const struct net_device *dev);
+void rtl_igmpsnoop_br_flush_hook(struct net_bridge *br, struct net_bridge_fdb_entry *f, 
+	void (*fn_delete)(struct net_bridge *, struct net_bridge_fdb_entry *));
+void rtl_igmpsnoop_br_addif_hook(struct net_bridge *br);
+void rtl_igmpsnoop_br_delif_hook(struct net_bridge *br);
+int rtl_igmpsnoop_br_finish_hook(struct net_bridge *br, struct sk_buff *skb);
+
+#endif
+
 struct net_bridge_fdb_entry
 {
 	struct hlist_node		hlist;
@@ -102,6 +138,14 @@ struct net_bridge_fdb_entry
 	unsigned char			is_static;
 	unsigned char			added_by_user;
 	__u16				vlan_id;
+	
+#ifdef CONFIG_RTL_IGMP_SNOOPING
+	unsigned short group_src;
+	unsigned char			igmpFlag;
+	unsigned char			portlist;
+	int 					portUsedNum[8];	// be used with portlist, for record each port has how many client	
+	struct fdb_igmp_ext_entry igmp_fdb_arr[FDB_IGMP_EXT_NUM];
+#endif 
 };
 
 struct net_bridge_port_group {
@@ -302,6 +346,13 @@ struct net_bridge
 	u16				default_pvid;
 	struct net_port_vlans __rcu	*vlan_info;
 #endif
+#ifdef CONFIG_RTL_IGMP_SNOOPING
+	int igmpProxy_pid;
+	struct timer_list	mCastQuerytimer;
+	unsigned int		igmpSnoopingModuleId;
+	unsigned int		swFwdPortMask; /* ports not supported by HW Mcast (non-switch interfaces) */
+	struct list_head	igmpBRList;
+#endif
 };
 
 struct br_input_skb_cb {
@@ -397,6 +448,9 @@ struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 int br_fdb_test_addr(struct net_device *dev, unsigned char *addr);
 int br_fdb_fillbuf(struct net_bridge *br, void *buf, unsigned long count,
 		   unsigned long off);
+#ifdef CONFIG_RTL_A4_STA_SUPPORT
+extern struct net_bridge_fdb_entry *fdb_find_for_driver(struct net_bridge *br, const unsigned char *addr);
+#endif
 int br_fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 		  const unsigned char *addr, u16 vid);
 void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
@@ -845,5 +899,13 @@ static inline int br_sysfs_renameif(struct net_bridge_port *p) { return 0; }
 static inline int br_sysfs_addbr(struct net_device *dev) { return 0; }
 static inline void br_sysfs_delbr(struct net_device *dev) { return; }
 #endif /* CONFIG_SYSFS */
+
+#ifdef CONFIG_RTK_FASTBRIDGE
+enum {DIR_LAN, DIR_WAN};
+extern void brgScLearnDestItf(struct sk_buff *skb, struct net_device *dstDev);
+extern void brgScEntryDelete(unsigned short *s_mac,unsigned short *d_mac,int dir);
+extern int brgScFind(struct net_device *dst, unsigned char *mac, unsigned long *tick);
+extern int brgScDelete(unsigned char *mac);
+#endif
 
 #endif

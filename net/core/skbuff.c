@@ -75,8 +75,90 @@
 #include <trace/events/skb.h>
 #include <linux/highmem.h>
 
+#ifdef CONFIG_RTL8190_PRIV_SKB
+extern int is_rtl8190_priv_buf(unsigned char *head);
+extern void free_rtl8190_priv_buf(unsigned char *head);
+#endif
+#if defined(CONFIG_RTL_ETH_PRIV_SKB) || defined(CONFIG_RTL865X_ETH_PRIV_SKB)
+extern int is_rtl865x_eth_priv_buf(unsigned char *head);
+extern void free_rtl865x_eth_priv_buf(unsigned char *head);
+#endif
+
 struct kmem_cache *skbuff_head_cache __read_mostly;
 static struct kmem_cache *skbuff_fclone_cache __read_mostly;
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+static struct kmem_cache *skbuff_cb_store_cache __read_mostly;
+#endif
+
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+/* Control buffer save/restore for IMQ devices */
+struct skb_cb_table {
+	char            cb[48] __aligned(8);
+	void            *cb_next;
+	atomic_t        refcnt;
+};
+
+int skb_save_cb(struct sk_buff *skb)
+{
+	struct skb_cb_table *next;
+
+	next = kmem_cache_alloc(skbuff_cb_store_cache, GFP_ATOMIC);
+	if (!next)
+		return -ENOMEM;
+
+	BUILD_BUG_ON(sizeof(skb->cb) != sizeof(next->cb));
+
+	memcpy(next->cb, skb->cb, sizeof(skb->cb));
+	next->cb_next = skb->cb_next;
+
+	atomic_set(&next->refcnt, 1);
+
+	skb->cb_next = next;
+	return 0;
+}
+EXPORT_SYMBOL(skb_save_cb);
+
+int skb_restore_cb(struct sk_buff *skb)
+{
+	struct skb_cb_table *next;
+
+	if (!skb->cb_next)
+		return 0;
+
+	next = skb->cb_next;
+
+	BUILD_BUG_ON(sizeof(skb->cb) != sizeof(next->cb));
+
+	memcpy(skb->cb, next->cb, sizeof(skb->cb));
+	skb->cb_next = next->cb_next;
+
+	if (atomic_dec_and_test(&next->refcnt))
+		kmem_cache_free(skbuff_cb_store_cache, next);
+
+	return 0;
+}
+EXPORT_SYMBOL(skb_restore_cb);
+
+static void skb_copy_stored_cb(struct sk_buff *new, const struct sk_buff *__old)
+{
+	struct skb_cb_table *next;	
+	struct sk_buff *old;
+
+	if (!__old->cb_next) {
+		new->cb_next = NULL;
+		return;
+	}
+
+	old = (struct sk_buff *)__old;
+
+	next = old->cb_next;
+	atomic_inc(&next->refcnt);
+	wmb();
+	new->cb_next = next;
+
+}
+#endif
+
 
 /**
  *	skb_panic - private function for out-of-line support
@@ -146,6 +228,89 @@ out:
 
 	return obj;
 }
+
+#if defined(CONFIG_RTL8190_PRIV_SKB) || defined(CONFIG_RTL_ETH_PRIV_SKB) || defined(CONFIG_RTL865X_ETH_PRIV_SKB)
+#define RTL_PRIV_DATA_SIZE	128
+struct sk_buff *dev_alloc_8190_skb(unsigned char *data, int size)
+{
+        struct sk_buff *skb;
+	struct skb_shared_info *shinfo;
+
+ 	struct kmem_cache *cache;
+ 	cache = skbuff_head_cache;
+	/* Get the HEAD */
+        skb = kmem_cache_alloc(cache, GFP_ATOMIC & ~__GFP_DMA);
+        if (!skb)
+                goto out;
+
+        memset(skb, 0, offsetof(struct sk_buff, truesize));
+        atomic_set(&skb->users, 1);
+        skb->head = data;
+        skb->data = data;
+        skb->tail = data;
+
+	size = (size+128+NET_SKB_PAD);
+
+		skb->end = PTR_ALIGN(data + size + cache_line_size()-1, cache_line_size());
+		
+        skb->truesize = size + sizeof(struct sk_buff);
+
+        /* make sure we initialize shinfo sequentially */
+        shinfo = skb_shinfo(skb);
+        atomic_set(&shinfo->dataref, 1);
+        shinfo->nr_frags  = 0;
+        shinfo->gso_size = 0;
+        shinfo->gso_segs = 0;
+        shinfo->gso_type = 0;
+        shinfo->ip6_frag_id = 0;
+        shinfo->frag_list = NULL;
+ 
+#ifdef CONFIG_RTK_VOIP_VLAN_ID
+        skb->rx_vlan = 0;
+        skb->rx_wlan = 0;
+        skb->priority = 0;
+#endif
+
+#ifdef CONFIG_RTL_HARDWARE_MULTICAST
+	skb->srcPort=0xFFFF;
+	skb->srcVlanId=0;
+#endif
+
+#if	defined(CONFIG_RTL_QOS_8021P_SUPPORT)
+	skb->srcVlanPriority=0;
+#endif
+
+#if defined(CONFIG_RTL_8676HWNAT) && defined(CONFIG_RTL8676_Static_ACL)
+	skb->acl_forward_to_extPort=0;
+#endif
+
+#if defined(CONFIG_NETFILTER_XT_MATCH_PHYPORT)
+	skb->srcPhyPort=0xFF;
+	skb->dstPhyPort=0xFF;
+#endif
+
+#if defined(CONFIG_RTK_VLAN_SUPPORT)
+	skb->tag.v = 0;
+#endif
+
+#if defined (CONFIG_RTL_LOCAL_PUBLIC)
+	skb->srcLocalPublicIp=0;
+	skb->fromLocalPublic=0;
+	skb->toLocalPublic=0;
+#endif
+
+#ifdef CONFIG_RTK_VOIP_VLAN_ID
+	skb_reserve(skb, RTL_PRIV_DATA_SIZE+4); // for VLAN TAG insertion
+#else
+	skb_reserve(skb, RTL_PRIV_DATA_SIZE);
+#endif
+
+        return skb;
+ 
+out:
+        return NULL;
+}
+#endif // CONFIG_RTL8190_PRIV_SKB
 
 /* 	Allocate a new skbuff. We do this ourselves so we can fill in a few
  *	'private' fields and also do memory statistics to find all the
@@ -512,6 +677,18 @@ static void skb_clone_fraglist(struct sk_buff *skb)
 
 static void skb_free_head(struct sk_buff *skb)
 {
+#if defined(CONFIG_RTL_ETH_PRIV_SKB) || defined(CONFIG_RTL865X_ETH_PRIV_SKB)
+	if (is_rtl865x_eth_priv_buf(skb->head)) {
+		free_rtl865x_eth_priv_buf(skb->head);
+	} else           	
+#endif
+#ifdef CONFIG_RTL8190_PRIV_SKB
+	if (is_rtl8190_priv_buf(skb->head))
+	{
+		free_rtl8190_priv_buf(skb->head);
+	}
+	else
+#endif
 	if (skb->head_frag)
 		put_page(virt_to_head_page(skb->head));
 	else
@@ -591,6 +768,28 @@ static void skb_release_head_state(struct sk_buff *skb)
 		WARN_ON(in_irq());
 		skb->destructor(skb);
 	}
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	/*
+	* This should not happen. When it does, avoid memleak by restoring
+	* the chain of cb-backups.
+	*/
+	while (skb->cb_next != NULL) {
+		if (net_ratelimit())
+			pr_warn("IMQ: kfree_skb: skb->cb_next: %08x\n",
+				(unsigned int)skb->cb_next);
+
+		skb_restore_cb(skb);
+	}
+	/*
+	* This should not happen either, nf_queue_entry is nullified in
+	* imq_dev_xmit(). If we have non-NULL nf_queue_entry then we are
+	* leaking entry pointers, maybe memory. We don't know if this is
+	* pointer to already freed memory, or should this be freed.
+	* If this happens we need to add refcounting, etc for nf_queue_entry.
+	*/
+	if (skb->nf_queue_entry && net_ratelimit())
+		pr_warn("%s\n", "IMQ: kfree_skb: skb->nf_queue_entry != NULL");
+#endif
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
 	nf_conntrack_put(skb->nfct);
 #endif
@@ -715,6 +914,10 @@ static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	/* We do not copy old->sk */
 	new->dev		= old->dev;
 	memcpy(new->cb, old->cb, sizeof(old->cb));
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	new->cb_next = NULL;
+	/*skb_copy_stored_cb(new, old);*/
+#endif
 	skb_dst_copy(new, old);
 #ifdef CONFIG_XFRM
 	new->sp			= secpath_get(old->sp);
@@ -930,7 +1133,11 @@ static void skb_headers_offset_update(struct sk_buff *skb, int off)
 	skb->inner_mac_header += off;
 }
 
+#if (defined(CONFIG_RTL_ETH_PRIV_SKB) || defined(CONFIG_RTL865X_ETH_PRIV_SKB)) && (defined(CONFIG_NET_WIRELESS_AGN) || defined(CONFIG_NET_WIRELESS_AG) || defined(CONFIG_WIRELESS))
+void copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
+#else
 static void copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
+#endif
 {
 	__copy_skb_header(new, old);
 
@@ -3280,6 +3487,13 @@ void __init skb_init(void)
 						0,
 						SLAB_HWCACHE_ALIGN|SLAB_PANIC,
 						NULL);
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	skbuff_cb_store_cache = kmem_cache_create("skbuff_cb_store_cache",
+						sizeof(struct skb_cb_table),
+						0,
+						SLAB_HWCACHE_ALIGN|SLAB_PANIC,
+						NULL);
+#endif
 }
 
 /**

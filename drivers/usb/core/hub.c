@@ -377,6 +377,26 @@ static int get_hub_descriptor(struct usb_device *hdev, void *data)
 	return -EINVAL;
 }
 
+
+int get_hub_descriptor_port(struct usb_device *hdev, void *data, int size, int port1)
+{
+	struct usb_hub *hub = usb_hub_to_struct_hub(hdev);
+	struct usb_device *dev = hub->ports[port1 - 1]->child;
+	//struct usb_device *dev = hdev->children[port1 - 1];
+	//printk("%s(%d): %p %d %p %d\n",__func__,__LINE__,dev, port1, data, size);
+	if (dev) {
+		memset(data, 0, size);
+
+		return usb_control_msg(dev, usb_rcvctrlpipe(dev, 0),
+				USB_REQ_GET_DESCRIPTOR, USB_DIR_IN,
+				(USB_DT_DEVICE << 8), 0, data, size,
+				USB_CTRL_GET_TIMEOUT);
+
+	} else
+		return 0;
+}
+EXPORT_SYMBOL_GPL(get_hub_descriptor_port);
+
 /*
  * USB 2.0 spec Section 11.24.2.1
  */
@@ -4804,6 +4824,9 @@ done:
 
 }
 
+void __attribute__((weak)) rtk_usb_patch00(struct usb_device *hdev, int port, u16 portstatus, u16 portchange) {
+	
+}
 /* Handle physical or logical connection change events.
  * This routine is called when:
  *	a port connection-change occurs;
@@ -4822,6 +4845,8 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 
 	dev_dbg(&port_dev->dev, "status %04x, change %04x, %s\n", portstatus,
 			portchange, portspeed(hub, portstatus));
+
+	rtk_usb_patch00(hub->hdev,port1,portstatus,portchange);
 
 	if (hub->has_indicators) {
 		set_port_led(hub, port1, HUB_LED_AUTO);

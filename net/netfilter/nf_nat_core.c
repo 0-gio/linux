@@ -30,6 +30,10 @@
 #include <net/netfilter/nf_conntrack_zones.h>
 #include <linux/netfilter/nf_nat.h>
 
+#ifdef CONFIG_RTL_HARDWARE_NAT
+int gHwNatEnabled=1;
+#endif
+
 static DEFINE_SPINLOCK(nf_nat_lock);
 
 static DEFINE_MUTEX(nf_nat_proto_mutex);
@@ -381,14 +385,21 @@ nf_nat_setup_info(struct nf_conn *ct,
 	struct nf_conntrack_tuple curr_tuple, new_tuple;
 	struct nf_conn_nat *nat;
 
+	spin_lock_bh(&nf_nat_lock);
 	/* nat helper or nfctnetlink also setup binding */
 	nat = nf_ct_nat_ext_add(ct);
-	if (nat == NULL)
+	if (nat == NULL){
+		spin_unlock_bh(&nf_nat_lock);
 		return NF_ACCEPT;
+	}
 
 	NF_CT_ASSERT(maniptype == NF_NAT_MANIP_SRC ||
 		     maniptype == NF_NAT_MANIP_DST);
-	BUG_ON(nf_nat_initialized(ct, maniptype));
+	if (WARN_ON(nf_nat_initialized(ct, maniptype))){
+		spin_unlock_bh(&nf_nat_lock);
+		return NF_DROP;
+	}
+
 
 	/* What we've got will look like inverse of reply. Normally
 	 * this is what is in the conntrack, except for prior
@@ -419,16 +430,28 @@ nf_nat_setup_info(struct nf_conn *ct,
 
 	if (maniptype == NF_NAT_MANIP_SRC) {
 		unsigned int srchash;
+		struct nf_conn_nat *n;
 
 		srchash = hash_by_src(net, nf_ct_zone(ct),
 				      &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
-		spin_lock_bh(&nf_nat_lock);
-		/* nf_conntrack_alter_reply might re-allocate extension aera */
-		nat = nfct_nat(ct);
-		nat->ct = ct;
-		hlist_add_head_rcu(&nat->bysource,
-				   &net->ct.nat_bysource[srchash]);
-		spin_unlock_bh(&nf_nat_lock);
+
+		hlist_for_each_entry_rcu(n, &net->ct.nat_bysource[srchash], bysource) {
+			if (n==nat){
+				printk("nf_nat_setup_info: nat already exists in nat_bysource array, skip this setup!!\n");
+				break;
+			}
+		}
+		
+		if (n==nat){
+			spin_unlock_bh(&nf_nat_lock);
+			return NF_DROP;
+		} else {
+			/* nf_conntrack_alter_reply might re-allocate extension aera */
+			nat = nfct_nat(ct);
+			nat->ct = ct;
+			hlist_add_head_rcu(&nat->bysource,
+					   &net->ct.nat_bysource[srchash]);
+		}
 	}
 
 	/* It's done. */
@@ -437,6 +460,7 @@ nf_nat_setup_info(struct nf_conn *ct,
 	else
 		ct->status |= IPS_SRC_NAT_DONE;
 
+	spin_unlock_bh(&nf_nat_lock);
 	return NF_ACCEPT;
 }
 EXPORT_SYMBOL(nf_nat_setup_info);

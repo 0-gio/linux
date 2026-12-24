@@ -110,7 +110,7 @@ static struct kmem_cache *mrt_cachep __read_mostly;
 static struct mr6_table *ip6mr_new_table(struct net *net, u32 id);
 static void ip6mr_free_table(struct mr6_table *mrt);
 
-static void ip6_mr_forward(struct net *net, struct mr6_table *mrt,
+/*static*/ void ip6_mr_forward(struct net *net, struct mr6_table *mrt,
 			   struct sk_buff *skb, struct mfc6_cache *cache);
 static int ip6mr_cache_report(struct mr6_table *mrt, struct sk_buff *pkt,
 			      mifi_t mifi, int assert);
@@ -1009,18 +1009,29 @@ static int mif6_add(struct net *net, struct mr6_table *mrt,
 	return 0;
 }
 
-static struct mfc6_cache *ip6mr_cache_find(struct mr6_table *mrt,
+/*static*/ struct mfc6_cache *ip6mr_cache_find(struct mr6_table *mrt,
 					   const struct in6_addr *origin,
 					   const struct in6_addr *mcastgrp)
 {
 	int line = MFC6_HASH(mcastgrp, origin);
 	struct mfc6_cache *c;
+	
+	struct in6_addr origin_tmp;
+	memset(&origin_tmp, 0, sizeof(struct in6_addr));
+	int rtk_line = MFC6_HASH(mcastgrp, &origin_tmp);		
 
+	list_for_each_entry(c, &mrt->mfc6_cache_array[rtk_line], list) {
+		if (ipv6_addr_equal(&c->mf6c_origin, &origin_tmp) &&
+		   ipv6_addr_equal(&c->mf6c_mcastgrp, mcastgrp))
+			return c;
+	}
+		
 	list_for_each_entry(c, &mrt->mfc6_cache_array[line], list) {
 		if (ipv6_addr_equal(&c->mf6c_origin, origin) &&
 		    ipv6_addr_equal(&c->mf6c_mcastgrp, mcastgrp))
 			return c;
 	}
+
 	return NULL;
 }
 
@@ -2080,7 +2091,7 @@ static int ip6mr_find_vif(struct mr6_table *mrt, struct net_device *dev)
 	return ct;
 }
 
-static void ip6_mr_forward(struct net *net, struct mr6_table *mrt,
+/*static*/ void ip6_mr_forward(struct net *net, struct mr6_table *mrt,
 			   struct sk_buff *skb, struct mfc6_cache *cache)
 {
 	int psend = -1;

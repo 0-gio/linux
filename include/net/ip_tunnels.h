@@ -19,6 +19,9 @@
 #include <net/ip6_route.h>
 #endif
 
+#ifdef CONFIG_RTK_IPTUNNEL_STATES
+#include <linux/etherdevice.h>
+#endif
 /* Keep error state on tunnel for 30 sec */
 #define IPTUNNEL_ERR_TIMEO	(30*HZ)
 
@@ -180,6 +183,39 @@ int iptunnel_xmit(struct sock *sk, struct rtable *rt, struct sk_buff *skb,
 
 struct sk_buff *iptunnel_handle_offloads(struct sk_buff *skb, bool gre_csum,
 					 int gso_type_mask);
+#ifdef CONFIG_RTK_IPTUNNEL_STATES
+static inline void iptunnel_xmit_stats2(int err,
+				       struct net_device_stats *err_stats,
+				       struct pcpu_sw_netstats __percpu *stats,
+				       const unsigned char *dest)
+{
+	if (err > 0) {
+		struct pcpu_sw_netstats *tstats = this_cpu_ptr(stats);
+
+		u64_stats_update_begin(&tstats->syncp);
+		tstats->tx_bytes += err;
+		tstats->tx_packets++;
+		if (is_broadcast_ether_addr(dest)) {
+			tstats->tx_broadcast_packets++;
+			//printk("This is a broaccast Packet, tx_broadcast_packets=%llu\n", tstats->tx_broadcast_packets);
+		}
+		if (is_unicast_ether_addr(dest)) {
+			tstats->tx_unicast_packets++;
+			//printk("This is a  unicast Packet, tx_unicast_packets=%llu\n", tstats->tx_unicast_packets);
+		}
+		if (is_multicast_ether_addr(dest)) {
+			tstats->tx_multicast_packets++;
+			//printk("This is a multicast Packet, tx_multicast_packets=%llu\n", tstats->tx_multicast_packets);
+		}
+		u64_stats_update_end(&tstats->syncp);
+	} else if (err < 0) {
+		err_stats->tx_errors++;
+		err_stats->tx_aborted_errors++;
+	} else {
+		err_stats->tx_dropped++;
+	}
+}
+#endif
 
 static inline void iptunnel_xmit_stats(int err,
 				       struct net_device_stats *err_stats,

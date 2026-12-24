@@ -17,6 +17,34 @@ menuconfig WLAN
 
 if WLAN
 
+config WLAN_80211
+	bool "Wireless LAN (IEEE 802.11)"
+	depends on NETDEVICES
+	---help---
+	  Say Y if you have any 802.11 wireless LAN hardware.
+
+	  This option does not affect the kernel build, it only
+	  lets you choose drivers.
+
+choice 
+	prompt "WLAN device" 
+	depends on DUALBAND_CONCURRENT && !ARCH_LUNA_SLAVE && (MASTER_WLAN0_ENABLE && SLAVE_WLAN1_ENABLE) || (USE_PCIE_SLOT_0 && USE_PCIE_SLOT_1)
+
+config WLAN0_5G_WLAN1_2G
+	bool "wlan0: 5GHz, wlan1: 2.4GHz"
+
+config WLAN0_2G_WLAN1_5G
+	bool "wlan0: 2.4GHz, wlan1: 5GHz"
+
+endchoice	
+
+config WLAN1_5G_11AC_SUPPORT
+        bool "support 5GHz 802.11ac"
+        depends on WLAN0_2G_WLAN1_5G
+        default n
+	---help---
+	  Say Y if slave wlan device support 802.11ac
+
 config PCMCIA_RAYCS
 	tristate "Aviator/Raytheon 2.4GHz wireless support"
 	depends on PCMCIA
@@ -283,5 +311,27 @@ source "drivers/net/wireless/zd1211rw/Kconfig"
 source "drivers/net/wireless/mwifiex/Kconfig"
 source "drivers/net/wireless/cw1200/Kconfig"
 source "drivers/net/wireless/rsi/Kconfig"
+source "drivers/net/wireless/rtl8192cd/Kconfig"
+
+config WLAN_ON_OFF_BUTTON
+        bool "Support WLAN on-off Button"
+	depends on WIRELESS
+
+config WIFI_SIMPLE_CONFIG
+	bool "Support Simple Config(WPS)"
+	depends on WIRELESS
+	select 8185_WSCD
+		
+config 8185_WSCD
+	bool
+
+config AUTO_CHANNEL1_11ONLY
+    bool "Auto channel selects 1~11 only"
+    depends on WIRELESS && USB_RTL8187SU_SOFTAP
+
+config DUAL_BAND_TX_THROUGHPUT_ENHANCE
+	bool "Dual Band TX Throughput Enhance"
+	default n
+	depends on RTL8685SB && (WLAN0_5G_WLAN1_2G || WLAN0_2G_WLAN1_5G)
 
 endif # WLAN

@@ -491,8 +491,12 @@ int vcc_connect(struct socket *sock, int itf, short vpi, int vci)
 		 vcc->qos.aal == ATM_AAL5 ? "" :
 		 vcc->qos.aal == ATM_AAL0 ? "" : " ??? code ",
 		 vcc->qos.aal == ATM_AAL0 ? 0 : vcc->qos.aal);
-	if (!test_bit(ATM_VF_HASQOS, &vcc->flags))
-		return -EBADFD;
+		 
+	/* Modified by Mason Yu for modify snmp agent */
+	if (vpi!=0 && vci!=16) {
+		if (!test_bit(ATM_VF_HASQOS, &vcc->flags))
+			return -EBADFD;
+	}
 	if (vcc->qos.txtp.traffic_class == ATM_ANYCLASS ||
 	    vcc->qos.rxtp.traffic_class == ATM_ANYCLASS)
 		return -EINVAL;

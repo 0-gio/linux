@@ -27,6 +27,9 @@
 
 #include <linux/atmbr2684.h>
 
+// for pvc vlan
+#include <linux/if_vlan.h>
+
 #include "common.h"
 
 static void skb_debug(const struct sk_buff *skb)
@@ -56,6 +59,10 @@ static const unsigned char llc_oui_pid_pad[] =
 static const unsigned char pad[] = { PAD_BRIDGED };
 static const unsigned char llc_oui_ipv4[] = { LLC, SNAP_ROUTED, ETHERTYPE_IPV4 };
 static const unsigned char llc_oui_ipv6[] = { LLC, SNAP_ROUTED, ETHERTYPE_IPV6 };
+#ifdef CONFIG_RTL_MULTI_PVC_WAN
+extern void open_smux_device(char *ifname);
+extern void close_smux_device(char *ifname);
+#endif
 
 enum br2684_encaps {
 	e_vc = BR2684_ENCAPS_VC,
@@ -184,13 +191,21 @@ static struct notifier_block atm_dev_notifier = {
 static void br2684_pop(struct atm_vcc *vcc, struct sk_buff *skb)
 {
 	struct br2684_vcc *brvcc = BR2684_VCC(vcc);
-
-	pr_debug("(vcc %p ; net_dev %p )\n", vcc, brvcc->device);
-	brvcc->old_pop(vcc, skb);
-
-	/* If the queue space just went up from zero, wake */
-	if (atomic_inc_return(&brvcc->qspace) == 1)
-		netif_wake_queue(brvcc->device);
+	if(brvcc)
+	{
+		pr_debug("(vcc %p ; net_dev %p )\n", vcc, brvcc->device);
+		brvcc->old_pop(vcc, skb);
+	
+	
+	
+		/* If the queue space just went up from zero, wake */
+		if (atomic_inc_return(&brvcc->qspace) == 1) {
+			netif_wake_queue(brvcc->device);
+	#ifdef CONFIG_RTL_MULTI_PVC_WAN
+			open_smux_device(brvcc->device->name);
+	#endif
+		}
+	}
 }
 
 /*
@@ -260,9 +275,16 @@ static int br2684_xmit_vcc(struct sk_buff *skb, struct net_device *dev,
 	if (atomic_dec_return(&brvcc->qspace) < 1) {
 		/* No more please! */
 		netif_stop_queue(brvcc->device);
+#ifdef CONFIG_RTL_MULTI_PVC_WAN
+		close_smux_device(brvcc->device->name);
+#endif
 		/* We might have raced with br2684_pop() */
-		if (unlikely(atomic_read(&brvcc->qspace) > 0))
+		if (unlikely(atomic_read(&brvcc->qspace) > 0)) {			
 			netif_wake_queue(brvcc->device);
+#ifdef CONFIG_RTL_MULTI_PVC_WAN
+			open_smux_device(brvcc->device->name);
+#endif
+		}
 	}
 
 	/* If this fails immediately, the skb will be freed and br2684_pop()
@@ -275,8 +297,12 @@ static void br2684_release_cb(struct atm_vcc *atmvcc)
 {
 	struct br2684_vcc *brvcc = BR2684_VCC(atmvcc);
 
-	if (atomic_read(&brvcc->qspace) > 0)
+	if (atomic_read(&brvcc->qspace) > 0) {		
 		netif_wake_queue(brvcc->device);
+#ifdef CONFIG_RTL_MULTI_PVC_WAN
+		open_smux_device(brvcc->device->name);
+#endif
+	}
 
 	if (brvcc->old_release_cb)
 		brvcc->old_release_cb(atmvcc);
@@ -321,6 +347,9 @@ static netdev_tx_t br2684_start_xmit(struct sk_buff *skb,
 
 	if (sock_owned_by_user(sk_atm(atmvcc))) {
 		netif_stop_queue(brvcc->device);
+#ifdef CONFIG_RTL_MULTI_PVC_WAN
+		close_smux_device(brvcc->device->name);
+#endif	
 		ret = NETDEV_TX_BUSY;
 		goto out;
 	}
@@ -419,6 +448,46 @@ static void br2684_close_vcc(struct br2684_vcc *brvcc)
 	kfree(brvcc);
 }
 
+// copy from linux 802.1q
+static inline struct sk_buff *br2684_vlan_check_reorder_header(struct sk_buff *skb)
+{
+	if (1 /* check reorder header */) {
+		if (skb_cow(skb, skb_headroom(skb)) < 0)
+			skb = NULL;
+		if (skb) {
+			/* Lifted from Gleb's VLAN code... */
+			memmove(skb->data - ETH_HLEN,
+				skb->data - VLAN_ETH_HLEN, 12);
+			skb->mac_header += VLAN_HLEN;
+		}
+	}
+
+	return skb;
+}
+
+static int br2684_vlan_recv(struct atm_vcc *atmvcc, struct sk_buff *skb)
+{
+	struct vlan_hdr *vhdr;
+	u16 vlan_id;
+	u16 vlan_tci;
+	
+	vhdr = (struct vlan_hdr *)skb->data;
+	vlan_tci = ntohs(vhdr->h_vlan_TCI);
+	vlan_id = vlan_tci & VLAN_VID_MASK;
+	if(atmvcc->pvcvlan.vlan) {
+		if (vlan_id != atmvcc->pvcvlan.vid) { // incorrect vlan
+			dev_kfree_skb(skb);
+			return NET_RX_DROP;
+		}
+		else {
+			skb_pull_rcsum(skb, VLAN_HLEN);
+			skb->protocol = vhdr->h_vlan_encapsulated_proto;
+			skb = br2684_vlan_check_reorder_header(skb);
+		}
+	}
+	return NET_RX_SUCCESS;
+}
+
 /* when AAL5 PDU comes in: */
 static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 {
@@ -498,6 +567,11 @@ static void br2684_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 		}
 	}
 
+	// atm vc vlan received in rx
+	if (skb->protocol == htons(ETH_P_8021Q)) {
+		if (br2684_vlan_recv(atmvcc, skb) == NET_RX_DROP)
+			return;
+	}
 #ifdef CONFIG_ATM_BR2684_IPFILTER
 	if (unlikely(packet_fails_filter(skb->protocol, brvcc, skb)))
 		goto dropped;
@@ -604,6 +678,40 @@ static int br2684_regvcc(struct atm_vcc *atmvcc, void __user * arg)
 	else
 		netif_carrier_on(net_dev);
 
+	#if 1
+	// Kaohj -- notify encapsulation to sar driver
+	fops_get (atmvcc->dev->ops);
+	if (atmvcc->dev->ops->ioctl) {
+		struct SAR_IOCTL_CFG 	cfg;
+
+		cfg.vpi = atmvcc->vpi;
+		cfg.vci = atmvcc->vci;
+		if (brvcc->encaps == e_llc) {
+			if (brdev->payload == p_bridged) {
+				cfg.rfc = RFC1483_BRIDGED;
+				cfg.framing = LLC_SNAP;
+			} else if (brdev->payload == p_routed) {
+				cfg.rfc = RFC1483_ROUTED;
+				cfg.framing = LLC_SNAP;
+			}
+		} else { /* e_vc */
+			if (brdev->payload == p_bridged) {
+				cfg.rfc = RFC1483_BRIDGED;
+				cfg.framing = VC_MUX;
+			} else if (brdev->payload == p_routed) {
+				cfg.rfc = RFC1483_ROUTED;
+				cfg.framing = VC_MUX;
+			}
+		}
+		err = atmvcc->dev->ops->ioctl(atmvcc->dev, SAR_SET_ENCAPS, &cfg);
+		if (err) {
+			fops_put (atmvcc->dev->ops);
+			printk("WARNNING!! Set encapsulation failed!\n");
+			//return err;
+		}
+	}
+	#endif
+
 	__module_get(THIS_MODULE);
 
 	/* re-process everything received between connection setup and
@@ -689,6 +797,8 @@ static int br2684_create(void __user *arg)
 
 	brdev = BRPRIV(netdev);
 
+	brdev->net_dev->priv_flags |= (IFF_DOMAIN_WAN);
+
 	pr_debug("registered netdev %s\n", netdev->name);
 	/* open, stop, do_ioctl ? */
 	err = register_netdev(netdev);
@@ -712,6 +822,25 @@ static int br2684_create(void __user *arg)
 	write_unlock_irq(&devs_lock);
 	return 0;
 }
+
+static int br2684_setvlan(struct atm_vcc *atmvcc, void __user *arg)
+{
+	struct atm_backend_br2684 be;
+
+	if (copy_from_user(&be, arg, sizeof be)) {
+		return -EFAULT;
+	}
+	write_lock_irq(&devs_lock);
+	//printk("br2684_setvlan(%d/%d): vlan=%d, vid=%d\n",
+	// atmvcc->vpi, atmvcc->vci, be.vlan, be.vid);
+	atmvcc->pvcvlan.vlan = be.vlan_tag.vlan;
+	atmvcc->pvcvlan.vid = be.vlan_tag.vid;
+	atmvcc->pvcvlan.vlan_prio = be.vlan_tag.vlan_prio;
+	atmvcc->pvcvlan.vlan_pass = be.vlan_tag.vlan_pass;
+	write_unlock_irq(&devs_lock);
+	return 0;
+}
+
 
 /*
  * This handles ioctls actually performed on our vcc - we must return
@@ -742,6 +871,9 @@ static int br2684_ioctl(struct socket *sock, unsigned int cmd,
 		} else {
 			return br2684_create(argp);
 		}
+	// atm vlan
+	case ATM_SETVLAN:
+		return br2684_setvlan(atmvcc, argp);
 #ifdef CONFIG_ATM_BR2684_IPFILTER
 	case BR2684_SETFILT:
 		if (atmvcc->push != br2684_push)
@@ -794,11 +926,11 @@ static int br2684_seq_show(struct seq_file *seq, void *v)
 		   brdev->mac_was_set ? "set" : "auto");
 
 	list_for_each_entry(brvcc, &brdev->brvccs, brvccs) {
-		seq_printf(seq, "  vcc %d.%d.%d: encaps=%s payload=%s"
+		seq_printf(seq, "  vcc %d.%d.%d: encaps=%s %d payload=%s"
 			   ", failed copies %u/%u"
 			   "\n", brvcc->atmvcc->dev->number,
 			   brvcc->atmvcc->vpi, brvcc->atmvcc->vci,
-			   (brvcc->encaps == e_llc) ? "LLC" : "VC",
+			   (brvcc->encaps == e_llc) ? "LLC" : "VC", brvcc->encaps, 
 			   (brdev->payload == p_bridged) ? "bridged" : "routed",
 			   brvcc->copies_failed, brvcc->copies_needed);
 #ifdef CONFIG_ATM_BR2684_IPFILTER

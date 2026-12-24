@@ -12,6 +12,9 @@
  * Copyright (C) 2007  Maciej W. Rozycki
  * Copyright (C) 2014 Imagination Technologies Ltd.
  *
+ * Modified for RLX processors
+ * Copyright (C) 2008-2011 Tony Wu (tonywu@realtek.com)
+ *
  * Mnemonic names for arguments to memcpy/__copy_user
  */
 

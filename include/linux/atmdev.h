@@ -1,4 +1,4 @@
-/* atmdev.h - ATM device driver declarations and various related items */
+﻿/* atmdev.h - ATM device driver declarations and various related items */
 #ifndef LINUX_ATMDEV_H
 #define LINUX_ATMDEV_H
 
@@ -87,6 +87,23 @@ enum {
 
 #define ATM_ATMOPT_CLP	1	/* set CLP bit */
 
+/* kernel hacking start, for port mapping and port mirroring */
+struct pvc_vlan {
+        int                     vlan;
+        int                     vid;
+        int                     vlan_prio;
+        int                     vlan_pass;
+};
+
+struct itfgroup {
+        int flag;               /* group flag */
+        int member;             /* bit-mapped LAN interface member */
+};
+
+#define PORT_MIRROR_IN  0x1
+#define PORT_MIRROR_OUT 0x2
+/* kernel hacking end */
+
 struct atm_vcc {
 	/* struct sock has to be the first member of atm_vcc */
 	struct sock	sk;
@@ -118,6 +135,16 @@ struct atm_vcc {
 	void		*user_back;	/* user backlink - not touched by */
 					/* native ATM stack. Currently used */
 					/* by CLIP and sch_atm. */
+
+	/* kernel hacking start, for port mapping and port mirroring */
+        void            *net_dev;       /* upper layer net_device */                                    
+        struct pvc_vlan pvcvlan;
+        struct itfgroup ifgrp;
+
+#ifdef CONFIG_NEW_PORTMAPPING
+        uint16_t 	fgroup;
+#endif
+	/* kernel hacking end*/
 };
 
 static inline struct atm_vcc *atm_sk(struct sock *sk)

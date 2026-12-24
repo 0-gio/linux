@@ -5,7 +5,6 @@
 config NET_VENDOR_REALTEK
 	bool "Realtek devices"
 	default y
-	depends on PCI || (PARPORT && X86)
 	---help---
 	  If you have a network (Ethernet) card belonging to this class, say Y
 	  and read the Ethernet-HOWTO, available from
@@ -111,5 +110,60 @@ config R8169
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called r8169.  This is recommended.
+
+config RTL_8685S_HWNAT
+	bool "Realtek RTL8685S Switch Core hardware NAT support"
+	default n
+	depends on (RTL8685S || RTL8685SB)
+
+config RTL_8676HWNAT
+	bool "Realtek RTL8676/RTL8685 Switch Core hardware NAT support"
+	default n
+	select RTL_8676NIC
+	select RTL_8685NIC
+
+config RTL_SERDES
+	bool "Serdes support"
+	default n
+	depends on RTL_8676HWNAT && !RTL_HW_PURE_SWITCH && (RTL8685 || RLE0797 || RTL8685SB)
+
+config RTL8685SB_SERDES
+	bool "RTL8685SB Serdes support"
+	default n
+	depends on RTL_SERDES && (RLE0797 || RTL8685SB)
+
+config ETHWAN
+	bool "ETHWAN"
+	help
+		ETH_WAN setting
+
+config RTL_MULTI_LAN_DEV
+	bool "Multi lan device"
+	default y if RTL_8676HWNAT
+	default n if RTL8686NIC
+	depends on (RTL_819X || RTL_8676HWNAT || RTL8686NIC)
+	help
+		support multi lan device
+
+config RTL_MULTI_ETH_WAN
+	bool "Multi WAN support"
+	default y
+	depends on RTL_MULTI_WAN && (ETHWAN||PTMWAN)
+	help
+		support multi wan device
+
+choice
+	prompt "LAN interface Mutilayer-Decision-Base Control"
+	default RTL_MULTI_ETH_WAN_VLAN_BASED
+	depends on RTL_MULTI_ETH_WAN
+	
+	config RTL_MULTI_ETH_WAN_MAC_BASED
+		bool "Match Ingress Network Interface by MAC"
+		default n
+		
+	config RTL_MULTI_ETH_WAN_VLAN_BASED
+		bool "Match Ingress Network Interface by VLAN"
+		default y
+endchoice
 
 endif # NET_VENDOR_REALTEK

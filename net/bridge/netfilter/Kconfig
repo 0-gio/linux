@@ -199,6 +199,13 @@ config BRIDGE_EBT_SNAT
 	  source address of frames.
 
 	  To compile it as a module, choose M here.  If unsure, say N.
+
+config BRIDGE_EBT_FTOS
+	tristate "ebt: ftos target support"
+	help
+		This option alters the tos value of ip packet.
+
+		To compile it as a module, choose M here.  If unsure, say N.
 #
 # watchers
 #

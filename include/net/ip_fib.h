@@ -117,6 +117,10 @@ struct fib_info {
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
 	int			fib_power;
 #endif
+#if defined(CONFIG_RTK_FASTPATH)
+	__be32          fn_key;
+	__be32          fz_mask;
+#endif
 	struct rcu_head		rcu;
 	struct fib_nh		fib_nh[0];
 #define fib_dev		fib_nh[0].nh_dev

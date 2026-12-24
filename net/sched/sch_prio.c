@@ -21,6 +21,78 @@
 #include <net/netlink.h>
 #include <net/pkt_sched.h>
 
+#include <net/rtl/rtl_types.h>
+#include "../../drivers/net/rtl819x/AsicDriver/rtl865x_asicL2.h"
+
+#define TX_HIGH_PRIO_DETECTION	1
+#define DROP_MAGIC	0xdeadbeef
+#if defined(CONFIG_DEV_xDSL)
+extern unsigned long dsl_tx_linkspeed;
+#endif
+
+#ifdef TX_HIGH_PRIO_DETECTION
+#include <net/rtl/rtl_alias.h>
+static int high_tx_active;	// active mode for traffic limitation.
+static int high_tx_count;
+static int auto_detect;		// auto detect mode: 0 disable, 1 enable
+static int low_pkt_backlog;	// number of bytes(lower priority) already sent during one second slot.
+static int backlog_max=500;	// number of bytes(lower priority) allowed to send during one second slot.
+static int thred_high=30;	// upper threshold in pps to start active mode.
+static int thred_low=20;	// lower threshold in pps to stop active mode.
+static int drop_count;
+static struct timer_list prio_timer;
+static unsigned long prio_dummy;
+static unsigned int hwqid, pprTime, burstSize, apr;
+extern struct proc_dir_entry *realtek_proc;
+extern struct proc_dir_entry *realtek_proc;
+#if defined(CONFIG_RTL_LAYERED_DRIVER_L2) && defined (CONFIG_RTL_HW_QOS_SUPPORT)
+extern int upstream_default_swQid;
+extern int _rtl865x_qosQIDMappingGet(unsigned int sw_Qidx);
+extern int rtl8651_setAsicQueueRate( enum PORTID port, enum QUEUEID queueid, unsigned int pprTime, unsigned int aprBurstSize, unsigned int apr );
+extern int rtl8651_getAsicQueueRate( enum PORTID port, enum QUEUEID queueid, unsigned int* pprTime, unsigned int* aprBurstSize, unsigned int* apr );
+
+extern int rtl8651_setAsicQueueFlowControlConfigureRegister(enum PORTID port, enum QUEUEID queue, unsigned int enable);
+extern int upstream_default_swQid;
+#endif
+static void prio_tm_function(unsigned long arg)
+{
+	//printk("tx_count = %d\n", high_tx_count);
+	if (auto_detect) {
+		if (!high_tx_active) {
+			if (high_tx_count >= thred_high) { // Bingo! There comes more than thred_high packets in 1 sec.
+				high_tx_active = 1; // start traffic limitation
+				printk("tx busy on !\n");
+				#if defined(CONFIG_DEV_xDSL) && defined(CONFIG_RTL_LAYERED_DRIVER_L2) && defined (CONFIG_RTL_HW_QOS_SUPPORT)
+				//Get port 5 default queue rate settings and save:
+				hwqid = _rtl865x_qosQIDMappingGet(upstream_default_swQid);
+				rtl8651_getAsicQueueRate(5,hwqid,&pprTime,&burstSize,&apr);
+				//Set port 5 default queue rate settings:
+				rtl8651_setAsicQueueRate(5,hwqid,0,0xf,(dsl_tx_linkspeed*75)/100);
+				// port5 flow control disable
+				if (upstream_default_swQid > 0)
+					rtl8651_setAsicQueueFlowControlConfigureRegister(5, 2, 0);
+				#endif
+			}
+		}
+		else if (high_tx_count <= thred_low) {
+			high_tx_active = 0;	// stop traffic limitation
+			printk("tx busy off !\n");
+			#if defined(CONFIG_DEV_xDSL) && defined(CONFIG_RTL_LAYERED_DRIVER_L2) && defined (CONFIG_RTL_HW_QOS_SUPPORT)
+			//Rollback port 5 default queue rate limit setting:
+			rtl8651_setAsicQueueRate(5,hwqid,pprTime,burstSize,apr);
+			// port5 flow control enable
+			if (upstream_default_swQid > 0)
+				rtl8651_setAsicQueueFlowControlConfigureRegister(5, 2, 1);
+			#endif
+		}
+	}
+	low_pkt_backlog = 0;
+	high_tx_count = 0;
+	// schedule 1 sec. timeout periodically
+	prio_timer.expires = jiffies + 100;
+	add_timer(&prio_timer);
+}
+#endif
 
 struct prio_sched_data {
 	int bands;
@@ -72,6 +144,18 @@ prio_enqueue(struct sk_buff *skb, struct Qdisc *sch)
 	struct Qdisc *qdisc;
 	int ret;
 
+#if defined(CONFIG_DEV_xDSL)
+	if (dsl_tx_linkspeed >= 500){
+		if (skb->priority == TC_PRIO_CONTROL && skb->dev && skb->dev->name[0]=='v'){
+			#if defined(CONFIG_COMPAT_NET_DEV_OPS)
+			skb->dev->hard_start_xmit(skb,skb->dev);
+			#else
+			skb->dev->netdev_ops->ndo_start_xmit(skb,skb->dev);
+			#endif
+			return NET_XMIT_SUCCESS;
+		} 
+	}
+#endif
 	qdisc = prio_classify(skb, sch, &ret);
 #ifdef CONFIG_NET_CLS_ACT
 	if (qdisc == NULL) {
@@ -118,6 +202,37 @@ static struct sk_buff *prio_dequeue(struct Qdisc *sch)
 		if (skb) {
 			qdisc_bstats_update(sch, skb);
 			sch->q.qlen--;
+			#ifdef TX_HIGH_PRIO_DETECTION
+			if (unlikely(prio == 0)) { // high priority traffic
+				if ((strncmp(skb->dev->name, ALIASNAME_VC, 2)==0) || (strncmp(skb->dev->name, ALIASNAME_PTM, 3)==0)){
+					if (skb->protocol == htons(ETH_P_IP) || skb->protocol == htons(ETH_P_PPP_SES)){
+						//mac_len + proto_len + ipv4 flag offset;
+						int offset = 12 + 2 + 9;
+						// add pppoe header len
+						if (skb->protocol == htons(ETH_P_PPP_SES))
+							offset += 8;
+
+						if (skb->data[offset] == IPPROTO_UDP)
+							high_tx_count++;
+					}
+				}
+					high_tx_count++;
+			}
+			else if (high_tx_active) {
+				// lower priority send in active mode, do traffic limitation.
+				// Apply to atm pvc since only adsl has very low upstream rate.
+				if (strncmp(skb->dev->name, ALIASNAME_VC, 2)==0) {
+					if (low_pkt_backlog >= backlog_max) {
+						drop_count++;
+						kfree_skb(skb);
+						return (struct sk_buff *)DROP_MAGIC; // return to qdisc_restart()
+					}
+					else {
+						low_pkt_backlog+=skb->len;
+					}
+				}
+			}
+			#endif
 			return skb;
 		}
 	}
@@ -392,13 +507,235 @@ static struct Qdisc_ops prio_qdisc_ops __read_mostly = {
 	.owner		=	THIS_MODULE,
 };
 
+#ifdef TX_HIGH_PRIO_DETECTION
+static struct proc_dir_entry *pt_root;
+static int status_proc_show(struct seq_file *f, void *data)
+{
+	seq_printf(f, "auto_detect = %d\n", auto_detect);
+	seq_printf(f, "backlog = %d\n", backlog_max);
+	seq_printf(f, "drop_count = %d\n", drop_count);
+	seq_printf(f, "thred_high = %d\n", thred_high);
+	seq_printf(f, "thred_low = %d\n", thred_low);
+	seq_printf(f, "high_active = %d\n", high_tx_active);
+	return 0;
+}
+
+static int status_proc_open(struct inode *inode, struct file *file) {
+    return(single_open(file, status_proc_show, NULL));
+}
+
+static ssize_t status_proc_write(struct file *file, const char __user * userbuf, size_t count, loff_t * off) {
+    return count;
+}
+
+static struct file_operations fops_proc_status = {
+    .open     = status_proc_open,
+    .read     = seq_read,
+    .llseek   = seq_lseek,
+    .release  = single_release,
+    .write    = status_proc_write,
+};
+
+static int autodetect_proc_show(struct seq_file *f, void *data)
+{
+	seq_printf(f, "prio auto_detect = %d\n", auto_detect);
+	return 0;
+}
+
+static int autodetect_proc_open(struct inode *inode, struct file *file) {
+    return(single_open(file, autodetect_proc_show, NULL));
+}
+
+static ssize_t autodetect_proc_write(struct file *file, const char __user * buffer, size_t count, loff_t * off) {
+	unsigned char val[32];
+
+	if (count < 2 || count >= 32)
+		return -EFAULT;
+	
+	if (buffer && !copy_from_user(&val[0], buffer, 32)) {
+		val[count] = '\0';
+		auto_detect = simple_strtol(val, NULL, 0);
+		if (auto_detect == 0)
+			high_tx_active = 0;
+		printk("auto_detect=%d\n", auto_detect);
+		return count;
+	}else
+		return -EFAULT;
+}
+
+static struct file_operations fops_proc_autodetect = {
+    .open     = autodetect_proc_open,
+    .read     = seq_read,
+    .llseek   = seq_lseek,
+    .release  = single_release,
+    .write    = autodetect_proc_write,
+};
+
+static int highactive_proc_show(struct seq_file *f, void *data)
+{
+	seq_printf(f, "prio high_active = %d\n", high_tx_active);
+	return 0;
+}
+
+static int highactive_proc_open(struct inode *inode, struct file *file) {
+    return(single_open(file, highactive_proc_show, NULL));
+}
+
+static ssize_t highactive_proc_write(struct file *file, const char __user * buffer, size_t count, loff_t * off) {
+	unsigned char val[32];
+
+	if (count < 2 || count >= 32)
+		return -EFAULT;
+	
+	if (auto_detect) {
+		printk("Cannot modify high_active in auto_detect mode !\n");
+		return count;
+	}
+	if (buffer && !copy_from_user(&val[0], buffer, 32)) {
+		val[count] = '\0';
+		high_tx_active = simple_strtol(val, NULL, 0);
+		printk("high_active=%d\n", high_tx_active);
+		return count;
+	}else
+		return -EFAULT;
+}
+
+static struct file_operations fops_proc_highactive = {
+    .open     = highactive_proc_open,
+    .read     = seq_read,
+    .llseek   = seq_lseek,
+    .release  = single_release,
+    .write    = highactive_proc_write,
+};
+
+static int threshold_proc_show(struct seq_file *f, void *data)
+{
+	seq_printf(f, "prio threshold(high, low) = (%d, %d)\n", thred_high, thred_low);
+	return 0;
+}
+
+static int threshold_proc_open(struct inode *inode, struct file *file) {
+    return(single_open(file, threshold_proc_show, NULL));
+}
+
+static ssize_t threshold_proc_write(struct file *file, const char __user * buffer, size_t count, loff_t * off) {
+	unsigned char val[32];
+	int upper, lower;
+
+	if (count < 2 || count >= 32)
+		return -EFAULT;
+	
+	if (buffer && !copy_from_user(&val[0], buffer, 32)) {
+		val[count] = '\0';
+		if (sscanf(val, "%d %d", &upper, &lower) == 2) {
+			if (upper < lower)
+				goto ERROUT;
+			thred_high = upper;
+			thred_low = lower;
+			printk("(high, low) = (%d, %d)\n", thred_high, thred_low);
+		}
+		else {
+			goto ERROUT;
+		}
+		return count;
+	}else
+		return -EFAULT;
+ERROUT:
+	printk("Usage:\n");
+	printk("	echo [high] [low]\n");
+	return count;
+
+}
+
+static struct file_operations fops_proc_threshold = {
+    .open     = threshold_proc_open,
+    .read     = seq_read,
+    .llseek   = seq_lseek,
+    .release  = single_release,
+    .write    = threshold_proc_write,
+};
+
+static int backlog_proc_show(struct seq_file *f, void *data)
+{
+	seq_printf(f, "prio backlog = %d\n", backlog_max);
+	return 0;
+}
+
+static int backlog_proc_open(struct inode *inode, struct file *file) {
+    return(single_open(file, backlog_proc_show, NULL));
+}
+
+static ssize_t backlog_proc_write(struct file *file, const char __user * buffer, size_t count, loff_t * off) {
+	unsigned char val[32];
+
+	if (count < 2 || count >= 32)
+		return -EFAULT;
+	
+	if (buffer && !copy_from_user(&val[0], buffer, 32)) {
+		val[count] = '\0';
+		backlog_max = simple_strtol(val, NULL, 0);
+		printk("backlog=%d\n", backlog_max);
+		return count;
+	}else
+		return -EFAULT;
+}
+
+static struct file_operations fops_proc_backlog = {
+    .open     = backlog_proc_open,
+    .read     = seq_read,
+    .llseek   = seq_lseek,
+    .release  = single_release,
+    .write    = backlog_proc_write,
+};
+#endif
+
+
 static int __init prio_module_init(void)
 {
+#ifdef TX_HIGH_PRIO_DETECTION
+	struct proc_dir_entry *pt_entry=NULL;
+	
+	pt_root = proc_mkdir("prio_ctrl", realtek_proc);
+	pt_entry = proc_create_data("prio_backlog", 0644, pt_root, &fops_proc_backlog, NULL);
+	if (!pt_entry) {
+		printk("Realtek prio_backlog, create proc failed!\n");
+	}
+	pt_entry = proc_create_data("prio_status", 0644, pt_root, &fops_proc_status, NULL);
+	if (!pt_entry) {
+		printk("Realtek prio_status, create proc failed!\n");
+	}
+	pt_entry = proc_create_data("prio_autodetect", 0644, pt_root, &fops_proc_autodetect, NULL);
+	if (!pt_entry) {
+		printk("Realtek prio_autodetect, create proc failed!\n");
+	}
+	pt_entry = proc_create_data("prio_highactive", 0644, pt_root, &fops_proc_highactive, NULL);
+	if (!pt_entry) {
+		printk("Realtek prio_highactive, create proc failed!\n");
+	}
+	pt_entry = proc_create_data("prio_threshold", 0644, pt_root, &fops_proc_threshold, NULL);
+	if (!pt_entry) {
+		printk("Realtek prio_threshold, create proc failed!\n");
+	}
+	// timer for 1 sec. periodically
+	init_timer(&prio_timer);
+	prio_timer.data = prio_dummy;
+	prio_timer.function = prio_tm_function;
+	prio_timer.expires = jiffies + 100;
+	add_timer(&prio_timer);
+	auto_detect = 1;
+#endif
 	return register_qdisc(&prio_qdisc_ops);
 }
 
 static void __exit prio_module_exit(void)
 {
+#ifdef TX_HIGH_PRIO_DETECTION
+	remove_proc_entry("prio_backlog", pt_root);
+	remove_proc_entry("prio_status", pt_root);
+	remove_proc_entry("prio_autodetect", pt_root);
+	remove_proc_entry("prio_highactive", pt_root);
+	remove_proc_entry("prio_threshold", pt_root);
+#endif
 	unregister_qdisc(&prio_qdisc_ops);
 }
 

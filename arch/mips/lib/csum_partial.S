@@ -9,6 +9,9 @@
  * Copyright (C) 1999 Silicon Graphics, Inc.
  * Copyright (C) 2007  Maciej W. Rozycki
  * Copyright (C) 2014 Imagination Technologies Ltd.
+ *
+ * Modified for RLX processors
+ * Copyright (C) 2008-2014 Tony Wu (tonywu@realtek.com)
  */
 #include <linux/errno.h>
 #include <asm/asm.h>
@@ -427,6 +430,8 @@ LEAF(csum_partial)
 #define STREST	STOREL
 #define SHIFT_DISCARD SLLV
 #define SHIFT_DISCARD_REVERT SRLV
+#define SHIFT_START 0
+#define SHIFT_INC 8
 #else
 #define LDFIRST LOADL
 #define LDREST	LOADR
@@ -434,6 +439,8 @@ LEAF(csum_partial)
 #define STREST	STORER
 #define SHIFT_DISCARD SRLV
 #define SHIFT_DISCARD_REVERT SLLV
+#define SHIFT_START 8*(NBYTES-1)
+#define SHIFT_INC -8
 #endif
 
 #define FIRST(unit) ((unit)*NBYTES)
@@ -683,13 +690,6 @@ LEAF(csum_partial)
 	 nop
 .Lcopy_bytes\@:
 	/* 0 < len < NBYTES  */
-#ifdef CONFIG_CPU_LITTLE_ENDIAN
-#define SHIFT_START 0
-#define SHIFT_INC 8
-#else
-#define SHIFT_START 8*(NBYTES-1)
-#define SHIFT_INC -8
-#endif
 	move	t2, zero	# partial word
 	li	t3, SHIFT_START # shift
 /* use .Ll_exc_copy here to return correct sum on fault */

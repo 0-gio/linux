@@ -57,6 +57,9 @@
 #include <net/inet_ecn.h>
 #include <net/net_namespace.h>
 #include <net/netns/generic.h>
+#if defined(CONFIG_RTL_HWNAT_DUAL_STACK_LITE)
+#include <net/rtl/rtl867x_hwnat_api.h>
+#endif
 
 MODULE_AUTHOR("Ville Nuorvala");
 MODULE_DESCRIPTION("IPv6 tunneling device");
@@ -326,6 +329,14 @@ static struct ip6_tnl *ip6_tnl_create(struct net *net, struct __ip6_tnl_parm *p)
 	if (err < 0)
 		goto failed_free;
 
+	#if defined(CONFIG_RTL_HWNAT_DUAL_STACK_LITE)
+	{
+		struct net_device *ldev;
+		ldev = __dev_get_by_index(net, p->link);
+		//printk("Create tunnel:%s remote:%pI6 local:%pI6 dev:%s @ %s %d\n",dev->name,p->raddr.s6_addr32,p->laddr.s6_addr32,ldev->name,__func__,__LINE__);
+		rtl_xdsl_add_dslite(dev->name, &p->raddr, &p->laddr, ldev->name);
+	}
+	#endif
 	return t;
 
 failed_free:
@@ -1422,6 +1433,9 @@ ip6_tnl_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 		}
 		err = 0;
 		unregister_netdevice(dev);
+		#if defined(CONFIG_RTL_HWNAT_DUAL_STACK_LITE)
+		rtl_xdsl_del_dslite(dev->name);
+		#endif
 		break;
 	default:
 		err = -EINVAL;

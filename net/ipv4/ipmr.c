@@ -819,19 +819,187 @@ static int vif_add(struct net *net, struct mr_table *mrt,
 }
 
 /* called with rcu_read_lock() */
-static struct mfc_cache *ipmr_cache_find(struct mr_table *mrt,
+/*static*/ struct mfc_cache *ipmr_cache_find(struct mr_table *mrt,
 					 __be32 origin,
 					 __be32 mcastgrp)
 {
 	int line = MFC_HASH(mcastgrp, origin);
 	struct mfc_cache *c;
-
+	
 	list_for_each_entry_rcu(c, &mrt->mfc_cache_array[line], list) {
 		if (c->mfc_origin == origin && c->mfc_mcastgrp == mcastgrp)
 			return c;
 	}
 	return NULL;
 }
+
+
+#if 0
+#if 0
+// Modified from ipmr_queue_xmit()
+/*
+ *	Processing handlers for ip_mr_forward_fast
+ */
+
+static void ipmr_queue_xmit_fast(struct sk_buff *skb, struct mfc_cache *c, int vifi)
+{
+	struct net *net = mfc_net(c);
+	const struct iphdr *iph = ip_hdr(skb);
+	struct vif_device *vif = &net->ipv4.vif_table[vifi];
+	struct net_device *dev;
+	struct rtable *rt;
+	int    encap = 0;
+
+	if (vif->dev == NULL)
+		goto out_free;
+
+#ifdef CONFIG_IP_PIMSM
+	if (vif->flags & VIFF_REGISTER) {
+		vif->pkt_out++;
+		vif->bytes_out += skb->len;
+		vif->dev->stats.tx_bytes += skb->len;
+		vif->dev->stats.tx_packets++;
+		ipmr_cache_report(net, skb, vifi, IGMPMSG_WHOLEPKT);
+		goto out_free;
+	}
+#endif
+
+	if (vif->flags&VIFF_TUNNEL) {
+		struct flowi fl = { .oif = vif->link,
+				    .nl_u = { .ip4_u =
+					      { .daddr = vif->remote,
+						.saddr = vif->local,
+						.tos = RT_TOS(iph->tos) } },
+				    .proto = IPPROTO_IPIP };
+		if (ip_route_output_key(net, &rt, &fl))
+			goto out_free;
+		encap = sizeof(struct iphdr);
+	} else {
+		struct flowi fl = { .oif = vif->link,
+				    .nl_u = { .ip4_u =
+					      { .daddr = iph->daddr,
+						.tos = RT_TOS(iph->tos) } },
+				    .proto = IPPROTO_IPIP };
+		if (ip_route_output_key(net, &rt, &fl))
+			goto out_free;
+	}
+
+	dev = rt->u.dst.dev;
+
+	if (skb->len+encap > dst_mtu(&rt->u.dst) && (ntohs(iph->frag_off) & IP_DF)) {
+		/* Do not fragment multicasts. Alas, IPv4 does not
+		   allow to send ICMP, so that packets will disappear
+		   to blackhole.
+		 */
+
+		IP_INC_STATS_BH(dev_net(dev), IPSTATS_MIB_FRAGFAILS);
+		ip_rt_put(rt);
+		goto out_free;
+	}
+
+	encap += LL_RESERVED_SPACE(dev) + rt->u.dst.header_len;
+
+	if (skb_cow(skb, encap)) {
+		ip_rt_put(rt);
+		goto out_free;
+	}
+
+	vif->pkt_out++;
+	vif->bytes_out += skb->len;
+
+	dst_release(skb->dst);
+	skb->dst = &rt->u.dst;
+	ip_decrease_ttl(ip_hdr(skb));
+
+	/* FIXME: forward and output firewalls used to be called here.
+	 * What do we do with netfilter? -- RR */
+	if (vif->flags & VIFF_TUNNEL) {
+		ip_encap(skb, vif->local, vif->remote);
+		/* FIXME: extra output firewall step used to be here. --RR */
+		vif->dev->stats.tx_packets++;
+		vif->dev->stats.tx_bytes += skb->len;
+	}
+
+	IPCB(skb)->flags |= IPSKB_FORWARDED;
+
+	ipmr_forward_finish(skb);
+	return;
+
+out_free:
+	kfree_skb(skb);
+	return;
+}
+#endif
+
+// Modified from ip_mr_forward()
+int ip_mr_forward_fast(struct sk_buff *skb, struct mfc_cache *cache)
+{
+	int psend = -1;
+	int vif, ct;
+	struct net *net = mfc_net(cache);
+
+#ifdef CONFIG_IGMP_PROXY_MULTIWAN
+	int drop =1;
+	int i;
+	
+	for(i=0;i<cache->mfc_parent_num;i++)
+	{
+		if(net->ipv4.vif_table[cache->mfc_parent_other[i]].dev == skb->dev){
+			drop =0;
+			break;
+		}
+	}
+#endif
+
+#ifndef CONFIG_IGMP_PROXY_MULTIWAN
+	vif = cache->mfc_parent;
+#else
+    //Let statistics be correct values. in /proc/net/ip_mr_cache and /proc/net/ip_mr_vif
+    vif = cache->mfc_parent_other[i];
+    cache->mfc_parent = vif;
+#endif
+	cache->mfc_un.res.pkt++;
+	cache->mfc_un.res.bytes += skb->len;
+
+	/*
+	 * Wrong interface: drop packet and (maybe) send PIM assert.
+	 */
+#ifndef CONFIG_IGMP_PROXY_MULTIWAN
+	if (net->ipv4.vif_table[vif].dev != skb->dev) {
+#else
+	if(drop){
+#endif
+		goto dont_forward;
+	}
+
+	net->ipv4.vif_table[vif].pkt_in++;
+	net->ipv4.vif_table[vif].bytes_in += skb->len;
+
+	/*
+	 *	Forward the frame
+	 */
+	for (ct = cache->mfc_un.res.maxvif-1; ct >= cache->mfc_un.res.minvif; ct--) {
+		if (ip_hdr(skb)->ttl > cache->mfc_un.res.ttls[ct]) {
+			if (psend != -1) {
+				struct sk_buff *skb2 = skb_clone(skb, GFP_ATOMIC);
+				if (skb2)
+					ipmr_queue_xmit_fast(skb2, cache, psend);
+			}
+			psend = ct;
+		}
+	}
+	if (psend != -1) {
+			ipmr_queue_xmit_fast(skb, cache, psend);
+			return 1;
+	}
+
+dont_forward:
+	kfree_skb(skb);
+	return 1;
+}
+#endif // of CONFIG_RTL867X_MCAST_FAST_PATH
+
+
 
 /* Look for a (*,*,oif) entry */
 static struct mfc_cache *ipmr_cache_find_any_parent(struct mr_table *mrt,
@@ -883,8 +1051,9 @@ static struct mfc_cache *ipmr_cache_alloc(void)
 {
 	struct mfc_cache *c = kmem_cache_zalloc(mrt_cachep, GFP_KERNEL);
 
-	if (c)
+	if (c){
 		c->mfc_un.res.minvif = MAXVIFS;
+	}
 	return c;
 }
 
@@ -1145,6 +1314,7 @@ static int ipmr_mfc_add(struct net *net, struct mr_table *mrt,
 	if (found) {
 		write_lock_bh(&mrt_lock);
 		c->mfc_parent = mfc->mfcc_parent;
+
 		ipmr_update_thresholds(mrt, c, mfc->mfcc_ttls);
 		if (!mrtsock)
 			c->mfc_flags |= MFC_STATIC;
@@ -1809,6 +1979,7 @@ static void ip_mr_forward(struct net *net, struct mr_table *mrt,
 	int true_vifi = ipmr_find_vif(mrt, skb->dev);
 
 	vif = cache->mfc_parent;
+
 	cache->mfc_un.res.pkt++;
 	cache->mfc_un.res.bytes += skb->len;
 
@@ -1827,6 +1998,7 @@ static void ip_mr_forward(struct net *net, struct mr_table *mrt,
 	/*
 	 * Wrong interface: drop packet and (maybe) send PIM assert.
 	 */
+
 	if (mrt->vif_table[vif].dev != skb->dev) {
 		if (rt_is_output_route(skb_rtable(skb))) {
 			/* It is our own packet, looped back.

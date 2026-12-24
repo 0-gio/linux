@@ -430,10 +430,13 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 	unsigned int res;
 	unsigned long origpc;
 	unsigned long orig31;
+#ifdef CONFIG_CPU_HAS_EMU
 	void __user *fault_addr = NULL;
+#endif
 #ifdef	CONFIG_EVA
 	mm_segment_t seg;
 #endif
+
 	origpc = (unsigned long)pc;
 	orig31 = regs->regs[31];
 
@@ -689,6 +692,7 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 	case swc1_op:
 	case sdc1_op:
 		die_if_kernel("Unaligned FP access in kernel code", regs);
+#ifdef CONFIG_CPU_HAS_EMU
 		BUG_ON(!used_math());
 
 		lose_fpu(1);	/* Save FPU state for the emulator. */
@@ -702,6 +706,9 @@ static void emulate_load_store_insn(struct pt_regs *regs,
 		if (res == 0)
 			break;
 		return;
+#else
+		goto sigill;
+#endif
 
 	/*
 	 * COP2 is available to implementor for application specific use.
@@ -783,7 +790,9 @@ static void emulate_load_store_microMIPS(struct pt_regs *regs,
 	unsigned long origpc, contpc;
 	union mips_instruction insn;
 	struct mm_decoded_insn mminsn;
+#ifdef CONFIG_CPU_HAS_EMU
 	void __user *fault_addr = NULL;
+#endif
 
 	origpc = regs->cp0_epc;
 	orig31 = regs->regs[31];
@@ -1120,6 +1129,7 @@ fpu_emul:
 		regs->regs[31] = orig31;
 
 		die_if_kernel("Unaligned FP access in kernel code", regs);
+#ifdef CONFIG_CPU_HAS_EMU
 		BUG_ON(!used_math());
 		BUG_ON(!is_fpu_owner());
 
@@ -1134,6 +1144,9 @@ fpu_emul:
 		if (res == 0)
 			goto success;
 		return;
+#else
+		goto sigill;
+#endif
 
 	case mm_lh32_op:
 		reg = insn.mm_i_format.rt;
@@ -1693,7 +1706,7 @@ asmlinkage void do_ade(struct pt_regs *regs)
 			set_fs(seg);
 
 			return;
-	}
+		}
 
 		goto sigbus;
 	}

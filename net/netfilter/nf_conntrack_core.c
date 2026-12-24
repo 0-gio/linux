@@ -53,6 +53,20 @@
 #include <net/netfilter/nf_nat_core.h>
 #include <net/netfilter/nf_nat_helper.h>
 
+#ifdef CONFIG_RTK_FASTPATH
+#include "../../realtek/fastpath/ipv4/fastpath_core.h"
+#ifdef CONFIG_IPV6
+#include "../../realtek/fastpath/ipv6/ip6_fastpath_core.h"
+#endif
+#endif
+
+#ifdef CONFIG_RTL_HARDWARE_NAT
+#include <net/rtl/rtl867x_hwnat_api.h>
+#if defined(CONFIG_RTL_FLOW_BASE_HWNAT_ADVANCE)
+#include "../../drivers/net/rtl819x/RTL867x_hwnat_API/rtl_fbHwnat_api.h"
+#endif
+#endif
+
 #define NF_CONNTRACK_VERSION	"0.5.0"
 
 int (*nfnetlink_parse_nat_setup_hook)(struct nf_conn *ct,
@@ -304,6 +318,56 @@ destroy_conntrack(struct nf_conntrack *nfct)
 		l4proto->destroy(ct);
 
 	rcu_read_unlock();
+
+#ifdef  CONFIG_RTK_FASTPATH
+	if(nf_ct_l3num(ct)==PF_INET)
+	{
+		//if (FastPath_Enabled()) {
+			if ( ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum != IPPROTO_ICMP ) {
+				fastpath_delRoutedNaptConnection(ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
+										  ct->tuplehash[IP_CT_DIR_REPLY].tuple);
+			}
+		//}
+	}
+#if defined(CONFIG_NF_CONNTRACK_IPV6)
+	else if (nf_ct_l3num(ct)==PF_INET6)
+	{
+		//if (Ip6_FastPath_Enabled()) {
+			//if (test_bit(IPS_SEEN_REPLY_BIT, &ct->status)) {
+				if ( ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum != IPPROTO_ICMPV6 ) {
+					fastpath_delIp6NaptConnection(&ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
+											&ct->tuplehash[IP_CT_DIR_REPLY].tuple);
+				}
+			//}
+		//}
+	}
+#endif
+#endif
+
+#if defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL_FLOW_BASE_HWNAT)
+	if(test_bit(IPS_8676HW_NAPT_BIT, &ct->status))
+	{
+		#ifdef CONFIG_RTL8676_Static_ACL
+		if(rtl8676_del_napt(ct) == SUCCESS)
+		#else /* CONFIG_RTL8676_Dynamic_ACL */
+		#if defined(CONFIG_RTL_FLOW_BASE_HWNAT_ADVANCE)
+		if(rtl_fbHwnat_API_L34Unicast_hwacc_del(ct) == SUCCESS)
+		#else
+		if(rtl8676_del_L34Unicast_hwacc_ct(ct) == SUCCESS)
+		#endif
+		#endif
+		{
+			clear_bit(IPS_8676HW_NAPT_BIT, &ct->status);
+			#ifdef  CONFIG_RTK_FASTPATH
+			#if defined(SIP_LIMIT_CHECK)
+			deref_srcIp_entry(ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.src.u3.ip,ct->stream_num);
+			#endif /* SIP_LIMIT_CHECK */
+			#endif /* CONFIG_RTK_FASTPATH */
+		}
+	}
+#endif
+
+
 
 	local_bh_disable();
 	/* Expectations will have been removed in clean_from_lists,
@@ -606,10 +670,18 @@ __nf_conntrack_confirm(struct sk_buff *skb)
 	 */
 	/* NF_CT_ASSERT(atomic_read(&ct->ct_general.use) == 1); */
 
-	/* No external references means no one else could have
-	 * confirmed us.
+	/* Another skb with the same unconfirmed conntrack may
+	 * win the race. This may happen for bridge(br_flood)
+	 * or broadcast/multicast packets do skb_clone with
+	 * unconfirmed conntrack.
 	 */
-	NF_CT_ASSERT(!nf_ct_is_confirmed(ct));
+	if (unlikely(nf_ct_is_confirmed(ct))) {
+		WARN_ON_ONCE(1);
+		nf_conntrack_double_unlock(hash, reply_hash);
+		local_bh_enable();
+		return NF_DROP;
+	}
+
 	pr_debug("Confirming conntrack %p\n", ct);
 	/* We have to check the DYING flag after unlink to prevent
 	 * a race against nf_ct_get_next_corpse() possibly called from

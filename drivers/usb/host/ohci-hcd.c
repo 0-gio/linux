@@ -51,6 +51,8 @@
 
 /*-------------------------------------------------------------------------*/
 
+#undef OHCI_VERBOSE_DEBUG	/* not always helpful */
+
 /* For initializing controller (mask in an HCFS mode too) */
 #define	OHCI_CONTROL_INIT	OHCI_CTRL_CBSR
 #define	OHCI_INTR_INIT \
@@ -75,7 +77,9 @@ static const char	hcd_name [] = "ohci_hcd";
 #define	IO_WATCHDOG_DELAY	msecs_to_jiffies(250)
 
 #include "ohci.h"
+#ifdef CONFIG_USB_OHCI_PCI
 #include "pci-quirks.h"
+#endif
 
 static void ohci_dump(struct ohci_hcd *ohci);
 static void ohci_stop(struct usb_hcd *hcd);
@@ -153,6 +157,10 @@ static int ohci_urb_enqueue (
 	int		i, size = 0;
 	unsigned long	flags;
 	int		retval = 0;
+
+#ifdef OHCI_VERBOSE_DEBUG
+	urb_print(urb, "SUB", usb_pipein(pipe), -EINPROGRESS);
+#endif
 
 	/* every endpoint has a ed, locate and maybe (re)initialize it */
 	if (! (ed = ed_get (ohci, urb->ep, urb->dev, pipe, urb->interval)))
@@ -313,6 +321,9 @@ static int ohci_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status)
 	unsigned long		flags;
 	int			rc;
 	urb_priv_t		*urb_priv;
+#ifdef OHCI_VERBOSE_DEBUG
+	urb_print(urb, "UNLINK", 1, status);
+#endif
 
 	spin_lock_irqsave (&ohci->lock, flags);
 	rc = usb_hcd_check_unlink_urb(hcd, urb, status);
@@ -969,8 +980,10 @@ static void ohci_stop (struct usb_hcd *hcd)
 
 	ohci_dump(ohci);
 
+#ifdef CONFIG_USB_OHCI_PCI
 	if (quirk_nec(ohci))
 		flush_work(&ohci->nec_work);
+#endif
 	del_timer_sync(&ohci->io_watchdog);
 
 	ohci_writel (ohci, OHCI_INTR_MIE, &ohci->regs->intrdisable);
@@ -978,8 +991,10 @@ static void ohci_stop (struct usb_hcd *hcd)
 	free_irq(hcd->irq, hcd);
 	hcd->irq = 0;
 
+#ifdef CONFIG_USB_OHCI_PCI
 	if (quirk_amdiso(ohci))
 		usb_amd_dev_put();
+#endif
 
 	remove_debug_files (ohci);
 	ohci_mem_cleanup (ohci);
@@ -994,7 +1009,7 @@ static void ohci_stop (struct usb_hcd *hcd)
 
 /*-------------------------------------------------------------------------*/
 
-#if defined(CONFIG_PM) || defined(CONFIG_PCI)
+#if defined(CONFIG_PM) || defined(CONFIG_USB_OHCI_PCI)
 
 /* must not be called from interrupt context */
 int ohci_restart(struct ohci_hcd *ohci)
@@ -1259,6 +1274,15 @@ MODULE_LICENSE ("GPL");
 #define PLATFORM_DRIVER		ohci_hcd_tilegx_driver
 #endif
 
+#ifdef CONFIG_USB_OHCI_HCD_PLATFORM
+#include "ohci-platform.c"
+#define PLATFORM_DRIVER		ohci_platform_driver
+#endif
+
+#ifdef CONFIG_RTL_819X
+#include "ohci-rtl86xx.c"
+#define PLATFORM_DRIVER     ohci_hcd_rtl86xx_driver
+#endif
 static int __init ohci_hcd_mod_init(void)
 {
 	int retval = 0;

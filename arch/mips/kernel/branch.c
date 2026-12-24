@@ -250,6 +250,7 @@ int __mm_isBranchInstr(struct pt_regs *regs, struct mm_decoded_insn dec_insn,
  * be used in interrupt context. (Compact branches/jumps do not cause
  * exceptions.)
  */
+#ifdef CONFIG_CPU_MICROMIPS
 int __microMIPS_compute_return_epc(struct pt_regs *regs)
 {
 	u16 __user *pc16;
@@ -301,6 +302,7 @@ sigsegv:
 	force_sig(SIGSEGV, current);
 	return -EFAULT;
 }
+#endif
 
 /*
  * Compute return address and emulate branch in MIPS16e mode after an
@@ -403,7 +405,10 @@ int __MIPS16e_compute_return_epc(struct pt_regs *regs)
 int __compute_return_epc_for_insn(struct pt_regs *regs,
 				   union mips_instruction insn)
 {
-	unsigned int bit, fcr31, dspcontrol;
+#ifdef CONFIG_MIPS_FPU
+	unsigned int bit, fcr31;
+#endif
+	unsigned int dspcontrol;
 	long epc = regs->cp0_epc;
 	int ret = 0;
 
@@ -559,6 +564,7 @@ int __compute_return_epc_for_insn(struct pt_regs *regs,
 	/*
 	 * And now the FPA/cp1 branch instructions.
 	 */
+#ifdef CONFIG_MIPS_FPU
 	case cop1_op:
 		preempt_disable();
 		if (is_fpu_owner())
@@ -594,6 +600,7 @@ int __compute_return_epc_for_insn(struct pt_regs *regs,
 			break;
 		}
 		break;
+#endif
 #ifdef CONFIG_CPU_CAVIUM_OCTEON
 	case lwc2_op: /* This is bbit0 on Octeon */
 		if ((regs->regs[insn.i_format.rs] & (1ull<<insn.i_format.rt))

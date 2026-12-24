@@ -27,6 +27,59 @@ MODULE_ALIAS("ip6t_mac");
 
 static bool mac_mt(const struct sk_buff *skb, struct xt_action_param *par)
 {
+#if defined(CONFIG_RTL_IPTABLES)
+    const struct xt_mac_info *info = par->matchinfo;
+    /*linux-2.6.19*/
+    int i, invert;
+    unsigned char info_addr[ETH_ALEN];
+    unsigned char pkt_addr[ETH_ALEN];
+
+    if (info->flags & MAC_SRC) {
+        invert = !!(info->flags & MAC_SRC_INV);
+        if (info->flags & SRC_MASK) {
+            for (i=0; i<ETH_ALEN; i++) {
+                info_addr[i] = (info->srcaddr[i] & info->srcmask[i]);
+                pkt_addr[i] = (eth_hdr(skb)->h_source[i] & info->srcmask[i]);
+            }
+            if (skb_mac_header(skb) < skb->head
+                || (skb_mac_header(skb) + ETH_HLEN) > skb->data
+                || (!(ether_addr_equal(pkt_addr, info_addr))
+                 ^ invert))
+                return 0;
+        }
+        else {
+            if (skb_mac_header(skb) < skb->head
+                || (skb_mac_header(skb) + ETH_HLEN) > skb->data
+                || (!(ether_addr_equal(eth_hdr(skb)->h_source, info->srcaddr))
+                 ^ invert))
+                return 0;
+        }
+    }
+    if (info->flags & MAC_DST) {
+        invert = !!(info->flags & MAC_DST_INV);
+        if (info->flags & DST_MASK) {
+            for (i=0; i<ETH_ALEN; i++) {
+                info_addr[i] = (info->dstaddr[i] & info->dstmask[i]);
+                pkt_addr[i] = (eth_hdr(skb)->h_dest[i] & info->dstmask[i]);
+            }
+            if (skb_mac_header(skb) < skb->head
+                || (skb_mac_header(skb) + ETH_HLEN) > skb->data
+                || (!(ether_addr_equal(pkt_addr, info_addr))
+                 ^ invert))
+                return 0;
+        }
+        else {
+            if (skb_mac_header(skb) < skb->head
+                || (skb_mac_header(skb) + ETH_HLEN) > skb->data
+                || (!(ether_addr_equal(eth_hdr(skb)->h_dest, info->dstaddr))
+                 ^ invert))
+                return 0;
+        }
+    }
+
+    return 1;
+
+#else
 	const struct xt_mac_info *info = par->matchinfo;
 	bool ret;
 
@@ -39,6 +92,7 @@ static bool mac_mt(const struct sk_buff *skb, struct xt_action_param *par)
 	ret  = ether_addr_equal(eth_hdr(skb)->h_source, info->srcaddr);
 	ret ^= info->invert;
 	return ret;
+#endif
 }
 
 static struct xt_match mac_mt_reg __read_mostly = {

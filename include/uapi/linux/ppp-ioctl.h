@@ -81,6 +81,14 @@ struct pppol2tp_ioc_stats {
 /*
  * Ioctl definitions.
  */
+#ifdef CONFIG_PPPOE_PROXY
+#define PPPIOGETFROMPORT	_IOR('t', 95, int)	/* get ppp channel fromport */
+typedef char peermacaddr[6];
+#define PPPIOCSPEERMAC  _IOW('t', 94, peermacaddr)      /* set pppoe proxy peermac */
+#define PPPIOCSSESSION  _IOW('t', 93, int)      /* set pppoe proxy session id */
+#endif
+#define	PPPIOCGTIMEOUT	_IOR('t', 92, int)	/* get configuration flags */
+#define	PPPIOCSTIMEOUT	_IOW('t', 91, int)	/* set configuration flags */
 
 #define	PPPIOCGFLAGS	_IOR('t', 90, int)	/* get configuration flags */
 #define	PPPIOCSFLAGS	_IOW('t', 89, int)	/* set configuration flags */

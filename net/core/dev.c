@@ -133,6 +133,27 @@
 #include <linux/vmalloc.h>
 #include <linux/if_macvlan.h>
 #include <linux/errqueue.h>
+#if defined(CONFIG_DOS)
+#include <../../realtek/rtk_dos.h>
+#endif
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+#include <linux/imq.h>
+#endif
+
+#ifdef CONFIG_RTK_FASTBRIDGE
+#include "../bridge/br_private.h"
+#endif
+
+#ifdef	CONFIG_RTK_FASTPATH
+#include "../../realtek/fastpath/ipv4/fastpath_core.h"
+#ifdef CONFIG_IPV6
+#include "../../realtek/fastpath/ipv6/ip6_fastpath_core.h"
+#endif
+#endif
+
+#ifdef CONFIG_RTL_MULTI_WAN
+#include <linux/if_smux.h>
+#endif
 
 #include "net-sysfs.h"
 
@@ -2620,7 +2641,12 @@ static int xmit_one(struct sk_buff *skb, struct net_device *dev,
 	unsigned int len;
 	int rc;
 
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	if (!list_empty(&ptype_all) &&
+		!(skb->imq_flags & IMQ_F_ENQUEUE))
+#else
 	if (!list_empty(&ptype_all))
+#endif
 		dev_queue_xmit_nit(skb, dev);
 
 	len = skb->len;
@@ -2658,6 +2684,7 @@ out:
 	*ret = rc;
 	return skb;
 }
+EXPORT_SYMBOL(dev_hard_start_xmit);
 
 static struct sk_buff *validate_xmit_vlan(struct sk_buff *skb,
 					  netdev_features_t features)
@@ -2746,6 +2773,7 @@ struct sk_buff *validate_xmit_skb_list(struct sk_buff *skb, struct net_device *d
 	}
 	return head;
 }
+EXPORT_SYMBOL(validate_xmit_skb_list);
 
 static void qdisc_pkt_len_init(struct sk_buff *skb)
 {
@@ -3017,7 +3045,7 @@ EXPORT_SYMBOL(dev_queue_xmit_accel);
 			Receiver routines
   =======================================================================*/
 
-int netdev_max_backlog __read_mostly = 1000;
+int netdev_max_backlog __read_mostly = 8192;
 EXPORT_SYMBOL(netdev_max_backlog);
 
 int netdev_tstamp_prequeue __read_mostly = 1;
@@ -3093,6 +3121,10 @@ set_rps_cpu(struct net_device *dev, struct sk_buff *skb,
 static int get_rps_cpu(struct net_device *dev, struct sk_buff *skb,
 		       struct rps_dev_flow **rflowp)
 {
+	#if defined(CONFIG_DUAL_BAND_TX_THROUGHPUT_ENHANCE)
+	extern struct net_device *brgScGetDstDev(struct sk_buff *skb);
+	struct net_device *dstdev = NULL;
+	#endif
 	struct netdev_rx_queue *rxqueue;
 	struct rps_map *map;
 	struct rps_dev_flow_table *flow_table;
@@ -3126,6 +3158,17 @@ static int get_rps_cpu(struct net_device *dev, struct sk_buff *skb,
 	} else if (!rcu_access_pointer(rxqueue->rps_flow_table)) {
 		goto done;
 	}
+
+	#if defined(CONFIG_DUAL_BAND_TX_THROUGHPUT_ENHANCE)
+	dstdev = brgScGetDstDev(skb);
+	if (dstdev && dstdev->name[0]=='w'){
+		if (dstdev->name[4] == '0')
+			cpu = map->cpus[0];
+		else
+			cpu = map->cpus[1];
+		goto done;
+	}
+	#endif
 
 	skb_reset_network_header(skb);
 	hash = skb_get_hash(skb);
@@ -3294,6 +3337,14 @@ static bool skb_flow_limit(struct sk_buff *skb, unsigned int qlen)
 }
 
 /*
+ * a debug cnt used for recording the packet dropped in backlog.
+ * 
+ * this is not REALLY NECESSARY, we may want to remove it to keep
+ * the kernel code CLEAN.
+ */
+int netdev_backlog_drop = 0;
+
+/*
  * enqueue_to_backlog is called to queue an skb to a per CPU backlog
  * queue (may be a remote CPU queue).
  */
@@ -3335,18 +3386,117 @@ enqueue:
 
 	local_irq_restore(flags);
 
+	/*we may want to remove it*/
+	netdev_backlog_drop++;
+	
 	atomic_long_inc(&skb->dev->rx_dropped);
 	kfree_skb(skb);
 	return NET_RX_DROP;
 }
 
+#if defined (CONFIG_RTL_819X_SWCORE) && (defined(CONFIG_RTL_819X) || defined(CONFIG_RTL_8676HWNAT))
+int rtl865x_getDevIpAndNetmask(struct net_device * dev, unsigned int *ipAddr, unsigned int *netMask )
+{
+	struct in_device *in_dev;
+	struct in_ifaddr *ifap = NULL;
+
+	*ipAddr=0;
+	*netMask=0;
+
+	if((dev==NULL) || (ipAddr==NULL) || (netMask==NULL))
+	{
+		return FAILED;
+	}
+
+	in_dev=(struct net_device *)(dev->ip_ptr);
+	if (in_dev != NULL) {
+		for (ifap=in_dev->ifa_list; ifap != NULL; ifap=ifap->ifa_next) {
+			if (strcmp(dev->name, ifap->ifa_label) == 0){
+				*ipAddr = ifap->ifa_local;
+				*netMask = ifap->ifa_mask;
+				return SUCCESS;
+			}
+		}
+
+	}
+
+	return FAILED;
+
+}
+#endif
+
+#ifdef CONFIG_RTK_FASTBRIDGE
+extern int brgScProcess(struct sk_buff *skb, struct net_device *srcDev, int dir);
+#endif
+
+#ifdef CONFIG_RTK_FASTPATH
+#ifdef CONFIG_PPPOL2TP
+extern int l2tp_down_fastpath(struct sk_buff **skb);
+extern int isL2tpPacket(struct sk_buff *skb);
+#endif //endof CONFIG_PPPOL2TP
+#ifdef CONFIG_NET_IPIP
+int ipip_down_fastpath(struct sk_buff *skb);
+#endif//end of CONFIG_NET_IPIP
+#endif //endof CONFIG_RTK_FASTPATH
+
 static int netif_rx_internal(struct sk_buff *skb)
 {
-	int ret;
+	int ret; 
 
 	net_timestamp_check(netdev_tstamp_prequeue, skb);
 
 	trace_netif_rx(skb);
+
+#ifdef CONFIG_RTK_VOIP_QOS // VoIP Short Cut
+	extern void **udp_rtk_trap_profile_header;
+	extern int (*udp_rtk_trap_hook)(struct sk_buff *skb);
+	extern int voip_rx_shortcut_enable;
+
+	if(voip_rx_shortcut_enable){
+		/* all packet send to udp_rtk_trap_hook */
+		if( *udp_rtk_trap_profile_header != NULL)
+			{
+			skb_reset_network_header(skb); 
+				if (udp_rtk_trap_hook(skb) == 0){				
+					return NET_RX_SUCCESS;
+		        }
+		}
+	}
+
+#endif
+
+#ifdef CONFIG_RTL_MULTI_WAN
+	if(skb->dev->priv_flags & IFF_RSMUX) {
+		extern int smux_pkt_recv(struct sk_buff *skb, struct net_device *dev);
+		ret = smux_pkt_recv(skb, skb->dev);
+		if (ret != 2) // 2: ignore by smux
+		return NET_RX_SUCCESS;
+	}
+#endif
+
+/* Magician: DoS patch */
+#ifdef CONFIG_DOS
+	if (skb->protocol == htons(ETH_P_PPP_SES)) {// PPPoE session, protocol 0x8864
+		if (((u16 *)skb->data)[3] == 0x0021)    // pppoe data (IP protocol)
+		{
+			skb_pull(skb, 8);
+			if(dos(skb)) {
+				kfree_skb(skb);
+				return; // NET_RX_DROP;
+			}
+			skb_push(skb, 8);
+		}
+	}
+	else if (skb->protocol == htons(ETH_P_IP)) {// Only IP packet for fast path
+		if ((skb->dev != NULL) && (br_port_get_rcu(skb->dev)==NULL)){
+			if(dos(skb)) {
+				kfree_skb(skb);
+				return; // NET_RX_DROP;
+			} 
+		}
+	}
+#endif
+
 #ifdef CONFIG_RPS
 	if (static_key_false(&rps_needed)) {
 		struct rps_dev_flow voidflow, *rflow = &voidflow;
@@ -4323,6 +4473,10 @@ static void net_rps_action_and_irq_enable(struct softnet_data *sd)
 		local_irq_enable();
 }
 
+#ifdef CONFIG_RTK_SKB_PRIO_ASSIGNMENT
+extern void skb_prio_assignment(struct sk_buff *skb);
+#endif
+
 static int process_backlog(struct napi_struct *napi, int quota)
 {
 	int work = 0;
@@ -4343,8 +4497,118 @@ static int process_backlog(struct napi_struct *napi, int quota)
 		struct sk_buff *skb;
 
 		while ((skb = __skb_dequeue(&sd->process_queue))) {
+			#ifdef CONFIG_RTK_FASTBRIDGE
+			struct net_bridge *br = NULL;
+			struct net_bridge_port *p = br_port_exists(skb->dev)? br_port_get_rcu(skb->dev) : NULL;
+			enum {DIR_LAN, DIR_WAN} dir = DIR_LAN;      
+			#endif
+
 			local_irq_enable();
+
+			#ifdef CONFIG_RTK_SKB_PRIO_ASSIGNMENT
+			//assign skb priority
+			skb_prio_assignment(skb);
+			#endif
+
+			#ifdef CONFIG_RTK_FASTBRIDGE
+			if ((p != NULL) && (p->br != NULL)) {        
+				br = p->br;
+				if (skb->pkt_type == PACKET_OTHERHOST) {
+					const struct ethhdr *eth = eth_hdr(skb);
+
+					//if the dev is under a bridge and the dst mac equals to its bridge, 
+					//the packet is considered as "to HOST"
+					if (likely(ether_addr_equal_64bits(eth->h_dest, br->dev->dev_addr))) {
+						skb->pkt_type = PACKET_HOST;
+						goto SKIP_FASTBRIDGE;
+					}	
+				} 
+			} else {
+				//printk("!!!! bridge null!! <%s %d>\n",__FUNCTION__,__LINE__);
+				if (skb->pkt_type != PACKET_OTHERHOST)
+					goto SKIP_FASTBRIDGE;
+			}
+
+			#ifdef CONFIG_NET_WIRELESS
+			if (unlikely(br && (br->wlan_blocking != WLAN_BLOCK_DISABLE)))
+				goto SKIP_FASTBRIDGE;
+			#endif
+
+	    	//printk("(%s)Try Bridge fastpath.\n",__func__);
+			if (skb->dev->priv_flags & IFF_DOMAIN_WAN)//wan
+				dir = DIR_WAN;
+
+			if (brgScProcess(skb, skb->dev, dir)) {
+//				printk("br sc ok\n");
+				goto RECEIVE_OK;
+			}
+
+			SKIP_FASTBRIDGE:
+			#endif
+
+			#ifdef CONFIG_RTK_FASTPATH
+			//printk("(%s %s)Try IP fastpath.\n",__func__, skb->dev->name);
+			skb_reset_network_header(skb);
+			if (skb->protocol == ETH_P_PPP_SES) {// PPPoE session, protocol 0x8864
+				if (((u16 *)skb->data)[3] == 0x0021){// pppoe data (IP protocol)				
+					if (pppoe_fastpath(skb)==1){
+						goto RECEIVE_OK;
+					}
+				}
+				#ifdef CONFIG_IPV6
+				if (Ip6_FastPath_Enabled() && (((u16 *)skb->data)[3] == 0x0057))
+		           // pppoe data (IPv6 protocol)
+				{
+					if (pppoe_fastpath(skb)==1)
+						goto RECEIVE_OK;
+				}
+				#endif//end of CONFIG_IPV6
+			} else 
+			if (skb->protocol == ETH_P_IP && Ip4_FastPath_Enabled(skb)) { 
+				// Only IP packet for fast patha
+				#ifdef CONFIG_PPTP
+				extern int pptp_down_fastpath(struct sk_buff **skb);
+				if (IPPROTO_GRE == skb->data[9]) {
+					if (1 == pptp_down_fastpath(&skb))
+						goto RECEIVE_OK;
+				}
+				else
+				#endif //endof CONFIG_PPTP
+				#ifdef CONFIG_PPPOL2TP
+				/*check l2tp pkt according to udp src_port*/
+				if (isL2tpPacket(skb))
+				{
+					if (1 == l2tp_down_fastpath(&skb))
+						goto RECEIVE_OK;
+				}
+				else
+				#endif //endof CONFIG_PPPOL2TP
+				#ifdef CONFIG_NET_IPIP
+				if (IPPROTO_IPIP == skb->data[9])
+				{
+					if (1 == ipip_down_fastpath(skb))
+						goto RECEIVE_OK;
+				}
+				else
+				#endif//end of CONFIG_NET_IPIP
+				if (FastPath_Enter(skb)== 1) {
+					goto RECEIVE_OK;
+				}
+			}
+			#ifdef CONFIG_IPV6
+			else if (Ip6_FastPath_Enabled() && (skb->protocol == ETH_P_IPV6))
+			{
+				if (Ip6_FastPath_Enter(skb) == 1){
+					goto RECEIVE_OK;
+				}
+			}
+			#endif //end of CONFIG_IPV6
+			#endif
+
 			__netif_receive_skb(skb);
+
+RECEIVE_OK:
+
 			local_irq_disable();
 			input_queue_head_incr(sd);
 			if (++work >= quota) {

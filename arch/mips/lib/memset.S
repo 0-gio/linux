@@ -7,6 +7,10 @@
  * Copyright (C) 1999, 2000 Silicon Graphics, Inc.
  * Copyright (C) 2007 by Maciej W. Rozycki
  * Copyright (C) 2011, 2012 MIPS Technologies, Inc.
+ *
+ * Modified for RLX processors
+ * Copyright (C) 2008-2013 Tony Wu (tonywu@realtek.com)
+ *
  */
 #include <asm/asm.h>
 #include <asm/asm-offsets.h>

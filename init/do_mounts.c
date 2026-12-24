@@ -35,6 +35,9 @@
 
 #include "do_mounts.h"
 
+#if defined(CONFIG_RTK_PARALLEL_NAND) || defined(CONFIG_RTK_SPI)
+#include <asm/bootinfo.h>
+#endif /* CONFIG_RTK_PARALLEL_NAND */
 int __initdata rd_doload;	/* 1 = load RAM disk, 0 = don't load */
 
 int root_mountflags = MS_RDONLY | MS_SILENT;
@@ -290,6 +293,18 @@ done:
 static int __init root_dev_setup(char *line)
 {
 	strlcpy(saved_root_name, line, sizeof(saved_root_name));
+
+#ifdef CONFIG_RTK_PARALLEL_NAND
+	printk("%s line %d fw_arg0 %d\n", __FUNCTION__, __LINE__, fw_arg0);
+    if(fw_arg0) //RUN backup image!
+		saved_root_name[3]++;
+#else	/* CONFIG_RTK_PARALLEL_NAND */
+#if defined(CONFIG_RTK_SPI) && defined(CONFIG_DOUBLE_IMAGE)
+	if (fw_arg2) // get bootinfo from bootcode for dual-image support
+		saved_root_name[3]++;
+#endif
+#endif
+
 	return 1;
 }
 

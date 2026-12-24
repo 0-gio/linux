@@ -66,18 +66,53 @@
 #define smp_read_barrier_depends()	do { } while(0)
 
 #ifdef CONFIG_CPU_HAS_SYNC
+#ifdef CONFIG_RTK_MIPS
+/* RTK for MIPS SYNC instruction */
+/* sync     : If coherence is enabled, this will be mapped to either a type 0x2 or 0x3 based on the value of the SYNCCTL bit in the CM Control GCR.
+ * sync 0x2 : Intervention SYNC. When coherence is enabled, this SYNC will generate a CoherentSync request.
+ *            The CoherenceManager will respond to the SYNC when the interventions for
+ *            all older coherent requests have been completed. If coherence is not enabled, will default to stype 0x0.
+ * sync 0x3 : Memory SYNC. When coherence is enabled, this SYNC will also generate a CoherentSync request.
+ *            When interventions for all older coherent requests have completed, the sync will be sent to memory interface unit.auto
+ *            All pending transactions will be sent out. If the next level device (L2 or system) supports legacy SYNC transactions,
+ *            as indicated by SI_CM_SyncTxEn = 1, and CM_SYNC_TX_DISABLE in the CM Control GCR is 0, an external SYNC request will also be generated.
+ *            The CM will send a response to the CPU when all prior requests have completed and a SYNC response is received (if it was externalized).
+ *            If coherence is not enabled, will default to stype 0x0.
+  */
+#define __sync_mem()				\
+	__asm__ __volatile__(			\
+		".set	push\n\t"		\
+		".set	noreorder\n\t"		\
+		"sync 0x3\n\t"			\
+		".set	pop"			\
+		: /* no output */		\
+		: /* no input */		\
+		: "memory")
+
+#define __sync_inter()				\
+	__asm__ __volatile__(			\
+		".set	push\n\t"		\
+		".set	noreorder\n\t"		\
+		"sync 0x2\n\t"			\
+		".set	pop"			\
+		: /* no output */		\
+		: /* no input */		\
+		: "memory")
+#endif
+
 #define __sync()				\
 	__asm__ __volatile__(			\
 		".set	push\n\t"		\
 		".set	noreorder\n\t"		\
-		".set	mips2\n\t"		\
 		"sync\n\t"			\
 		".set	pop"			\
 		: /* no output */		\
 		: /* no input */		\
 		: "memory")
 #else
-#define __sync()	do { } while(0)
+#define __sync_mem()    __asm__ __volatile__("" : : : "memory")
+#define __sync_inter()	__asm__ __volatile__("" : : : "memory")
+#define __sync()	__asm__ __volatile__("" : : : "memory")
 #endif
 
 #define __fast_iob()				\

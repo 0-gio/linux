@@ -1,0 +1,536 @@
+#
+# Realtek Semiconductor Corp.
+#
+# Tony Wu (tonywu@realtek.com)
+# Dec. 7, 2009
+#
+
+#
+# System Config
+#
+
+config ARCH_CPU_MIPS1004K
+	bool
+	select ARCH_CPU_MIPS
+	select ARCH_CACHE_L2C
+	select ARCH_CPU_TLS
+	select ARCH_SUPPORTS_AR7
+	select CPU_MIPSR2_IRQ_VI
+	select SYS_SUPPORTS_SMP
+        select SYS_SUPPORTS_MULTITHREADING
+        select SYS_SUPPORTS_MIPS_CMP
+        select SYS_SUPPORTS_MIPS_CPS
+        select SYS_SUPPORTS_BIG_ENDIAN
+	select IRQ_GIC
+	select DMA_COHERENT if ARCH_CACHE_CAP
+	select DMA_NONCOHERENT if !ARCH_CACHE_CAP
+
+config ARCH_CPU_RLX5281
+	bool	
+	select ARCH_CPU_RLX
+	select ARCH_CPU_SLEEP
+	
+config ARCH_CPU_RLX4281
+	bool	
+	select ARCH_CPU_RLX
+
+config ARCH_CPU_RLX
+	bool
+
+config ARCH_CPU_MIPS
+	bool
+
+config ARCH_CPU_TYPE
+	string
+	default "rlx" if ARCH_CPU_RLX
+	default "mips" if ARCH_CPU_MIPS
+
+config ARCH_32BIT
+	bool
+	default y
+
+config ARCH_CPU_EB
+	bool
+	default y
+
+config ARCH_CPU_EL
+	bool
+	default n
+
+config ARCH_CPU_RADIAX
+	bool
+	default n
+
+config ARCH_CPU_SLEEP
+	bool
+	default n
+
+config ARCH_CPU_ULS
+	bool
+	default y
+
+config ARCH_CPU_TLS
+	bool
+	default y
+	select CPU_HAS_TLS
+
+config ARCH_CPU_LLSC
+	bool
+	default y
+
+config ARCH_CPU_SYNC
+	bool
+	default n
+
+config ARCH_CPU_WMPU
+	bool
+	default y
+
+config ARCH_CPU_TIMER
+	bool
+	default n
+
+config ARCH_CACHE_WBC
+	bool
+	default y
+
+config ARCH_CACHE_L2C
+	bool
+	default n
+
+config ARCH_CACHE_WBIC
+	bool
+	default y if ARCH_CPU_RLX
+
+config ARCH_SUPPORTS_AR7
+	bool
+	default n
+
+config ARCH_IRQ_CPU
+	bool
+	default y
+
+config ARCH_IRQ_VEC
+	bool
+	default y
+
+config ARCH_BUS_USB
+	bool
+	default n
+
+config ARCH_BUS_PCI
+	bool
+	default n
+
+config ARCH_BUS_PCI_MSI
+	bool
+	default n
+	
+#
+# System Config
+#
+menu "System Configuration"
+choice
+        prompt "System Type"
+        default RTL8672
+
+config RTL8672
+        bool "Realtek RTL8672 board"
+        select CPU_BIG_ENDIAN
+        help
+          This enables supports for RTL8672-based boards
+endchoice
+
+choice
+        prompt "Realtek SoC"
+        default RTL8685
+
+config RTL8676
+	bool "RTL8676"
+	select ARCH_CPU_RLX5281 
+	select ARCH_CPU_SYNC
+
+config RTL8676S
+	bool "RTL8676S"
+	select ARCH_CPU_RLX4281
+	select ARCH_CPU_SYNC
+	select RTL_819X
+	select RTL_8196C
+	select RTL8196C_REVISION_B
+	select RTL_8196D
+	select ARCH_BUS_USB
+	select USB_ARCH_HAS_EHCI
+	select USB_ARCH_HAS_OHCI
+	select CPU_HAS_WB
+
+config RTL8685
+	bool "RTL8685"
+	select ARCH_CPU_RLX5281
+	select ARCH_CPU_SYNC
+	select RTL_819X
+	select RTL_8196C
+	select RTL8196C_REVISION_B
+	select RTL_8196D
+	select RTL_8685
+	select ARCH_BUS_USB
+	select USB_ARCH_HAS_EHCI
+	select USB_ARCH_HAS_OHCI
+	select CPU_HAS_WB
+	select ARCH_REQUIRE_GPIOLIB
+
+config RTL8685S
+	bool "RTL8685S"
+	select CPU_HAS_WB
+	select ARCH_CPU_RLX5281
+	select ARCH_CPU_SYNC
+	select RTL_819X
+	select RTL_8196C
+	select RTL8196C_REVISION_B
+	select RTL_8196D
+	select RTL_8685
+	select ARCH_BUS_USB
+	select USB_ARCH_HAS_EHCI
+	select USB_ARCH_HAS_OHCI
+	select CPU_HAS_WB
+	select ARCH_REQUIRE_GPIOLIB
+
+config RTL8685SB
+	bool "RTL8685SB"
+	select ARCH_CPU_MIPS1004K
+	select ARCH_CPU_SYNC
+	select RTL_819X
+	select RTL_8196C
+	select RTL8196C_REVISION_B
+	select RTL_8196D
+	select RTL_8685
+	select ARCH_BUS_USB
+	select USB_ARCH_HAS_EHCI
+	select USB_ARCH_HAS_OHCI
+	select CSRC_R4K
+	select CPU_HAS_WB
+	select ARCH_REQUIRE_GPIOLIB
+	select SYS_SUPPORTS_HIGHMEM
+	select WEAK_REORDERING_BEYOND_LLSC
+endchoice	
+
+config RLE0797
+	bool "RLE0797 RLX5281 Support"
+	default n
+	depends on RTL8685S
+
+config RTL_819X
+        def_bool n
+
+choice
+        prompt "Timer Source"
+
+#config ARCH_CEVT_RLX
+#        bool "Use RLX internal timer"
+#        depends on ARCH_CPU_TIMER
+
+config ARCH_CEVT_EXT
+        bool "Use EXT external timer"
+config ARCH_CEVT_R4K
+	bool "Use MIPS CPU timer"
+	select CEVT_R4K
+endchoice
+
+config KERNEL_STACK_SIZE_ORDER
+        int "Kenel Stack Size Order Configuration"
+        default "2"
+        help
+          With Page Size 4K
+          1 for 8K kenel stack size
+          2 for 16K kernel stack size
+          3 for 32K kernel stack size
+          etc...
+		  
+choice
+	prompt "Flash Size"	
+	default 4M_FLASH
+
+config 2M_FLASH
+	bool "2M"
+
+config 4M_FLASH
+	bool "4M"
+
+config	8M_FLASH
+	bool "8M"
+
+config	16M_FLASH
+	bool "16M"
+	
+config	32M_FLASH
+	bool "32M"
+
+endchoice
+
+config FLASH_BASE
+	hex
+	default "B4000000" if (RTL8685S||RTL8685SB)
+	default "BD000000"
+
+config FLASH_SIZE
+	hex
+	default "200000" if 2M_FLASH
+	default "400000" if 4M_FLASH
+	default "800000" if 8M_FLASH
+	default "1000000" if 16M_FLASH
+	default "2000000" if 32M_FLASH
+	default "400000"
+
+config DEV_xDSL
+    bool "xDsl device"
+	default y
+
+config DSL_DYINGGASP
+    bool "Support for dsl_dyinggasp"
+	depends on DEV_xDSL
+    default n
+	
+config VDSL
+        bool "Support VDSL"
+        default y if DEV_xDSL
+        depends on DEV_xDSL && (RTL8685 || RTL8685S || RTL8685SB)
+
+config EOC
+        bool "Support for DSL EOC channel"
+        default y if DEV_xDSL
+        depends on DEV_xDSL	
+
+config LUNA_WDT_KTHREAD
+        depends on !ARCH_LUNA_SLAVE && (RTL8685S || RTL8685SB)
+        bool "Watchdog with watchdog kthread for kicking"
+        default n
+        help
+                Control (enable/disable) watchdog.
+                Configure time-out and etc setting for watchdog
+				
+config WDT_ENABLE
+        int "Enable or disalble WDT at boot-up"
+        depends on LUNA_WDT_KTHREAD
+        range 0 1
+        default 1
+        help
+                0:disable, 1:enable
+
+config WDT_CLK_SC
+        int "WDT overflow scale"
+        depends on LUNA_WDT_KTHREAD
+        range 0 3
+        default 3
+        help
+                0:2^25, 1:2^26, 2:2^27, 3:2^28
+
+config WDT_PH1_TO
+        int "WDT phase 1 time-out threshold"
+        depends on LUNA_WDT_KTHREAD
+        range 0 31
+        default 8
+
+
+config WDT_PH2_TO
+        int "WDT phase 2 time-out threshold"
+        depends on LUNA_WDT_KTHREAD
+        range 0 31
+        default 0
+        help
+                In the WDT ISR, related system information for further debugging should be collected within PH2.
+
+config WDT_RESET_MODE
+        int "WDT reset mode after PH2 time-out expires."
+        depends on LUNA_WDT_KTHREAD
+        range 0 2
+        default 0
+        help
+                0:H/W Full Chip Reset,
+                1:H/W CPU & IPSec Reset
+                2:S/W Reset
+	
+choice
+	prompt "LED Style"        
+	default GPIO_LED_TR068
+
+config GPIO_LED_TR068
+	bool "TR068"
+endchoice
+
+config RTL8672_SW_USB_LED
+	tristate "Support Software USB LED"
+	depends on USB_RTL8672_SUPPORT
+
+config SW_USB_LED0
+	bool "Software USB LED 0"
+	depends on RTL8672_SW_USB_LED
+
+config SW_USB_LED1
+	bool "Software USB LED 1"
+	depends on RTL8672_SW_USB_LED
+
+config  WPS_LED
+	bool "Support WPS LED"
+	depends on WIFI_SIMPLE_CONFIG
+	depends on RTL8672
+	
+config	RTL_INET_LED
+	bool "Support Internet LED"
+	default y
+
+config HIGH_ACTIVE_SWITCH_LED
+        bool "High active switch LEDs"
+        depends on RTL8685SB && RTL_819X_SWCORE
+	
+choice
+	prompt "Hardware Board for RTL8676S"
+	depends on RTL8676S
+	default RTL8676S_BOARD_001
+	
+config RTL8676S_BOARD_001
+	bool "Board001 - default"
+endchoice
+
+choice
+	prompt "Hardware Board for RTL8685"
+	depends on RTL8685 
+	default RTL8685_BOARD_001
+
+config RTL8685_BOARD_001
+	bool "Board001 - default"
+config RTL8685_BOARD_002
+	bool "Board002 - 256pin or 292pin board"
+endchoice
+
+choice 
+	prompt "Hardware Board for RTL8685S"
+	depends on RTL8685S
+	default RTL8685S_BOARD_001
+config RTL8685S_BOARD_001
+	bool "Board001 - default"
+config RTL8685S_BOARD_002
+	bool "Board002 - 176pin board"
+endchoice
+
+choice 
+	prompt "Hardware Board for RTL8685SB"
+	depends on RTL8685SB
+	default RTL8685S_BOARD_001
+config RTL8685SB_BOARD_001
+	bool "Board001 - default"
+config RTL8685SB_BOARD_NFBI_MASTER
+	bool "Board002 - NFBI Master"
+config RTL8685SB_BOARD_003
+	bool "Board003 - Hardware Board for 8685FB"
+endchoice
+
+choice
+        prompt "CPU0 UART selection"
+        depends on RTL8672
+        default USE_UART1 if (RTL8676S)
+        default USE_UART0
+
+config USE_UART0
+        bool "Use UART0"
+
+config USE_UART1
+        bool "Use UART1"
+endchoice
+
+config UART_NEW_ARCH
+	bool "New UART"
+	depends on RTL8685SB && USE_UART0
+
+config UBOOT
+	bool "Boot from u-boot"
+	---help---
+	  Indicates booting from u-boot. 
+
+choice
+	prompt "Root Image Policy"
+	default SINGLE_IMAGE
+	depends on !UBOOT
+	
+config	SINGLE_IMAGE
+	bool "Single Image"
+	---help---
+	  One normal image in a specified partition is available, kernel
+	  mounts root according to the command line. Another small image is
+	  located in another partition which will be loaded if this normal
+	  image is failed. It's bootcode's responsibility to select a correct
+	  image to boot.
+
+config	DOUBLE_IMAGE
+	bool "Double Image"
+	---help---
+	Two identical normal images each in its specified partition are
+	available, kernel mounts root according to the flash parameter
+	(writed by bootcode). Bootcode will boot another image if the selected
+	image is failed.
+	
+endchoice
+
+choice	
+	prompt "IMEM Size"	
+	depends on ARCH_CPU_RLX5281 || ARCH_CPU_RLX4281
+	default	IMEM_4K
+
+config	IMEM_4K
+	bool "4K"
+
+config	IMEM_16K
+	bool "16K"
+
+config	IMEM_32K
+	bool "32K"
+
+config	IMEM_64K
+	bool "64K"
+
+endchoice
+
+choice	
+	prompt "IMEM1 Size"
+	depends on ARCH_CPU_RLX5281 || ARCH_CPU_RLX4281
+	default	IMEM1_32K
+
+config	IMEM1_4K
+	bool "4K"
+
+config	IMEM1_16K
+	bool "16K"
+
+config	IMEM1_32K
+	bool "32K"
+
+config	IMEM1_64K
+	bool "64K"
+
+endchoice
+
+config IMEM_SIZE
+	hex
+	default "10000" if IMEM_64K
+	default "8000" if IMEM_32K
+	default "4000" if IMEM_16K
+	default "1000"
+	
+config IMEM1_SIZE
+	hex
+	default "10000" if IMEM1_64K
+	default "8000" if IMEM1_32K
+	default "4000" if IMEM1_16K
+	default "1000"
+
+config CMU
+	bool "CPU Clock Management Unit"
+	---help---
+	enable CMU function
+
+config MIPS_IA_CORE_SLEEP
+	bool "MIPS IA inactive COREs enter SLEEP MODE"
+	depends on ARCH_CPU_MIPS
+	default n
+	help
+	When CONFIG_NR_CPUS <3, not activated core will enter SLEEP MODE
+
+endmenu

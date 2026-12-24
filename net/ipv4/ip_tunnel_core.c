@@ -168,6 +168,9 @@ struct rtnl_link_stats64 *ip_tunnel_get_stats64(struct net_device *dev,
 		const struct pcpu_sw_netstats *tstats =
 						   per_cpu_ptr(dev->tstats, i);
 		u64 rx_packets, rx_bytes, tx_packets, tx_bytes;
+#ifdef CONFIG_RTK_IPTUNNEL_STATES	
+		u64 rx_unicast_packets, rx_broadcast_packets, rx_multicast_packets, tx_unicast_packets, tx_broadcast_packets, tx_multicast_packets;
+#endif
 		unsigned int start;
 
 		do {
@@ -176,14 +179,28 @@ struct rtnl_link_stats64 *ip_tunnel_get_stats64(struct net_device *dev,
 			tx_packets = tstats->tx_packets;
 			rx_bytes = tstats->rx_bytes;
 			tx_bytes = tstats->tx_bytes;
-		} while (u64_stats_fetch_retry_irq(&tstats->syncp, start));
-
+#ifdef CONFIG_RTK_IPTUNNEL_STATES
+			rx_unicast_packets = tstats->rx_unicast_packets;
+			rx_broadcast_packets = tstats->rx_broadcast_packets;
+			rx_multicast_packets = tstats->rx_multicast_packets;
+			tx_unicast_packets = tstats->tx_unicast_packets;
+			tx_broadcast_packets = tstats->tx_broadcast_packets;
+			tx_multicast_packets = tstats->tx_multicast_packets;
+#endif
+		} while (u64_stats_fetch_retry_irq(&tstats->syncp, start));		
 		tot->rx_packets += rx_packets;
 		tot->tx_packets += tx_packets;
 		tot->rx_bytes   += rx_bytes;
 		tot->tx_bytes   += tx_bytes;
+#ifdef CONFIG_RTK_IPTUNNEL_STATES
+		tot->rx_unicast_packets += rx_unicast_packets;
+		tot->rx_broadcast_packets += rx_broadcast_packets;
+		tot->rx_multicast_packets += rx_multicast_packets;
+		tot->tx_unicast_packets += tx_unicast_packets;
+		tot->tx_broadcast_packets += tx_broadcast_packets;
+		tot->tx_multicast_packets += tx_multicast_packets;
+#endif
 	}
-
 	tot->multicast = dev->stats.multicast;
 
 	tot->rx_crc_errors = dev->stats.rx_crc_errors;

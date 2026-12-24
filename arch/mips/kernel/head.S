@@ -26,6 +26,7 @@
 #include <asm/stackframe.h>
 
 #include <kernel-entry-init.h>
+#include <bspinit.h>
 
 	/*
 	 * For the moment disable interrupts, mark the kernel mode and
@@ -59,6 +60,8 @@
 	setup_c0_status 0 ST0_BEV
 #endif
 	.endm
+	j	kernel_entry
+	nop
 
 #ifndef CONFIG_NO_EXCEPT_FILL
 	/*

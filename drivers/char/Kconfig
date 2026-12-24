@@ -485,6 +485,24 @@ config NSC_GPIO
 	  pc8736x_gpio drivers.  If those drivers are built as
 	  modules, this one will be too, named nsc_gpio
 
+config RTL867X_NFBI
+	tristate "Support Realtek NFBI driver"
+	#depends on RLE0437
+	help
+	  This driver is for Realtek NFBI(Non Flash Booting Interface).
+	  Now it only be used on test chip RLE0437.
+
+choice
+	prompt "NFBI Mode"
+	default RTL867X_NFBI_MASTER
+	depends on RTL867X_NFBI
+config RTL867X_NFBI_MASTER
+	bool "Master"
+config RTL867X_NFBI_SLAVE
+	bool "Slave"
+endchoice
+
+
 config RAW_DRIVER
 	tristate "RAW driver (/dev/raw/rawN)"
 	depends on BLOCK
@@ -601,6 +619,8 @@ config TILE_SROM
 	  how to partition a single ROM for multiple purposes.
 
 source "drivers/char/xillybus/Kconfig"
+
+source "drivers/char/aipc/Kconfig"
 
 endmenu
 

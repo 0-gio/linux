@@ -31,6 +31,23 @@
 #include <net/netfilter/ipv4/nf_defrag_ipv4.h>
 #include <net/netfilter/nf_log.h>
 
+#if defined(CONFIG_RTK_FASTPATH)
+#include "../../../realtek/fastpath/ipv4/fastpath_core.h"
+#if defined(CONFIG_RTL_ADV_FAST_PATH)
+#include <net/dsfield.h>
+#include <linux/netfilter/xt_dscp.h>
+#include <linux/netfilter_bridge/ebt_ftos_t.h>
+#define XT_DSCP_MASK    		0xfc    /* 11111100 */
+#define XT_DSCP_SHIFT   		2
+#define XT_DSCP_MAX 			0x3f    /* 00111111 */
+#define XT_DSCP_EN              0x1000000
+#define XT_DSCP_TYPE_SHIFT      16
+#endif
+#endif
+// fastpath works for bi-direction streamming;
+// enable this allow uni-direction UDP stream to enter fastpath.
+#define SUPPORT_UDP_UNI_DIRECTION
+
 static bool ipv4_pkt_to_tuple(const struct sk_buff *skb, unsigned int nhoff,
 			      struct nf_conntrack_tuple *tuple)
 {
@@ -127,6 +144,11 @@ static unsigned int ipv4_confirm(const struct nf_hook_ops *ops,
 				 const struct net_device *out,
 				 int (*okfn)(struct sk_buff *))
 {
+#if defined(CONFIG_RTL_ADV_FAST_PATH)
+	extern int isWanDevice(struct net_device *dev);
+	u_int8_t dscp;
+#endif
+
 	struct nf_conn *ct;
 	enum ip_conntrack_info ctinfo;
 
@@ -143,6 +165,155 @@ static unsigned int ipv4_confirm(const struct nf_hook_ops *ops,
 		}
 	}
 out:
+
+#if !defined(CONFIG_RTL_EVENT_TRIGGER_HWNAT)
+#if (defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL8676_Dynamic_ACL)) || defined(CONFIG_RTK_FASTPATH)
+	if(ct && nf_ct_l3num(ct)==PF_INET)
+	{		
+		const struct nf_conn_help *help;
+		enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
+		help = nfct_help(ct);		
+
+		/* udp fastpath is allowed to be built on uni direction, 
+		   and other fastpath is needed to be built when kernel conntrack status is assued */
+		if((!test_bit(IPS_ASSURED_BIT, &ct->status)) && 
+		   ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum != IPPROTO_UDP)
+			goto FINISH;
+
+		if(test_bit(IPS_SEEN_REPLY_BIT, &ct->status) && dir == IP_CT_DIR_REPLY 
+								&& !test_bit(IPS_FASTPATH_FIREWALL_BIT, &ct->status))
+			set_bit(IPS_FASTPATH_FIREWALL_BIT, &ct->status);
+			ct->m_1p=skb->mark;
+			#if defined(CONFIG_RTL_ADV_FAST_PATH)		
+			if (skb->dev && isWanDevice(skb->dev)){
+				ct->qosmark=skb->mark;
+				/* Fill the mdscp */
+				dscp = ipv4_get_dsfield(ip_hdr(skb)) >> XT_DSCP_SHIFT;
+
+				if(dscp){
+				//printk("[%s] dscp = 0x%X\n",__func__,dscp);
+					skb->mdscp = (XT_DSCP_EN | (FTOS_SETFTOS << XT_DSCP_TYPE_SHIFT)
+								| (dscp << XT_DSCP_SHIFT) );
+				}
+			}
+			#endif  /* CONFIG_RTL_ADV_FAST_PATH */
+
+		if (!(help && help->helper) &&
+			(
+				// uni-direction UDP stream to go fastpath
+				#ifdef SUPPORT_UDP_UNI_DIRECTION
+				(ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum == IPPROTO_UDP)
+				#endif
+				|| test_bit(IPS_FASTPATH_FIREWALL_BIT, &ct->status)
+			)
+			&&( ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum != IPPROTO_ICMP )
+			#if (defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL8676_Dynamic_ACL)) || defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+			&&  ((skb->from_dev && (skb->from_dev->priv_flags&(IFF_DOMAIN_ELAN|IFF_DOMAIN_WLAN))) ||
+				((skb->dev && (skb->dev->priv_flags&IFF_DOMAIN_WAN))))
+			#endif
+	                && (ops->hooknum==NF_INET_POST_ROUTING)
+		   )
+		{	
+			#ifdef CONFIG_RTL_ADV_FAST_PATH
+			if((ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum == IPPROTO_TCP) &&
+			  (ct->proto.tcp.state==TCP_CONNTRACK_ESTABLISHED) &&
+			  !test_bit(IPS_FASTPATH_TCP_DONE_BIT, &ct->status) )
+			{
+				/*  After establishing the TCP connection,
+					bypass the first LAN to WAN packet due to unclear DSCP mark */
+				set_bit(IPS_FASTPATH_TCP_DONE_BIT, &ct->status);
+				goto FINISH;
+			}
+			#endif /* CONFIG_RTL_ADV_FAST_PATH */
+			#ifdef CONFIG_RTK_FASTPATH
+			if (!test_bit(IPS_FASTPATH_DONE_BIT, &ct->status) && FastPath_Enabled())
+			{
+				int ret;			 
+				ret = fastpath_addRoutedNaptConnection(skb,ct,ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
+					ct->tuplehash[IP_CT_DIR_REPLY].tuple, NP_NONE,1);
+
+				#if defined(SIP_LIMIT_CHECK)
+				ct->stream_num=0;
+				#endif
+				if(ret==LR_SUCCESS) {
+					set_bit(IPS_FASTPATH_DONE_BIT, &ct->status);
+				}
+			}
+			#endif
+
+			#if !defined(TRAFFIC_MONITOR)
+			#if defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL8676_Dynamic_ACL)
+			#if defined(CONFIG_RTL_LAYERED_DRIVER) && defined(CONFIG_RTL_LAYERED_DRIVER_L2)
+			if(!test_bit(IPS_8676HW_NAPT_DONE_BIT, &ct->status) && skb->dst && skb->dst->neighbour)
+			{
+				/*QL 20111223 : L2 header will be determinated in ip_finish_ouput, 
+				  here it is uncertain, so we should check if l2 header is retrievable here?*/
+				if (skb_mac_header_was_set(skb) 
+				&& (SUCCESS == rtl865x_Lookup_L2_by_MAC(eth_hdr(skb)->h_source)) 
+				&& (strncmp(skb->dst->dev->name,"lo",2)!=0) 
+				/* ysleu@20140612:Does not support HWNAT on "    lo" interface. */)
+				{
+					int ret;
+					u32 upstream_nexthop_ip;
+					read_lock_bh(&skb->dst->neighbour->lock);
+					upstream_nexthop_ip = *(u32*)skb->dst->neighbour->primary_key;
+					read_unlock_bh(&skb->dst->neighbour->lock);
+					#ifdef CONFIG_RTL_HW_QOS_SUPPORT
+					{
+						struct smux_dev_info *dev_info;
+						struct net_device *master_dev=NULL;
+						rtl865x_netif_local_t *slave_netif, *master_n    etif=NULL;
+						//ysleu: Get master device while dest. interface is PPP.
+						if(strncmp(skb->dst->dev->name,"ppp",3)==0)
+						{
+							slave_netif = _rtl865x_getSWNetifByName(skb->dst->dev->name);
+							if (!slave_netif)
+								goto FINISH;
+							master_netif = slave_netif->master;
+							if(master_netif)
+								master_dev = dev_get_by_name(    &init_net,master_netif->name);
+						}
+						if(master_dev){
+							dev_info = SMUX_DEV_INFO(master_dev);
+							dev_put(master_dev);
+						}
+						else
+							dev_info = SMUX_DEV_INFO(skb->dst->dev);
+						if(dev_info && dev_info->m_1p!=0)
+						{
+							if((ct->m_1p&0xffff)>>8>=1)
+							{
+								ret = rtl8676_add_L34Unicast_hwacc_ct(ct,upstream_nexthop_ip,
+										skb->dst->dev->name,1,0,ct->m_1p&0x7,0);
+							}
+							else
+							{
+								ret = rtl8676_add_L34Unicast_hwacc_ct(ct,upstream_nexthop_ip,
+										skb->dst->dev->name,1,0,dev_info->m_1p-1,0);
+							}
+						}
+						else{
+								ret = rtl8676_add_L34Unicast_hwacc_ct(ct,upstream_nexthop_ip,
+										skb->dst->dev->name,0,0,0,0);
+						}
+					}
+					#else
+					 ret = rtl8676_add_L34Unicast_hwacc_ct(ct,upstream_nexthop_ip,
+							skb->dst->dev->name);
+					#endif
+					if(ret==SUCCESS)
+						set_bit(IPS_8676HW_NAPT_BIT, &ct->status);
+				}
+				set_bit(IPS_8676HW_NAPT_DONE_BIT, &ct->status);
+			}
+			#endif
+			#endif
+			#endif
+		}
+	}
+#endif
+#endif
+FINISH:
 	/* We've seen it coming out the other side: confirm it */
 	return nf_conntrack_confirm(skb);
 }

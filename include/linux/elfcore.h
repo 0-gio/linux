@@ -44,7 +44,11 @@ static inline int elf_core_copy_task_fpregs(struct task_struct *t, struct pt_reg
 #ifdef ELF_CORE_COPY_FPREGS
 	return ELF_CORE_COPY_FPREGS(t, fpu);
 #else
+#ifdef CONFIG_REMOTE_ADSL_PHY 
+	return 0;
+#else
 	return dump_fpu(regs, fpu);
+#endif
 #endif
 }
 

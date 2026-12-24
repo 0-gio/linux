@@ -26,7 +26,10 @@ typedef __kernel_timer_t	timer_t;
 typedef __kernel_clockid_t	clockid_t;
 typedef __kernel_mqd_t		mqd_t;
 
+//Patch for DSP , fixme
+#if !(defined(__cplusplus)&&defined(RTOS_VXWORKS)&&defined(RTOS_uClinux)&&defined(UCLINUX_MAKE))
 typedef _Bool			bool;
+#endif
 
 typedef __kernel_uid32_t	uid_t;
 typedef __kernel_gid32_t	gid_t;

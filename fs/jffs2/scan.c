@@ -476,6 +476,9 @@ static int jffs2_scan_eraseblock (struct jffs2_sb_info *c, struct jffs2_eraseblo
 		case 1: 	break;
 		default: 	return ret;
 		}
+	}else{
+		if (mtd_block_isbad(c->mtd, jeb->offset))
+			return BLK_STATE_BADBLOCK;
 	}
 #endif
 

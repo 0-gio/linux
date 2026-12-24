@@ -65,6 +65,9 @@
 #include <linux/sysctl.h>
 #endif
 
+#if defined(CONFIG_RTL_HWNAT_IPv6_SUPPORT)
+#include <net/rtl/rtl867x_hwnat_api.h>
+#endif
 enum rt6_nud_state {
 	RT6_NUD_FAIL_HARD = -3,
 	RT6_NUD_FAIL_PROBE = -2,
@@ -1016,6 +1019,30 @@ void ip6_route_input(struct sk_buff *skb)
 	skb_dst_set(skb, ip6_route_input_lookup(net, skb->dev, &fl6, flags));
 }
 
+#ifdef CONFIG_RTK_FASTPATH
+void __ip6_route_input(struct sk_buff *skb, 
+							struct in6_addr *saddr, struct in6_addr *daddr, 
+							struct net_device *in_dev)
+{
+	struct ipv6hdr *iph = ipv6_hdr(skb);
+	struct net *net = dev_net(in_dev);
+	int flags = RT6_LOOKUP_F_HAS_SADDR;
+	struct flowi6 fl6 = {
+		.flowi6_iif = skb->dev->ifindex,
+		.daddr = iph->daddr,
+		.saddr = iph->saddr,
+		.flowlabel = (* (__be32 *) iph)&IPV6_FLOWINFO_MASK,
+		.flowi6_mark = skb->mark,
+		.flowi6_proto = iph->nexthdr,
+	};
+
+	if (rt6_need_strict(&iph->daddr) && in_dev->type != ARPHRD_PIMREG)
+		flags |= RT6_LOOKUP_F_IFACE;
+	skb_dst_set(skb, ip6_route_input_lookup(net, skb->dev, &fl6, flags));
+}
+#endif
+
+
 static struct rt6_info *ip6_pol_route_output(struct net *net, struct fib6_table *table,
 					     struct flowi6 *fl6, int flags)
 {
@@ -1662,7 +1689,22 @@ install_route:
 
 	cfg->fc_nlinfo.nl_net = dev_net(dev);
 
+#if defined(CONFIG_RTL_HWNAT_IPv6_SUPPORT)
+	{
+		int ret;
+		ret = __ip6_ins_rt(rt, &cfg->fc_nlinfo, cfg->fc_mx, cfg->fc_mx_len);
+		if(!ret && table->tb6_id==RT6_TABLE_MAIN)
+		{
+			if(rt->rt6i_flags&RTF_DEFAULT)
+				rtl8676_add_v6route(rt->dst.dev->name, &rt->rt6i_dst.addr, rt->rt6i_dst.plen, &cfg->fc_gateway,1);
+			else
+				rtl8676_add_v6route(rt->dst.dev->name, &rt->rt6i_dst.addr, rt->rt6i_dst.plen, &cfg->fc_gateway,0);
+		}
+		return ret;
+	}
+#else
 	return __ip6_ins_rt(rt, &cfg->fc_nlinfo, cfg->fc_mx, cfg->fc_mx_len);
+#endif
 
 out:
 	if (dev)
@@ -1734,6 +1776,9 @@ static int ip6_route_del(struct fib6_config *cfg)
 			dst_hold(&rt->dst);
 			read_unlock_bh(&table->tb6_lock);
 
+			#if defined(CONFIG_RTL_HWNAT_IPv6_SUPPORT)
+			rtl8676_del_v6route(&rt->rt6i_dst.addr, rt->rt6i_dst.plen);
+			#endif
 			return __ip6_del_rt(rt, &cfg->fc_nlinfo);
 		}
 	}

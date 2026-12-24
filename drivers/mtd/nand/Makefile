@@ -50,5 +50,23 @@ obj-$(CONFIG_MTD_NAND_JZ4740)		+= jz4740_nand.o
 obj-$(CONFIG_MTD_NAND_GPMI_NAND)	+= gpmi-nand/
 obj-$(CONFIG_MTD_NAND_XWAY)		+= xway_nand.o
 obj-$(CONFIG_MTD_NAND_BCM47XXNFLASH)	+= bcm47xxnflash/
+obj-$(CONFIG_RTK_PARALLEL_NAND)		+= rtk_nand.o
+obj-$(CONFIG_MTD_NAND_LUNA)		+= luna_nand.o
 
-nand-objs := nand_base.o nand_bbt.o nand_timings.o
+ifeq ($(CONFIG_RTK_SPI_NAND_GEN1),y)
+	obj-$(CONFIG_MTD_SPI_NAND_LUNA)		+= luna_spi_nand/
+else ifeq ($(CONFIG_RTK_SPI_NAND_GEN3),y)
+	obj-$(CONFIG_MTD_SPI_NAND_LUNA)		+= luna_mtd_nand/
+else
+	obj-$(CONFIG_MTD_SPI_NAND_LUNA)		+= luna_spi_nand/
+endif
+
+subdir-ccflags-y += -D__LUNA_KERNEL__
+
+ifeq ($(CONFIG_RTK_PARALLEL_NAND),y)
+	nand-objs := nand_base.o nand_timings.o
+else ifeq ($(CONFIG_MTD_SPI_NAND_LUNA),y)
+	nand-objs := nand_base.o nand_bbt.o
+else
+	nand-objs := nand_base.o nand_bbt.o nand_timings.o
+endif

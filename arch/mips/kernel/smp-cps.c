@@ -279,14 +279,15 @@ static void cps_init_secondary(void)
 	if (cpu_has_mipsmt)
 		dmt();
 
-	change_c0_status(ST0_IM, STATUSF_IP3 | STATUSF_IP4 |
-				 STATUSF_IP6 | STATUSF_IP7);
+	/* Call platform init_secondary hook */
+	plat_smp_init_secondary();
 }
 
 static void cps_smp_finish(void)
 {
+#ifdef 	CONFIG_CEVT_R4K
 	write_c0_compare(read_c0_count() + (8 * mips_hpt_frequency / HZ));
-
+#endif
 #ifdef CONFIG_MIPS_MT_FPAFF
 	/* If we have an FPU, enroll ourselves in the FPU-full mask */
 	if (cpu_has_fpu)
@@ -458,7 +459,7 @@ bool mips_cps_smp_in_use(void)
 	return mp_ops == &cps_smp_ops;
 }
 
-int register_cps_smp_ops(void)
+int __init register_cps_smp_ops(void)
 {
 	if (!mips_cm_present()) {
 		pr_warn("MIPS CPS SMP unable to proceed without a CM\n");

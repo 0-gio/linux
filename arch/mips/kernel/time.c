@@ -24,7 +24,9 @@
 #include <linux/export.h>
 
 #include <asm/cpu-features.h>
+#ifdef CONFIG_RTK_MIPS
 #include <asm/cpu-type.h>
+#endif
 #include <asm/div64.h>
 #include <asm/time.h>
 
@@ -34,6 +36,22 @@
 DEFINE_SPINLOCK(rtc_lock);
 EXPORT_SYMBOL(rtc_lock);
 
+#ifdef CONFIG_RTK_RLX
+int __weak rtc_rlx_set_time(unsigned long sec)
+{
+	return 0;
+}
+
+int __weak rtc_rlx_set_mmss(unsigned long nowtime)
+{
+	return rtc_rlx_set_time(nowtime);
+}
+
+int update_persistent_clock(struct timespec now)
+{
+	return rtc_rlx_set_mmss(now.tv_sec);
+}
+#else
 int __weak rtc_mips_set_time(unsigned long sec)
 {
 	return 0;
@@ -48,7 +66,9 @@ int update_persistent_clock(struct timespec now)
 {
 	return rtc_mips_set_mmss(now.tv_sec);
 }
+#endif
 
+#ifndef CONFIG_CPU_RLX
 static int null_perf_irq(void)
 {
 	return 0;
@@ -57,11 +77,32 @@ static int null_perf_irq(void)
 int (*perf_irq)(void) = null_perf_irq;
 
 EXPORT_SYMBOL(perf_irq);
+#endif
 
+#ifdef CONFIG_RTK_RLX
 /*
  * time_init() - it does the following things.
  *
- * 1) plat_time_init() -
+ * 1) bsp_time_init() -
+ *	a) (optional) set up RTC routines,
+ *	b) (optional) calibrate and set the rlx_hpt_frequency
+ *	    (only needed if you intended to use cpu counter as timer interrupt
+ *	     source)
+ * 2) calculate a couple of cached variables for later usage
+ */
+
+unsigned int rlx_hpt_frequency;
+
+void __init time_init(void)
+{
+	extern void bsp_timer_init(void);
+	bsp_timer_init();
+}
+#else
+/*
+ * time_init() - it does the following things.
+ *
+ * 1) bsp_time_init() -
  *	a) (optional) set up RTC routines,
  *	b) (optional) calibrate and set the mips_hpt_frequency
  *	    (only needed if you intended to use cpu counter as timer interrupt
@@ -132,3 +173,4 @@ void __init time_init(void)
 	if (mips_clockevent_init() != 0 || !cpu_has_mfc0_count_bug())
 		init_mips_clocksource();
 }
+#endif

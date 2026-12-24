@@ -30,6 +30,9 @@
 #include <net/pkt_sched.h>
 #include <net/dst.h>
 
+#define TX_HIGH_PRIO_DETECTION 1
+#define DROP_MAGIC	0xdeadbeef
+
 /* Qdisc to use by default */
 const struct Qdisc_ops *default_qdisc_ops = &pfifo_fast_ops;
 EXPORT_SYMBOL(default_qdisc_ops);
@@ -102,11 +105,22 @@ static struct sk_buff *dequeue_skb(struct Qdisc *q, bool *validate,
 		    !netif_xmit_frozen_or_stopped(txq)) {
 			skb = q->dequeue(q);
 			if (skb && qdisc_may_bulk(q))
+				#ifdef TX_HIGH_PRIO_DETECTION
+				if (skb!=(struct sk_buff *)DROP_MAGIC)
+				#endif
 				try_bulk_dequeue_skb(q, skb, txq, packets);
 		}
 	}
 	return skb;
 }
+
+struct sk_buff *qdisc_dequeue_skb(struct Qdisc *q, bool *validate)
+{
+	int packets;
+
+	return dequeue_skb(q, &validate, &packets);
+}
+EXPORT_SYMBOL(qdisc_dequeue_skb);
 
 static inline int handle_dev_cpu_collision(struct sk_buff *skb,
 					   struct netdev_queue *dev_queue,
@@ -220,6 +234,11 @@ static inline int qdisc_restart(struct Qdisc *q, int *packets)
 	skb = dequeue_skb(q, &validate, packets);
 	if (unlikely(!skb))
 		return 0;
+
+	#ifdef TX_HIGH_PRIO_DETECTION
+	if (skb == (struct sk_buff *)DROP_MAGIC) // over-subscribe packet (already freed)
+		return 1;
+	#endif
 
 	root_lock = qdisc_lock(q);
 	dev = qdisc_dev(q);
@@ -479,7 +498,8 @@ static inline struct sk_buff_head *band2list(struct pfifo_fast_priv *priv,
 
 static int pfifo_fast_enqueue(struct sk_buff *skb, struct Qdisc *qdisc)
 {
-	if (skb_queue_len(&qdisc->q) < qdisc_dev(qdisc)->tx_queue_len) {
+	if ((skb_queue_len(&qdisc->q) < (qdisc_dev(qdisc)->tx_queue_len - 1)) ||
+	    (skb->priority==TC_PRIO_CONTROL  && ((skb_queue_len(&qdisc->q) < (qdisc_dev(qdisc)->tx_queue_len)))))  {
 		int band = prio2band[skb->priority & TC_PRIO_MAX];
 		struct pfifo_fast_priv *priv = qdisc_priv(qdisc);
 		struct sk_buff_head *list = band2list(priv, band);
@@ -560,7 +580,9 @@ static int pfifo_fast_init(struct Qdisc *qdisc, struct nlattr *opt)
 		__skb_queue_head_init(band2list(priv, prio));
 
 	/* Can by-pass the queue discipline */
-	qdisc->flags |= TCQ_F_CAN_BYPASS;
+//	qdisc->flags |= TCQ_F_CAN_BYPASS;
+	//FrankLiao: packet go into IMQ on bridge path
+	qdisc->flags &= (~TCQ_F_CAN_BYPASS);
 	return 0;
 }
 

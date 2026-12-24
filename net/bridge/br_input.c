@@ -96,11 +96,12 @@ int br_handle_frame_finish(struct sk_buff *skb)
 		skb2 = skb;
 
 	dst = NULL;
-
-	if (is_broadcast_ether_addr(dest)) {
+	
+	if (is_broadcast_ether_addr(dest)) {		
 		skb2 = skb;
 		unicast = false;
 	} else if (is_multicast_ether_addr(dest)) {
+		#if !defined(CONFIG_RTL_MLD_SNOOPING)
 		mdst = br_mdb_get(br, skb, vid);
 		if ((mdst || BR_INPUT_SKB_CB_MROUTERS_ONLY(skb)) &&
 		    br_multicast_querier_exists(br, eth_hdr(skb))) {
@@ -113,7 +114,7 @@ int br_handle_frame_finish(struct sk_buff *skb)
 				goto out;
 		} else
 			skb2 = skb;
-
+		#endif
 		unicast = false;
 		br->dev->stats.multicast++;
 	} else if ((dst = __br_fdb_get(br, dest, vid)) &&
@@ -124,16 +125,35 @@ int br_handle_frame_finish(struct sk_buff *skb)
 	}
 
 	if (skb) {
-		if (dst) {
-			dst->used = jiffies;
-			br_forward(dst->dst, skb, skb2);
-		} else
-			br_flood_forward(br, skb, skb2, unicast);
+		#ifdef CONFIG_RTL_MLD_SNOOPING
+		if (unicast == false){
+			skb2 = skb_clone(skb, GFP_ATOMIC);
+			if (skb2){
+				br_pass_frame_up(skb2);
+				skb2 = NULL;
+			}
+		}
+		if (rtl_igmpsnoop_br_finish_hook(br, skb))
+			goto out;
+		else
+		#endif
+		{
+			if (dst) {
+				dst->used = jiffies;
+				br_forward(dst->dst, skb, skb2);
+			}
+			else
+				br_flood_forward(br, skb, skb2, unicast);
+		}
+	} 
+
+	#if defined(CONFIG_RTL_MLD_SNOOPING)
+	if (unicast == true)
+	#endif
+	{
+		if (skb2)
+			return br_pass_frame_up(skb2);
 	}
-
-	if (skb2)
-		return br_pass_frame_up(skb2);
-
 out:
 	return 0;
 drop:
@@ -225,7 +245,7 @@ rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 forward:
 	switch (p->state) {
 	case BR_STATE_FORWARDING:
-		rhook = rcu_dereference(br_should_route_hook);
+		rhook = rcu_dereference(br_should_route_hook);		
 		if (rhook) {
 			if ((*rhook)(skb)) {
 				*pskb = skb;

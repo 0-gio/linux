@@ -64,6 +64,11 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 			br_flood_deliver(br, skb, false);
 			goto out;
 		}
+		#ifdef CONFIG_RTL_IGMP_SNOOPING
+		if (!rtl_igmpsnoop_br_xmit_hook(br, skb, dest)) {
+			br_flood_deliver(br, skb, false);
+		}		
+		#else 
 		if (br_multicast_rcv(br, NULL, skb, vid)) {
 			kfree_skb(skb);
 			goto out;
@@ -75,6 +80,7 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 			br_multicast_deliver(mdst, skb);
 		else
 			br_flood_deliver(br, skb, false);
+		#endif /* CONFIG_RTL_IGMP_SNOOPING */
 	} else if ((dst = __br_fdb_get(br, dest, vid)) != NULL)
 		br_deliver(dst->dst, skb);
 	else

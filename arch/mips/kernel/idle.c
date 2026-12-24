@@ -46,8 +46,16 @@ static void r39xx_wait(void)
 	local_irq_enable();
 }
 
+#ifdef CONFIG_CMU
+void __weak arch_wait(void) {
+}
+#endif
+
 void r4k_wait(void)
 {
+#ifdef CONFIG_CMU
+	arch_wait();
+#endif
 	local_irq_enable();
 	__r4k_wait();
 }
@@ -62,6 +70,9 @@ void r4k_wait(void)
 void r4k_wait_irqoff(void)
 {
 	if (!need_resched())
+#ifdef CONFIG_CMU
+		arch_wait();
+#endif
 		__asm__(
 		"	.set	push		\n"
 		"	.set	arch=r4000	\n"
@@ -69,6 +80,18 @@ void r4k_wait_irqoff(void)
 		"	.set	pop		\n");
 	local_irq_enable();
 }
+
+#ifdef CONFIG_CPU_HAS_SLEEP
+static void taroko_wait(void)
+{
+	local_irq_enable();
+	__asm__(
+	"	.set push		\n"
+	"	.set noreorder		\n"
+	"	sleep			\n"
+	"	.set pop		\n");
+}
+#endif
 
 /*
  * The RM7000 variant has to handle erratum 38.	 The workaround is to not
@@ -220,6 +243,14 @@ void __init check_wait(void)
 		 * disable the use of WAIT for 20Kc entirely.
 		   cpu_wait = r4k_wait;
 		 */
+		break;
+	case CPU_RLX4181:
+	case CPU_RLX5181:
+	case CPU_RLX4281:
+	case CPU_RLX5281:
+#ifdef CONFIG_CPU_HAS_SLEEP
+		cpu_wait = taroko_wait;
+#endif
 		break;
 	default:
 		break;

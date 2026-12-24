@@ -803,6 +803,30 @@ static void ip_vs_conn_expire(unsigned long data)
 	struct net *net = ip_vs_conn_net(cp);
 	struct netns_ipvs *ipvs = net_ipvs(net);
 
+
+	#ifdef CONFIG_RTL_HARDWARE_NAT
+	u_int32_t timeval;
+	#endif
+
+	#ifdef CONFIG_RTL_HARDWARE_NAT
+	if (cp->hw_acc) {
+	timeval = rtl865x_naptSync((cp->protocol==IPPROTO_TCP)? 1: 0,
+				cp->daddr.ip, cp->dport, cp->vaddr.ip, cp->vport, cp->caddr.ip, cp->cport,0);
+		if (timeval > 0 && (cp->protocol==IPPROTO_UDP))
+		{
+			cp->timer.expires = jiffies + (timeval)*HZ;
+			add_timer(&cp->timer);
+			#ifdef CONFIG_HARDWARE_NAT_DEBUG
+			printk("%s:%d:(%s): expired time = %d\n %s (%u.%u.%u.%u:%u -> %u.%u.%u.%u:%u) g:(%u.%u.%u.%u:%u)\n",
+			__FUNCTION__,__LINE__,"poll_nat", timeval, (cp->protocol==IPPROTO_TCP)? "tcp":"     udp",
+					NIPQUAD(cp->daddr), cp->dport, NIPQUAD(cp->caddr), cp->cport,
+					NIPQUAD(cp->vaddr), cp->vport
+			);
+			#endif
+			return;
+		}
+	}
+	#endif
 	/*
 	 *	do I control anybody?
 	 */
@@ -817,6 +841,21 @@ static void ip_vs_conn_expire(unsigned long data)
 		/* does anybody control me? */
 		if (cp->control)
 			ip_vs_control_del(cp);
+
+		 #ifdef CONFIG_RTL_HARDWARE_NAT
+		if (cp->hw_acc) {
+			int rc;
+			rc = rtl865x_delNaptConnection((cp->protocol==IPPROTO_TCP)? 1: 0,
+					cp->daddr.ip, cp->dport, cp->vaddr.ip, cp->vport, cp->caddr.ip, cp->cport);
+			#ifdef CONFIG_HARDWARE_NAT_DEBUG
+			printk("%s:%d:(%s): errno=%d\n %s (%u.%u.%u.%u:%u -> %u.%u.%u.%u:%u) g:(%u.%u.%u.%u:%u)\     n",
+			__FUNCTION__,__LINE__,"del_nat", rc, (cp->protocol==IPPROTO_TCP)? "tcp": "udp",
+			NIPQUAD(cp->daddr.ip), cp->dport, NIPQUAD(cp->caddr.ip), cp->cport,
+			NIPQUAD(cp->vaddr.ip), cp->vport
+			);
+			#endif
+		}
+		#endif
 
 		if (cp->flags & IP_VS_CONN_F_NFCT) {
 			/* Do not access conntracks during subsys cleanup

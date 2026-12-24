@@ -18,4 +18,6 @@ bridge-$(CONFIG_BRIDGE_IGMP_SNOOPING) += br_multicast.o br_mdb.o
 
 bridge-$(CONFIG_BRIDGE_VLAN_FILTERING) += br_vlan.o
 
+bridge-$(CONFIG_RTL_IGMP_SNOOPING) += rtl_snoop.o
+
 obj-$(CONFIG_NETFILTER) += netfilter/

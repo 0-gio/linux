@@ -25,6 +25,9 @@
  * Valid machtype values for group unknown
  */
 #define  MACH_UNKNOWN		0	/* whatever...			*/
+#ifdef CONFIG_RTK_RLX
+#define  CL_SIZE        COMMAND_LINE_SIZE
+#endif
 
 /*
  * Valid machtype for group DEC

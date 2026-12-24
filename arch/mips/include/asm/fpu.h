@@ -169,8 +169,15 @@ static inline int init_fpu(void)
 		ret = __own_fpu();
 		if (!ret)
 			_init_fpu();
+#ifdef CONFIG_RTK_RLX
+	} else if (IS_ENABLED(CONFIG_MIPS_FPU_EMULATOR))
+		fpu_emulator_init_fpu();
+	else
+		ret = SIGILL;
+#else
 	} else
 		fpu_emulator_init_fpu();
+#endif
 
 	return ret;
 }

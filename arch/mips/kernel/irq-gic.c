@@ -18,11 +18,11 @@
 #include <asm/traps.h>
 #include <linux/hardirq.h>
 #include <asm-generic/bitops/find.h>
+#include <asm/mips-cm.h>
 
 unsigned int gic_frequency;
 unsigned int gic_present;
 unsigned long _gic_base;
-unsigned int gic_irq_base;
 unsigned int gic_irq_flags[GIC_NUM_INTRS];
 
 /* The index into this array is the vector # of the interrupt. */
@@ -125,7 +125,7 @@ static void gic_eic_irq_dispatch(void)
 		irq = -1;
 
 	if (irq >= 0)
-		do_IRQ(gic_irq_base + irq);
+		do_IRQ(MIPS_GIC_IRQ_BASE + irq);
 	else
 		spurious_interrupt();
 }
@@ -217,24 +217,38 @@ void gic_get_int_mask(unsigned long *dst, const unsigned long *src)
 	bitmap_and(dst, src, pending, GIC_NUM_INTRS);
 }
 
-unsigned int gic_get_int(void)
+int gic_get_int(void)
 {
+	int i;
+
 	DECLARE_BITMAP(interrupts, GIC_NUM_INTRS);
 
 	bitmap_fill(interrupts, GIC_NUM_INTRS);
 	gic_get_int_mask(interrupts, interrupts);
+	i = find_first_bit(interrupts, GIC_NUM_INTRS);
+	if (i == GIC_NUM_INTRS)
+		return -1;
 
-	return find_first_bit(interrupts, GIC_NUM_INTRS);
+	return MIPS_GIC_IRQ_BASE + i;
+}
+
+static void gic_ack_irq(struct irq_data *d)
+{
+	int irq = (d->irq - MIPS_GIC_IRQ_BASE);
+
+	GIC_CLR_INTR_MASK(irq);
+	if (gic_irq_flags[irq] & GIC_TRIG_EDGE)
+		GICWRITE(GIC_REG(SHARED, GIC_SH_WEDGE), irq);
 }
 
 static void gic_mask_irq(struct irq_data *d)
 {
-	GIC_CLR_INTR_MASK(d->irq - gic_irq_base);
+	GIC_CLR_INTR_MASK(d->irq - MIPS_GIC_IRQ_BASE);
 }
 
 static void gic_unmask_irq(struct irq_data *d)
 {
-	GIC_SET_INTR_MASK(d->irq - gic_irq_base);
+	GIC_SET_INTR_MASK(d->irq - MIPS_GIC_IRQ_BASE);
 }
 
 #ifdef CONFIG_SMP
@@ -243,7 +257,7 @@ static DEFINE_SPINLOCK(gic_lock);
 static int gic_set_affinity(struct irq_data *d, const struct cpumask *cpumask,
 			    bool force)
 {
-	unsigned int irq = (d->irq - gic_irq_base);
+	unsigned int irq = (d->irq - MIPS_GIC_IRQ_BASE);
 	cpumask_t	tmp = CPU_MASK_NONE;
 	unsigned long	flags;
 	int		i;
@@ -272,11 +286,11 @@ static int gic_set_affinity(struct irq_data *d, const struct cpumask *cpumask,
 
 static struct irq_chip gic_irq_controller = {
 	.name			=	"MIPS GIC",
-	.irq_ack		=	gic_irq_ack,
+	.irq_ack		=	gic_ack_irq,
 	.irq_mask		=	gic_mask_irq,
 	.irq_mask_ack		=	gic_mask_irq,
 	.irq_unmask		=	gic_unmask_irq,
-	.irq_eoi		=	gic_finish_irq,
+	.irq_eoi		=	gic_unmask_irq,
 #ifdef CONFIG_SMP
 	.irq_set_affinity	=	gic_set_affinity,
 #endif
@@ -332,10 +346,37 @@ static void __init gic_setup_intr(unsigned int intr, unsigned int cpu,
 		gic_irq_flags[intr] |= GIC_TRIG_EDGE;
 }
 
-static void __init gic_basic_init(int numintrs, int numvpes,
-			struct gic_intr_map *intrmap, int mapsize)
+/*
+ * Setup IPI interrupts
+ *
+ * IPI interrupts are installed at the end of gic_intr_map
+ * shown as follows:
+ *
+ * cpu0		resched		GIC_NUM_INTRS - NR_CPUS * 2
+ * cpu1		resched
+ * cpu2		resched
+ * cpu3		resched
+ * cpu0		call		GIC_NUM_INTRS - NR_CPUS
+ * cpu1		call
+ * cpu2		call
+ * cpu3		call
+ */
+void __init gic_setup_ipi(unsigned int resched, unsigned int call)
 {
-	unsigned int i, cpu;
+	int cpu;
+
+	for (cpu = 0; cpu < NR_CPUS; cpu++) {
+		gic_setup_intr(GIC_IPI_RESCHED(cpu), cpu, resched,
+			       GIC_POL_POS, GIC_TRIG_EDGE, 0);
+		gic_setup_intr(GIC_IPI_CALL(cpu), cpu, call,
+			       GIC_POL_POS, GIC_TRIG_EDGE, 0);
+	}
+}
+
+static void __init gic_basic_init(int numintrs, int numvpes,
+			struct gic_intr_map *intrmap)
+{
+	unsigned int i, cpu, irq;
 	unsigned int pin_offset = 0;
 
 	board_bind_eic_interrupt = &gic_bind_eic_interrupt;
@@ -360,8 +401,12 @@ static void __init gic_basic_init(int numintrs, int numvpes,
 		pin_offset = (GIC_CPU_TO_VEC_OFFSET - GIC_PIN_TO_VEC_OFFSET);
 
 	/* Setup specifics */
-	for (i = 0; i < mapsize; i++) {
+	for (i = 0; i < GIC_NUM_INTRS; i++) {
 		cpu = intrmap[i].cpunum;
+		irq = MIPS_GIC_IRQ_BASE + i;
+
+		irq_set_chip(irq, &gic_irq_controller);
+
 		if (cpu == GIC_UNUSED)
 			continue;
 		gic_setup_intr(i,
@@ -370,6 +415,8 @@ static void __init gic_basic_init(int numintrs, int numvpes,
 			intrmap[i].polarity,
 			intrmap[i].trigtype,
 			intrmap[i].flags);
+
+		irq_set_handler(irq, handle_level_irq);
 	}
 
 	vpe_local_setup(numvpes);
@@ -377,15 +424,16 @@ static void __init gic_basic_init(int numintrs, int numvpes,
 
 void __init gic_init(unsigned long gic_base_addr,
 		     unsigned long gic_addrspace_size,
-		     struct gic_intr_map *intr_map, unsigned int intr_map_size,
-		     unsigned int irqbase)
+		     struct gic_intr_map *intr_map)
 {
 	unsigned int gicconfig;
 	int numvpes, numintrs;
 
+	if (mips_cm_present())
+		write_gcr_gic_base(gic_base_addr | CM_GCR_GIC_BASE_GICEN_MSK);
+
 	_gic_base = (unsigned long) ioremap_nocache(gic_base_addr,
 						    gic_addrspace_size);
-	gic_irq_base = irqbase;
 
 	GICREAD(GIC_REG(SHARED, GIC_SH_CONFIG), gicconfig);
 	numintrs = (gicconfig & GIC_SH_CONFIG_NUMINTRS_MSK) >>
@@ -396,7 +444,5 @@ void __init gic_init(unsigned long gic_base_addr,
 		  GIC_SH_CONFIG_NUMVPES_SHF;
 	numvpes = numvpes + 1;
 
-	gic_basic_init(numintrs, numvpes, intr_map, intr_map_size);
-
-	gic_platform_init(numintrs, &gic_irq_controller);
+	gic_basic_init(numintrs, numvpes, intr_map);
 }

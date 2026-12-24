@@ -36,6 +36,7 @@
 #include <asm/irq_cpu.h>
 #include <asm/mipsregs.h>
 #include <asm/mipsmtregs.h>
+#include <asm/setup.h>
 
 static inline void unmask_mips_irq(struct irq_data *d)
 {
@@ -98,6 +99,24 @@ static struct irq_chip mips_mt_cpu_irq_controller = {
 	.irq_enable	= unmask_mips_irq,
 };
 
+asmlinkage void __weak plat_irq_dispatch(void)
+{
+	unsigned long pending = read_c0_cause() & read_c0_status() & ST0_IM;
+	int irq;
+
+	if (!pending) {
+		spurious_interrupt();
+		return;
+	}
+
+	pending >>= CAUSEB_IP;
+	while (pending) {
+		irq = fls(pending) - 1;
+		do_IRQ(MIPS_CPU_IRQ_BASE + irq);
+		pending &= ~BIT(irq);
+	}
+}
+
 void __init mips_cpu_irq_init(void)
 {
 	int irq_base = MIPS_CPU_IRQ_BASE;
@@ -108,15 +127,21 @@ void __init mips_cpu_irq_init(void)
 	clear_c0_cause(CAUSEF_IP);
 
 	/* Software interrupts are used for MT/CMT IPI */
-	for (i = irq_base; i < irq_base + 2; i++)
+	for (i = irq_base; i < irq_base + 2; i++) {
 		irq_set_chip_and_handler(i, cpu_has_mipsmt ?
 					 &mips_mt_cpu_irq_controller :
 					 &mips_cpu_irq_controller,
 					 handle_percpu_irq);
+		if (cpu_has_vint)
+			set_vi_handler(i, plat_irq_dispatch);
+	}
 
-	for (i = irq_base + 2; i < irq_base + 8; i++)
+	for (i = irq_base + 2; i < irq_base + 8; i++) {
 		irq_set_chip_and_handler(i, &mips_cpu_irq_controller,
 					 handle_percpu_irq);
+		if (cpu_has_vint)
+			set_vi_handler(i, plat_irq_dispatch);
+	}
 }
 
 #ifdef CONFIG_IRQ_DOMAIN

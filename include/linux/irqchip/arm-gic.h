@@ -89,6 +89,26 @@
 #define GICH_MISR_EOI			(1 << 0)
 #define GICH_MISR_U			(1 << 1)
 
+#define GIC_IRQ_BASE			0
+#define GIC_IRQ_OFS			27
+
+/* armv7a generic PPI */
+#define GIC_IRQ_LFIQ			28
+#define GIC_IRQ_LIRQ			31
+
+/* cortex-a9 timer PPI */
+#define GIC_IRQ_GTIMER			27
+#define GIC_IRQ_PTIMER			29
+#define GIC_IRQ_WDTIMER			30
+
+/* cortex-a7 timer PPI */
+#define GIC_IRQ_HYP_TIMER		26
+#define GIC_IRQ_VIRT_TIMER		27
+#define GIC_IRQ_PHYS_NSTIMER		29
+#define GIC_IRQ_PHYS_STIMER		30
+
+#define GIC_IRQ_SPI(n)			(32+(n))
+
 #ifndef __ASSEMBLY__
 
 struct device_node;

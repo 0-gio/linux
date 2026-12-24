@@ -356,6 +356,11 @@ int br_add_bridge(struct net *net, const char *name)
 	res = register_netdev(dev);
 	if (res)
 		free_netdev(dev);
+#ifdef CONFIG_RTL_IGMP_SNOOPING
+	else {		
+		rtl_igmpsnoop_br_add_hook(dev);
+	}
+#endif
 	return res;
 }
 
@@ -379,8 +384,12 @@ int br_del_bridge(struct net *net, const char *name)
 		ret = -EBUSY;
 	}
 
-	else
+	else {
+		#ifdef CONFIG_RTL_IGMP_SNOOPING
+		rtl_igmpsnoop_br_del_hook(dev);
+		#endif
 		br_dev_delete(dev, NULL);
+	}
 
 	rtnl_unlock();
 	return ret;
@@ -520,6 +529,9 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 
 	kobject_uevent(&p->kobj, KOBJ_ADD);
 
+	#ifdef CONFIG_RTL_IGMP_SNOOPING
+	rtl_igmpsnoop_br_addif_hook(br);	
+	#endif
 	return 0;
 
 err5:
@@ -564,7 +576,11 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
 
 	netdev_update_features(br->dev);
-
+	
+	#ifdef CONFIG_RTL_IGMP_SNOOPING
+	rtl_igmpsnoop_br_delif_hook(br);
+	#endif
+	
 	return 0;
 }
 

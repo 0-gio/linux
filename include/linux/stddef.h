@@ -7,10 +7,16 @@
 #undef NULL
 #define NULL ((void *)0)
 
+//Patch for DSP , fixme
+#if !(defined(__cplusplus)&&defined(RTOS_VXWORKS)&&defined(RTOS_uClinux)&&defined(UCLINUX_MAKE))
 enum {
 	false	= 0,
 	true	= 1
 };
+#else
+#define false 0
+#define true 1
+#endif
 
 #undef offsetof
 #ifdef __compiler_offsetof

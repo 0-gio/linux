@@ -30,6 +30,9 @@
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
 #include <linux/err.h>
+#ifdef CONFIG_RTK_PARALLEL_NAND
+#include <asm/bootinfo.h>
+#endif /* CONFIG_RTK_PARALLEL_NAND */
 
 #include "mtdcore.h"
 
@@ -57,6 +60,12 @@ struct mtd_part {
  * to the _real_ device.
  */
 
+#ifdef CONFIG_RTK_PARALLEL_NAND
+static unsigned char rootfs_index=0;
+static unsigned int rootfs_map[256];
+static unsigned int bshift=0;	/*= part->mtd.erasesize_shift*/
+#endif /* CONFIG_RTK_PARALLEL_NAND */
+
 static int part_read(struct mtd_info *mtd, loff_t from, size_t len,
 		size_t *retlen, u_char *buf)
 {
@@ -65,8 +74,26 @@ static int part_read(struct mtd_info *mtd, loff_t from, size_t len,
 	int res;
 
 	stats = part->master->ecc_stats;
+	
+#ifdef CONFIG_RTK_PARALLEL_NAND
+	if(part->mtd.index== rootfs_index)
+	{
+		unsigned int tmp=0;
+		unsigned int offset=0, aa=0;
+
+		tmp = from >> bshift; //block index
+		aa = from & ~(part->master->erasesize - 1); //ori block address offset
+		offset = from - aa;
+		res = part->master->_read(part->master, ((rootfs_map[tmp]<<bshift)+offset),len, retlen, buf);
+
+	}else{
+		res = part->master->_read(part->master, from + part->offset,len, retlen, buf);
+	}
+#else /* else CONFIG_RTK_PARALLEL_NAND */
 	res = part->master->_read(part->master, from + part->offset, len,
 				  retlen, buf);
+#endif /* CONFIG_RTK_PARALLEL_NAND */
+
 	if (unlikely(mtd_is_eccerr(res)))
 		mtd->ecc_stats.failed +=
 			part->master->ecc_stats.failed - stats.failed;
@@ -178,8 +205,28 @@ static int part_write(struct mtd_info *mtd, loff_t to, size_t len,
 		size_t *retlen, const u_char *buf)
 {
 	struct mtd_part *part = PART(mtd);
+
+#ifdef CONFIG_RTK_PARALLEL_NAND
+	if(part->mtd.index== rootfs_index)
+	{
+		unsigned int tmp=0;
+		unsigned int offset=0, aa=0;
+
+		tmp = to >> bshift; //block index
+		aa = to & ~(part->master->erasesize - 1); //ori block address offset
+		offset = to - aa;
+		return part->master->_write(part->master, ((rootfs_map[tmp]<<bshift)+offset),len, 
+				     retlen, buf);
+
+	}else{
+		return part->master->_write(part->master, to + part->offset, len,
+				    retlen, buf);
+	}
+#else /* else CONFIG_RTK_PARALLEL_NAND */	
 	return part->master->_write(part->master, to + part->offset, len,
 				    retlen, buf);
+#endif /* CONFIG_RTK_PARALLEL_NAND */
+
 }
 
 static int part_panic_write(struct mtd_info *mtd, loff_t to, size_t len,
@@ -231,12 +278,50 @@ static int part_erase(struct mtd_info *mtd, struct erase_info *instr)
 	int ret;
 
 	instr->addr += part->offset;
+
+#ifdef CONFIG_RTK_PARALLEL_NAND
+	if(part->mtd.index== rootfs_index){
+
+		uint64_t len = instr-> len;
+		uint64_t block_len = (uint64_t)(part->master->erasesize);
+		int block_start = 0;
+
+		while(len){
+
+			if(rootfs_map[block_start]==0)
+				break;
+
+			/* Assign the re-map address */
+			instr->addr = (uint64_t)((rootfs_map[block_start]<<bshift));
+			instr->len = block_len;
+
+			/*printk("[%s(%d)] instr->addr = 0x%012llx, instr->len = %llu, len = %llu\n",
+				__func__,__LINE__, (unsigned long long)(instr->addr), 
+				(unsigned long long)(instr->len), (unsigned long long)len);*/
+	
+			ret = part->master->_erase(part->master, instr);
+			if(ret){
+				break;
+			}
+
+			block_start += 1;
+			len -= (1ULL << bshift);
+		}
+	}
+	else{
+		ret = part->master->_erase(part->master, instr);
+	}
+	
+#else /* else CONFIG_RTK_PARALLEL_NAND */
 	ret = part->master->_erase(part->master, instr);
+#endif /* CONFIG_RTK_PARALLEL_NAND */
+
 	if (ret) {
 		if (instr->fail_addr != MTD_FAIL_ADDR_UNKNOWN)
 			instr->fail_addr -= part->offset;
 		instr->addr -= part->offset;
 	}
+	
 	return ret;
 }
 
@@ -347,6 +432,10 @@ int del_mtd_partitions(struct mtd_info *master)
 
 	return err;
 }
+
+#ifdef CONFIG_RTK_PARALLEL_NAND 
+static unsigned char rootfs_flag=0;
+#endif /* CONFIG_RTK_PARALLEL_NAND */
 
 static struct mtd_part *allocate_partition(struct mtd_info *master,
 			const struct mtd_partition *part, int partno,
@@ -467,8 +556,33 @@ static struct mtd_part *allocate_partition(struct mtd_info *master,
 	if (slave->mtd.size == MTDPART_SIZ_FULL)
 		slave->mtd.size = master->size - slave->offset;
 
+#ifdef CONFIG_RTK_PARALLEL_NAND
+	if(!strcmp(part->name, "rootfs")){
+		if(!fw_arg0){
+			/* boot in normal rootfs */
+			rootfs_flag = 1;
+			rootfs_index = partno;
+		}
+		slave->offset = fw_arg1;
+		if(slave->offset + slave->mtd.size > fw_arg2)
+			slave->mtd.size = fw_arg2 - fw_arg1;
+        }
+	
+        if(!strcmp(part->name, "rootfs2")){
+		if(fw_arg0){
+			/* boot in backup rootfs */
+			rootfs_flag = 1;
+			rootfs_index = partno;
+		}
+		slave->offset = fw_arg2;
+        }
+	
+	 printk("fw_arg0[%d], fw_arg1[0x%08X], fw_arg2[0x%08X], rootfs_index[%d]\n", fw_arg0, fw_arg1, fw_arg2, rootfs_index);	
+
+#else /* else CONFIG_RTK_PARALLEL_NAND*/
 	printk(KERN_NOTICE "0x%012llx-0x%012llx : \"%s\"\n", (unsigned long long)slave->offset,
 		(unsigned long long)(slave->offset + slave->mtd.size), slave->mtd.name);
+#endif /* CONFIG_RTK_PARALLEL_NAND */
 
 	/* let's do some sanity checks */
 	if (slave->offset >= master->size) {
@@ -534,6 +648,7 @@ static struct mtd_part *allocate_partition(struct mtd_info *master,
 	if (master->_block_isbad) {
 		uint64_t offs = 0;
 
+#ifndef CONFIG_RTK_PARALLEL_NAND
 		while (offs < slave->mtd.size) {
 			if (mtd_block_isreserved(master, offs + slave->offset))
 				slave->mtd.ecc_stats.bbtblocks++;
@@ -541,6 +656,44 @@ static struct mtd_part *allocate_partition(struct mtd_info *master,
 				slave->mtd.ecc_stats.badblocks++;
 			offs += slave->mtd.erasesize;
 		}
+#else /* else CONFIG_RTK_PARALLEL_NAND */
+		if(rootfs_flag == 1)
+		{
+			/* Deal with the bad block problem for Realtek's scheme*/
+			int index = 0;
+			
+			memset(rootfs_map, 0, sizeof(rootfs_map));
+			while (offs < slave->mtd.size) {
+				if (mtd_block_isreserved(master, offs + slave->offset))
+					slave->mtd.ecc_stats.bbtblocks++;
+				else if (mtd_block_isbad(master,offs + slave->offset))						
+				       slave->mtd.ecc_stats.badblocks++;
+				else{
+					/* If blocks aren't reserved and bad, re-map it to continuous sequence in rootfs_map */
+					if(rootfs_flag && index < ( (part->size) >> bshift)){
+					    	rootfs_map[index] = (unsigned int)((unsigned int)(offs+slave->offset) / slave->mtd.erasesize);
+						//printk("rootfs_map[%d]=%d\n",index, rootfs_map[index]);
+					    	index++;
+					}	
+				}
+				offs += slave->mtd.erasesize;
+			} 
+		}
+		else
+		{	
+			while (offs < slave->mtd.size) {
+				if (mtd_block_isreserved(master, offs + slave->offset))
+					slave->mtd.ecc_stats.bbtblocks++;
+				else if (mtd_block_isbad(master, offs + slave->offset))
+					slave->mtd.ecc_stats.badblocks++;
+				offs += slave->mtd.erasesize;
+			}
+		}
+
+		rootfs_flag = 0;
+		printk(KERN_NOTICE "0x%012llx-0x%012llx : \"%s\"\n", (unsigned long long)slave->offset,
+			(unsigned long long)(slave->offset + slave->mtd.size), slave->mtd.name);
+#endif /* CONFIG_RTK_PARALLEL_NAND */
 	}
 
 out_register:
@@ -645,6 +798,10 @@ int add_mtd_partitions(struct mtd_info *master,
 	int i;
 
 	printk(KERN_NOTICE "Creating %d MTD partitions on \"%s\":\n", nbparts, master->name);
+
+#ifdef CONFIG_RTK_PARALLEL_NAND
+	bshift = ffs(master->erasesize) - 1;
+#endif /* CONFIG_RTK_PARALLEL_NAND */
 
 	for (i = 0; i < nbparts; i++) {
 		slave = allocate_partition(master, parts + i, i, cur_offset);

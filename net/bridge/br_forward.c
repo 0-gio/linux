@@ -35,6 +35,7 @@ static inline int should_deliver(const struct net_bridge_port *p,
 		p->state == BR_STATE_FORWARDING;
 }
 
+
 int br_dev_queue_push_xmit(struct sk_buff *skb)
 {
 	/* ip_fragment doesn't copy the MAC header */
@@ -44,6 +45,26 @@ int br_dev_queue_push_xmit(struct sk_buff *skb)
 	} else {
 		skb_push(skb, ETH_HLEN);
 		br_drop_fake_rtable(skb);
+
+#if 0 //FIXME: portmapping checking may need to be done
+#ifdef CONFIG_RTL_MULTI_WAN
+       		if ( skb->dev && alias_name_are_eq(skb->dev->name,ALIASNAME_NAS,ALIASNAME_MWNAS)
+                     && skb->from_dev && (skb->from_dev->priv_flags&(IFF_DOMAIN_ELAN|IFF_DOMAIN_WLAN))) {
+                                if (!smuxUpstreamPortmappingCheck(skb)) {
+                                        kfree_skb(skb);
+                                        return 0;
+                                }
+               	}
+#endif
+#endif
+
+#ifdef CONFIG_RTK_FASTBRIDGE
+		//Kevin, there exists unicast arp request , it should not add into bridge shortcut
+                //ref: http://serverfault.com/questions/81651/strange-why-does-linux-respond-to-ping-with-arp-request-after-last-ping-reply
+		if(skb->protocol != ETH_P_ARP)
+			brgScLearnDestItf(skb, skb->dev);
+#endif
+
 		dev_queue_xmit(skb);
 	}
 
@@ -178,8 +199,18 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 	struct net_bridge_port *p;
 	struct net_bridge_port *prev;
 
+#ifdef CONFIG_RTK_FASTBRIDGE     
+    	int dir = DIR_LAN;
+        if (skb->dev) {
+		//WAN
+		if (skb->dev->priv_flags & IFF_DOMAIN_WAN)
+			dir = DIR_WAN;
+                
+		brgScEntryDelete(eth_hdr(skb)->h_source,eth_hdr(skb)->h_dest,dir);
+        }
+#endif	
 	prev = NULL;
-
+	
 	list_for_each_entry_rcu(p, &br->port_list, list) {
 		/* Do not flood unicast traffic to ports that turn it off */
 		if (unicast && !(p->flags & BR_FLOOD))
@@ -281,3 +312,59 @@ void br_multicast_forward(struct net_bridge_mdb_entry *mdst,
 	br_multicast_flood(mdst, skb, skb2, __br_forward);
 }
 #endif
+#ifdef CONFIG_RTL_IGMP_SNOOPING 
+static void ___br_multicast(struct net_bridge *br, unsigned int fwdPortMask, struct sk_buff *skb, int clone, 
+		  void (*__packet_hook)(const struct net_bridge_port *p, struct sk_buff *skb))
+{
+//	char i;
+	struct net_bridge_port *prev;
+	struct net_bridge_port *p, *n;
+	unsigned short port_bitmask=0;
+        if (clone) {
+                struct sk_buff *skb2;
+                                                                                                                                              
+                if ((skb2 = skb_clone(skb, GFP_ATOMIC)) == NULL) {
+                        br->dev->stats.tx_dropped++;
+                        return;
+                }
+                                                                                                                                              
+                skb = skb2;
+        }
+                                                                                                                                              
+	prev = NULL;
+	
+	list_for_each_entry_safe(p, n, &br->port_list, list) {
+		port_bitmask = (1 << p->port_no);
+                if ((port_bitmask & fwdPortMask) && should_deliver(p, skb)) {
+                        if (prev != NULL) {
+                                struct sk_buff *skb2;
+                                                                                                                                 
+                                if ((skb2 = skb_clone(skb, GFP_ATOMIC)) == NULL) {
+                                        br->dev->stats.tx_dropped++;
+                                        kfree_skb(skb);
+                                        return;
+                                }
+                                        
+                                __packet_hook(prev, skb2);
+                        }
+                                                                                                                       
+                        prev = p;
+                }
+	}
+
+        if (prev != NULL) {
+                __packet_hook(prev, skb);
+                return;
+        }
+
+	kfree_skb(skb);
+}
+void rtl_br_multicast_deliver(struct net_bridge *br, unsigned int fwdPortMask, struct sk_buff *skb, int clone)
+{
+	___br_multicast(br, fwdPortMask, skb, clone, __br_deliver);
+}
+void rtl_br_multicast_forward(struct net_bridge *br, unsigned int fwdPortMask, struct sk_buff *skb, int clone)
+{
+	___br_multicast(br, fwdPortMask, skb, clone, __br_forward);
+}
+#endif 

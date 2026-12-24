@@ -612,12 +612,17 @@ static void __init request_crashkernel(struct resource *res)
 
 static void __init arch_mem_init(char **cmdline_p)
 {
+#ifdef CONFIG_RTK_RLX
+	extern void bsp_setup(void);
+#endif
 	struct memblock_region *reg;
-	extern void plat_mem_setup(void);
 
 	/* call board setup routine */
+#ifdef CONFIG_RTK_RLX
+	bsp_setup();
+#else
 	plat_mem_setup();
-
+#endif
 	/*
 	 * Make sure all kernel memory is in the maps.  The "UP" and
 	 * "DOWN" are opposite for initdata since if it crosses over
@@ -760,8 +765,16 @@ static inline void prefill_possible_map(void) {}
 
 void __init setup_arch(char **cmdline_p)
 {
+#ifdef CONFIG_RTK_RLX
+	extern void bsp_init(void);
+#endif
+
 	cpu_probe();
+#ifdef CONFIG_RTK_RLX
+	bsp_init();
+#else
 	prom_init();
+#endif
 
 #ifdef CONFIG_EARLY_PRINTK
 	setup_early_printk();

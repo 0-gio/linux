@@ -175,6 +175,16 @@ struct net_device_stats {
 	unsigned long	tx_window_errors;
 	unsigned long	rx_compressed;
 	unsigned long	tx_compressed;
+	// Mason Yu
+#ifdef CONFIG_RTK_IPTUNNEL_STATES
+	/* IP Tunnel */
+	unsigned long	rx_unicast_packets;
+	unsigned long	tx_unicast_packets;
+	unsigned long	rx_multicast_packets;
+	unsigned long	tx_multicast_packets;
+	unsigned long	rx_broadcast_packets;
+	unsigned long	tx_broadcast_packets;
+#endif
 };
 
 
@@ -1220,6 +1230,14 @@ enum netdev_priv_flags {
 	IFF_LIVE_ADDR_CHANGE		= 1<<20,
 	IFF_MACVLAN			= 1<<21,
 	IFF_XMIT_DST_RELEASE_PERM	= 1<<22,
+	
+	IFF_DOMAIN_ELAN			= 1<<24,
+	IFF_DOMAIN_WAN			= 1<<25,
+	IFF_DOMAIN_WLAN			= 1<<26,
+	IFF_RSMUX				= 1<<27,
+	IFF_OSMUX				= 1<<28,
+	IFF_VSMUX				= 1<<29,
+	
 };
 
 #define IFF_802_1Q_VLAN			IFF_802_1Q_VLAN
@@ -1245,6 +1263,13 @@ enum netdev_priv_flags {
 #define IFF_LIVE_ADDR_CHANGE		IFF_LIVE_ADDR_CHANGE
 #define IFF_MACVLAN			IFF_MACVLAN
 #define IFF_XMIT_DST_RELEASE_PERM	IFF_XMIT_DST_RELEASE_PERM
+
+#define IFF_DOMAIN_ELAN     IFF_DOMAIN_ELAN
+#define IFF_DOMAIN_WAN	    IFF_DOMAIN_WAN	
+#define IFF_DOMAIN_WLAN     IFF_DOMAIN_WLAN
+#define IFF_RSMUX			IFF_RSMUX
+#define IFF_OSMUX			IFF_OSMUX
+#define IFF_VSMUX			IFF_VSMUX
 
 /**
  *	struct net_device - The DEVICE structure.
@@ -1511,6 +1536,7 @@ struct net_device {
 	const struct iw_handler_def *	wireless_handlers;
 	struct iw_public_data *	wireless_data;
 #endif
+	void			*priv;	/* pointer to private data	*/
 	const struct net_device_ops *netdev_ops;
 	const struct ethtool_ops *ethtool_ops;
 	const struct forwarding_accel_ops *fwd_ops;
@@ -1954,6 +1980,15 @@ struct pcpu_sw_netstats {
 	u64     rx_bytes;
 	u64     tx_packets;
 	u64     tx_bytes;
+	// Mason Yu
+#ifdef CONFIG_RTK_IPTUNNEL_STATES
+	u64     rx_unicast_packets;
+	u64     tx_unicast_packets;
+	u64     rx_multicast_packets;
+	u64     tx_multicast_packets;
+	u64     rx_broadcast_packets;
+	u64     tx_broadcast_packets;
+#endif
 	struct u64_stats_sync   syncp;
 };
 
@@ -3170,6 +3205,18 @@ static inline void netif_tx_unlock_bh(struct net_device *dev)
 	if ((dev->features & NETIF_F_LLTX) == 0) {	\
 		__netif_tx_unlock(txq);			\
 	}						\
+}
+
+#define HARD_TX_LOCK_BH(dev, txq) {           \
+    if ((dev->features & NETIF_F_LLTX) == 0) {  \
+        __netif_tx_lock_bh(txq);      \
+    }                       \
+}
+
+#define HARD_TX_UNLOCK_BH(dev, txq) {          \
+    if ((dev->features & NETIF_F_LLTX) == 0) {  \
+        __netif_tx_unlock_bh(txq);         \
+    }                       \
 }
 
 static inline void netif_tx_disable(struct net_device *dev)

@@ -205,8 +205,8 @@ static int ipgre_rcv(struct sk_buff *skb, const struct tnl_ptk_info *tpi)
 	struct net *net = dev_net(skb->dev);
 	struct ip_tunnel_net *itn;
 	const struct iphdr *iph;
-	struct ip_tunnel *tunnel;
-
+	struct ip_tunnel *tunnel;	
+	
 	if (tpi->proto == htons(ETH_P_TEB))
 		itn = net_generic(net, gre_tap_net_id);
 	else
@@ -251,7 +251,7 @@ static netdev_tx_t ipgre_xmit(struct sk_buff *skb,
 {
 	struct ip_tunnel *tunnel = netdev_priv(dev);
 	const struct iphdr *tnl_params;
-
+	
 	if (dev->header_ops) {
 		/* Need space for new headers */
 		if (skb_cow_head(skb, dev->needed_headroom -
@@ -287,11 +287,309 @@ out:
 	return NETDEV_TX_OK;
 }
 
+#if defined(CONFIG_RTK_GRE_OPTION82)
+#include <linux/if_vlan.h>
+#define RELAY_AGENT_OPTION 	0x52
+#define CIRCUIT_ID_OPTION 	0x01
+#define REMOTE_ID_OPTION 	0x02
+#define UDP_PROTOCOL		0x11
+#define DHCP_DEST_PORT		67
+#define OPTION82_OFFSET		240
+#define MAX_CIRCUITID_NUM	10
+#define MAX_SUB_STRING_NUM	5
+#define MAX_SUB_STRING_LEN	40
+ 
+struct gre_circuitID {
+	char from_ifname[IFNAMSIZ];
+	char to_ifname[IFNAMSIZ];	
+	char circuitID[64];
+};
+
+struct gre_circuitID Possible_circuitID[MAX_CIRCUITID_NUM];
+int gre_counter=0;
+
+extern struct proc_dir_entry *realtek_proc;
+static struct proc_dir_entry *gre_option82_proc=NULL;
+
+static int gre_option82_write_proc(struct file *file, const char *buffer,
+		      unsigned long count, void *data)
+{
+	char strBuff[72*MAX_CIRCUITID_NUM], tmp[128], circuitID[64];    
+	int i=0, j, k, m, n;
+	int ret = 0;
+	unsigned char seg[MAX_SUB_STRING_NUM][MAX_SUB_STRING_LEN];	
+	unsigned char *needle_tmp, *str2;
+
+	for (n=0; n<MAX_CIRCUITID_NUM; n++)
+		memset(&Possible_circuitID[n], 0, sizeof(struct gre_circuitID));
+	memset(strBuff, 0, sizeof(strBuff));
+	
+	if (buffer && !copy_from_user(strBuff, buffer, count)) {
+		gre_counter=0; //reset
+		for(i=0; i<count; i++) {
+			if(strBuff[i] == '(') {		               
+				memset(tmp, 0, sizeof(tmp));
+				memset(circuitID, 0, sizeof(circuitID));
+				for(j=0 ; j < count-i ; j++) {
+					tmp[j] = strBuff[i+1+j];
+					if(strBuff[i+j+2] == ')')
+						break;
+				}
+				//printk("gre_option82_write_proc: tmp=%s\n", tmp);				
+				
+				needle_tmp = tmp;
+				for (k=0; (str2 =strchr(needle_tmp, ';')) != NULL; k++)
+				{
+					*str2 = '\0';
+					strncpy(seg[k], needle_tmp, (MAX_SUB_STRING_LEN - 1));
+					//printk(" seg[%d]= %s\n", k, seg[k]);	
+					needle_tmp = str2+1;
+				}
+
+				strncpy(seg[k], needle_tmp, (MAX_SUB_STRING_LEN - 1));
+								
+				// Merge the all sub string(from seg[2]) into a final circuitID string.
+				for ( m=2; m<=k; m++) {
+					strcat(circuitID, seg[m]);
+					if (m<k) strncat(circuitID, ";", 1);
+				}
+				
+				strncpy(Possible_circuitID[gre_counter].from_ifname, seg[0], IFNAMSIZ);	// seg[0] is from interface name.
+				strncpy(Possible_circuitID[gre_counter].to_ifname, seg[1], IFNAMSIZ);	// seg[1] is to interface name.
+				strncpy(Possible_circuitID[gre_counter].circuitID, circuitID, sizeof(Possible_circuitID[gre_counter].circuitID));
+				//printk("gre_option82_write_proc : received  pair %d (%s %s %s)\n", gre_counter, Possible_circuitID[gre_counter].from_ifname, Possible_circuitID[gre_counter].to_ifname, Possible_circuitID[gre_counter].circuitID);
+				gre_counter++;			
+				if (gre_counter == MAX_CIRCUITID_NUM )
+					gre_counter = 0;
+			}
+		}
+	}
+	return count;
+}
+
+static int gre_option82_read_proc(struct seq_file *f, void *data)
+{
+	int i;
+	
+	seq_printf(f, "***********************CurcuitID and GRE WAN mapping table***************************\n");
+	seq_printf(f, "From_ifname     To_ifname        CurcuitID\n");
+	for (i=0; i<MAX_CIRCUITID_NUM; i++) {
+		if (Possible_circuitID[i].to_ifname[0] != 0)
+			seq_printf(f, "%-16s %-16s %s\n", Possible_circuitID[i].from_ifname, Possible_circuitID[i].to_ifname, Possible_circuitID[i].circuitID);
+	}
+	return 0;
+}
+
+static int read_proc_open_gre_option82(struct inode *inode, struct file *file) {
+    return(single_open(file, gre_option82_read_proc, NULL));                                                                                                                                                        
+}
+
+static ssize_t write_proc_gre_option82(struct file *file, const char __user * userbuf, size_t count, loff_t * off) {                                                                                                
+    return gre_option82_write_proc(file, userbuf, count, NULL);                                                                                                                                                     
+}
+
+static struct file_operations fops_proc_gre_option82 = {
+    .open     = read_proc_open_gre_option82,   
+    .read     = seq_read,
+    .llseek   = seq_lseek,
+    .release  = single_release,    
+    .write    = write_proc_gre_option82,                                                                                                                                                                            
+};
+
+
+/* Unusual, but possible case. */
+static int enlarge_skb(struct sk_buff *skb, unsigned int extra)
+{
+	if (skb->len + extra > 65535)
+		return 0;
+
+	if (pskb_expand_head(skb, 0, extra - skb_tailroom(skb), GFP_ATOMIC))
+		return 0;
+
+	return 1;
+}
+
+/* Frobs data inside this packet, which is linear. */
+static void mangle_contents(struct sk_buff *skb,
+			    unsigned int dataoff,
+			    unsigned int match_offset,
+			    unsigned int match_len,
+			    const char *rep_buffer,
+			    unsigned int rep_len)
+{
+	unsigned char *data;
+	struct ethhdr *eth;
+	eth = (struct ethhdr *)skb->data;
+			
+	BUG_ON(skb_is_nonlinear(skb));
+	data = skb_network_header(skb) + dataoff;
+
+	/* move post-replacement */
+	memmove(data + match_offset + rep_len,
+		data + match_offset + match_len,
+		skb_tail_pointer(skb) - (skb_network_header(skb) + dataoff +
+			     match_offset + match_len));
+
+	/* insert data from buffer */
+	memcpy(data + match_offset, rep_buffer, rep_len);
+
+	/* update skb info */
+	if (rep_len > match_len) {
+		pr_debug("mangle_contents: Extending packet by "
+			 "%u from %u bytes\n", rep_len - match_len, skb->len);
+		skb_put(skb, rep_len - match_len);
+	} else {
+		pr_debug("mangle_contents: Shrinking packet from "
+			 "%u from %u bytes\n", match_len - rep_len, skb->len);
+		__skb_trim(skb, skb->len + rep_len - match_len);
+	}
+
+	/* fix IP hdr checksum information */
+	if (eth->h_proto != htons(ETH_P_8021Q)) 
+		ip_hdr(skb)->tot_len = htons(skb->len) - ETH_HLEN;
+	else
+		ip_hdr(skb)->tot_len = htons(skb->len) - ETH_HLEN - VLAN_HLEN;
+	ip_send_check(ip_hdr(skb));
+}
+
+
+/* Generic function for mangling variable-length address changes of UDP packet's payload
+ * 
+ * Takes care about all the nasty sequence number changes, checksumming,
+ * skb enlargement, ...
+ * 
+ * match_offset: the payload's start point to be mangled
+ * match_len: the payload's length to be mangled, when 0 means insert some data into the payload
+ * rep_buffer: the new data to be inserted.
+ * rep_len: the new data's length to be inserted.
+ */
+static int
+mangle_udp_packet(struct sk_buff *skb,
+			 unsigned int match_offset,
+			 unsigned int match_len,
+			 const char *rep_buffer,
+			 unsigned int rep_len)
+{
+	struct rtable *rt = skb_rtable(skb);
+	struct iphdr *iph;
+	struct udphdr *udph;
+	int datalen, oldlen;
+	struct ethhdr *eth;
+	eth = (struct ethhdr *)skb->data;
+	
+	/* UDP helpers might accidentally mangle the wrong packet */
+	iph = ip_hdr(skb);
+	if (skb->len < iph->ihl*4 + sizeof(*udph) +
+			       match_offset + match_len)
+		return 0;
+
+	if (!skb_make_writable(skb, skb->len))
+		return 0;
+
+	if (rep_len > match_len &&
+	    rep_len - match_len > skb_tailroom(skb) &&
+	    !enlarge_skb(skb, rep_len - match_len))
+		return 0;
+
+	iph = ip_hdr(skb);
+	udph = (void *)iph + iph->ihl*4;
+
+	oldlen = skb->len - iph->ihl*4;
+	mangle_contents(skb, iph->ihl*4 + sizeof(*udph),
+			match_offset, match_len, rep_buffer, rep_len);
+
+	/* update the length of the UDP packet */
+	if (eth->h_proto != htons(ETH_P_8021Q))
+		datalen = skb->len - iph->ihl*4 - ETH_HLEN;
+	else
+		datalen = skb->len - iph->ihl*4 - ETH_HLEN - VLAN_HLEN;
+	udph->len = htons(datalen);
+
+	/* fix udp checksum if udp checksum was previously calculated */
+	if (!udph->check && skb->ip_summed != CHECKSUM_PARTIAL)
+		return 1;
+
+	if (skb->ip_summed != CHECKSUM_PARTIAL) {
+		if (rt && 	!(rt->rt_flags & RTCF_LOCAL) &&
+		    skb->dev->features & NETIF_F_V4_CSUM) {
+			skb->ip_summed = CHECKSUM_PARTIAL;
+			skb->csum_start = skb_headroom(skb) +
+					  skb_network_offset(skb) +
+					  iph->ihl * 4;
+			skb->csum_offset = offsetof(struct udphdr, check);
+			udph->check = ~csum_tcpudp_magic(iph->saddr, iph->daddr,
+							 datalen, IPPROTO_UDP,
+							 0);
+		} else {
+			udph->check = 0;
+			udph->check = csum_tcpudp_magic(iph->saddr, iph->daddr,
+							datalen, IPPROTO_UDP,
+							csum_partial(udph,
+								     datalen, 0));
+			if (!udph->check)
+				udph->check = CSUM_MANGLED_0;
+		}
+	} else {
+		inet_proto_csum_replace2(&udph->check, skb,
+					 htons(oldlen), htons(datalen), 1);
+	}
+	return 1;
+}
+
+static int mangle_dhcp_option82(struct sk_buff *skb,	struct net_device *dev)
+{
+	struct iphdr *iph;
+	struct udphdr *udph;	
+	char circuitID[64]={0};	
+	char remoteID[32]={0};
+	char rep_buffer[128] ={0};
+	int totlen = 0;
+	int remoteID_offset = 0;
+	int i, found=0;
+		
+	iph = ip_hdr(skb);
+	udph = (void *)iph + iph->ihl*4;
+	
+	if (iph->protocol == UDP_PROTOCOL && udph->dest == DHCP_DEST_PORT) {
+		for (i=0; i<MAX_CIRCUITID_NUM; i++) {
+			if (strcmp(Possible_circuitID[i].from_ifname, skb->from_dev->name) == 0) {
+				strncpy(circuitID, Possible_circuitID[i].circuitID, 64);
+				found = 1;
+				break;
+			}
+		}
+		
+		if (found) {
+			snprintf(remoteID, 32, "%02x:%02x:%02x:%02x:%02x:%02x", skb->data[IFHWADDRLEN], skb->data[IFHWADDRLEN+1], skb->data[IFHWADDRLEN+2], 
+										skb->data[IFHWADDRLEN+3], skb->data[IFHWADDRLEN+4], skb->data[IFHWADDRLEN+5]);
+			totlen = 2+2+strlen(circuitID)+strlen(remoteID);
+			remoteID_offset = 4+strlen(circuitID);
+			rep_buffer[0] = RELAY_AGENT_OPTION;
+			rep_buffer[1] = totlen;
+			rep_buffer[2] = CIRCUIT_ID_OPTION;
+			rep_buffer[3] = strlen(circuitID);
+			memcpy(&rep_buffer[4], circuitID, strlen(circuitID));
+			rep_buffer[remoteID_offset] = REMOTE_ID_OPTION;
+			rep_buffer[remoteID_offset+1] = strlen(remoteID);
+			memcpy(&rep_buffer[remoteID_offset+2], remoteID, strlen(remoteID));
+			rep_buffer[totlen+2] = '\0';
+	
+			mangle_udp_packet(skb, OPTION82_OFFSET, 0, rep_buffer, strlen(rep_buffer));
+		}
+	}
+	return 1;
+}
+#endif
+
 static netdev_tx_t gre_tap_xmit(struct sk_buff *skb,
 				struct net_device *dev)
 {
 	struct ip_tunnel *tunnel = netdev_priv(dev);
 
+#if defined(CONFIG_RTK_GRE_OPTION82)
+	mangle_dhcp_option82(skb, dev);
+#endif
+		
 	skb = gre_handle_offloads(skb, !!(tunnel->parms.o_flags&TUNNEL_CSUM));
 	if (IS_ERR(skb))
 		goto out;
@@ -890,6 +1188,13 @@ static int __init ipgre_init(void)
 	if (err < 0)
 		goto tap_ops_failed;
 
+#if defined(CONFIG_RTK_GRE_OPTION82)
+	gre_option82_proc = proc_create_data("gre_option82", 0644, realtek_proc, &fops_proc_gre_option82, NULL);	
+	if (!gre_option82_proc) {
+		printk("This is gre_option82_proc for Realtek, create proc failed!\n");
+		return -1;
+	}
+#endif
 	return 0;
 
 tap_ops_failed:

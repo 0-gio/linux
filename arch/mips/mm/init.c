@@ -103,7 +103,11 @@ static void *__kmap_pgprot(struct page *page, unsigned long addr, pgprot_t prot)
 
 	local_irq_save(flags);
 	old_ctx = read_c0_entryhi();
+#ifdef CONFIG_RTK_RLX
+	write_c0_entryhi(vaddr & ENTRYHI_VPN_MASK);
+#else
 	write_c0_entryhi(vaddr & (PAGE_MASK << 1));
+#endif
 	write_c0_entrylo0(entrylo);
 	write_c0_entrylo1(entrylo);
 	tlbidx = read_c0_wired();
@@ -412,7 +416,13 @@ void (*free_init_pages_eva)(void *begin, void *end) = NULL;
 
 void __init_refok free_initmem(void)
 {
+#ifdef CONFIG_RTK_RLX
+	extern void bsp_free_prom_memory(void);
+
+	bsp_free_prom_memory();
+#else
 	prom_free_prom_memory();
+#endif
 	/*
 	 * Let the platform define a specific function to free the
 	 * init section since EVA may have used any possible mapping

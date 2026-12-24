@@ -426,6 +426,10 @@ int ip_tunnel_rcv(struct ip_tunnel *tunnel, struct sk_buff *skb,
 	struct pcpu_sw_netstats *tstats;
 	const struct iphdr *iph = ip_hdr(skb);
 	int err;
+	// Mason Yu	
+#ifdef CONFIG_RTK_IPTUNNEL_STATES	
+	const unsigned char *dest = skb->data;	
+#endif
 
 #ifdef CONFIG_NET_IPGRE_BROADCAST
 	if (ipv4_is_multicast(iph->daddr)) {
@@ -467,10 +471,23 @@ int ip_tunnel_rcv(struct ip_tunnel *tunnel, struct sk_buff *skb,
 
 	tstats = this_cpu_ptr(tunnel->dev->tstats);
 	u64_stats_update_begin(&tstats->syncp);
-	tstats->rx_packets++;
+	tstats->rx_packets++;	
 	tstats->rx_bytes += skb->len;
+#ifdef CONFIG_RTK_IPTUNNEL_STATES
+	if (is_broadcast_ether_addr(dest)) {
+		tstats->rx_broadcast_packets++;
+		//printk("This is a broaccast Packet, rx_broadcast_packets=%llu\n", tstats->rx_broadcast_packets);
+	}
+	if (is_unicast_ether_addr(dest)) {
+		tstats->rx_unicast_packets++;
+		//printk("This is a  unicast Packet, rx_unicast_packets=%llu\n", tstats->rx_unicast_packets);
+	}
+	if (is_multicast_ether_addr(dest)) {
+		tstats->rx_multicast_packets++;
+		//printk("This is a multicast Packet, rx_multicast_packets=%llu\n", tstats->rx_multicast_packets);
+	}
+#endif
 	u64_stats_update_end(&tstats->syncp);
-
 	skb_scrub_packet(skb, !net_eq(tunnel->net, dev_net(tunnel->dev)));
 
 	if (tunnel->dev->type == ARPHRD_ETHER) {
@@ -648,6 +665,10 @@ void ip_tunnel_xmit(struct sk_buff *skb, struct net_device *dev,
 	int err;
 	bool connected;
 
+#ifdef CONFIG_RTK_IPTUNNEL_STATES		
+	const unsigned char *dest = skb->data+4;
+#endif
+	
 	inner_iph = (const struct iphdr *)skb_inner_network_header(skb);
 	connected = (tunnel->parms.iph.daddr != 0);
 
@@ -785,7 +806,11 @@ void ip_tunnel_xmit(struct sk_buff *skb, struct net_device *dev,
 
 	err = iptunnel_xmit(skb->sk, rt, skb, fl4.saddr, fl4.daddr, protocol,
 			    tos, ttl, df, !net_eq(tunnel->net, dev_net(dev)));
+#ifdef CONFIG_RTK_IPTUNNEL_STATES
+	iptunnel_xmit_stats2(err, &dev->stats, dev->tstats, dest);
+#else
 	iptunnel_xmit_stats(err, &dev->stats, dev->tstats);
+#endif
 
 	return;
 

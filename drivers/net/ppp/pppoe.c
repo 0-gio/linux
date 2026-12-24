@@ -92,7 +92,7 @@
 static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb);
 
 static const struct proto_ops pppoe_ops;
-static const struct ppp_channel_ops pppoe_chan_ops;
+/*static const*/ struct ppp_channel_ops pppoe_chan_ops;
 
 /* per-net private data for this module */
 static int pppoe_net_id __read_mostly;
@@ -408,6 +408,81 @@ abort_kfree:
 	return NET_RX_DROP;
 }
 
+
+#ifdef CONFIG_RTK_FASTPATH
+extern int ppp_fastpath(struct ppp_channel *chan, struct sk_buff *skb);
+
+static struct pppox_sock *__get_item_without_ifindex(struct pppoe_net *pn, __be16 sid,
+				unsigned char *addr)
+{
+	int hash = hash_item(sid, addr);
+	struct pppox_sock *ret;
+
+	ret = pn->hash_table[hash];
+	while (ret) {
+		if (cmp_addr(&ret->pppoe_pa, sid, addr) )
+			return ret;
+
+		ret = ret->next;
+	}
+
+	return NULL;
+}
+
+static inline struct pppox_sock *get_item_without_ifindex(struct pppoe_net *pn, __be16 sid,
+					unsigned char *addr)
+{
+	struct pppox_sock *po;
+
+	read_lock_bh(&pn->hash_lock);
+	po = __get_item_without_ifindex(pn, sid, addr );	
+	if (po)
+		sock_hold(sk_pppox(po));
+	read_unlock_bh(&pn->hash_lock);
+
+	return po;
+}
+
+int pppoe_fastpath(struct sk_buff *skb)
+{
+	//struct pppoe_hdr *ph = (struct pppoe_hdr *) skb->nh.raw;
+	struct pppoe_hdr *ph;
+	struct pppox_sock *po;
+	struct sock *sk ;
+	struct ppp_channel *pch;
+	int ret;
+	struct pppoe_net *pn;
+
+	ph = (struct pppoe_hdr *)skb_network_header(skb);
+#if 0
+	/*linux-2.6.19*/
+	//po = get_item(pn, (unsigned long) ph->sid, eth_hdr(skb)->h_source);
+	//if(!po) return -1;
+#else
+	pn = net_generic(&init_net, pppoe_net_id);
+	if(pn==NULL)
+	{
+		//printk( "<%s> ERROR pn==NULL after calling net_generic()\n",  __FUNCTION__ );
+		return -1;
+	}	
+	po = get_item_without_ifindex(pn, (unsigned long) ph->sid, eth_hdr(skb)->h_source);
+	if(po==NULL)
+	{
+		//printk( "<%s> FIXME call get_item_without_ifindex() done, po=%x\n",  __FUNCTION__, po );
+		return -1;
+	}
+#endif
+	sk = sk_pppox(po);
+	if (sock_owned_by_user(sk)) return -2;	
+	bh_lock_sock(sk);	
+	pch = &(po->chan);
+	ret = ppp_fastpath(pch, skb);
+	bh_unlock_sock(sk);
+	sock_put(sk);
+	return ret;
+}
+#endif
+
 /************************************************************************
  *
  * Receive wrapper called in BH context.
@@ -570,7 +645,10 @@ static int pppoe_release(struct socket *sock)
 
 	po = pppox_sk(sk);
 
-	if (sk->sk_state & (PPPOX_CONNECTED | PPPOX_BOUND | PPPOX_ZOMBIE)) {
+	// Mason Yu. spppd restart may cause NULL pointer deference
+	//if (sk->sk_state & (PPPOX_CONNECTED | PPPOX_BOUND | PPPOX_ZOMBIE)) {
+	if (po->pppoe_dev) {
+
 		dev_put(po->pppoe_dev);
 		po->pppoe_dev = NULL;
 	}
@@ -600,6 +678,9 @@ static int pppoe_release(struct socket *sock)
 	return 0;
 }
 
+#ifdef CONFIG_RTL_PPPOE_HWACC
+extern void ppp_channel_pppoe(struct ppp_channel *chan);
+#endif
 static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
 		  int sockaddr_len, int flags)
 {
@@ -685,7 +766,9 @@ static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
 				    po->pppoe_pa.remote, po->pppoe_ifindex);
 			goto err_put;
 		}
-
+#ifdef CONFIG_RTL_PPPOE_HWACC
+                ppp_channel_pppoe(&po->chan);
+#endif
 		sk->sk_state = PPPOX_CONNECTED;
 	}
 
@@ -958,7 +1041,7 @@ static int pppoe_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	return __pppoe_xmit(sk, skb);
 }
 
-static const struct ppp_channel_ops pppoe_chan_ops = {
+/*static const*/ struct ppp_channel_ops pppoe_chan_ops = {
 	.start_xmit = pppoe_xmit,
 };
 

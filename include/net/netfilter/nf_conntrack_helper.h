@@ -9,10 +9,13 @@
 
 #ifndef _NF_CONNTRACK_HELPER_H
 #define _NF_CONNTRACK_HELPER_H
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_extend.h>
 #include <net/netfilter/nf_conntrack_expect.h>
 
+extern struct proc_dir_entry proc_root;
 struct module;
 
 enum nf_ct_helper_flags {
@@ -51,6 +54,11 @@ struct nf_conntrack_helper {
 	unsigned int flags;
 	unsigned int queue_num;		/* For user-space helpers. */
 };
+
+extern struct proc_dir_entry *proc_create_data(const char *, umode_t,
+                           struct proc_dir_entry *,
+                           const struct file_operations *,
+                           void *);
 
 struct nf_conntrack_helper *__nf_conntrack_helper_find(const char *name,
 						       u16 l3num, u8 protonum);
@@ -116,4 +124,69 @@ nf_ct_helper_expectfn_find_by_symbol(const void *symbol);
 extern struct hlist_head *nf_ct_helper_hash;
 extern unsigned int nf_ct_helper_hsize;
 
+//add by ramen
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+#define ALGONOFF_INIT(PROTO)\
+static unsigned char ginitflag=0;\
+extern int alginit_##PROTO(void);\
+static unsigned char algonoff_##PROTO=0;\
+static struct proc_dir_entry* FP_Proc_algonoff_##PROTO;\
+int proc_debug_write_##PROTO(struct file *file, const char *buffer, unsigned long count,void *data)\
+{\
+	char proc_buffer[count];\
+	memset(proc_buffer, 0, sizeof(proc_buffer));\
+	if ( copy_from_user(proc_buffer, buffer, count) ) {\
+		return -EFAULT;\
+	}\
+	if(proc_buffer[0]=='1'){\
+		if(!algonoff_##PROTO)\
+		{     \
+			printk("*****Enable %s ALG function!*****\n",#PROTO);\
+			algonoff_##PROTO=1;\
+		}\
+	}\
+	else if(proc_buffer[0]=='0'){       \
+		if(algonoff_##PROTO){\
+			printk("*****Disable %s ALG function!*****\n",#PROTO);\
+			algonoff_##PROTO=0;\
+		}\
+	}\
+	else\
+		printk("Error setting!\n");\
+	return count;\
+}\
+static int proc_debug_read_##PROTO(struct seq_file* s, void* v)\
+{\
+	if(algonoff_##PROTO)\
+		seq_printf(s, "%s ALG ON!\n",#PROTO);\
+	else\
+		seq_printf(s, "%s ALG OFF!\n",#PROTO);\
+	return 0;\
+}\
+static int proc_debug_##PROTO##_single_open(struct inode *inode, struct file *file)\
+{\
+	return(single_open(file, proc_debug_read_##PROTO, NULL));\
+}\
+static ssize_t proc_debug_##PROTO##_single_write(struct file * file, const char __user * userbuf,\
+										size_t count, loff_t * off)\
+{\
+	return proc_debug_write_##PROTO(file, userbuf, count, off);\
+}\
+static struct file_operations proc_debug_##PROTO##_fops = {\
+	.open           = proc_debug_##PROTO##_single_open,\
+	.write          = proc_debug_##PROTO##_single_write,\
+	.read           = seq_read,\
+	.llseek         = seq_lseek,\
+	.release        = single_release,\
+};\
+int Alg_OnOff_init_##PROTO(void)\
+{\
+	FP_Proc_algonoff_##PROTO = proc_create_data(PROCFS_NAME, 0644, &proc_root, &proc_debug_##PROTO##_fops, NULL);\
+	if (!FP_Proc_algonoff_##PROTO) {\
+		return -ENOMEM;\
+	}\
+	ginitflag=1;\
+	return 0;\
+}
+#endif
 #endif /*_NF_CONNTRACK_HELPER_H*/

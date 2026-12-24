@@ -33,6 +33,9 @@
 #include <linux/netdev_features.h>
 #include <linux/sched.h>
 #include <net/flow_keys.h>
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+#include <linux/imq.h>
+#endif
 
 /* A. Checksumming of received packets by device.
  *
@@ -202,6 +205,15 @@ struct skb_frag_struct {
 	__u16 page_offset;
 	__u16 size;
 #endif
+};
+
+/*linux-2.6.19*/
+enum src_port_t {
+	IF_DEFAULT  = 0,
+	IF_ETH      = 0x1001,
+	IF_ATM      = 0x1002,
+	IF_WLAN     = 0x1003,
+	IF_SWITCH = 0x1004
 };
 
 static inline unsigned int skb_frag_size(const skb_frag_t *frag)
@@ -455,7 +467,6 @@ static inline u32 skb_mstamp_us_delta(const struct skb_mstamp *t1,
  *	@priority: Packet queueing priority
  *	@ignore_df: allow local fragmentation
  *	@cloned: Head may be cloned (check refcnt to be sure)
- *	@ip_summed: Driver fed us an IP checksum
  *	@nohdr: Payload reference only, must not modify header
  *	@nfctinfo: Relationship of this skb to the connection
  *	@pkt_type: Packet class
@@ -523,6 +534,9 @@ struct sk_buff {
 	 * first. This is owned by whoever has the skb queued ATM.
 	 */
 	char			cb[48] __aligned(8);
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	void            *cb_next;
+#endif
 
 	unsigned long		_skb_refdst;
 	void			(*destructor)(struct sk_buff *skb);
@@ -531,6 +545,9 @@ struct sk_buff {
 #endif
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	struct nf_conntrack	*nfct;
+#endif
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	struct nf_queue_entry   *nf_queue_entry;
 #endif
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 	struct nf_bridge_info	*nf_bridge;
@@ -598,6 +615,9 @@ struct sk_buff {
 	__u8			ipvs_property:1;
 	__u8			inner_protocol_type:1;
 	/* 4 or 6 bit hole */
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	__u8            imq_flags:IMQ_F_BITS;
+#endif
 
 #ifdef CONFIG_NET_SCHED
 	__u16			tc_index;	/* traffic control index */
@@ -644,6 +664,45 @@ struct sk_buff {
 	__u16			network_header;
 	__u16			mac_header;
 
+/*linux-2.6.19*/
+#ifdef CONFIG_PPPOE_PROXY
+	__u32 			fw_mark;
+#endif
+#ifdef CONFIG_PPPOE_PROXY_FASTPATH
+	int				islanPPP;
+#endif
+	int				isVlanPack;
+#ifdef CONFIG_PPPOE_PROXY
+	char			source_port;
+#endif
+	char			fastbr;
+	char			*switch_port;		/* Mason Yu. Switch Port Name for QOS */
+#ifdef CONFIG_NEW_PORTMAPPING
+	uint16_t		fgroup;
+#endif
+	enum src_port_t 	src_port;      		/* hrchen, for dev alloc skb number control */
+	__u32			vlan_member;		/* Kaohj, port-based vlan membership for this packet */
+	__u32			vlan_passthrough; 	/*tylo, vlan pass-through*/
+	struct net_device	*from_dev;		/* Device we arrived on */
+	__u32			pvid;			/* port vlan index */
+	
+	unsigned char ppphdr[20];
+	unsigned int fcpu;
+	unsigned int *pptx;
+#if defined(CONFIG_RTL_ETH_PRIV_SKB_ADV)
+	void			(*prealloc_cb)(struct sk_buff *, unsigned);
+	void			*prealloc_next;
+	unsigned int	prealloc_flags;
+#endif//end of CONFIG_RTL_ETH_PRIV_SKB_ADV
+
+#if defined( CONFIG_RTL_HARDWARE_MULTICAST) || defined(CONFIG_RTL865X_LANPORT_RESTRICTION)|| defined(CONFIG_RTL_UNKN_UNICAST_STORM_CONTROL) || defined(CONFIG_DSL_VTUO) || defined(CONFIG_REMOTE_ADSL_PHY)
+	__u16			srcPort;
+	__u16			srcVlanId:12;
+#endif
+
+	__u32			mdscp;
+	__u8			mimqflags;
+	
 	/* private: */
 	__u32			headers_end[0];
 	/* public: */
@@ -765,6 +824,11 @@ void skb_tx_error(struct sk_buff *skb);
 void consume_skb(struct sk_buff *skb);
 void  __kfree_skb(struct sk_buff *skb);
 extern struct kmem_cache *skbuff_head_cache;
+
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+int skb_save_cb(struct sk_buff *skb);
+int skb_restore_cb(struct sk_buff *skb);
+#endif
 
 void kfree_skb_partial(struct sk_buff *skb, bool head_stolen);
 bool skb_try_coalesce(struct sk_buff *to, struct sk_buff *from,
@@ -2023,7 +2087,8 @@ static inline int pskb_network_may_pull(struct sk_buff *skb, unsigned int len)
  * NET_IP_ALIGN(2) + ethernet_header(14) + IP_header(20/40) + ports(8)
  */
 #ifndef NET_SKB_PAD
-#define NET_SKB_PAD	max(32, L1_CACHE_BYTES)
+//#define NET_SKB_PAD	max(32, L1_CACHE_BYTES)
+#define NET_SKB_PAD	128
 #endif
 
 int ___pskb_trim(struct sk_buff *skb, unsigned int len);
@@ -3122,6 +3187,10 @@ static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src,
 	nf_conntrack_get(src->nfct);
 	if (copy)
 		dst->nfctinfo = src->nfctinfo;
+#endif
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	dst->imq_flags = src->imq_flags;
+	dst->nf_queue_entry = src->nf_queue_entry;
 #endif
 #if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 	dst->nf_bridge  = src->nf_bridge;

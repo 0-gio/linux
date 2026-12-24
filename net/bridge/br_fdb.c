@@ -26,6 +26,8 @@
 #include <linux/if_vlan.h>
 #include "br_private.h"
 
+#include <net/rtl/rtl867x_hwnat_api.h>
+#include <net/rtl/rtl865x_fdb_api.h>
 static struct kmem_cache *br_fdb_cache __read_mostly;
 static struct net_bridge_fdb_entry *fdb_find(struct hlist_head *head,
 					     const unsigned char *addr,
@@ -132,6 +134,21 @@ static void fdb_del_hw(struct net_bridge *br, const unsigned char *addr)
 
 static void fdb_delete(struct net_bridge *br, struct net_bridge_fdb_entry *f)
 {
+#ifdef CONFIG_RTK_FASTBRIDGE
+        brgScDelete(f->addr.addr);
+#endif
+
+	#if !defined(CONFIG_RTL_SW_FDB_LEARNING)
+	#if defined(CONFIG_RTL_8676HWNAT) && defined(CONFIG_RTL_MULTI_LAN_DEV)	
+	#if defined(CONFIG_RTL8676_Dynamic_ACL) && defined(CONFIG_RTL_FLOW_BASE_HWNAT)
+	if(rtl8676_del_L2Unicast_hwacc_agingout_mac(f->addr.addr)!=SUCCESS)
+	{
+		printk("[WARNING] del L2 unicast mac(%pM) failed! @ %s %d\n",f->addr.addr,__func__,__LINE__);
+	}
+	#endif		
+	#endif
+	#endif
+
 	if (f->is_static)
 		fdb_del_hw(br, f->addr.addr);
 
@@ -283,8 +300,28 @@ void br_fdb_cleanup(unsigned long _data)
 			if (f->is_static)
 				continue;
 			this_timer = f->updated + delay;
-			if (time_before_eq(this_timer, jiffies))
+			if (time_before_eq(this_timer, jiffies)) {
+#ifdef CONFIG_RTK_FASTBRIDGE
+                                unsigned long tick;
+
+                                if (brgScFind(f->dst->dev, f->addr.addr, &tick))
+                                {
+                                        f->updated = tick;
+                                        continue;
+                                }
+#endif
+				/* Step2. check hw L2 fastpath (switch unicast-leaky or l2-hwacc ==> when multi-lan) */
+				#if !defined(CONFIG_RTL_SW_FDB_LEARNING)
+				#if defined(CONFIG_RTL_8676HWNAT) && defined(CONFIG_RTL_MULTI_LAN_DEV) && !defined(CONFIG_RTL_HW_PURE_SWITCH) && defined(CONFIG_RTL_FLOW_BASE_HWNAT) 
+				if(rtl8676_fdb_query(f->addr.addr))
+				{
+					f->updated = jiffies;
+					continue;
+				}
+				#endif
+				#endif
 				fdb_delete(br, f);
+			}
 			else if (time_before(this_timer, next_timer))
 				next_timer = this_timer;
 		}
@@ -306,6 +343,12 @@ void br_fdb_flush(struct net_bridge *br)
 		hlist_for_each_entry_safe(f, n, &br->hash[i], hlist) {
 			if (!f->is_static)
 				fdb_delete(br, f);
+			#ifdef CONFIG_RTL_IGMP_SNOOPING
+			else {				
+				rtl_igmpsnoop_br_flush_hook(br, f, fdb_delete);
+			}
+			#endif
+			
 		}
 	}
 	spin_unlock_bh(&br->hash_lock);
@@ -438,6 +481,21 @@ int br_fdb_fillbuf(struct net_bridge *br, void *buf,
 	return num;
 }
 
+#ifdef CONFIG_RTL_A4_STA_SUPPORT
+struct net_bridge_fdb_entry *fdb_find_for_driver(struct net_bridge *br, const unsigned char *addr)
+{    
+	struct net_bridge_fdb_entry *fdb;
+	struct hlist_head *head = &br->hash[br_mac_hash(addr,0)];
+
+	hlist_for_each_entry_rcu(fdb, head, hlist) {
+		if (ether_addr_equal(fdb->addr.addr, addr)) {
+			return fdb;
+        }
+	}
+	return NULL;
+}
+#endif
+
 static struct net_bridge_fdb_entry *fdb_find(struct hlist_head *head,
 					     const unsigned char *addr,
 					     __u16 vid)
@@ -483,6 +541,18 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 		fdb->added_by_user = 0;
 		fdb->updated = fdb->used = jiffies;
 		hlist_add_head_rcu(&fdb->hlist, head);
+		
+		#ifdef CONFIG_RTL_IGMP_SNOOPING
+		do {
+			int i3;
+			fdb->group_src = 0;
+			fdb->igmpFlag=0;
+			for(i3=0 ; i3<FDB_IGMP_EXT_NUM ;i3++){
+				fdb->igmp_fdb_arr[i3].valid = 0;
+				fdb->portUsedNum[i3] = 0;		
+			}
+		} while (0);
+		#endif
 	}
 	return fdb;
 }
@@ -558,6 +628,9 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		} else {
 			/* fastpath: update of existing entry */
 			if (unlikely(source != fdb->dst)) {
+#if defined(CONFIG_RTL_LAYERED_DRIVER) && defined(CONFIG_RTL_LAYERED_DRIVER_L2) && defined(CONFIG_RTL_FLOW_BASE_HWNAT)
+				rtl8676_update_L2_check(fdb->dst, source, source->dev->name, addr);
+#endif	
 				fdb->dst = source;
 				fdb_modified = true;
 			}

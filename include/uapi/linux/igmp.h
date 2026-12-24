@@ -86,6 +86,7 @@ struct igmpv3_query {
 #define IGMP_PIM			0x14	/* PIM routing */
 #define IGMP_TRACE			0x15
 #define IGMPV2_HOST_MEMBERSHIP_REPORT	0x16	/* V2 version of 0x12 */
+#define	IGMP_HOST_NEW_MEMBERSHIP_REPORT	IGMPV2_HOST_MEMBERSHIP_REPORT /*patch from linux 2.4*/ /*linux-2.6.19*/
 #define IGMP_HOST_LEAVE_MESSAGE 	0x17
 #define IGMPV3_HOST_MEMBERSHIP_REPORT	0x22	/* V3 version of 0x12 */
 

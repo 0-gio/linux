@@ -1816,6 +1816,7 @@ int tc_classify_compat(struct sk_buff *skb, const struct tcf_proto *tp,
 		if (tp->protocol != protocol &&
 		    tp->protocol != htons(ETH_P_ALL))
 			continue;
+
 		err = tp->classify(skb, tp, res);
 
 		if (err >= 0) {

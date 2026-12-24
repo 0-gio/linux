@@ -34,6 +34,10 @@
 #endif
 #endif
 
+#ifdef CONFIG_IRQ_VEC
+#define MIPS_VEC_IRQ_BASE (MIPS_CPU_IRQ_BASE+8)
+#endif
+
 #endif /* CONFIG_IRQ_CPU */
 
 #endif /* __ASM_MACH_GENERIC_IRQ_H */

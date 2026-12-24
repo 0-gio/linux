@@ -558,6 +558,10 @@ struct ip_vs_conn {
 	__u8			pe_data_len;
 
 	struct rcu_head		rcu_head;
+#ifdef CONFIG_RTL_HARDWARE_NAT
+/*2007-12-19*/
+	__u32               hw_acc; /* 1: hardware acceleration, 0: software only */
+#endif
 };
 
 /* To save some memory in conn table when name space is disabled. */

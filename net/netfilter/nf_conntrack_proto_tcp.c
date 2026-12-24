@@ -436,6 +436,8 @@ static void tcp_options(const struct sk_buff *skb,
 	}
 }
 
+#ifdef CONFIG_RTL8672
+#if !defined(CONFIG_RTK_FASTPATH) && !defined(CONFIG_RTL_HARDWARE_NAT)
 static void tcp_sack(const struct sk_buff *skb, unsigned int dataoff,
                      const struct tcphdr *tcph, __u32 *sack)
 {
@@ -732,6 +734,8 @@ static bool tcp_in_window(const struct nf_conn *ct,
 
 	return res;
 }
+#endif
+#endif
 
 /* table of valid flag combinations - PUSH, ECE and CWR are always valid */
 static const u8 tcp_valid_flags[(TCPHDR_FIN|TCPHDR_SYN|TCPHDR_RST|TCPHDR_ACK|
@@ -1004,11 +1008,15 @@ static int tcp_packet(struct nf_conn *ct,
 		break;
 	}
 
+#if defined(CONFIG_RTL8672)
+	#if !defined(CONFIG_RTK_FASTPATH) && !defined(CONFIG_RTL_HARDWARE_NAT)
 	if (!tcp_in_window(ct, &ct->proto.tcp, dir, index,
 			   skb, dataoff, th, pf)) {
 		spin_unlock_bh(&ct->lock);
 		return -NF_ACCEPT;
 	}
+	#endif
+#endif
      in_window:
 	/* From now on we have got in-window packets */
 	ct->proto.tcp.last_index = index;

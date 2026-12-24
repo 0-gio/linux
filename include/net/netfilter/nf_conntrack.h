@@ -71,6 +71,10 @@ struct nf_conn_help {
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
 
+#if defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL8676_Dynamic_ACL) && defined(CONFIG_RTL_LAYERED_DRIVER) && defined(CONFIG_RTL_LAYERED_DRIVER_L2)
+#define SIP_LIMIT_CHECK
+#endif
+
 struct nf_conn {
 	/* Usage count in here is 1 for hash table/destruct timer, 1 per skb,
 	 * plus 1 for any connection(s) we are `master' for
@@ -106,7 +110,10 @@ struct nf_conn {
 	u_int32_t secmark;
 #endif
 
-	/* Extensions */
+#ifdef CONFIG_RTL_ADV_FAST_PATH
+	u_int32_t qosmark;
+#endif 
+
 	struct nf_ct_ext *ext;
 #ifdef CONFIG_NET_NS
 	struct net *ct_net;
@@ -114,6 +121,13 @@ struct nf_conn {
 
 	/* Storage reserved for other modules, must be the last member */
 	union nf_conntrack_proto proto;
+#ifdef SIP_LIMIT_CHECK
+    __u8 stream_num;
+#endif	
+#if defined(CONFIG_RTK_FASTPATH)
+	u_int32_t m_1p; //asign form skb->mark	
+#endif
+
 };
 
 static inline struct nf_conn *

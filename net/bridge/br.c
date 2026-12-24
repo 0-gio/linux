@@ -146,7 +146,13 @@ static const struct stp_proto br_stp_proto = {
 static int __init br_init(void)
 {
 	int err;
-
+	#ifdef CONFIG_RTL_IGMP_SNOOPING
+	do {
+		extern int rtl_igmpsnoop_init(void);
+		rtl_igmpsnoop_init();
+	} while (0);
+	#endif 
+	
 	err = stp_proto_register(&br_stp_proto);
 	if (err < 0) {
 		pr_err("bridge: can't register sap for STP\n");

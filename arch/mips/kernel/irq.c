@@ -29,7 +29,7 @@
 int kgdb_early_setup;
 #endif
 
-static unsigned long irq_map[NR_IRQS / BITS_PER_LONG];
+static DECLARE_BITMAP(irq_map, NR_IRQS);
 
 int allocate_irqno(void)
 {
@@ -91,6 +91,9 @@ asmlinkage void spurious_interrupt(void)
 
 void __init init_IRQ(void)
 {
+#ifdef CONFIG_RTK_RLX
+	extern void bsp_irq_init(void);
+#endif
 	int i;
 
 #ifdef CONFIG_KGDB
@@ -100,8 +103,11 @@ void __init init_IRQ(void)
 
 	for (i = 0; i < NR_IRQS; i++)
 		irq_set_noprobe(i);
-
-	arch_init_irq();
+#ifdef CONFIG_RTK_RLX
+	bsp_irq_init();
+#else
+	plat_irq_init();
+#endif
 
 #ifdef CONFIG_KGDB
 	if (!kgdb_early_setup)

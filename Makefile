@@ -248,13 +248,15 @@ SUBARCH := $(shell uname -m | sed -e s/i.86/x86/ -e s/x86_64/x86/ \
 # "make" in the configured kernel build directory always uses that.
 # Default value for CROSS_COMPILE is not to prefix executables
 # Note: Some architectures assign CROSS_COMPILE in their arch/*/Makefile
-ARCH		?= $(SUBARCH)
+VAR_ARCH	?= mips
+ARCH		?= $(VAR_ARCH)
 CROSS_COMPILE	?= $(CONFIG_CROSS_COMPILE:"%"=%)
 
 # Architecture as present in compile.h
-UTS_MACHINE 	:= $(ARCH)
-SRCARCH 	:= $(ARCH)
+UTS_MACHINE	:= $(ARCH)
+SRCARCH		:= $(ARCH)
 
+export KBUILD_BUILDHOST := $(SUBARCH)
 # Additional ARCH settings for x86
 ifeq ($(ARCH),i386)
         SRCARCH := x86
@@ -396,6 +398,7 @@ LINUXINCLUDE    := \
 		-Iinclude \
 		$(USERINCLUDE)
 
+LINUXINCLUDE += -include $(ROOTDIR)/autoconf.h
 KBUILD_CPPFLAGS := -D__KERNEL__
 
 KBUILD_CFLAGS   := -Wall -Wundef -Wstrict-prototypes -Wno-trigraphs \
@@ -556,10 +559,15 @@ scripts: scripts_basic include/config/auto.conf include/config/tristate.conf \
 
 # Objects we will link into vmlinux / subdirs we need to visit
 init-y		:= init/
-drivers-y	:= drivers/ sound/ firmware/
+drivers-y	:= drivers/ sound/ firmware/ realtek/
 net-y		:= net/
 libs-y		:= lib/
 core-y		:= usr/
+
+ifeq ($(CONFIG_RTK_VOIP),y)
+drivers-$(CONFIG_RTK_VOIP)      += rtk_voip/
+endif
+
 endif # KBUILD_EXTMOD
 
 ifeq ($(dot-config),1)
@@ -896,8 +904,8 @@ libs-y		:= $(libs-y1) $(libs-y2)
 
 # Externally visible symbols (used by link-vmlinux.sh)
 export KBUILD_VMLINUX_INIT := $(head-y) $(init-y)
-export KBUILD_VMLINUX_MAIN := $(core-y) $(libs-y) $(drivers-y) $(net-y)
-export KBUILD_LDS          := arch/$(SRCARCH)/kernel/vmlinux.lds
+export KBUILD_VMLINUX_MAIN := $(core-y) $(libs-y) $(net-y) $(drivers-y)
+export KBUILD_LDS          := arch/$(SRCARCH)/bsp/vmlinux.lds
 export LDFLAGS_vmlinux
 # used by scripts/pacmage/Makefile
 export KBUILD_ALLDIRS := $(sort $(filter-out arch/%,$(vmlinux-alldirs)) arch Documentation include samples scripts tools virt)
@@ -1149,12 +1157,6 @@ else # CONFIG_MODULES
 # ---------------------------------------------------------------------------
 
 modules modules_install: FORCE
-	@echo >&2
-	@echo >&2 "The present kernel configuration has modules disabled."
-	@echo >&2 "Type 'make config' and enable loadable module support."
-	@echo >&2 "Then build a kernel with module support enabled."
-	@echo >&2
-	@exit 1
 
 endif # CONFIG_MODULES
 
@@ -1488,6 +1490,44 @@ kernelrelease:
 
 kernelversion:
 	@echo $(KERNELVERSION)
+
+# Realtek targets
+vmimg:
+ifdef CONFIG_MTD_NAND 
+	./mkrom_lzma.sh 
+ifdef CONFIG_LUNA_FIRMWARE_UPGRADE_SUPPORT
+ifdef CONFIG_USER_CMD_SERVER
+	./gen_fwu_img_gfast.sh
+else
+	./gen_fwu_img.sh
+endif
+endif
+else
+	./mkrom.sh CONFIG_BOOT_SIZE+0xE0000 
+endif
+#ifdef CONFIG_RTL8685
+#ifdef CONFIG_IMAGE_HEADER_CHECK
+#	./mkrom_8685_nand.sh CONFIG_BOOT_SIZE
+#else
+#	./mkrom_8685.sh CONFIG_BOOT_SIZE+0x20000
+#endif #CONFIG_IMAGE_HEADER_CHECK 
+#endif #CONFIG_RTL8685
+#
+#ifdef CONFIG_RTL8685S
+#ifdef CONFIG_IMAGE_HEADER_CHECK
+#	./mkrom_8685s_nand.sh CONFIG_BOOT_SIZE
+#else
+#	./mkrom_8685s.sh CONFIG_BOOT_SIZE+0x20000
+#endif #CONFIG_IMAGE_HEADER_CHECK
+#endif #CONFIG_RTL8685S
+#
+#ifdef CONFIG_RTL8685SB
+#ifdef CONFIG_IMAGE_HEADER_CHECK
+#	./mkrom_8685s_nand.sh CONFIG_BOOT_SIZE
+#else
+#	./mkrom_8685s.sh CONFIG_BOOT_SIZE+0x20000
+#endif #CONFIG_IMAGE_HEADER_CHECK
+#endif #CONFIG_RTL8685SB
 
 image_name:
 	@echo $(KBUILD_IMAGE)

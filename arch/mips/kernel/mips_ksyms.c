@@ -38,7 +38,9 @@ extern long __strnlen_user_asm(const char *s);
 /*
  * Core architecture code
  */
+#ifdef CONFIG_CPU_HAS_FPU
 EXPORT_SYMBOL_GPL(_save_fp);
+#endif
 #ifdef CONFIG_CPU_HAS_MSA
 EXPORT_SYMBOL_GPL(_save_msa);
 #endif

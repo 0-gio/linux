@@ -34,6 +34,13 @@
 #include <net/netfilter/ipv6/nf_defrag_ipv6.h>
 #include <net/netfilter/nf_log.h>
 
+#ifdef CONFIG_RTK_FASTPATH
+#include "../../../realtek/fastpath/ipv4/fastpath_core.h"
+#ifdef CONFIG_IPV6
+#include "../../../realtek/fastpath/ipv6/ip6_fastpath_core.h"
+#endif
+#endif
+
 static bool ipv6_pkt_to_tuple(const struct sk_buff *skb, unsigned int nhoff,
 			      struct nf_conntrack_tuple *tuple)
 {
@@ -165,6 +172,39 @@ static unsigned int ipv6_confirm(const struct nf_hook_ops *ops,
 		}
 	}
 out:
+
+#if defined(CONFIG_RTK_FASTPATH)
+	if (ct && nf_ct_l3num(ct)==PF_INET6)
+	{
+		enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
+		/*	test_bit(IPS_SEEN_REPLY_BIT, &ct->status)	: this nf_conntrack has to be replied before (IPS_SEEN_REPLY_BIT is set at nf_conntrack_in() @ IP_PREROUTING)
+			dir == IP_CT_DIR_REPLY					 : because the reply packet reaches ipv4_confirm() @ IP_POSTROUTING
+												   , it means that the reply packet pass ipfilter/macfilter check @ IP_FORWARD	*/
+		if(test_bit(IPS_SEEN_REPLY_BIT, &ct->status) && dir == IP_CT_DIR_REPLY 
+		&& !test_bit(IPS_FASTPATH_FIREWALL_BIT, &ct->status))		
+			set_bit(IPS_FASTPATH_FIREWALL_BIT, &ct->status);
+		
+		ct->m_1p=skb->mark; 	
+		/*	when enable dynamic acl, we handle ip_conntrack only when the current skb is upstream (to retrieve skb->dst for policy route) */
+		if (test_bit(IPS_FASTPATH_FIREWALL_BIT, &ct->status)		
+			&&	( ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum != IPPROTO_ICMPV6)
+			&& ( (skb->from_dev && (skb->from_dev->priv_flags&(IFF_DOMAIN_ELAN|IFF_DOMAIN_WLAN))) ||
+				(skb->dev && (skb->dev->priv_flags&IFF_DOMAIN_WAN)))
+			)
+		{	
+			if(!test_bit(IPS_FASTPATH_DONE_BIT, &ct->status) && Ip6_FastPath_Enabled())
+			{
+				int ret;
+				ret = fastpath_addRoutedIp6NaptConnection(skb, ct, &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
+												&ct->tuplehash[IP_CT_DIR_REPLY].tuple,1);
+				if(ret==LR_SUCCESS) {
+					set_bit(IPS_FASTPATH_DONE_BIT, &ct->status);
+				}
+			}
+		}
+	}
+#endif
+
 	/* We've seen it coming out the other side: confirm it */
 	return nf_conntrack_confirm(skb);
 }

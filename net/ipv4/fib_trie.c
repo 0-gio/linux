@@ -81,6 +81,15 @@
 #include <net/ip_fib.h>
 #include "fib_lookup.h"
 
+#if defined(CONFIG_RTK_FASTPATH)
+#include "../../realtek/fastpath/ipv4/fastpath_core.h"
+#endif
+
+#if defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL_LAYERED_DRIVER_L3) && defined(CONFIG_RTL_FLOW_BASE_HWNAT) && !defined(CONFIG_RTL_FLOW_BASE_HWNAT_ADVANCE)
+#include <net/rtl/rtl867x_hwnat_api.h>
+#include <net/rtl/rtl_types.h>
+#endif
+
 #define MAX_STAT_DEPTH 32
 
 #define KEYLENGTH (8*sizeof(t_key))
@@ -1194,6 +1203,12 @@ int fib_table_insert(struct fib_table *tb, struct fib_config *cfg)
 	}
 
 	l = fib_find_node(t, key);
+
+#if defined(CONFIG_RTK_FASTPATH)
+	fi->fn_key=key;
+	fi->fz_mask=mask;
+#endif
+
 	fa = NULL;
 
 	if (l) {
@@ -1219,6 +1234,18 @@ int fib_table_insert(struct fib_table *tb, struct fib_config *cfg)
 		err = -EEXIST;
 		if (cfg->fc_nlflags & NLM_F_EXCL)
 			goto out;
+
+#if defined(CONFIG_RTK_FASTPATH)
+		if (FastPath_Enabled()){
+//printk("\n=========================>mod route %x  %x  %s!!!\n",cfg->fc_dst ,inet_make     _mask(cfg->fc_dst_len),(uint8 *)fi->fib_dev->name);
+			fastpath_modifyRoute(cfg->fc_dst ? cfg->fc_dst : 0, 
+								inet_make_mask(cfg->fc_dst_len),
+								cfg->fc_gw ? cfg->fc_gw : 0, 
+								(__u8 *)fi->fib_dev->name, 
+								RT_NONE,
+								cfg->fc_type);
+		}
+#endif
 
 		/* We have 2 goals:
 		 * 1. Find exact match for type, scope, fib_info to avoid
@@ -1283,6 +1310,27 @@ int fib_table_insert(struct fib_table *tb, struct fib_config *cfg)
 		if (!(cfg->fc_nlflags & NLM_F_APPEND))
 			fa = fa_first;
 	}
+
+#if defined(CONFIG_RTK_FASTPATH)
+	if (FastPath_Enabled()) {
+		int flag=1;
+		if (0 == inet_make_mask(cfg->fc_dst_len)) {
+			//default route, maybe in a policy route table
+			if (tb->tb_id != RT_TABLE_MAIN)
+				flag = 0;
+		}
+		if (flag) {
+//printk("\n=========================>add route %x	%x	%s %d!!!\n",cfg->fc_dst ,inet_make_mask(cfg->fc_dst_len),(uint8 *)fi->fib_dev->name, cfg->fc_type);
+			fastpath_addRoute(cfg->fc_dst ? cfg->fc_dst : 0, 
+							inet_make_mask(cfg->fc_dst_len),
+							cfg->fc_gw ? cfg->fc_gw : 0, 
+							(__u8 *)fi->fib_dev->name, 
+							RT_NONE, 
+							cfg->fc_type);
+		}
+	}
+#endif
+
 	err = -ENOENT;
 	if (!(cfg->fc_nlflags & NLM_F_CREATE))
 		goto out;
@@ -1317,6 +1365,19 @@ int fib_table_insert(struct fib_table *tb, struct fib_config *cfg)
 	rt_cache_flush(cfg->fc_nlinfo.nl_net);
 	rtmsg_fib(RTM_NEWROUTE, htonl(key), new_fa, plen, tb->tb_id,
 		  &cfg->fc_nlinfo, 0);
+
+#if defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL_LAYERED_DRIVER_L3) && defined(CONFIG_RTL_FLOW_BASE_HWNAT) && !defined(CONFIG_RTL_FLOW_BASE_HWNAT_ADVANCE)
+	if(tb->tb_id == RT_TABLE_MAIN)
+	{
+		if(rtl8676_add_route(cfg->fc_oif, fi->fib_dev->name, cfg->fc_dst, inet_make_mask(cfg->fc_dst_len), cfg->fc_gw)!=SUCCESS)
+		{
+			printk("[WARNING] Add HWNAT route (in_netif:%s ip:%pI4 mask length:%d gw:%pI4) failed! @ %s %d\n"
+				,fi->fib_dev->name,&cfg->fc_dst,cfg->fc_dst_len,&cfg->fc_gw,__func__,__LINE__);
+		}
+	}
+#endif
+
+
 succeeded:
 	return 0;
 
@@ -1631,6 +1692,29 @@ int fib_table_delete(struct fib_table *tb, struct fib_config *cfg)
 		return -EINVAL;
 
 	key = key & mask;
+
+#if defined(CONFIG_RTK_FASTPATH)
+	if (FastPath_Enabled()) {
+		int flag=1;
+		if (0 == inet_make_mask(cfg->fc_dst_len)) {
+		//default route, maybe in a policy route table
+			if (tb->tb_id != RT_TABLE_MAIN)
+				flag = 0;
+		}
+		if (flag) {
+			fastpath_delRoute(cfg->fc_dst ? cfg->fc_dst : 0, inet_make_mask(cfg->fc_dst_len));
+		}
+	}
+#if defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL_LAYERED_DRIVER_L3) && defined(CONFIG_RTL_FLOW_BASE_HWNAT) && !defined(CONFIG_RTL_FLOW_BASE_HWNAT_ADVANCE)
+	if (tb->tb_id == RT_TABLE_MAIN) {
+		if(rtl8676_del_route(cfg->fc_dst, inet_make_mask(cfg->fc_dst_len)))
+		{
+			printk("[WARNING] Add HWNAT route failed! @ %s %d\n",__func__,__LINE__);
+		}
+	}
+#endif
+#endif
+
 	l = fib_find_node(t, key);
 
 	if (!l)
@@ -1707,6 +1791,10 @@ static int trie_flush_list(struct list_head *head)
 		struct fib_info *fi = fa->fa_info;
 
 		if (fi && (fi->fib_flags & RTNH_F_DEAD)) {
+
+//#if defined(CONFIG_RTK_FASTPATH)
+//			fastpath_delRoute(fi->fn_key, fi->fz_mask);
+//#endif
 			list_del_rcu(&fa->fa_list);
 			fib_release_info(fa->fa_info);
 			alias_free_mem_rcu(fa);
