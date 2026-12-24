@@ -51,6 +51,16 @@
 #include <linux/neighbour.h>
 #include <uapi/linux/netdevice.h>
 
+
+/* Do not include avm_pa.h to avoid include cycle. Since we can't determine
+ * the size here we reserve some space, including some extra space for future
+ * extensions without having to rebuild the world.
+ *
+ * avm_pa contains a BUILD_BUG_ON() in case the reserve is too small.
+ */
+#define AVM_PA_DEV_INFO_DEV_RESERVE 32
+struct avm_pa_dev_info;
+
 struct netpoll_info;
 struct device;
 struct phy_device;
@@ -547,7 +557,8 @@ struct netdev_queue {
 #endif
 } ____cacheline_aligned_in_smp;
 
-static inline int netdev_queue_numa_node_read(const struct netdev_queue *q)
+static inline int netdev_queue_numa_node_read(
+				const struct netdev_queue *q __maybe_unused)
 {
 #if defined(CONFIG_XPS) && defined(CONFIG_NUMA)
 	return q->numa_node;
@@ -556,7 +567,9 @@ static inline int netdev_queue_numa_node_read(const struct netdev_queue *q)
 #endif
 }
 
-static inline void netdev_queue_numa_node_write(struct netdev_queue *q, int node)
+static inline void netdev_queue_numa_node_write(
+				struct netdev_queue *q __maybe_unused,
+				int node __maybe_unused)
 {
 #if defined(CONFIG_XPS) && defined(CONFIG_NUMA)
 	q->numa_node = node;
@@ -1109,6 +1122,11 @@ struct net_device {
 	const struct net_device_ops *netdev_ops;
 	const struct ethtool_ops *ethtool_ops;
 
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+	void (*eth_mangle_rx)(struct net_device *dev, struct sk_buff *skb);
+	struct sk_buff *(*eth_mangle_tx)(struct net_device *dev, struct sk_buff *skb);
+#endif
+
 	/* Hardware header description */
 	const struct header_ops *header_ops;
 
@@ -1171,7 +1189,11 @@ struct net_device {
 	struct inet6_dev __rcu	*ip6_ptr;       /* IPv6 specific data */
 	void			*ax25_ptr;	/* AX.25 specific data */
 	struct wireless_dev	*ieee80211_ptr;	/* IEEE 802.11 specific data,
+
 						   assign before registering */
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+	void			*phy_ptr; /* PHY device specific data */
+#endif
 
 /*
  * Cache lines mostly used on receive path (including eth_type_trans())
@@ -1292,6 +1314,12 @@ struct net_device {
 		struct pcpu_dstats __percpu	*dstats; /* dummy stats */
 		struct pcpu_vstats __percpu	*vstats; /* veth stats */
 	};
+#ifdef CONFIG_AVM_PA
+	u8			avm_pa[AVM_PA_DEV_INFO_DEV_RESERVE];
+#define AVM_PA_DEVINFO(dev)	((struct avm_pa_dev_info *) (dev)->avm_pa)
+#else
+#define AVM_PA_DEVINFO(dev)	((struct avm_pa_dev_info *) NULL)
+#endif
 	/* GARP */
 	struct garp_port __rcu	*garp_port;
 	/* MRP */
@@ -1418,13 +1446,14 @@ extern u16 __netdev_pick_tx(struct net_device *dev, struct sk_buff *skb);
  * Net namespace inlines
  */
 static inline
-struct net *dev_net(const struct net_device *dev)
+struct net *dev_net(const struct net_device *dev __maybe_unused)
 {
 	return read_pnet(&dev->nd_net);
 }
 
 static inline
-void dev_net_set(struct net_device *dev, struct net *net)
+void dev_net_set(struct net_device *dev __maybe_unused,
+		 struct net *net __maybe_unused)
 {
 #ifdef CONFIG_NET_NS
 	release_net(dev->nd_net);
@@ -1432,7 +1461,7 @@ void dev_net_set(struct net_device *dev, struct net *net)
 #endif
 }
 
-static inline bool netdev_uses_dsa_tags(struct net_device *dev)
+static inline bool netdev_uses_dsa_tags(struct net_device *dev __maybe_unused)
 {
 #ifdef CONFIG_NET_DSA_TAG_DSA
 	if (dev->dsa_ptr != NULL)
@@ -1442,7 +1471,8 @@ static inline bool netdev_uses_dsa_tags(struct net_device *dev)
 	return 0;
 }
 
-static inline bool netdev_uses_trailer_tags(struct net_device *dev)
+static inline bool netdev_uses_trailer_tags(struct net_device *dev
+					    __maybe_unused)
 {
 #ifdef CONFIG_NET_DSA_TAG_TRAILER
 	if (dev->dsa_ptr != NULL)
@@ -1546,6 +1576,7 @@ struct packet_type {
 	bool			(*id_match)(struct packet_type *ptype,
 					    struct sock *sk);
 	void			*af_packet_priv;
+
 	struct list_head	list;
 };
 
@@ -1824,15 +1855,15 @@ struct softnet_data {
 	struct napi_struct	backlog;
 };
 
-static inline void input_queue_head_incr(struct softnet_data *sd)
+static inline void input_queue_head_incr(struct softnet_data *sd __attribute__((unused)))
 {
 #ifdef CONFIG_RPS
 	sd->input_queue_head++;
 #endif
 }
 
-static inline void input_queue_tail_incr_save(struct softnet_data *sd,
-					      unsigned int *qtail)
+static inline void input_queue_tail_incr_save(struct softnet_data *sd __attribute__((unused)),
+					      unsigned int *qtail __attribute__((unused)))
 {
 #ifdef CONFIG_RPS
 	*qtail = ++sd->input_queue_tail;
@@ -2004,7 +2035,8 @@ static inline void netdev_sent_queue(struct net_device *dev, unsigned int bytes)
 }
 
 static inline void netdev_tx_completed_queue(struct netdev_queue *dev_queue,
-					     unsigned int pkts, unsigned int bytes)
+					     unsigned int pkts __maybe_unused,
+					     unsigned int bytes)
 {
 #ifdef CONFIG_BQL
 	if (unlikely(!bytes))
@@ -2138,9 +2170,9 @@ static inline void netif_wake_subqueue(struct net_device *dev, u16 queue_index)
 extern int netif_set_xps_queue(struct net_device *dev, struct cpumask *mask,
 			       u16 index);
 #else
-static inline int netif_set_xps_queue(struct net_device *dev,
-				      struct cpumask *mask,
-				      u16 index)
+static inline int netif_set_xps_queue(struct net_device *dev __attribute__((unused)),
+				      struct cpumask *mask __attribute__((unused)),
+				      u16 index __attribute__((unused)))
 {
 	return 0;
 }
@@ -2174,8 +2206,8 @@ extern int netif_set_real_num_tx_queues(struct net_device *dev,
 extern int netif_set_real_num_rx_queues(struct net_device *dev,
 					unsigned int rxq);
 #else
-static inline int netif_set_real_num_rx_queues(struct net_device *dev,
-						unsigned int rxq)
+static inline int netif_set_real_num_rx_queues(struct net_device *dev __attribute__((unused)),
+						unsigned int rxq __attribute__((unused)))
 {
 	return 0;
 }
@@ -2256,8 +2288,17 @@ extern int		dev_hard_start_xmit(struct sk_buff *skb,
 					    struct netdev_queue *txq);
 extern int		dev_forward_skb(struct net_device *dev,
 					struct sk_buff *skb);
+/* AVM: backport from 3.15
+ *
+ * commit 1ee481fb4cf8044632fa869bafc41345afa5957b Allow modules to use is_skb_forwardable
+ */
+bool 			is_skb_forwardable(struct net_device *dev,
+					struct sk_buff *skb);
 
 extern int		netdev_budget;
+
+extern int acquire_offload_lock(struct net *net, const char *name);
+extern void release_offload_lock(int in_offload_lock);
 
 /* Called by rtnetlink.c:rtnl_unlock() */
 extern void netdev_run_todo(void);
@@ -2427,7 +2468,7 @@ enum {
 static inline u32 netif_msg_init(int debug_value, int default_msg_enable_bits)
 {
 	/* use default */
-	if (debug_value < 0 || debug_value >= (sizeof(u32) * 8))
+	if (debug_value < 0 || debug_value >= (int)(sizeof(u32) * 8))
 		return default_msg_enable_bits;
 	if (debug_value == 0)	/* no output */
 		return 0;

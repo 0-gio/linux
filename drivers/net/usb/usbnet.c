@@ -47,6 +47,8 @@
 #include <linux/kernel.h>
 #include <linux/pm_runtime.h>
 
+#include <avm/pa/avm_pa.h>
+
 #define DRIVER_VERSION		"22-Aug-2005"
 
 
@@ -336,6 +338,10 @@ void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 
 	if (skb_defer_rx_timestamp(skb))
 		return;
+
+	if (avm_pa_dev_receive(AVM_PA_DEVINFO(dev->net), skb) == AVM_PA_RX_ACCELERATED) {
+		return;
+	}
 
 	status = netif_rx (skb);
 	if (status != NET_RX_SUCCESS)
@@ -1548,6 +1554,8 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		if (status < 0)
 			goto out1;
 
+/* --- 20150335 AVM/WK: FIX from 2.6.32: we always want usb0, not eth4  ---*/
+#if 0
 		// heuristic:  "usb%d" for links we know are two-host,
 		// else "eth%d" when there's reasonable doubt.  userspace
 		// can rename the link if it knows better.
@@ -1555,12 +1563,17 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		    ((dev->driver_info->flags & FLAG_POINTTOPOINT) == 0 ||
 		     (net->dev_addr [0] & 0x02) == 0))
 			strcpy (net->name, "eth%d");
+#endif
+
 		/* WLAN devices should always be named "wlan%d" */
 		if ((dev->driver_info->flags & FLAG_WLAN) != 0)
 			strcpy(net->name, "wlan%d");
+/* --- 20160922 AVM/WK: also use usb0 for cdc_ncm device --- */
+#if 0
 		/* WWAN devices should always be named "wwan%d" */
 		if ((dev->driver_info->flags & FLAG_WWAN) != 0)
 			strcpy(net->name, "wwan%d");
+#endif
 
 		/* devices that cannot do ARP */
 		if ((dev->driver_info->flags & FLAG_NOARP) != 0)
@@ -1613,6 +1626,8 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 
 	if (dev->driver_info->flags & FLAG_LINK_INTR)
 		usbnet_link_change(dev, 0, 0);
+
+	avm_pa_dev_register(dev->net);
 
 	return 0;
 

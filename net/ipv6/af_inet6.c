@@ -941,6 +941,8 @@ static int __init inet6_init(void)
 	if (err)
 		goto sysctl_fail;
 #endif
+	ip6_input_init();
+
 out:
 	return err;
 

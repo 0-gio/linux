@@ -39,6 +39,8 @@
 #include <net/route.h>
 #include <net/xfrm.h>
 
+#include <avm/pa/avm_pa.h>
+
 static bool ip_may_fragment(const struct sk_buff *skb)
 {
 	return unlikely((ip_hdr(skb)->frag_off & htons(IP_DF)) == 0) ||
@@ -113,6 +115,8 @@ static int ip_forward_finish(struct sk_buff *skb)
 
 	if (unlikely(opt->optlen))
 		ip_forward_options(skb);
+
+	avm_pa_mark_routed(skb);
 
 	if (ip_gso_exceeds_dst_mtu(skb))
 		return ip_forward_finish_gso(skb);

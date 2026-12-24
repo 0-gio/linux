@@ -57,13 +57,22 @@ targets := initramfs_data.cpio.gz initramfs_data.cpio.bz2 initramfs_data.cpio.lz
 # do not try to update files included in initramfs
 $(deps_initramfs): ;
 
+ifeq ($(CONFIG_UBIFS_INITRD_INIT),y)
+ramfs-input += lib/ubifs-init/initrd
+
+$(obj)/../lib/ubifs-init/initrd/init: FORCE
+	@$(MAKE) -f scripts/Makefile.build obj=lib/ubifs-init lib/ubifs-init/init
+
+$(obj)/initramfs_data.cpio$(suffix_y): $(obj)/../lib/ubifs-init/initrd/init
+endif
+
 $(deps_initramfs): klibcdirs
 # We rebuild initramfs_data.cpio if:
 # 1) Any included file is newer then initramfs_data.cpio
 # 2) There are changes in which files are included (added or deleted)
 # 3) If gen_init_cpio are newer than initramfs_data.cpio
 # 4) arguments to gen_initramfs.sh changes
-$(obj)/initramfs_data.cpio$(suffix_y): $(obj)/gen_init_cpio $(deps_initramfs) klibcdirs
+$(obj)/initramfs_data.cpio$(suffix_y): $(obj)/gen_init_cpio $(deps_initramfs) klibcdirs FORCE
 	$(Q)$(initramfs) -l $(ramfs-input) > $(obj)/.initramfs_data.cpio.d
 	$(call if_changed,initfs)
 

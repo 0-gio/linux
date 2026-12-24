@@ -322,3 +322,15 @@ esac
 if [ -n "$remove_structs" ]; then
     LANG=C sed -i -e '/^\([a-zA-Z_][a-zA-Z0-9_]*\)\t.*\t\/\^struct \1;.*\$\/;"\tx$/d' $1
 fi
+
+#ifdef CONFIG_AVM_ENHANCED
+if [ "$1" != "cscope" ] ; then
+	LANG=C sed -i -e '
+		# "original" location is now drivers/net/ethernet/avm/avm_cpmac/
+		s,\(drivers\/net\/\)\(avm_cpmac\/\),\1ethernet\/avm\/\2,;
+
+		# filter out some strange files that should not appear in tags
+		/\sdrivers\/char\/avm_new\/test_event.h\s/d;
+	' $1
+fi
+#endif

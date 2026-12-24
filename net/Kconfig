@@ -23,6 +23,20 @@ menuconfig NET
 
 if NET
 
+config NET_DEV_LOAD
+	bool "Automatic load of network device modules"
+    default n
+	help
+	  When this option is set access to a not existing network device,
+	  will trigger automatic module load for the network device.
+	  For desktop systems: say Y.
+
+config ETHERNET_PACKET_MANGLE
+	bool
+	help
+	  This option can be selected by phy drivers that need to mangle
+	  packets going in or out of an ethernet device.
+
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
 	help
@@ -44,6 +58,23 @@ config COMPAT_NETLINK_MESSAGES
 	  compat-independent messages instead!
 
 menu "Networking options"
+
+source "net/avm_pa/Kconfig"
+
+config AVM_NET_SKB_INPUT_DEV
+	bool "Store input device in skb"
+	default y
+	help
+		AVM extension
+
+		Stores the lowest-level input device in skb, because iif gets overwritten as
+		the skb travels through the networking stack
+
+config NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging"
+	default n
+	help
+		Track last user of the SKBs, by looking into /proc/skbuff_last_user
 
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
@@ -337,8 +368,29 @@ source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
 source "net/nfc/Kconfig"
 
+config AVM_SKB_CACHE_SPLIT
+	bool "dedicated skbuff_head_cache for every softirq."
+	depends on AVM_ENHANCED
+	default y
+	---help---
+	  AVM extension
+
+	  softirqs use their own, dedicated skbuff_head_cache (e.g. skbuff_hc_<tasklet_func>). 
+	  This can help to track down "use after free" issues.
+
+config AVM_SK_TC_INDEX
+	bool "Store tc_index in struct sock"
+	depends on AVM_ENHANCED
+	default y
+	---help---
+	This allows application to store a tc_index in the socket via SIOCSET_TC_INDEX.
+	Skbs arriving on this socket will inherit this.
+	We need this to automatically give voice traffic better priority.
+
+	Say y
 
 endif   # if NET
+
 
 # Used by archs to tell that they support BPF_JIT
 config HAVE_BPF_JIT

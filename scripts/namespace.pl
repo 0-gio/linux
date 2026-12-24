@@ -1,4 +1,4 @@
-#!/usr/bin/perl -w
+#!/usr/bin/env perl -w
 #
 #	namespace.pl.  Mon Aug 30 2004
 #

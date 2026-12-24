@@ -2,6 +2,9 @@
 # Makefile for the Linux networking core.
 #
 
+# AVM/TKL: MERGE fixed relative include paths
+LINUXINCLUDE += -Ifusiv_src/ikanos/fusiv_include/ap_code/inc/
+
 obj-y := sock.o request_sock.o skbuff.o iovec.o datagram.o stream.o scm.o \
 	 gen_stats.o gen_estimator.o net_namespace.o secure_seq.o flow_dissector.o
 
