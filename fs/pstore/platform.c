@@ -509,6 +509,13 @@ void pstore_unregister(struct pstore_info *psi)
 }
 EXPORT_SYMBOL_GPL(pstore_unregister);
 
+ssize_t pstore_copy(enum pstore_type_id type, u64 id, void **buf)
+{
+	if (!psinfo->copy)
+		return -EOPNOTSUPP;
+	return psinfo->copy(type, id, buf, psinfo);
+}
+
 /*
  * Read all the records from the persistent store. Create
  * files in our filesystem.  Don't warn about -EEXIST errors
