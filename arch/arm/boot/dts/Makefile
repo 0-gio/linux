@@ -1,5 +1,21 @@
 ifeq ($(CONFIG_OF),y)
 
+# AVM product specific
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW227-0.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW227-1.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW227-2.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW227-3.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW229-0.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW229-1.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW230-0.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW230-1.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW232-0.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW232-1.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW235-0.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW235-1.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW236-0.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW236-1.dtb
+
 dtb-$(CONFIG_ARCH_ALPINE) += \
 	alpine-db.dtb
 dtb-$(CONFIG_MACH_ASM9260) += \
@@ -500,15 +516,58 @@ dtb-$(CONFIG_ARCH_ORION5X) += \
 dtb-$(CONFIG_ARCH_PRIMA2) += \
 	prima2-evb.dtb
 dtb-$(CONFIG_ARCH_QCOM) += \
+	qcom-ipq4019-ap.dk01.1-c1.dtb \
+	qcom-ipq4019-ap.dk01.1-c2.dtb \
+	qcom-ipq4019-ap.dk01.1-c3.dtb \
+	qcom-ipq4019-ap.dk04.1-c1.dtb \
+	qcom-ipq4019-ap.dk04.1-c2.dtb \
+	qcom-ipq4019-ap.dk04.1-c3.dtb \
+	qcom-ipq4019-ap.dk04.1-c4.dtb \
+	qcom-ipq4019-ap.dk04.1-c5.dtb \
+	qcom-ipq4019-ap.dk05.1-c1.dtb \
+	qcom-ipq4019-ap.dk06.1-c1.dtb \
+	qcom-ipq4019-ap.dk07.1-c1.dtb \
+	qcom-ipq4019-ap.dk07.1-c2.dtb \
 	qcom-apq8064-cm-qs600.dtb \
 	qcom-apq8064-ifc6410.dtb \
 	qcom-apq8074-dragonboard.dtb \
 	qcom-apq8084-ifc6540.dtb \
 	qcom-apq8084-mtp.dtb \
+	qcom-ipq8064-ap145.dtb \
+	qcom-ipq8064-v2.0-ap145.dtb \
+	qcom-ipq8064-ap145_1xx.dtb \
+	qcom-ipq8064-v2.0-ap145_1xx.dtb \
 	qcom-ipq8064-ap148.dtb \
+	qcom-ipq8064-v2.0-ap148.dtb \
+	qcom-ipq8064-v3.0-ap148.dtb \
+	qcom-ipq8064-ap148_1xx.dtb \
+	qcom-ipq8064-v2.0-ap148_1xx.dtb \
+	qcom-ipq8064-v3.0-ap148_1xx.dtb \
+	qcom-ipq8064-db149.dtb \
+	qcom-ipq8064-v2.0-db149.dtb \
+	qcom-ipq8064-v3.0-db149.dtb \
+	qcom-ipq8064-ap160.dtb \
+	qcom-ipq8064-v2.0-ap160.dtb \
+	qcom-ipq8064-v3.0-ap160.dtb \
+	qcom-ipq8064-ap160_2xx.dtb \
+	qcom-ipq8064-v2.0-ap160_2xx.dtb \
+	qcom-ipq8064-v3.0-ap160_2xx.dtb \
+	qcom-ipq8064-ap161.dtb \
+	qcom-ipq8064-v2.0-ap161.dtb \
+	qcom-ipq8064-v3.0-ap161.dtb \
+	qcom-ipq8064-ak01.dtb \
+	qcom-ipq8064-v2.0-ak01.dtb \
+	qcom-ipq8064-v3.0-ak01.dtb \
 	qcom-msm8660-surf.dtb \
 	qcom-msm8960-cdp.dtb \
-	qcom-msm8974-sony-xperia-honami.dtb
+	qcom-msm8974-sony-xperia-honami.dtb \
+	qcom-ipq807x-hk01.dtb \
+	qcom-ipq807x-hk01.c2.dtb \
+	qcom-ipq807x-hk02.dtb \
+	qcom-ipq807x-hk05.dtb \
+	qcom-ipq807x-hk06.dtb \
+	qcom-ipq807x-db.hk01.dtb \
+	qcom-ipq807x-db.hk02.dtb
 dtb-$(CONFIG_ARCH_REALVIEW) += \
 	arm-realview-pb1176.dtb
 dtb-$(CONFIG_ARCH_ROCKCHIP) += \
