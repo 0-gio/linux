@@ -25,6 +25,14 @@
 #define SLAB_CACHE_DMA		0x00004000UL	/* Use GFP_DMA memory */
 #define SLAB_STORE_USER		0x00010000UL	/* DEBUG: Store the last owner for bug hunting */
 #define SLAB_PANIC		0x00040000UL	/* Panic if kmem_cache_create() fails */
+
+#if defined(CONFIG_DEBUG_SLAB_AVM_LITE)
+#define SLAB_STORE_USER_AND_TIME		0x00020000UL	/* DEBUG_SLAB_AVM_LITE: Store the last owner for oom-analyzing */
+
+#if defined(CONFIG_DEBUG_SLAB)
+#error conflict DEBUG_SLAB versus DEBUG_SLAB_AVM_LITE
+#endif
+#endif/*--- #if defined(CONFIG_DEBUG_SLAB_AVM_LITE) ---*/
 /*
  * SLAB_DESTROY_BY_RCU - **WARNING** READ THIS!
  *
@@ -435,12 +443,14 @@ static inline void *kcalloc(size_t n, size_t size, gfp_t flags)
  * if available. Equivalent to kmalloc() in the non-NUMA single-node
  * case.
  */
-static inline void *kmalloc_node(size_t size, gfp_t flags, int node)
+static inline void *kmalloc_node(size_t size, gfp_t flags,
+				 int node __maybe_unused)
 {
 	return kmalloc(size, flags);
 }
 
-static inline void *__kmalloc_node(size_t size, gfp_t flags, int node)
+static inline void *__kmalloc_node(size_t size, gfp_t flags,
+				   int node __maybe_unused)
 {
 	return __kmalloc(size, flags);
 }
@@ -448,7 +458,7 @@ static inline void *__kmalloc_node(size_t size, gfp_t flags, int node)
 void *kmem_cache_alloc(struct kmem_cache *, gfp_t);
 
 static inline void *kmem_cache_alloc_node(struct kmem_cache *cachep,
-					gfp_t flags, int node)
+					  gfp_t flags, int node __maybe_unused)
 {
 	return kmem_cache_alloc(cachep, flags);
 }
