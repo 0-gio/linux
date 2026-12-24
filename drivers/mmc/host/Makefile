@@ -39,3 +39,6 @@ obj-$(CONFIG_GPIOMMC)		+= gpiommc.o
 ifeq ($(CONFIG_CB710_DEBUG),y)
 	CFLAGS-cb710-mmc	+= -DDEBUG
 endif
+
+-include $(srctree)/drivers/mmc/host/Makefile.ifx
+

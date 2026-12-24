@@ -46,3 +46,5 @@ obj-$(CONFIG_SPI_TLE62X0)	+= tle62x0.o
 
 # SPI slave drivers (protocol for that link)
 # 	... add above this line ...
+
+-include $(srctree)/drivers/spi/Makefile.ifx

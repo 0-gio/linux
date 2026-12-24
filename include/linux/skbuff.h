@@ -47,7 +47,7 @@
 	SKB_WITH_OVERHEAD((PAGE_SIZE << (ORDER)) - (X))
 #define SKB_MAX_HEAD(X)		(SKB_MAX_ORDER((X), 0))
 #define SKB_MAX_ALLOC		(SKB_MAX_ORDER(0, 2))
-
+#define NFMARK_SHIFT_MASK 0x0000000f
 /* A. Checksumming of received packets by device.
  *
  *	NONE: device failed to checksum this packet.
@@ -1389,7 +1389,11 @@ static inline int skb_network_offset(const struct sk_buff *skb)
  * and wireless, but only for new allocations
  */
 #ifndef NET_SKB_PAD
+#if defined (CONFIG_AR9) || defined (CONFIG_VR9) || defined (CONFIG_HN1) || defined(CONFIG_AR10)
+#define NET_SKB_PAD     64
+#else
 #define NET_SKB_PAD	32
+#endif
 #endif
 
 #ifndef NET_SKB_PAD_ALLOC
@@ -1808,6 +1812,8 @@ extern int	       skb_shift(struct sk_buff *tgt, struct sk_buff *skb,
 				 int shiftlen);
 
 extern struct sk_buff *skb_segment(struct sk_buff *skb, int features);
+
+extern int skb_mark_priority(struct sk_buff *skb);
 
 static inline void *skb_header_pointer(const struct sk_buff *skb, int offset,
 				       int len, void *buffer)

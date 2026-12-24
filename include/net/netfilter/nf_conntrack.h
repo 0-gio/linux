@@ -23,9 +23,34 @@
 #include <linux/netfilter/nf_conntrack_dccp.h>
 #include <linux/netfilter/nf_conntrack_sctp.h>
 #include <linux/netfilter/nf_conntrack_proto_gre.h>
+
+#if (defined CONFIG_NF_CT_PROTO_ESP) || (defined CONFIG_NF_CT_PROTO_ESP_MODULE)
+#include <linux/netfilter/nf_conntrack_proto_esp.h>
+#endif
+
 #include <net/netfilter/ipv6/nf_conntrack_icmpv6.h>
 
 #include <net/netfilter/nf_conntrack_tuple.h>
+
+/* #define CONFIG_LTQ_ALG_QOS */
+
+#ifdef CONFIG_LTQ_ALG_QOS // chandrav
+#define IFX_ALG_APP_ICMP        0x01000000
+#define IFX_ALG_APP_FTP         0x02000000
+#define IFX_ALG_APP_PPTP        0x03000000
+#define IFX_ALG_APP_SIP         0x04000000
+#define IFX_ALG_APP_CUSEEME     0x05000000
+#define IFX_ALG_APP_H323        0x06000000
+#define IFX_ALG_APP_RTSP        0x07000000
+#define IFX_ALG_APP_IPSEC       0x08000000
+
+
+#define IFX_ALG_PROTO_CTRL      0x00
+#define IFX_ALG_PROTO_RTP       0x00010000
+#define IFX_ALG_PROTO_RTCP      0x00020000
+#define IFX_ALG_PROTO_DATA      0x00030000
+#endif  //CONFIG_IFX_AL
+
 
 /* per conntrack: protocol private data */
 union nf_conntrack_proto {
@@ -34,6 +59,10 @@ union nf_conntrack_proto {
 	struct ip_ct_sctp sctp;
 	struct ip_ct_tcp tcp;
 	struct nf_ct_gre gre;
+#if (defined CONFIG_NF_CT_PROTO_ESP) || (defined CONFIG_NF_CT_PROTO_ESP_MODULE)
+	struct nf_ct_esp esp;
+#endif
+
 };
 
 union nf_conntrack_expect_proto {
@@ -107,6 +136,11 @@ struct nf_conn {
 
 	/* Timer function; drops refcnt when it goes off. */
 	struct timer_list timeout;
+
+#ifdef CONFIG_LTQ_ALG_QOS
+        int ifx_alg_qos_mark;
+        int rtcp_expect_registered;
+#endif
 
 #if defined(CONFIG_NF_CONNTRACK_MARK)
 	u_int32_t mark;
@@ -307,6 +341,11 @@ static inline int nf_ct_is_untracked(const struct sk_buff *skb)
 extern int nf_conntrack_set_hashsize(const char *val, struct kernel_param *kp);
 extern unsigned int nf_conntrack_htable_size;
 extern unsigned int nf_conntrack_max;
+#ifdef CONFIG_LTQ_HANDLE_TORRENTS /* [ */
+extern int nf_conntrack_low_prio_max;
+extern unsigned int nf_conntrack_low_prio_thresh;
+#endif /* ] */
+
 
 #define NF_CT_STAT_INC(net, count)	\
 	(per_cpu_ptr((net)->ct.stat, raw_smp_processor_id())->count++)
@@ -320,5 +359,16 @@ do {							\
 #define MODULE_ALIAS_NFCT_HELPER(helper) \
         MODULE_ALIAS("nfct-helper-" helper)
 
+#ifdef CONFIG_LTQ_HANDLE_TORRENTS
+/* Checks and rejects low prio conntracks beyond a configured threshold */
+extern unsigned int
+nf_ct_check_reject_low_prio_conntrack(
+		       struct net *net,
+		       unsigned int hook,
+		       struct sk_buff *skb,
+		       int ret
+	);
+
+#endif
 #endif /* __KERNEL__ */
 #endif /* _NF_CONNTRACK_H */

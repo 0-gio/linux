@@ -41,6 +41,31 @@
 #include <net/act_api.h>
 #include <net/pkt_cls.h>
 
+/* #define CONFIG_LTQ_ALG_QOS */
+
+#ifdef CONFIG_LTQ_ALG_QOS   //chandrav
+#include <net/netfilter/nf_conntrack_expect.h>
+#include <net/netfilter/nf_conntrack_l3proto.h>
+#include <net/netfilter/nf_conntrack_l4proto.h>
+#include <net/netfilter/nf_conntrack_helper.h>
+#include <net/netfilter/nf_conntrack_core.h>
+
+// For debuggin
+#if 0
+#define DEBUGP printk
+#else
+#define DEBUGP(format, args...)
+#endif
+
+#if 0  // chandrav  for testing purpose
+#define IFX_ALG_QOS_DBG printk
+#else
+#define IFX_ALG_QOS_DBG(format, args...)
+#endif
+
+#endif /* CONFIG_IFX_ALG_QOS */
+
+
 struct tc_u_knode
 {
 	struct tc_u_knode	*next;
@@ -111,12 +136,33 @@ static int u32_classify(struct sk_buff *skb, struct tcf_proto *tp, struct tcf_re
 #endif
 	int i, r;
 
+#ifdef CONFIG_LTQ_ALG_QOS  // chandrav
+        struct nf_conn *alg_ip_conntrack;   //,*alg_master_conntrack;
+        enum ip_conntrack_info ctinfo;
+        //alg_master_conntrack = ip_conntrack_get(skb,&ctinfo);
+
+        alg_ip_conntrack = nf_ct_get(skb,&ctinfo);  //(struct ip_conntrack *) alg_master_conntrack->master;
+
+        if ( alg_ip_conntrack ) {
+            IFX_ALG_QOS_DBG("\n[u32_classify: ifx_alg_qos_mark value obatined is: %x ]\n",
+                       alg_ip_conntrack->ifx_alg_qos_mark );
+        }
+        else {
+            IFX_ALG_QOS_DBG("\n[u32_classify: alg_ip_conntrack is NULL ] \n" );
+        }
+#endif  // CONFIG_LTQ_ALG_QOS
+
 next_ht:
 	n = ht->ht[sel];
 
 next_knode:
 	if (n) {
 		struct tc_u32_key *key = n->sel.keys;
+
+#ifdef CONFIG_LTQ_ALG_QOS
+                DEBUGP ("sel.nkeys: %x\n", n->sel.nkeys);
+                DEBUGP ("skb->dev->ifindex: %x\n", skb->dev->ifindex);
+#endif
 
 #ifdef CONFIG_CLS_U32_PERF
 		n->pf->rcnt +=1;
@@ -133,6 +179,36 @@ next_knode:
 #endif
 
 		for (i = n->sel.nkeys; i>0; i--, key++) {
+#ifdef CONFIG_LTQ_ALG_QOS
+            if(key->off == 0x1000)
+            {
+                if ( !alg_ip_conntrack) {
+                    return -1;
+                }
+
+                //if(((alg_ip_conntrack->ifx_alg_qos_mark & key->mask ) == key->val) || (((skb->dev->ifindex) & key->mask) == key->val))
+                if((alg_ip_conntrack->ifx_alg_qos_mark & key->mask ) == key->val)
+                {
+                    DEBUGP ("[**SUCCESS** [190] Offset: %x  Offset2: %x Offmask %x: keyValue: %x Mask: %x skb->tc_index: %x ifx_alg_qos_mark: %x ] \n", key->off, off2, key->offmask, key->val, key->mask, skb->tc_index,alg_ip_conntrack->ifx_alg_qos_mark );
+                     continue;
+                }
+                else if(((skb->dev->ifindex) & key->mask) == key->val)
+                {
+                    DEBUGP ("[**SUCCESS** [190] Offset: %x  Offset2: %x Offmask %x: keyValue: %x Mask: %x skb->tc_index: %x ifx_phy_mask: %x ] \n", key->off, off2, key->offmask, key->val, key->mask, skb->tc_index,skb->dev->ifindex);
+                     continue;
+                }
+                else
+                {
+                    DEBUGP ("[**FAILURE**:[184] Offset: %x  Offset2: %x Offmask %x: keyValue: %x Mask: %x skb->tc_index: %x ifx_alg_qos_mark: %x ] \n", key->off, off2, key->offmask, key->val, key->mask, skb->tc_index,alg_ip_conntrack->ifx_alg_qos_mark );
+                     n = n->next;
+                     goto next_knode;
+                }
+            }
+
+            DEBUGP ("[192] Offset: %x  Offset2: %x Offmask %x: Value: %x Mask: %x\n", key->off, off2, key->offmask,
+                  key->val, key->mask);
+
+#endif // CONFIG_LTQ_ALG_QOS
 
 			if ((*(__be32*)(ptr+key->off+(off2&key->offmask))^key->val)&key->mask) {
 				n = n->next;

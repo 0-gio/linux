@@ -40,12 +40,19 @@ SECTIONS
 #endif
 	. = VMLINUX_LOAD_ADDRESS;
 	/* read-only */
+	bridge : {
+		*(bridge)
+	}
+	system : {
+		*(system)
+	}
 	_text = .;	/* Text and read-only data */
 	.text : {
 		TEXT_TEXT
 		SCHED_TEXT
 		LOCK_TEXT
 		KPROBES_TEXT
+		IRQENTRY_TEXT
 		*(.text.*)
 		*(.fixup)
 		*(.gnu.warning)
@@ -67,12 +74,18 @@ SECTIONS
 	RODATA
 
 	/* writeable */
+#ifdef CONFIG_DEBUG_KMEMLEAK
+	_sdata = .;                  /* Start of data section */
+#endif /* CONFIG_DEBUG_KMEMLEAK */
 	.data : {	/* Data */
 		. = . + DATAOFFSET;		/* for CONFIG_MAPPED_KERNEL */
 
 		INIT_TASK_DATA(PAGE_SIZE)
 		NOSAVE_DATA
 		CACHELINE_ALIGNED_DATA(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
+#ifdef CONFIG_DEBUG_KMEMLEAK
+		READ_MOSTLY_DATA(1 << CONFIG_MIPS_L1_CACHE_SHIFT)
+#endif /* CONFIG_DEBUG_KMEMLEAK */
 		DATA_DATA
 		CONSTRUCTORS
 	}

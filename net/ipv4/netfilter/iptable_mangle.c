@@ -16,6 +16,9 @@
 #include <net/route.h>
 #include <linux/ip.h>
 #include <net/ip.h>
+#ifdef CONFIG_LTQ_HANDLE_TORRENTS
+#include <net/netfilter/nf_conntrack.h>
+#endif
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Netfilter Core Team <coreteam@netfilter.org>");
@@ -72,18 +75,27 @@ static const struct xt_table packet_mangler = {
 };
 
 /* The work comes in here from netfilter.c. */
-static unsigned int
+static unsigned int __ipt_optimized
 ipt_pre_routing_hook(unsigned int hook,
 		     struct sk_buff *skb,
 		     const struct net_device *in,
 		     const struct net_device *out,
 		     int (*okfn)(struct sk_buff *))
 {
+#ifndef CONFIG_LTQ_HANDLE_TORRENTS /* [ */
 	return ipt_do_table(skb, hook, in, out,
 			    dev_net(in)->ipv4.iptable_mangle);
+#else
+	{
+		int ret = 0;
+		ret = ipt_do_table(skb, hook, in, out,dev_net(in)->ipv4.iptable_mangle);
+		return (nf_ct_check_reject_low_prio_conntrack(dev_net(in),hook, skb, ret));
+	}
+#endif
+
 }
 
-static unsigned int
+static unsigned int __ipt_optimized
 ipt_post_routing_hook(unsigned int hook,
 		      struct sk_buff *skb,
 		      const struct net_device *in,
@@ -105,7 +117,7 @@ ipt_local_in_hook(unsigned int hook,
 			    dev_net(in)->ipv4.iptable_mangle);
 }
 
-static unsigned int
+static unsigned int __ipt_optimized
 ipt_forward_hook(unsigned int hook,
 	 struct sk_buff *skb,
 	 const struct net_device *in,

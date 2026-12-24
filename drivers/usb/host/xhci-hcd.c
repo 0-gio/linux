@@ -339,10 +339,17 @@ irqreturn_t xhci_irq(struct usb_hcd *hcd)
 	xhci_dbg(xhci, "Event ring dequeue ptr:\n");
 	xhci_dbg(xhci, "@%llx %08x %08x %08x %08x\n",
 			(unsigned long long)xhci_trb_virt_to_dma(xhci->event_ring->deq_seg, trb),
+#ifdef __LQ_XHCI__
+			DescAdj32(xhci->is_axi,trb->link.segment_ptr),
+			0,
+			(unsigned int) DescAdj32(xhci->is_axi,trb->link.intr_target),
+			(unsigned int) DescAdj32(xhci->is_axi,trb->link.control));
+#else //__LQ_XHCI__
 			lower_32_bits(trb->link.segment_ptr),
 			upper_32_bits(trb->link.segment_ptr),
 			(unsigned int) trb->link.intr_target,
 			(unsigned int) trb->link.control);
+#endif //__LQ_XHCI__
 
 	if (temp & STS_FATAL) {
 		xhci_warn(xhci, "WARNING: Host System Error\n");
@@ -474,10 +481,10 @@ int xhci_run(struct usb_hcd *hcd)
 	temp_64 &= ~ERST_PTR_MASK;
 	xhci_dbg(xhci, "ERST deq = 64'h%0lx\n", (long unsigned int) temp_64);
 
-	xhci_dbg(xhci, "// Set the interrupt modulation register\n");
+	xhci_dbg(xhci, "// Set the interrupt moderation register\n");
 	temp = xhci_readl(xhci, &xhci->ir_set->irq_control);
 	temp &= ~ER_IRQ_INTERVAL_MASK;
-	temp |= (u32) 160;
+	temp |= (u32) 160;	//40us
 	xhci_writel(xhci, temp, &xhci->ir_set->irq_control);
 
 	/* Set the HCD state before we enable the irqs */
@@ -676,7 +683,11 @@ static int xhci_check_maxpacket(struct xhci_hcd *xhci, unsigned int slot_id,
 
 	out_ctx = xhci->devs[slot_id]->out_ctx;
 	ep_ctx = xhci_get_ep_ctx(xhci, out_ctx, ep_index);
+#ifdef __LQ_XHCI__
+	hw_max_packet_size = MAX_PACKET_DECODED(DescAdj32(xhci->is_axi,ep_ctx->ep_info2));
+#else //__LQ_XHCI__
 	hw_max_packet_size = MAX_PACKET_DECODED(ep_ctx->ep_info2);
+#endif //__LQ_XHCI__
 	max_packet_size = urb->dev->ep0.desc.wMaxPacketSize;
 	if (hw_max_packet_size != max_packet_size) {
 		xhci_dbg(xhci, "Max Packet Size for ep 0 changed.\n");
@@ -691,15 +702,24 @@ static int xhci_check_maxpacket(struct xhci_hcd *xhci, unsigned int slot_id,
 				xhci->devs[slot_id]->out_ctx, ep_index);
 		in_ctx = xhci->devs[slot_id]->in_ctx;
 		ep_ctx = xhci_get_ep_ctx(xhci, in_ctx, ep_index);
+#ifdef __LQ_XHCI__
+		ep_ctx->ep_info2 &= ConstAdj32(xhci->is_axi,~MAX_PACKET_MASK);
+		ep_ctx->ep_info2 |= DescAdj32(xhci->is_axi,MAX_PACKET(max_packet_size));
+#else //__LQ_XHCI__
 		ep_ctx->ep_info2 &= ~MAX_PACKET_MASK;
 		ep_ctx->ep_info2 |= MAX_PACKET(max_packet_size);
+#endif //__LQ_XHCI__
 
 		/* Set up the input context flags for the command */
 		/* FIXME: This won't work if a non-default control endpoint
 		 * changes max packet sizes.
 		 */
 		ctrl_ctx = xhci_get_input_control_ctx(xhci, in_ctx);
+#ifdef __LQ_XHCI__
+		ctrl_ctx->add_flags = ConstAdj32(xhci->is_axi,EP0_FLAG);
+#else //__LQ_XHCI__
 		ctrl_ctx->add_flags = EP0_FLAG;
+#endif //__LQ_XHCI__
 		ctrl_ctx->drop_flags = 0;
 
 		xhci_dbg(xhci, "Slot %d input context\n", slot_id);
@@ -713,7 +733,11 @@ static int xhci_check_maxpacket(struct xhci_hcd *xhci, unsigned int slot_id,
 		/* Clean up the input context for later use by bandwidth
 		 * functions.
 		 */
+#ifdef __LQ_XHCI__
+		ctrl_ctx->add_flags = ConstAdj32(xhci->is_axi,SLOT_FLAG);
+#else //__LQ_XHCI__
 		ctrl_ctx->add_flags = SLOT_FLAG;
+#endif //__LQ_XHCI__
 	}
 	return ret;
 }
@@ -828,6 +852,20 @@ int xhci_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status)
 	xhci = hcd_to_xhci(hcd);
 	spin_lock_irqsave(&xhci->lock, flags);
 	/* Make sure the URB hasn't completed or been unlinked already */
+#if defined(__LQ_XHCI_SPECIAL_1__) && defined(__LQ_XHCI__) // Howard
+	temp = xhci_readl(xhci, &xhci->op_regs->status);
+	ret=0;
+	if (temp == 0xffffffff) {
+		xhci_dbg(xhci, "HW died, freeing TD.\n");
+		td = (struct xhci_td *) urb->hcpriv;
+
+		spin_unlock_irqrestore(&xhci->lock, flags);
+		urb->status=-ESHUTDOWN;
+		usb_hcd_giveback_urb(xhci_to_hcd(xhci), urb,-ESHUTDOWN);
+		kfree(td);
+		return ret;
+	}
+#else //defined(__LQ_XHCI_SPECIAL_1__) && defined(__LQ_XHCI__)
 	ret = usb_hcd_check_unlink_urb(hcd, urb, status);
 	if (ret || !urb->hcpriv)
 		goto done;
@@ -842,6 +880,7 @@ int xhci_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status)
 		kfree(td);
 		return ret;
 	}
+#endif //defined(__LQ_XHCI_SPECIAL_1__) && defined(__LQ_XHCI__)
 
 	xhci_dbg(xhci, "Cancel URB %p\n", urb);
 	xhci_dbg(xhci, "Event ring:\n");
@@ -921,6 +960,28 @@ int xhci_drop_endpoint(struct usb_hcd *hcd, struct usb_device *udev,
 	/* If the HC already knows the endpoint is disabled,
 	 * or the HCD has noted it is disabled, ignore this request
 	 */
+#ifdef __LQ_XHCI__
+	if ((DescAdj32(xhci->is_axi,ep_ctx->ep_info) & EP_STATE_MASK) == EP_STATE_DISABLED ||
+			DescAdj32(xhci->is_axi,ctrl_ctx->drop_flags) & xhci_get_endpoint_flag(&ep->desc)) {
+		xhci_warn(xhci, "xHCI %s called with disabled ep %p\n",
+				__func__, ep);
+		return 0;
+	}
+	ctrl_ctx->drop_flags |= DescAdj32(xhci->is_axi,drop_flag);
+	new_drop_flags = DescAdj32(xhci->is_axi,ctrl_ctx->drop_flags);
+
+	ctrl_ctx->add_flags &= DescAdj32(xhci->is_axi,~drop_flag);
+	new_add_flags = DescAdj32(xhci->is_axi,ctrl_ctx->add_flags);
+
+	last_ctx = xhci_last_valid_endpoint(DescAdj32(xhci->is_axi,ctrl_ctx->add_flags));
+	slot_ctx = xhci_get_slot_ctx(xhci, in_ctx);
+	/* Update the last valid endpoint context, if we deleted the last one */
+	if ((DescAdj32(xhci->is_axi,slot_ctx->dev_info) & LAST_CTX_MASK) > LAST_CTX(last_ctx)) {
+		slot_ctx->dev_info &= ConstAdj32(xhci->is_axi,~LAST_CTX_MASK);
+		slot_ctx->dev_info |= DescAdj32(xhci->is_axi,LAST_CTX(last_ctx));
+	}
+	new_slot_info = DescAdj32(xhci->is_axi,slot_ctx->dev_info);
+#else //__LQ_XHCI__
 	if ((ep_ctx->ep_info & EP_STATE_MASK) == EP_STATE_DISABLED ||
 			ctrl_ctx->drop_flags & xhci_get_endpoint_flag(&ep->desc)) {
 		xhci_warn(xhci, "xHCI %s called with disabled ep %p\n",
@@ -942,6 +1003,7 @@ int xhci_drop_endpoint(struct usb_hcd *hcd, struct usb_device *udev,
 		slot_ctx->dev_info |= LAST_CTX(last_ctx);
 	}
 	new_slot_info = slot_ctx->dev_info;
+#endif //__LQ_XHCI__
 
 	xhci_endpoint_zero(xhci, xhci->devs[udev->slot_id], ep);
 
@@ -1015,11 +1077,19 @@ int xhci_add_endpoint(struct usb_hcd *hcd, struct usb_device *udev,
 	/* If the HCD has already noted the endpoint is enabled,
 	 * ignore this request.
 	 */
+#ifdef __LQ_XHCI__
+	if (ctrl_ctx->add_flags & DescAdj32(xhci->is_axi,xhci_get_endpoint_flag(&ep->desc))) {
+		xhci_warn(xhci, "xHCI %s called with enabled ep %p\n",
+				__func__, ep);
+		return 0;
+	}
+#else //__LQ_XHCI__
 	if (ctrl_ctx->add_flags & xhci_get_endpoint_flag(&ep->desc)) {
 		xhci_warn(xhci, "xHCI %s called with enabled ep %p\n",
 				__func__, ep);
 		return 0;
 	}
+#endif //__LQ_XHCI__
 
 	/*
 	 * Configuration and alternate setting changes must be done in
@@ -1033,6 +1103,26 @@ int xhci_add_endpoint(struct usb_hcd *hcd, struct usb_device *udev,
 		return -ENOMEM;
 	}
 
+#ifdef __LQ_XHCI__
+	ctrl_ctx->add_flags |= DescAdj32(xhci->is_axi,added_ctxs);
+	new_add_flags = DescAdj32(xhci->is_axi,ctrl_ctx->add_flags);
+
+	/* If xhci_endpoint_disable() was called for this endpoint, but the
+	 * xHC hasn't been notified yet through the check_bandwidth() call,
+	 * this re-adds a new state for the endpoint from the new endpoint
+	 * descriptors.  We must drop and re-add this endpoint, so we leave the
+	 * drop flags alone.
+	 */
+	new_drop_flags = DescAdj32(xhci->is_axi,ctrl_ctx->drop_flags);
+
+	slot_ctx = xhci_get_slot_ctx(xhci, in_ctx);
+	/* Update the last valid endpoint context, if we just added one past */
+	if ((DescAdj32(xhci->is_axi,slot_ctx->dev_info) & LAST_CTX_MASK) < LAST_CTX(last_ctx)) {
+		slot_ctx->dev_info &= ConstAdj32(xhci->is_axi,~LAST_CTX_MASK);
+		slot_ctx->dev_info |= DescAdj32(xhci->is_axi,LAST_CTX(last_ctx));
+	}
+	new_slot_info = DescAdj32(xhci->is_axi,slot_ctx->dev_info);
+#else //__LQ_XHCI__
 	ctrl_ctx->add_flags |= added_ctxs;
 	new_add_flags = ctrl_ctx->add_flags;
 
@@ -1051,6 +1141,7 @@ int xhci_add_endpoint(struct usb_hcd *hcd, struct usb_device *udev,
 		slot_ctx->dev_info |= LAST_CTX(last_ctx);
 	}
 	new_slot_info = slot_ctx->dev_info;
+#endif //__LQ_XHCI__
 
 	/* Store the usb_device pointer for later use */
 	ep->hcpriv = udev;
@@ -1080,9 +1171,15 @@ static void xhci_zero_in_ctx(struct xhci_hcd *xhci, struct xhci_virt_device *vir
 	ctrl_ctx->drop_flags = 0;
 	ctrl_ctx->add_flags = 0;
 	slot_ctx = xhci_get_slot_ctx(xhci, virt_dev->in_ctx);
+#ifdef __LQ_XHCI__
+	slot_ctx->dev_info &= ConstAdj32(xhci->is_axi,~LAST_CTX_MASK);
+	/* Endpoint 0 is always valid */
+	slot_ctx->dev_info |= DescAdj32(xhci->is_axi,LAST_CTX(1));
+#else //__LQ_XHCI__
 	slot_ctx->dev_info &= ~LAST_CTX_MASK;
 	/* Endpoint 0 is always valid */
 	slot_ctx->dev_info |= LAST_CTX(1);
+#endif //__LQ_XHCI__
 	for (i = 1; i < 31; ++i) {
 		ep_ctx = xhci_get_ep_ctx(xhci, virt_dev->in_ctx, i);
 		ep_ctx->ep_info = 0;
@@ -1262,6 +1359,16 @@ int xhci_check_bandwidth(struct usb_hcd *hcd, struct usb_device *udev)
 
 	/* See section 4.6.6 - A0 = 1; A1 = D0 = D1 = 0 */
 	ctrl_ctx = xhci_get_input_control_ctx(xhci, virt_dev->in_ctx);
+#ifdef __LQ_XHCI__
+	ctrl_ctx->add_flags |= ConstAdj32(xhci->is_axi,SLOT_FLAG);
+	ctrl_ctx->add_flags &= ConstAdj32(xhci->is_axi,~EP0_FLAG);
+	ctrl_ctx->drop_flags &= ConstAdj32(xhci->is_axi,~SLOT_FLAG);
+	ctrl_ctx->drop_flags &= ConstAdj32(xhci->is_axi,~EP0_FLAG);
+	xhci_dbg(xhci, "New Input Control Context:\n");
+	slot_ctx = xhci_get_slot_ctx(xhci, virt_dev->in_ctx);
+	xhci_dbg_ctx(xhci, virt_dev->in_ctx,
+			LAST_CTX_TO_EP_NUM(DescAdj32(xhci->is_axi,slot_ctx->dev_info)));
+#else //__LQ_XHCI__
 	ctrl_ctx->add_flags |= SLOT_FLAG;
 	ctrl_ctx->add_flags &= ~EP0_FLAG;
 	ctrl_ctx->drop_flags &= ~SLOT_FLAG;
@@ -1270,6 +1377,7 @@ int xhci_check_bandwidth(struct usb_hcd *hcd, struct usb_device *udev)
 	slot_ctx = xhci_get_slot_ctx(xhci, virt_dev->in_ctx);
 	xhci_dbg_ctx(xhci, virt_dev->in_ctx,
 			LAST_CTX_TO_EP_NUM(slot_ctx->dev_info));
+#endif //__LQ_XHCI__
 
 	ret = xhci_configure_endpoint(xhci, udev, NULL,
 			false, false);
@@ -1279,8 +1387,13 @@ int xhci_check_bandwidth(struct usb_hcd *hcd, struct usb_device *udev)
 	}
 
 	xhci_dbg(xhci, "Output context after successful config ep cmd:\n");
+#ifdef __LQ_XHCI__
+	xhci_dbg_ctx(xhci, virt_dev->out_ctx,
+			LAST_CTX_TO_EP_NUM(DescAdj32(xhci->is_axi,slot_ctx->dev_info)));
+#else //__LQ_XHCI__
 	xhci_dbg_ctx(xhci, virt_dev->out_ctx,
 			LAST_CTX_TO_EP_NUM(slot_ctx->dev_info));
+#endif //__LQ_XHCI__
 
 	xhci_zero_in_ctx(xhci, virt_dev);
 	/* Free any old rings */
@@ -1330,10 +1443,17 @@ static void xhci_setup_input_ctx_for_config_ep(struct xhci_hcd *xhci,
 {
 	struct xhci_input_control_ctx *ctrl_ctx;
 	ctrl_ctx = xhci_get_input_control_ctx(xhci, in_ctx);
+#ifdef __LQ_XHCI__
+	ctrl_ctx->add_flags = DescAdj32(xhci->is_axi,add_flags);
+	ctrl_ctx->drop_flags = DescAdj32(xhci->is_axi,drop_flags);
+	xhci_slot_copy(xhci, in_ctx, out_ctx);
+	ctrl_ctx->add_flags |= ConstAdj32(xhci->is_axi,SLOT_FLAG);
+#else //__LQ_XHCI__
 	ctrl_ctx->add_flags = add_flags;
 	ctrl_ctx->drop_flags = drop_flags;
 	xhci_slot_copy(xhci, in_ctx, out_ctx);
 	ctrl_ctx->add_flags |= SLOT_FLAG;
+#endif //__LQ_XHCI__
 
 	xhci_dbg(xhci, "Input Context:\n");
 	xhci_dbg_ctx(xhci, in_ctx, xhci_last_valid_endpoint(add_flags));
@@ -1362,7 +1482,11 @@ void xhci_setup_input_ctx_for_quirk(struct xhci_hcd *xhci,
 				deq_state->new_deq_ptr);
 		return;
 	}
+#ifdef __LQ_XHCI__
+	ep_ctx->deq = DescAdj32(xhci->is_axi,addr | deq_state->new_cycle_state);
+#else //__LQ_XHCI__
 	ep_ctx->deq = addr | deq_state->new_cycle_state;
+#endif //__LQ_XHCI__
 
 	added_ctxs = xhci_get_endpoint_flag_from_index(ep_index);
 	xhci_setup_input_ctx_for_config_ep(xhci, xhci->devs[slot_id]->in_ctx,
@@ -1631,11 +1755,18 @@ int xhci_address_device(struct usb_hcd *hcd, struct usb_device *udev)
 	}
 	temp_64 = xhci_read_64(xhci, &xhci->op_regs->dcbaa_ptr);
 	xhci_dbg(xhci, "Op regs DCBAA ptr = %#016llx\n", temp_64);
+#ifdef __LQ_XHCI__
+	xhci_dbg(xhci, "Slot ID %d dcbaa entry @%p = %#08x\n",
+			udev->slot_id,
+			&xhci->dcbaa->dev_context_ptrs[udev->slot_id].addr,
+				DescAdj32(xhci->is_axi,xhci->dcbaa->dev_context_ptrs[udev->slot_id].addr));
+#else //__LQ_XHCI__
 	xhci_dbg(xhci, "Slot ID %d dcbaa entry @%p = %#016llx\n",
 			udev->slot_id,
 			&xhci->dcbaa->dev_context_ptrs[udev->slot_id],
 			(unsigned long long)
 				xhci->dcbaa->dev_context_ptrs[udev->slot_id]);
+#endif //__LQ_XHCI__
 	xhci_dbg(xhci, "Output Context DMA address = %#08llx\n",
 			(unsigned long long)virt_dev->out_ctx->dma);
 	xhci_dbg(xhci, "Slot ID %d Input Context:\n", udev->slot_id);
@@ -1647,7 +1778,11 @@ int xhci_address_device(struct usb_hcd *hcd, struct usb_device *udev)
 	 * address given back to us by the HC.
 	 */
 	slot_ctx = xhci_get_slot_ctx(xhci, virt_dev->out_ctx);
+#ifdef __LQ_XHCI__
+	udev->devnum = (DescAdj32(xhci->is_axi,slot_ctx->dev_state) & DEV_ADDR_MASK) + 1;
+#else //__LQ_XHCI__
 	udev->devnum = (slot_ctx->dev_state & DEV_ADDR_MASK) + 1;
+#endif //__LQ_XHCI__
 	/* Zero the input context control for later use */
 	ctrl_ctx = xhci_get_input_control_ctx(xhci, virt_dev->in_ctx);
 	ctrl_ctx->add_flags = 0;
@@ -1693,6 +1828,31 @@ int xhci_update_hub_device(struct usb_hcd *hcd, struct usb_device *hdev,
 	spin_lock_irqsave(&xhci->lock, flags);
 	xhci_slot_copy(xhci, config_cmd->in_ctx, vdev->out_ctx);
 	ctrl_ctx = xhci_get_input_control_ctx(xhci, config_cmd->in_ctx);
+#ifdef __LQ_XHCI__
+	ctrl_ctx->add_flags |= ConstAdj32(xhci->is_axi,SLOT_FLAG);
+	slot_ctx = xhci_get_slot_ctx(xhci, config_cmd->in_ctx);
+	slot_ctx->dev_info |= ConstAdj32(xhci->is_axi,DEV_HUB);
+	if (tt->multi)
+		slot_ctx->dev_info |= ConstAdj32(xhci->is_axi,DEV_MTT);
+	if (xhci->hci_version > 0x95) {
+		xhci_dbg(xhci, "xHCI version %x needs hub "
+				"TT think time and number of ports\n",
+				(unsigned int) xhci->hci_version);
+		slot_ctx->dev_info2 |= DescAdj32(xhci->is_axi,XHCI_MAX_PORTS(hdev->maxchild));
+		/* Set TT think time - convert from ns to FS bit times.
+		 * 0 = 8 FS bit times, 1 = 16 FS bit times,
+		 * 2 = 24 FS bit times, 3 = 32 FS bit times.
+		 */
+		think_time = tt->think_time;
+		if (think_time != 0)
+			think_time = (think_time / 666) - 1;
+		slot_ctx->tt_info |= DescAdj32(xhci->is_axi,TT_THINK_TIME(think_time));
+	} else {
+		xhci_dbg(xhci, "xHCI version %x doesn't need hub "
+				"TT think time or number of ports\n",
+				(unsigned int) xhci->hci_version);
+	}
+#else //__LQ_XHCI__
 	ctrl_ctx->add_flags |= SLOT_FLAG;
 	slot_ctx = xhci_get_slot_ctx(xhci, config_cmd->in_ctx);
 	slot_ctx->dev_info |= DEV_HUB;
@@ -1716,6 +1876,7 @@ int xhci_update_hub_device(struct usb_hcd *hcd, struct usb_device *hdev,
 				"TT think time or number of ports\n",
 				(unsigned int) xhci->hci_version);
 	}
+#endif
 	slot_ctx->dev_state = 0;
 	spin_unlock_irqrestore(&xhci->lock, flags);
 
@@ -1765,6 +1926,16 @@ static int __init xhci_hcd_init(void)
 		return retval;
 	}
 #endif
+#ifdef __LQ_XHCI__
+#if 0 //Howard
+		retval = xhciaxi_register_axi();
+		if (retval < 0) {
+			printk(KERN_DEBUG "Problem registering AXI driver.");
+			return retval;
+		}
+#endif
+#endif
+
 	/*
 	 * Check the compiler generated sizes of structures that must be laid
 	 * out in specific ways for hardware access.
@@ -1785,6 +1956,11 @@ static int __init xhci_hcd_init(void)
 	BUILD_BUG_ON(sizeof(struct xhci_doorbell_array) != 256*32/8);
 	return 0;
 }
+#ifdef __LQ_XHCI__
+#if 0 //Howard
+module_init(xhciaxi_hcd_init);
+#endif
+#endif
 module_init(xhci_hcd_init);
 
 static void __exit xhci_hcd_cleanup(void)
@@ -1792,5 +1968,15 @@ static void __exit xhci_hcd_cleanup(void)
 #ifdef CONFIG_PCI
 	xhci_unregister_pci();
 #endif
+#ifdef __LQ_XHCI__
+#if 0 //Howard
+	xhciaxi_unregister_axi();
+#endif
+#endif
 }
 module_exit(xhci_hcd_cleanup);
+#ifdef __LQ_XHCI__
+#if 0 //Howard
+	module_exit(xhciaxi_hcd_cleanup);
+#endif
+#endif

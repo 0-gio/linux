@@ -59,13 +59,17 @@ EXPORT_SYMBOL(mips_machtype);
 struct boot_mem_map boot_mem_map;
 
 static char command_line[CL_SIZE];
-       char arcs_cmdline[CL_SIZE]=CONFIG_CMDLINE;
+char arcs_cmdline[CL_SIZE]=CONFIG_CMDLINE;
 
 /*
  * mips_io_port_base is the begin of the address space to which x86 style
  * I/O ports are mapped.
  */
+#ifndef CONFIG_DEBUG_KMEMLEAK
 const unsigned long mips_io_port_base __read_mostly = -1;
+#else
+const unsigned long mips_io_port_base = -1;
+#endif /* CONFIG_DEBUG_KMEMLEAK */
 EXPORT_SYMBOL(mips_io_port_base);
 
 static struct resource code_resource = { .name = "Kernel code", };
@@ -276,9 +280,13 @@ static void __init bootmem_init(void)
 	 * Init any data related to initrd. It's a nop if INITRD is
 	 * not selected. Once that done we can determine the low bound
 	 * of usable memory.
+	 * PATCH taken from: http://www.linux-mips.org/archives/linux-mips/2010-09/msg00023.html
 	 */
-	reserved_end = max(init_initrd(),
-			   (unsigned long) PFN_UP(__pa_symbol(&_end)));
+
+	//reserved_end = max(init_initrd(),
+	//		   (unsigned long) PFN_UP(__pa_symbol(&_end)));
+	init_initrd();
+	reserved_end = (unsigned long) PFN_UP(__pa_symbol(&_end));
 
 	/*
 	 * max_low_pfn is not a number of pages. The number of pages
@@ -458,6 +466,11 @@ static int __init early_parse_mem(char *p)
  	}
 	start = 0;
 	size = memparse(p, &p);
+#ifdef CONFIG_AR10
+	// For AR10 , we need to reserve 1 MB for internal Wave module 
+	size = size - (1*1024*1024);
+	printk("AR10 mem final size = %lu\n", size);
+#endif 	
 	if (*p == '@')
 		start = memparse(p + 1, &p);
 

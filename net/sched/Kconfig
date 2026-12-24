@@ -558,3 +558,5 @@ endif # NET_SCHED
 
 config NET_SCH_FIFO
 	bool
+
+source "net/sched/Kconfig.ifx"

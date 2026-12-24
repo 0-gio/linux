@@ -7,6 +7,10 @@
 #include <linux/netfilter/xt_IMQ.h>
 #include <linux/imq.h>
 
+#ifdef CONFIG_BRIDGE_EBT_IMQ
+#include <linux/netfilter_bridge/ebtables.h>
+#endif
+
 static unsigned int imq_target(struct sk_buff *pskb,
 				const struct xt_target_param *par)
 {
@@ -17,6 +21,17 @@ static unsigned int imq_target(struct sk_buff *pskb,
 	return XT_CONTINUE;
 }
 
+#ifdef CONFIG_BRIDGE_EBT_IMQ
+static unsigned int imq_ebt_target(struct sk_buff *pskb,
+				const struct xt_target_param *par)
+{
+	const struct xt_imq_info *mr = par->targinfo;
+
+	pskb->imq_flags = (mr->todev & IMQ_F_IFMASK) | IMQ_F_ENQUEUE;
+
+	return EBT_CONTINUE;
+}
+#endif
 static bool imq_checkentry(const struct xt_tgchk_param *par)
 {
 	struct xt_imq_info *mr = par->targinfo;
@@ -50,6 +65,17 @@ static struct xt_target xt_imq_reg[] __read_mostly = {
 		.table		= "mangle",
 		.me             = THIS_MODULE
 	},
+#ifdef CONFIG_BRIDGE_EBT_IMQ
+	{
+		.name           = "IMQ",
+		.revision       = 0,
+		.family		= NFPROTO_BRIDGE,
+		.checkentry     = imq_checkentry,
+		.target         = imq_ebt_target,
+		.targetsize	= sizeof(struct xt_imq_info),
+		.me             = THIS_MODULE
+	},
+#endif
 };
 
 static int __init imq_init(void)

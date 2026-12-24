@@ -104,6 +104,9 @@
 #include <linux/stat.h>
 #include <linux/if_bridge.h>
 #include <linux/if_macvlan.h>
+#if defined(CONFIG_LTQ_ETHSW) || defined(CONFIG_LTQ_ETHSW_MODULE)
+#include <linux/if_ltq_ethsw.h>
+#endif
 #include <net/dst.h>
 #include <net/pkt_sched.h>
 #include <net/checksum.h>
@@ -131,7 +134,16 @@
 #include <linux/random.h>
 #include <trace/events/napi.h>
 
+#ifdef CONFIG_LTQ_ROUTE_AND_BRIDGE_SIMULTANEOUSLY
+  #include "../8021q/vlan.h"
+#endif
+
 #include "net-sysfs.h"
+
+#if defined(CONFIG_LTQ_UDP_REDIRECT) || defined(CONFIG_LTQ_UDP_REDIRECT_MODULE)
+#include <net/udp.h>
+#include <linux/udp_redirect.h>
+#endif
 
 /* Instead of increasing this, you should create a hash table. */
 #define MAX_GRO_SKBS 8
@@ -1737,7 +1749,11 @@ int dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 			skb_dst_drop(skb);
 
 		rc = ops->ndo_start_xmit(skb, dev);
+		#ifdef CONFIG_BRIDGE_EBT_IMQ
+		if (txq && (rc == NETDEV_TX_OK))
+		#else
 		if (rc == NETDEV_TX_OK)
+		#endif
 			txq_trans_update(txq);
 		/*
 		 * TODO: if skb_orphan() was called by
@@ -1776,6 +1792,9 @@ gso:
 			skb->next = nskb;
 			return rc;
 		}
+		#ifdef CONFIG_BRIDGE_EBT_IMQ
+		if (txq)
+		#endif
 		txq_trans_update(txq);
 		if (unlikely(netif_tx_queue_stopped(txq) && skb->next))
 			return NETDEV_TX_BUSY;
@@ -2016,7 +2035,11 @@ DEFINE_PER_CPU(struct netif_rx_stats, netdev_rx_stat) = { 0, };
  *
  */
 
+#ifdef CONFIG_LTQ_BR_OPT
+int __bridge netif_rx(struct sk_buff *skb)
+#else
 int netif_rx(struct sk_buff *skb)
+#endif
 {
 	struct softnet_data *queue;
 	unsigned long flags;
@@ -2156,11 +2179,67 @@ static inline struct sk_buff *handle_bridge(struct sk_buff *skb,
 					    struct net_device *orig_dev)
 {
 	struct net_bridge_port *port;
+#ifdef CONFIG_LTQ_ROUTE_AND_BRIDGE_SIMULTANEOUSLY
+ 	u16 vlan_id = 0;
+   struct vlan_hdr *vhdr;
+	u16 vlan_tci;
+#endif
 
 	if (skb->pkt_type == PACKET_LOOPBACK ||
 	    (port = rcu_dereference(skb->dev->br_port)) == NULL)
 		return skb;
 
+#ifdef CONFIG_LTQ_ROUTE_AND_BRIDGE_SIMULTANEOUSLY
+	/*
+	 *  We want to allow situations like eth0 is part of br0, while
+	 * eth0.5 is either routed or part of another bridge br1.
+	 * So configured VLAN interfaces take priority over bridge function
+	 * 		-- Ritesh
+	 */
+
+	rcu_read_lock();
+
+	/* If the skb protocol is 8021Q , Extract vlan information and set the vlan
+	 * device [Ex: eth0.10] as the Rx device before sending the frame to the next
+	 * level of the stack.
+	 *
+	 *															..Vicky
+	 */
+	if(skb != NULL && skb->protocol == htons(ETH_P_8021Q))    {
+		vhdr = (struct vlan_hdr *)skb->data;
+		vlan_tci = ntohs(vhdr->h_vlan_TCI);
+		vlan_id = vlan_tci & VLAN_VID_MASK;
+	}
+
+	/*
+	 * Identify the vlan device and set the device as Rx device
+ 	 */
+	if (__find_vlan_dev(skb->dev, vlan_id)) {
+		rcu_read_unlock();
+		return skb;
+	}
+	rcu_read_unlock();
+#endif
+
+#ifdef CONFIG_LTQ_ROUTE_AND_BRIDGE_SIMULTANEOUSLY
+	if (!compare_ether_addr(eth_hdr(skb)->h_dest, (skb)->dev->dev_addr)) {
+
+
+
+		/*
+		 * Packet dest mac matches that of xx0 which is part of say br0
+		 * Now, the packet won't be injected to higher level stack like
+		 * IP or PPPoE through br0, but rather through xx0.
+		 * Note - it is still possible to inject packets through br0 if
+		 * MAC addr/IP addr of br0 is used, so original behavior can be
+		 * achieved if we make sure, that br0 has independent MAC from
+		 * all member interfaces!  - Ritesh
+		 * Needs bridge dev modification to allow separae br0 MAC config
+		 */
+		return skb;
+	}
+
+#endif
 	if (*pt_prev) {
 		*ret = deliver_skb(skb, *pt_prev, orig_dev);
 		*pt_prev = NULL;
@@ -2193,6 +2272,29 @@ static inline struct sk_buff *handle_macvlan(struct sk_buff *skb,
 #else
 #define handle_macvlan(skb, pt_prev, ret, orig_dev)	(skb)
 #endif
+
+#if defined(CONFIG_LTQ_ETHSW) || defined(CONFIG_LTQ_ETHSW_MODULE)
+struct sk_buff *(*ethsw_handle_frame_hook)(struct sk_buff *skb) __read_mostly;
+EXPORT_SYMBOL_GPL(ethsw_handle_frame_hook);
+
+static inline struct sk_buff *handle_ethsw(struct sk_buff *skb,
+                                             struct packet_type **pt_prev,
+                                             int *ret,
+                                             struct net_device *orig_dev)
+{
+	if (skb->dev->lansep_port == 0)
+		return skb;
+        if (*pt_prev) {
+                *ret = deliver_skb(skb, *pt_prev, orig_dev);
+                *pt_prev = NULL;
+        }
+        return ethsw_handle_frame_hook(skb);
+}
+#else
+#define handle_ethsw(skb, pt_prev, ret, orig_dev)     (skb)
+#endif
+
+
 
 #ifdef CONFIG_NET_CLS_ACT
 /* TODO: Maybe we should just force sch_ingress to be compiled in
@@ -2304,7 +2406,12 @@ void netif_nit_deliver(struct sk_buff *skb)
  *	NET_RX_SUCCESS: no congestion
  *	NET_RX_DROP: packet was dropped
  */
+
+#ifdef CONFIG_LTQ_BR_OPT
+int __bridge netif_receive_skb(struct sk_buff *skb)
+#else
 int netif_receive_skb(struct sk_buff *skb)
+#endif
 {
 	struct packet_type *ptype, *pt_prev;
 	struct net_device *orig_dev;
@@ -2371,6 +2478,10 @@ ncls:
 	if (!skb)
 		goto out;
 	skb = handle_macvlan(skb, &pt_prev, &ret, orig_dev);
+	if (!skb)
+		goto out;
+		
+	skb = handle_ethsw(skb, &pt_prev, &ret, orig_dev);
 	if (!skb)
 		goto out;
 
@@ -2724,7 +2835,11 @@ int napi_gro_frags(struct napi_struct *napi)
 }
 EXPORT_SYMBOL(napi_gro_frags);
 
+#ifdef CONFIG_LTQ_BR_OPT
+static int __bridge process_backlog(struct napi_struct *napi, int quota)
+#else
 static int process_backlog(struct napi_struct *napi, int quota)
+#endif
 {
 	int work = 0;
 	struct softnet_data *queue = &__get_cpu_var(softnet_data);
@@ -3113,6 +3228,32 @@ static int dev_seq_show(struct seq_file *seq, void *v)
 	return 0;
 }
 
+#ifdef CONFIG_LTQ_NETDEV_ADVANCE_STATS
+static void advstats_seq_printf_stats(struct seq_file *seq, struct net_device *dev)
+{
+	const struct net_device_stats *stats = dev_get_stats(dev);
+
+	seq_printf(seq, "%6s:%9lu %9lu %9lu %9lu "
+		"%9lu %9lu %9lu\n",
+		dev->name, stats->rx_packets - (stats->multicast +
+		stats->rx_broadcast), stats->multicast, stats->rx_broadcast,
+		stats->rx_unkprotpk, stats->tx_packets - (stats->tx_multicast +
+		stats->tx_broadcast), stats->tx_multicast, stats->tx_broadcast);
+}
+
+static int advstats_seq_show(struct seq_file *seq, void *v)
+{
+	if (v == SEQ_START_TOKEN)
+		seq_puts(seq, "Inter-|  Receive          "
+			"                    |  Transmit\n"
+			" face |  unicast multicast broadcast unkprotpk"
+			"|  unicast multicast broadcast\n");
+	else
+		advstats_seq_printf_stats(seq, v);
+	return 0;
+}
+#endif
+
 static struct netif_rx_stats *softnet_get_online(loff_t *pos)
 {
 	struct netif_rx_stats *rc = NULL;
@@ -3172,6 +3313,29 @@ static const struct file_operations dev_seq_fops = {
 	.llseek  = seq_lseek,
 	.release = seq_release_net,
 };
+
+#ifdef CONFIG_LTQ_NETDEV_ADVANCE_STATS
+static const struct seq_operations advstats_seq_ops = {
+	.start = dev_seq_start,
+	.next  = dev_seq_next,
+	.stop  = dev_seq_stop,
+	.show  = advstats_seq_show,
+};
+
+static int advstats_seq_open(struct inode *inode, struct file *file)
+{
+	return seq_open_net(inode, file, &advstats_seq_ops,
+			sizeof(struct seq_net_private));
+}
+
+static const struct file_operations advstats_seq_fops = {
+	.owner   = THIS_MODULE,
+	.open    = advstats_seq_open,
+	.read    = seq_read,
+	.llseek  = seq_lseek,
+	.release = seq_release_net,
+};
+#endif
 
 static const struct seq_operations softnet_seq_ops = {
 	.start = softnet_seq_start,
@@ -3308,12 +3472,19 @@ static int __net_init dev_proc_net_init(struct net *net)
 		goto out_dev;
 	if (!proc_net_fops_create(net, "ptype", S_IRUGO, &ptype_seq_fops))
 		goto out_softnet;
-
+#ifdef CONFIG_LTQ_NETDEV_ADVANCE_STATS
+	if (!proc_net_fops_create(net, "advstats", S_IRUGO, &advstats_seq_fops))
+		goto out_advstats;
+#endif
 	if (wext_proc_init(net))
 		goto out_ptype;
 	rc = 0;
 out:
 	return rc;
+#ifdef CONFIG_LTQ_NETDEV_ADVANCE_STATS
+out_advstats:
+	proc_net_remove(net, "advstats");
+#endif
 out_ptype:
 	proc_net_remove(net, "ptype");
 out_softnet:
@@ -3326,7 +3497,9 @@ out_dev:
 static void __net_exit dev_proc_net_exit(struct net *net)
 {
 	wext_proc_exit(net);
-
+#ifdef CONFIG_LTQ_NETDEV_ADVANCE_STATS
+	proc_net_remove(net, "advstats");
+#endif
 	proc_net_remove(net, "ptype");
 	proc_net_remove(net, "softnet_stat");
 	proc_net_remove(net, "dev");
@@ -4434,6 +4607,11 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 		    cmd == SIOCSMIIREG ||
 		    cmd == SIOCBRADDIF ||
 		    cmd == SIOCBRDELIF ||
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+			cmd == SIOCBRADDMGREC ||
+			cmd == SIOCBRDELMGREC ||
+			cmd == SIOCBRSETROUTERPORT ||
+#endif
 		    cmd == SIOCSHWTSTAMP ||
 		    cmd == SIOCWANDEV) {
 			err = -EOPNOTSUPP;
@@ -4589,6 +4767,11 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	case SIOCBONDCHANGEACTIVE:
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+	case SIOCBRADDMGREC:
+	case SIOCBRDELMGREC:
+	case SIOCBRSETROUTERPORT:
+#endif
 	case SIOCSHWTSTAMP:
 		if (!capable(CAP_NET_ADMIN))
 			return -EPERM;

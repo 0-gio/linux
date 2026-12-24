@@ -344,7 +344,6 @@ int broadcast_uevent(struct sk_buff *skb, __u32 pid, __u32 group,
 int broadcast_uevent(struct sk_buff *skb, __u32 pid, __u32 group,
 		     gfp_t allocation)
 {
-	kfree_skb(skb);
 	return 0;
 }
 #endif

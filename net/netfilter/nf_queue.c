@@ -122,6 +122,19 @@ void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
 }
 EXPORT_SYMBOL_GPL(nf_queue_entry_release_refs);
 
+#ifdef CONFIG_BRIDGE_EBT_IMQ
+int __ebt_optimized nf_ebt_queue(struct sk_buff *skb)
+{
+	int retval = -1;
+	const struct nf_queue_handler *qih = rcu_dereference(queue_imq_handler);
+	if(qih) {
+		retval = qih->ebt_imq(skb);
+	}
+	return retval;
+}
+EXPORT_SYMBOL(nf_ebt_queue);
+#endif
+
 /*
  * Any packet that leaves via this function must come back
  * through nf_reinject().

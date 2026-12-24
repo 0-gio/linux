@@ -2893,6 +2893,33 @@ void __init skb_init(void)
 #endif
 }
 
+/*
+ * Function to mark priority based on specific criteria
+ */
+int skb_mark_priority(struct sk_buff *skb)
+{
+        unsigned old_priority=skb->priority;
+#ifdef CONFIG_IFX_IPQOS
+        /*
+         * IPQoS in UGW: added copy of nfmark set in classifier to skb->priority to be used in hardware queues
+         */
+        /* nfmark range = 1-8 if QoS is enabled; priority range = 0-7; else preserve original priority */
+	if(skb->mark)
+	{
+		unsigned new_mark;
+        	new_mark = ((skb->mark >> 6) & NFMARK_SHIFT_MASK);
+        	if (new_mark)
+                	skb->priority = new_mark - 1;
+	}
+
+#else
+        /* TODO: Use DSCP for IP, preserve for others */
+
+#endif /* CONFIG_IFX_IPQOS */
+        return (old_priority);
+}
+EXPORT_SYMBOL(skb_mark_priority);
+
 /**
  *	skb_to_sgvec - Fill a scatter-gather list from a socket buffer
  *	@skb: Socket buffer containing the buffers to be mapped

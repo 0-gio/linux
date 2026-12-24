@@ -102,7 +102,11 @@
 #include <linux/imq.h>
 #include <net/pkt_sched.h>
 #include <net/netfilter/nf_queue.h>
-
+#if (defined(CONFIG_IFX_PPA_DIRECTPATH_TX_IMQ) )
+    #include <net/ifx_ppa_api.h>
+    #include <net/ifx_ppa_hook.h>
+    #include <net/ifx_ppa_api_directpath.h>
+#endif
 static nf_hookfn imq_nf_hook;
 
 static struct nf_hook_ops imq_ingress_ipv4 = {
@@ -239,7 +243,35 @@ static netdev_tx_t imq_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	dev->stats.tx_bytes += skb->len;
 	dev->stats.tx_packets++;
 
+#if (defined(CONFIG_IFX_PPA_DIRECTPATH_TX_IMQ) )
+	if (skb->imq_flags == IMQ_F_PPA_DIRECTPATH) {
+           int32_t (*tmp_reinject_to_directpath_fn)(int32_t rx_if_id, PPA_BUF *buf, int32_t len, uint32_t flags) = ppa_hook_directpath_reinject_from_imq_fn;
+	    if( tmp_reinject_to_directpath_fn )  {   
+                  /*printk("send back to directpath\n");*/
+                  skb->imq_flags = 0;
+		    skb->destructor = NULL;
+		    tmp_reinject_to_directpath_fn(skb->mark, skb, skb->len, 0);
+           }
+           else  {
+               printk("ppa_hook_directpath_reinject_from_imq_fn is NULL\n");
+               dev->stats.tx_dropped++;
+		 dev_kfree_skb(skb);
+           }
+	    return 0;
+	}     
+#endif
+
 	if (entry == NULL) {
+
+		#ifdef CONFIG_BRIDGE_EBT_IMQ
+		if (skb->imq_flags == IMQ_F_EBT) {
+			skb->imq_flags = 0;
+			skb->destructor = NULL;
+			dev_hard_start_xmit(skb,skb->dev,NULL);
+			return 0;
+		}
+		#endif
+
 		/* We don't know what is going on here.. packet is queued for
 		 * imq device, but (probably) not by us.
 		 *
@@ -271,6 +303,74 @@ static netdev_tx_t imq_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	imq_nf_reinject(entry, NF_ACCEPT);
 
 	return NETDEV_TX_OK;
+}
+
+static int __ebt_optimized imq_ebt_queue(struct sk_buff *skb, unsigned queue_num)
+{
+	struct net_device *dev;
+	struct Qdisc *q;
+	struct netdev_queue *txq;
+	int    index;
+	int retval = -EINVAL;
+
+	index = skb->imq_flags & IMQ_F_IFMASK;
+	if (unlikely(index > numdevs - 1)) {
+		if (net_ratelimit())
+			printk(KERN_WARNING
+			       "IMQ: invalid device specified, highest is %u\n",
+			       numdevs - 1);
+		retval = -EINVAL;
+		goto out;
+	}
+
+	/* check for imq device by index from cache */
+	dev = imq_devs_cache[index];
+	if (unlikely(!dev)) {
+		char buf[8];
+
+		/* get device by name and cache result */
+		snprintf(buf, sizeof(buf), "imq%d", index);
+		dev = dev_get_by_name(&init_net, buf);
+		if (!dev) {
+			/* not found ?!*/
+			BUG();
+			retval = -ENODEV;
+			goto out;
+		}
+
+		imq_devs_cache[index] = dev;
+		dev_put(dev);
+	}
+
+	if (unlikely(!(dev->flags & IFF_UP))) {
+		skb->imq_flags = 0;
+		retval = -1;
+		goto out;
+	}
+	dev->last_rx = jiffies;
+
+
+	dev->stats.rx_bytes += skb->len;
+	dev->stats.rx_packets++;
+
+	txq = dev_pick_tx(dev, skb);
+
+	q = rcu_dereference(txq->qdisc);
+
+	spin_lock_bh(qdisc_lock(q));
+
+	qdisc_enqueue_root(skb, q); /* might kfree_skb */
+	skb->imq_flags = IMQ_F_EBT;
+
+	spin_unlock_bh(qdisc_lock(q));
+
+	/* schedule qdisc dequeue */
+	__netif_schedule(q);
+
+	retval = 0;
+
+out:
+	return retval;
 }
 
 static int imq_nf_queue(struct nf_queue_entry *entry, unsigned queue_num)
@@ -390,9 +490,85 @@ out:
 	return retval;
 }
 
+#if (defined(CONFIG_IFX_PPA_DIRECTPATH_TX_IMQ) )
+int imq_ppa_enqueue(struct sk_buff *skb, unsigned int portid)
+{  /*mainly copy the code from API imq_ebt_queue(...) */
+	struct net_device *dev;
+	struct Qdisc *q;
+	struct netdev_queue *txq;
+       int index;
+	int retval = -EINVAL;
+
+       //index = skb->imq_flags & IMQ_F_IFMASK;
+       index = IMQ_F_PPA_DIRECTPATH & IMQ_F_IFMASK;
+	if (unlikely(index > numdevs - 1)) {
+		if (net_ratelimit())
+			printk(KERN_WARNING
+			       "IMQ: invalid device specified, highest is %u for PPA Directpath Rateshaping\n",
+			       numdevs - 1);
+		retval = -EINVAL;
+		goto out;
+	}
+
+	/* check for imq device by index from cache */
+	dev = imq_devs_cache[index];
+	if (unlikely(!dev)) {
+		char buf[8];
+
+		/* get device by name and cache result */
+		snprintf(buf, sizeof(buf), "imq%d", index);
+		dev = dev_get_by_name(&init_net, buf);
+		if (!dev) {
+			/* not found ?!*/
+			BUG();
+			retval = -ENODEV;
+			goto out;
+		}
+
+		imq_devs_cache[index] = dev;
+		dev_put(dev);
+	}
+
+	if (unlikely(!(dev->flags & IFF_UP))) {
+		skb->imq_flags = 0;
+		retval = -1;
+		goto out;
+	}
+	dev->last_rx = jiffies;
+
+
+	dev->stats.rx_bytes += skb->len;
+	dev->stats.rx_packets++;
+
+	txq = dev_pick_tx(dev, skb);
+
+	q = rcu_dereference(txq->qdisc);
+
+	spin_lock_bh(qdisc_lock(q));
+	qdisc_enqueue_root(skb, q); /* might kfree_skb */
+
+       //sepcial for PPA
+	skb->imq_flags = IMQ_F_PPA_DIRECTPATH;
+       skb->mark = portid;
+       
+	spin_unlock_bh(qdisc_lock(q));
+
+	/* schedule qdisc dequeue */
+	__netif_schedule(q);
+       
+	retval = 0;
+
+out:
+	return retval;
+}
+#endif
+
 static struct nf_queue_handler nfqh = {
 	.name  = "imq",
 	.outfn = imq_nf_queue,
+#ifdef CONFIG_BRIDGE_EBT_IMQ
+	.ebt_imq = imq_ebt_queue,
+#endif
 };
 
 static unsigned int imq_nf_hook(unsigned int hook, struct sk_buff *pskb,
@@ -590,6 +766,9 @@ static int __init imq_init_module(void)
 	printk(KERN_INFO "\tHooking IMQ after NAT on POSTROUTING.\n");
 #endif
 
+#if (defined(CONFIG_IFX_PPA_DIRECTPATH_TX_IMQ) )
+    ppa_hook_directpath_enqueue_to_imq_fn = imq_ppa_enqueue;
+#endif	
 	return 0;
 }
 

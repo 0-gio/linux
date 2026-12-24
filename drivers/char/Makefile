@@ -137,3 +137,5 @@ $(obj)/defkeymap.c: $(obj)/%.c: $(src)/%.map
 	rm $@.tmp
 
 endif
+
+-include $(srctree)/drivers/char/Makefile.ifx

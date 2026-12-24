@@ -90,6 +90,21 @@ config MACVLAN
 	  To compile this driver as a module, choose M here: the module
 	  will be called macvlan.
 
+config LTQ_ETHSW
+	tristate "Pseudo interface support for switch ports" 
+	---help---
+	  This allows one to create virtual interfaces on internal switch ports.
+
+	  ethsw devices can be added using the "ip" command from the
+	  iproute2 package. 
+
+	  "ip link add dev <device name> link <real dev> type ethsw ports <port-number>"
+	  Example: "ip link add dev eth0_1 link eth0 type ethsw ports 0"
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called ethsw.
+	  
+	  
 config EQUALIZER
 	tristate "EQL (serial line load balancing) support"
 	---help---
@@ -2919,6 +2934,8 @@ config XEN_NETDEV_FRONTEND
 	  if you are compiling a kernel for a Xen guest, you almost
 	  certainly want to enable this.
 
+source "drivers/net/Kconfig.ifx"
+
 config ISERIES_VETH
 	tristate "iSeries Virtual Ethernet driver support"
 	depends on PPC_ISERIES
@@ -3363,5 +3380,10 @@ config VMXNET3
          This driver supports VMware's vmxnet3 virtual ethernet NIC.
          To compile this driver as a module, choose M here: the
          module will be called vmxnet3.
+
+config LTQ_NETDEV_ADVANCE_STATS
+	bool "Advance netdevice stats counters"
+	help
+	  This feature shows advance stats counter for netdevices.
 
 endif # NETDEVICES

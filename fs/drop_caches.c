@@ -53,7 +53,7 @@ restart:
 	spin_unlock(&sb_lock);
 }
 
-static void drop_slab(void)
+void drop_slab(void)
 {
 	int nr_objects;
 

@@ -15,12 +15,13 @@ static cycle_t c0_hpt_read(struct clocksource *cs)
 	return read_c0_count();
 }
 
-static struct clocksource clocksource_mips = {
+/*static*/ struct clocksource clocksource_mips = {
 	.name		= "MIPS",
 	.read		= c0_hpt_read,
 	.mask		= CLOCKSOURCE_MASK(32),
 	.flags		= CLOCK_SOURCE_IS_CONTINUOUS,
 };
+EXPORT_SYMBOL(clocksource_mips);
 
 int __init init_r4k_clocksource(void)
 {

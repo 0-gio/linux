@@ -114,6 +114,136 @@ static inline void vlan_set_encap_proto(struct sk_buff *skb,
 		skb->protocol = htons(ETH_P_802_2);
 }
 
+#ifdef CONFIG_VLAN_8021Q_UNTAG
+int rem_vlan_tag(struct sk_buff *skb)
+{
+	unsigned char *rawp = NULL;
+	__be16 proto;
+	struct vlan_hdr *vhdr = (struct vlan_hdr *)(skb->data);
+
+	rcu_read_lock();
+
+	/* Take off the VLAN header (4 bytes currently) */
+	skb_pull_rcsum(skb, VLAN_HLEN);
+	/* The ethernet driver already did the pkt_type calculations
+	 * for us...
+	 */
+
+	switch (skb->pkt_type) {
+	case PACKET_BROADCAST: /* Yeah, stats collect these together.. */
+		// stats->broadcast ++; // no such counter :-(
+		break;
+
+	case PACKET_MULTICAST:
+		break;
+
+	case PACKET_OTHERHOST: 
+		/* Our lower layer thinks this is not local, let's make sure.
+		 * This allows the VLAN to have a different MAC than the underlying
+		 * device, and still route correctly.
+		 */
+		if (!compare_ether_addr(eth_hdr(skb)->h_dest, skb->dev->dev_addr)) {
+			/* It is for our (changed) MAC-address! */
+			skb->pkt_type = PACKET_HOST;
+		}
+		break;
+	default:
+		break;
+	};
+	
+	/*  Was a VLAN packet, grab the encapsulated protocol, which the layer
+	 * three protocols care about.
+	 */
+	/* proto = get_unaligned(&vhdr->h_vlan_encapsulated_proto); */
+	proto = vhdr->h_vlan_encapsulated_proto;
+
+	skb->protocol = proto;
+#ifdef VLAN_DEBUG
+	printk("%s: packet_type: %d encap_proto: %x", __func__, skb->pkt_type, skb->protocol);
+#endif
+	if (ntohs(proto) >= 1536) {
+		/* place it back on the queue to be handled by
+		 * true layer 3 protocols.
+		 */
+
+		/* See if we are configured to re-write the VLAN header
+		 * to make it look like ethernet...
+		 */
+		//skb = vlan_check_reorder_header(skb);
+
+#ifdef VLAN_DEBUG
+		printk("\nFunc: %s Line: %d\n", __func__, __LINE__);
+#endif
+		memmove(skb->data - ETH_HLEN, skb->data - VLAN_ETH_HLEN, 12);
+		skb_set_mac_header(skb, 0);
+		//skb->mac.raw += VLAN_HLEN;
+
+#ifdef VLAN_DEBUG
+		printk("\nFunc: %s Line: %d\n", __func__, __LINE__);
+#endif
+		netif_rx(skb);
+
+#ifdef VLAN_DEBUG
+		printk("\nFunc: %s Line: %d\n", __func__, __LINE__);
+#endif
+		rcu_read_unlock();
+		return 0;
+	}
+
+	rawp = skb->data;
+	/*
+	 * This is a magic hack to spot IPX packets. Older Novell breaks
+	 * the protocol design and runs IPX over 802.3 without an 802.2 LLC
+	 * layer. We look for FFFF which isn't a used 802.2 SSAP/DSAP. This
+	 * won't work for fault tolerant netware but does for the rest.
+	 */
+	if (*(unsigned short *)rawp == 0xFFFF) {
+		skb->protocol = __constant_htons(ETH_P_802_3);
+		/* place it back on the queue to be handled by true layer 3 protocols.
+		 */
+
+		#ifdef VLAN_DEBUG
+			printk("\n To be Handled By Layer ETH_P_802_3 protocol\n");
+		#endif
+		/* See if we are configured to re-write the VLAN header
+		 * to make it look like ethernet...
+		 */
+		//skb = vlan_check_reorder_header(skb);
+
+		memmove(skb->data - ETH_HLEN, skb->data - VLAN_ETH_HLEN, 12);
+		skb_set_mac_header(skb, 0);
+		//skb->mac.raw += VLAN_HLEN;
+			netif_rx(skb);
+		rcu_read_unlock();
+		return 0;
+	}
+
+	#ifdef VLAN_DEBUG
+		printk("\n To be Handled By Layer ETH_P_802_2 protocol\n");
+	#endif
+
+	/*
+	 *	Real 802.2 LLC
+	 */
+	skb->protocol = __constant_htons(ETH_P_802_2);
+	/* place it back on the queue to be handled by upper layer protocols.
+	 */
+
+	/* See if we are configured to re-write the VLAN header
+	 * to make it look like ethernet...
+	 */
+	//skb = vlan_check_reorder_header(skb);
+	memmove(skb->data - ETH_HLEN, skb->data - VLAN_ETH_HLEN, 12);
+	skb_set_mac_header(skb, 0);
+	//skb->mac.raw += VLAN_HLEN;
+
+	netif_rx(skb);
+
+	rcu_read_unlock();
+	return 0;
+}
+#endif
+
 /*
  *	Determine the packet's protocol ID. The rule here is that we
  *	assume 802.3 if the type field is short enough to be a length.
@@ -155,12 +285,45 @@ int vlan_skb_recv(struct sk_buff *skb, struct net_device *dev,
 	vlan_tci = ntohs(vhdr->h_vlan_TCI);
 	vlan_id = vlan_tci & VLAN_VID_MASK;
 
+#ifdef CONFIG_LTQ_VLAN_SWITCH_PORT_ISOLATION
+        /* The switch port is configured with VID 1-4 for Port0-3 in Tx,
+	 *          * and VID  0x801-804 for Port0-3 in Rx. vconfig
+	 *          interfaces in stack
+	 *                   * are only made for VID1-4 as in
+	 *                   eth0.1-eth0.4
+	 *                            *   --Ritesh
+	 *                                     */
+        if(vlan_id>2047 && vlan_id<2054) 
+	{
+	/*	if(!memcmp(skb->dev->name, "eth0", 4)) */
+		{
+			vlan_id &= ~0x800; /* Strip off the MSbit of 12-bit VLAN Id */
+		}
+	}
+#endif
+
 	rcu_read_lock();
 	skb->dev = __find_vlan_dev(dev, vlan_id);
 	if (!skb->dev) {
 		pr_debug("%s: ERROR: No net_device for VID: %u on dev: %s\n",
 			 __func__, vlan_id, dev->name);
+
+#ifdef VLAN_DEBUG
+		printk("%s: ERROR: No net_device for VID: %i on dev: %s [%i]\n",
+			__FUNCTION__, (unsigned int)(vlan_id), dev->name, dev->ifindex);
+		printk("\n Encp Proto: %x\n",  ntohs(vhdr->h_vlan_encapsulated_proto));
+#endif
+
+		#ifndef CONFIG_VLAN_8021Q_UNTAG
 		goto err_unlock;
+		#else
+		skb->dev = dev;
+		rem_vlan_tag(skb);
+		u32 vid = vlan_id;
+		u32 vprio = (vlan_tci >> 13);
+		skb->mark = (skb->mark | (vid << 17) | (vprio << 14));
+		return NET_RX_SUCCESS;
+		#endif
 	}
 
 	stats = &skb->dev->stats;
@@ -169,9 +332,10 @@ int vlan_skb_recv(struct sk_buff *skb, struct net_device *dev,
 
 	skb_pull_rcsum(skb, VLAN_HLEN);
 
+#ifndef CONFIG_IFX_IPQOS
 	skb->priority = vlan_get_ingress_priority(skb->dev, vlan_tci);
-
-	pr_debug("%s: priority: %u for TCI: %hu\n",
+#endif
+   pr_debug("%s: priority: %u for TCI: %hu\n",
 		 __func__, skb->priority, vlan_tci);
 
 	switch (skb->pkt_type) {
@@ -215,7 +379,8 @@ err_free:
 	return NET_RX_DROP;
 }
 
-static inline u16
+//static inline u16
+u16
 vlan_dev_get_egress_qos_mask(struct net_device *dev, struct sk_buff *skb)
 {
 	struct vlan_priority_tci_mapping *mp;
@@ -516,6 +681,24 @@ static int vlan_dev_stop(struct net_device *dev)
 	return 0;
 }
 
+int vlan_dev_get_vid(const char *dev_name, unsigned short* result)
+{
+	struct net_device *dev = dev_get_by_name(&init_net, dev_name);
+    
+	int rv = 0;
+	if (dev) {
+		if (dev->priv_flags & IFF_802_1Q_VLAN) {
+			*result = vlan_dev_info(dev)->vlan_id;
+			rv = 0;
+		} else {
+			rv = -EINVAL;
+		}
+		dev_put(dev);
+	} else {
+		rv = -ENODEV;
+	}
+	return rv;
+}
 static int vlan_dev_set_mac_address(struct net_device *dev, void *p)
 {
 	struct net_device *real_dev = vlan_dev_info(dev)->real_dev;
@@ -830,3 +1013,7 @@ void vlan_setup(struct net_device *dev)
 
 	memset(dev->broadcast, 0, ETH_ALEN);
 }
+#if defined(CONFIG_IFX_PPA_API_MODULE)
+EXPORT_SYMBOL(vlan_dev_get_vid);
+EXPORT_SYMBOL(vlan_dev_get_egress_qos_mask);
+#endif

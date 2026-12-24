@@ -382,3 +382,6 @@ config MMC_VIA_SDMMC
 	  If you have a controller with this interface, say Y or M here.
 
 	  If unsure, say N.
+
+source "drivers/mmc/host/Kconfig.ifx"
+

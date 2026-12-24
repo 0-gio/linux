@@ -28,6 +28,9 @@ struct nf_queue_handler {
 	int			(*outfn)(struct nf_queue_entry *entry,
 					 unsigned int queuenum);
 	char			*name;
+#ifdef CONFIG_BRIDGE_EBT_IMQ
+	int			(*ebt_imq)(struct sk_buff *skb);
+#endif
 };
 
 extern int nf_register_queue_handler(u_int8_t pf,

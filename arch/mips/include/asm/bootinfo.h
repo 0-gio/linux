@@ -69,6 +69,16 @@
 #define MACH_DEXXON_GDIUM2F10  5
 #define MACH_LOONGSON_END      6
 
+/*
+ * Valid machtype for Lantiq chip family
+ */
+#define MACH_DANUBE		0
+#define MACH_AMAZON_SE		1
+#define MACH_AR9		2
+#define MACH_VR9		3
+#define MACH_AR10		4
+#define MACH_HN1		5
+
 #define CL_SIZE			COMMAND_LINE_SIZE
 
 extern char *system_type;

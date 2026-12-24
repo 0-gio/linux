@@ -17,10 +17,20 @@
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
 
+#if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE)) && defined(CONFIG_BRIDGE_NETFILTER)
+extern int brnf_filter_pre_routing_enable;
+extern int brnf_filter_local_in_enable;
+#endif
+
+
 /* Bridge group multicast address 802.1d (pg 51). */
 const u8 br_group_address[ETH_ALEN] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 };
 
-static void br_pass_frame_up(struct net_bridge *br, struct sk_buff *skb)
+#ifdef CONFIG_LTQ_HN_MAC_SNOOPING
+const u8 hn_special_address[ETH_ALEN] = { 0xac, 0x9a, 0x96, 0xf0, 0x25, 0xb9 };
+#endif /* CONFIG_LTQ_HN_MAC_SNOOPING */
+
+static void __ebt_optimized br_pass_frame_up(struct net_bridge *br, struct sk_buff *skb)
 {
 	struct net_device *indev, *brdev = br->dev;
 
@@ -30,12 +40,20 @@ static void br_pass_frame_up(struct net_bridge *br, struct sk_buff *skb)
 	indev = skb->dev;
 	skb->dev = brdev;
 
+#if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE)) && defined(CONFIG_BRIDGE_NETFILTER)
+       if (!brnf_filter_local_in_enable)
+               return netif_receive_skb(skb);
+#endif
 	NF_HOOK(PF_BRIDGE, NF_BR_LOCAL_IN, skb, indev, NULL,
 		netif_receive_skb);
 }
 
 /* note: already called with rcu_read_lock (preempt_disabled) */
-int br_handle_frame_finish(struct sk_buff *skb)
+#ifdef CONFIG_LTQ_BR_OPT
+int __bridge br_handle_frame_finish(struct sk_buff *skb)
+#else
+int __ebt_optimized br_handle_frame_finish(struct sk_buff *skb)
+#endif
 {
 	const unsigned char *dest = eth_hdr(skb)->h_dest;
 	struct net_bridge_port *p = rcu_dereference(skb->dev->br_port);
@@ -68,7 +86,42 @@ int br_handle_frame_finish(struct sk_buff *skb)
 	} else if (is_multicast_ether_addr(dest)) {
 		br->dev->stats.multicast++;
 		skb2 = skb;
+#ifdef CONFIG_LTQ_ROUTE_AND_BRIDGE_SIMULTANEOUSLY
+	/* To achieve simultaneous bridging and routing we are supposed to do the
+	 * following,
+	 *
+	 * 	1. Add the LAN interface[eth0] under bridge.
+	 * 	2. Set a dummy MAC address for the LAN interface[eth0]
+	 * 	3. Manually change the MAC address of the bridge to a valid MAC address
+	 *
+	 * Since the MAC address of the bridge is manually modified, bridge forward
+	 * database entry will not be updated, to process frames received with
+	 * destination MAC address as bridge's MAC address.
+	 *
+	 * To handle the above stated situation, Pass the received frame to Layer 3,
+	 * if destination MAC address of the received frame is equal to the MAC address
+	 * of the bridge.
+	 *
+	 *  ??
+	 *  Why we need different MAC address for bridge and LAN interface ?
+	 *		During ARP request-response, if the bridge and LAN interfaces have same
+	 * 	MAC address, ARP response is not reaching the bridge. LAN interface (eth0)
+	 * 	intercept ARP response from LAN host and forward it to upper layer instead
+	 * 	of forwarding it to the bridge [since br0 and eth0 has same MAC address],
+	 * 	Leading to incomplete ARP Cache for LAN host(s).
+	 *
+	 * 																	..Vicky
+	 */
+	}else if (!compare_ether_addr(eth_hdr(skb)->h_dest, br->dev->dev_addr)){
+		br_pass_frame_up(br, skb);
+		goto out;
+#endif 
+#ifdef CONFIG_LTQ_HN_MAC_SNOOPING
+	} else if (((dst = __br_fdb_get(br, dest)) && dst->is_local) ||
+		memcmp(dest, hn_special_address, ETH_ALEN) == 0) {
+#else /* CONFIG_LTQ_HN_MAC_SNOOPING */
 	} else if ((dst = __br_fdb_get(br, dest)) && dst->is_local) {
+#endif /* !CONFIG_LTQ_HN_MAC_SNOOPING */
 		skb2 = skb;
 		/* Do not forward the packet since it's local. */
 		skb = NULL;
@@ -121,7 +174,8 @@ static inline int is_link_local(const unsigned char *dest)
  * Return NULL if skb is handled
  * note: already called with rcu_read_lock (preempt_disabled)
  */
-struct sk_buff *br_handle_frame(struct net_bridge_port *p, struct sk_buff *skb)
+
+struct sk_buff * __ebt_optimized br_handle_frame(struct net_bridge_port *p, struct sk_buff *skb)
 {
 	const unsigned char *dest = eth_hdr(skb)->h_dest;
 	int (*rhook)(struct sk_buff *skb);
@@ -163,6 +217,11 @@ forward:
 		if (!compare_ether_addr(p->br->dev->dev_addr, dest))
 			skb->pkt_type = PACKET_HOST;
 
+#if defined(CONFIG_LTQ_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE)) && defined(CONFIG_BRIDGE_NETFILTER)
+               if (!brnf_filter_pre_routing_enable)
+                       br_handle_frame_finish(skb);
+	       else
+#endif
 		NF_HOOK(PF_BRIDGE, NF_BR_PRE_ROUTING, skb, skb->dev, NULL,
 			br_handle_frame_finish);
 		break;

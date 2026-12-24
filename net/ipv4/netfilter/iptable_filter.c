@@ -72,7 +72,7 @@ ipt_local_in_hook(unsigned int hook,
 			    dev_net(in)->ipv4.iptable_filter);
 }
 
-static unsigned int
+static unsigned int __ipt_optimized
 ipt_hook(unsigned int hook,
 	 struct sk_buff *skb,
 	 const struct net_device *in,

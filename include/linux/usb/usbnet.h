@@ -65,6 +65,7 @@ struct usbnet {
 #		define EVENT_STS_SPLIT	3
 #		define EVENT_LINK_RESET	4
 #		define EVENT_RX_PAUSED	5
+	int usbnet_ppadp_on;
 };
 
 static inline struct usb_driver *driver_of(struct usb_interface *intf)

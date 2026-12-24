@@ -17,6 +17,7 @@ struct erase_info_user64 {
 	__u64 length;
 };
 
+#ifdef __KERNEL__
 struct mtd_oob_buf {
 	__u32 start;
 	__u32 length;
@@ -29,6 +30,7 @@ struct mtd_oob_buf64 {
 	__u32 length;
 	__u64 usr_ptr;
 };
+#endif
 
 #define MTD_ABSENT		0
 #define MTD_RAM			1
@@ -120,7 +122,7 @@ struct nand_oobinfo {
 	__u32 useecc;
 	__u32 eccbytes;
 	__u32 oobfree[8][2];
-	__u32 eccpos[32];
+	__u32 eccpos[448]; /* Changes for IFX drivers */
 };
 
 struct nand_oobfree {
@@ -128,14 +130,15 @@ struct nand_oobfree {
 	__u32 length;
 };
 
-#define MTD_MAX_OOBFREE_ENTRIES	8
+/* Changes for IFX drivers */
+#define MTD_MAX_OOBFREE_ENTRIES	32 
 /*
  * ECC layout control structure. Exported to userspace for
  * diagnosis and to allow creation of raw images
  */
 struct nand_ecclayout {
 	__u32 eccbytes;
-	__u32 eccpos[64];
+	__u32 eccpos[448]; /* Changes for IFX drivers */
 	__u32 oobavail;
 	struct nand_oobfree oobfree[MTD_MAX_OOBFREE_ENTRIES];
 };

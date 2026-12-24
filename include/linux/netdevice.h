@@ -156,6 +156,14 @@ struct net_device_stats
 	/* for cslip etc */
 	unsigned long	rx_compressed;
 	unsigned long	tx_compressed;
+
+#ifdef CONFIG_LTQ_NETDEV_ADVANCE_STATS
+	unsigned long   tx_multicast;
+	unsigned long   rx_broadcast;
+	unsigned long   tx_broadcast;
+	unsigned long   rx_unkprotpk;
+#endif
+
 };
 
 
@@ -890,6 +898,11 @@ struct net_device
 	struct net_bridge_port	*br_port;
 	/* macvlan */
 	struct macvlan_port	*macvlan_port;
+	
+#if defined(CONFIG_LTQ_ETHSW) || defined(CONFIG_LTQ_ETHSW_MODULE)
+	/* lan port separation */
+	int lansep_port;
+#endif
 	/* GARP */
 	struct garp_port	*garp_port;
 

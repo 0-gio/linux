@@ -208,6 +208,10 @@ reject_tg6(struct sk_buff *skb, const struct xt_target_param *par)
 	case IP6T_TCP_RESET:
 		send_reset(net, skb);
 		break;
+	case IP6T_ICMP6_INVALID_SRC:
+		send_unreach(net, skb, ICMP6_INVALID_SRC, par->hooknum);
+		break;
+
 	default:
 		if (net_ratelimit())
 			printk(KERN_WARNING "ip6t_REJECT: case %u not handled yet\n", reject->with);

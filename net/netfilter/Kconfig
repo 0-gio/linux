@@ -107,6 +107,15 @@ config NF_CT_PROTO_DCCP
 config NF_CT_PROTO_GRE
 	tristate
 
+config NF_CT_PROTO_ESP
+   tristate 'ESP protocol connection tracking'
+   default y
+	depends on NETFILTER_ADVANCED
+   help
+      With this enabled, ESP protocol support is added
+
+
+
 config NF_CT_PROTO_SCTP
 	tristate 'SCTP protocol connection tracking support (EXPERIMENTAL)'
 	depends on EXPERIMENTAL
@@ -157,6 +166,24 @@ config NF_CONNTRACK_FTP
 	  which generalize ip_conntrack to support other layer 3 protocols.
 
 	  To compile it as a module, choose M here.  If unsure, say N.
+
+config NF_CONNTRACK_IPSEC_IKE
+	tristate "IPSec IKEC support"
+	depends on NETFILTER_ADVANCED
+	help
+	  IPSec IKE ALG 
+
+	  To compile it as a module, choose M here.  If unsure, say N.
+
+
+
+config FTP_ALG_FIX
+	tristate "LTQ Fixes in FTP ALG"
+	depends on NF_CONNTRACK_FTP && LTQ_ADDON
+	default y
+	help
+		This is a fix to assign the mask for the port in the expectation
+		structure
 
 config NF_CONNTRACK_H323
 	tristate "H.323 protocol support"
@@ -230,6 +257,14 @@ config NF_CONNTRACK_PPTP
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
+config PPTP_ALG_FIX
+	tristate "LTQ fixes for PPTP ALG"
+	depends on LTQ_ADDON && NF_CONNTRACK_PPTP
+	default y
+	help
+		Fix to timeout (child) GRE connections if RST/FIN is recieved
+		for parent PPTP connection
+	
 config NF_CONNTRACK_SANE
 	tristate "SANE protocol support (EXPERIMENTAL)"
 	depends on EXPERIMENTAL
@@ -276,6 +311,36 @@ config NF_CONNTRACK_RTSP
 
 		If you want to compile it as a module, say 'M' here and read
 		Documentation/modules.txt.  If unsure, say 'Y'.
+
+config RTSP_ALG_FIX
+	tristate "LTQ fixes for RTSP ALG"
+	depends on LTQ_ADDON && NF_CONNTRACK_RTSP
+	default y
+	help
+		Fix to support RTCP port expectation
+
+config NF_CONNTRACK_MMS
+	tristate "MMS protocol support (EXPERIMENTAL) "
+	depends on NETFILTER_ADVANCED && LTQ_ADDON
+	help
+		This option supports MMS protocol connection tracking and NAT .
+		Microsoft Media Server (MMS) protocol is used to transfer
+		unicast data. MMS can be transported via UDP or TCP. If the
+		Windows Media Player client cannot negotiate a reliable
+		connection with MMS over UDP,it will attempt connection over
+		TCP. The MMS default port is UDP/TCP 1755.
+
+		To compile it as a module, choose M here.  If unsure, say N.
+
+config NF_CONNTRACK_TALK
+	 tristate "TALK protocol support (EXPERIMENTAL) "
+	 depends on NETFILTER_ADVANCED && LTQ_ADDON
+	 help
+	 	This option supports TALK protocol connection tracking and NAT.
+		Talk was a program originally used for live text communication
+		between different users of a single multi-user computer .
+
+	        To compile it as a module, choose M here.  If unsure, say N.
 
 config NF_CT_NETLINK
 	tristate 'Connection tracking netlink interface'
@@ -970,6 +1035,8 @@ config NETFILTER_XT_MATCH_OSF
 	  http://www.ioremap.net/projects/osf
 
 	  To compile it as a module, choose M here.  If unsure, say N.
+
+source "net/netfilter/Kconfig.ifx"
 
 endif # NETFILTER_XTABLES
 
