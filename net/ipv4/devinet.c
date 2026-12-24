@@ -2405,10 +2405,18 @@ static __net_exit void devinet_exit_net(struct net *net)
 	unregister_net_sysctl_table(net->ipv4.forw_hdr);
 	__devinet_sysctl_unregister(net->ipv4.devconf_dflt);
 	__devinet_sysctl_unregister(net->ipv4.devconf_all);
-	kfree(tbl);
+
+	if (!net_eq(net, &init_net)) {
+		kfree(tbl);
+		kfree(net->ipv4.devconf_dflt);
+		kfree(net->ipv4.devconf_all);
+	}
+#else
+	if (!net_eq(net, &init_net)) {
+		kfree(net->ipv4.devconf_dflt);
+		kfree(net->ipv4.devconf_all);
+	}
 #endif
-	kfree(net->ipv4.devconf_dflt);
-	kfree(net->ipv4.devconf_all);
 }
 
 static __net_initdata struct pernet_operations devinet_ops = {

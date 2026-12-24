@@ -28,6 +28,13 @@
 #define CREATE_TRACE_POINTS
 #include <asm/trace/exceptions.h>
 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+#include <linux/avm_profile.h>
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+#if defined(CONFIG_AVM_POWER)
+#include <linux/avm_power.h>
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
+
 /*
  * Page fault error code bits:
  *
@@ -1398,9 +1405,23 @@ good_area:
 	 * Thus we have to be careful about not touching vma after handling the
 	 * fault, so we read the pkey beforehand.
 	 */
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)instruction_pointer(regs), AVM_PROFILE_PAGE_FAULT_ID);
+#endif
+#if defined(CONFIG_AVM_POWER)
+	avm_page_statistic_fault_get();
+#endif
+
 	pkey = vma_pkey(vma);
 	fault = handle_mm_fault(vma, address, flags);
 	major |= fault & VM_FAULT_MAJOR;
+
+#if defined(CONFIG_AVM_POWER)
+	avm_page_statistic_fault_put();
+#endif
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)instruction_pointer(regs), AVM_PROFILE_PAGE_FAULT_ID);
+#endif
 
 	/*
 	 * If we need to retry the mmap_sem has already been released,

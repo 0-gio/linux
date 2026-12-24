@@ -30,6 +30,16 @@
 #include <linux/dmi.h>
 #include <linux/dma-mapping.h>
 
+#if defined (CONFIG_AVM_KERNEL)
+#include <asm/mach_avm.h>
+#include <linux/avm_hw_config.h>
+
+static struct delayed_work xhci_vbus_work;
+
+static int usb_power_gpio_num = -1;
+static int usb_power_gpio_inv = -1;
+#endif
+
 #include "xhci.h"
 #include "xhci-trace.h"
 #include "xhci-mtk.h"
@@ -38,6 +48,13 @@
 #define DRIVER_DESC "'eXtensible' Host Controller (xHC) Driver"
 
 #define	PORT_WAKE_BITS	(PORT_WKOC_E | PORT_WKDISC_E | PORT_WKCONN_E)
+
+#if defined (CONFIG_AVM_KERNEL)
+/* 20160219 AVM/VGJ USB3 ports switchable */
+int usb3port_config = 0; //default USB2 only
+module_param(usb3port_config, int, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(usb3port_config, "Bitmask of allowed USB3 ports");
+#endif
 
 /* Some 0.95 hardware can't handle the chain bit on a Link TRB being cleared */
 static int link_quirk;
@@ -564,6 +581,16 @@ int xhci_init(struct usb_hcd *hcd)
 /*-------------------------------------------------------------------------*/
 
 
+#if defined (CONFIG_AVM_KERNEL)
+/* 20180214 AVM/WKR delayed work for activation of VBUS power */
+static void xhci_vbus_work_func(struct work_struct *work) {
+	if(usb_power_gpio_num > 0) {
+		avm_gpio_out_bit(usb_power_gpio_num, usb_power_gpio_inv ? 0 : 1);  /*--- VBUS ON ---*/
+		printk(KERN_INFO "xHCI: delayed VBUS POWER on\n");
+	}
+}
+#endif
+
 static int xhci_run_finished(struct xhci_hcd *xhci)
 {
 	if (xhci_start(xhci)) {
@@ -575,6 +602,13 @@ static int xhci_run_finished(struct xhci_hcd *xhci)
 
 	if (xhci->quirks & XHCI_NEC_HOST)
 		xhci_ring_cmd_db(xhci);
+
+#if defined (CONFIG_AVM_KERNEL)
+	/* 20180530 AVM/VGJ delay VBUS power after host initialization */
+	cancel_delayed_work_sync(&xhci_vbus_work);
+	printk(KERN_INFO "xHCI: delay VBUS POWER on for 100 ms\n");
+	schedule_delayed_work(&xhci_vbus_work, msecs_to_jiffies(100));
+#endif
 
 	xhci_dbg_trace(xhci, trace_xhci_dbg_init,
 			"Finished xhci_run for USB3 roothub");
@@ -727,6 +761,17 @@ void xhci_stop(struct usb_hcd *hcd)
 	xhci_dbg_trace(xhci, trace_xhci_dbg_init,
 			"xhci_stop completed - status = %x",
 			readl(&xhci->op_regs->status));
+
+#if defined (CONFIG_AVM_KERNEL)
+	cancel_delayed_work_sync(&xhci_vbus_work);
+
+	/* 20170823 AVM/VGJ - Turn off port power */
+	if(usb_power_gpio_num > 0) {
+		avm_gpio_out_bit(usb_power_gpio_num, usb_power_gpio_inv ? 1 : 0);  /*--- VBUS OFF ---*/
+	}
+
+	printk(KERN_INFO "xHCI: PORT POWER off");
+#endif
 	mutex_unlock(&xhci->mutex);
 }
 
@@ -5104,6 +5149,28 @@ MODULE_LICENSE("GPL");
 
 static int __init xhci_hcd_init(void)
 {
+#if defined (CONFIG_AVM_KERNEL)
+	/* 20170823 AVM/VGJ - Get VBUS power pin and initialize it*/
+	enum _avm_hw_param param;
+	int retval;
+
+	retval = avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_usb30_pwr_en", &usb_power_gpio_num, &param);
+	if (retval < 0) {
+		printk(KERN_DEBUG "Problem getting GPIO pin.");
+		return retval;
+	}
+
+	/* 20180214 AVM/WKR delayed work for activation of VBUS power */
+	INIT_DELAYED_WORK(&xhci_vbus_work, xhci_vbus_work_func);
+
+	usb_power_gpio_inv = (param == avm_hw_param_gpio_out_active_low) ? 1 : 0;
+
+	avm_gpio_ctrl(usb_power_gpio_num, GPIO_PIN, GPIO_OUTPUT_PIN);
+	avm_gpio_out_bit(usb_power_gpio_num, usb_power_gpio_inv ? 1 : 0); /* VBUS off */
+
+	msleep(500);
+#endif
+
 	/*
 	 * Check the compiler generated sizes of structures that must be laid
 	 * out in specific ways for hardware access.

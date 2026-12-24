@@ -47,7 +47,7 @@ static inline void sock_update_netprioidx(struct sock_cgroup_data *skcd)
 
 #else /* !CONFIG_CGROUP_NET_PRIO */
 
-static inline u32 task_netprioidx(struct task_struct *p)
+static inline u32 task_netprioidx(struct task_struct *p __maybe_unused)
 {
 	return 0;
 }

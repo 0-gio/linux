@@ -1301,6 +1301,11 @@ void __init i386_reserve_resources(void)
 	reserve_standard_io_resources();
 }
 
+/* Kernel-Schnittstelle für das AVM-LED-Modul */
+enum _led_event;
+int (*led_event_action)(int, enum _led_event, unsigned int) = NULL;
+EXPORT_SYMBOL(led_event_action);
+
 #endif /* CONFIG_X86_32 */
 
 static struct notifier_block kernel_offset_notifier = {

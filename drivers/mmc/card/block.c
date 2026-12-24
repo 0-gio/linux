@@ -37,6 +37,8 @@
 #include <linux/pm_runtime.h>
 #include <linux/idr.h>
 
+#include <trace/events/mmc.h>
+
 #include <linux/mmc/ioctl.h>
 #include <linux/mmc/card.h>
 #include <linux/mmc/host.h>
@@ -135,6 +137,7 @@ enum {
 module_param(perdev_minors, int, 0444);
 MODULE_PARM_DESC(perdev_minors, "Minors numbers to allocate per device");
 
+static inline int mmc_blk_part_switch_to_up(struct mmc_card *card);
 static inline int mmc_blk_part_switch(struct mmc_card *card,
 				      struct mmc_blk_data *md);
 static int get_card_status(struct mmc_card *card, u32 *status, int retries);
@@ -237,6 +240,7 @@ static ssize_t power_ro_lock_store(struct device *dev,
 	else
 		card->ext_csd.boot_ro_lock |= EXT_CSD_BOOT_WP_B_PWR_WP_EN;
 
+	mmc_blk_part_switch_to_up(card);
 	mmc_put_card(card);
 
 	if (!ret) {
@@ -446,9 +450,11 @@ static int ioctl_do_sanitize(struct mmc_card *card)
 	pr_debug("%s: %s - SANITIZE IN PROGRESS...\n",
 		mmc_hostname(card->host), __func__);
 
+	trace_mmc_blk_erase_start(EXT_CSD_SANITIZE_START, 0, 0);
 	err = mmc_switch(card, EXT_CSD_CMD_SET_NORMAL,
 					EXT_CSD_SANITIZE_START, 1,
 					MMC_SANITIZE_REQ_TIMEOUT);
+	trace_mmc_blk_erase_end(EXT_CSD_SANITIZE_START, 0, 0);
 
 	if (err)
 		pr_err("%s: %s - EXT_CSD_SANITIZE_START failed. err=%d\n",
@@ -624,6 +630,8 @@ static int mmc_blk_ioctl_cmd(struct block_device *bdev,
 	if (md->area_type & MMC_BLK_DATA_AREA_RPMB)
 		mmc_blk_part_switch(card, dev_get_drvdata(&card->dev));
 
+	/* Puma7 - Always switch to user partition as mmc is shared with ARM */
+	mmc_blk_part_switch_to_up(card);
 	mmc_put_card(card);
 
 	err = mmc_blk_ioctl_copy_to_user(ic_ptr, idata);
@@ -745,6 +753,15 @@ static const struct block_device_operations mmc_bdops = {
 	.compat_ioctl		= mmc_blk_compat_ioctl,
 #endif
 };
+
+static inline int mmc_blk_part_switch_to_up(struct mmc_card *card)
+{
+	struct mmc_blk_data *main_md = dev_get_drvdata(&card->dev);
+	// The dev_get_drvdata function returns the main md structure which describes
+	// the user partition. Warning indicates this assumption is no longer true.
+	WARN_ON(main_md->part_type != EXT_CSD_PART_CONFIG_USER);
+	return mmc_blk_part_switch(card, main_md);
+}
 
 static inline int mmc_blk_part_switch(struct mmc_card *card,
 				      struct mmc_blk_data *md)
@@ -2193,14 +2210,17 @@ int mmc_blk_issue_rq(struct mmc_queue *mq, struct request *req)
 	}
 
 out:
-	if ((!req && !(mq->flags & MMC_QUEUE_NEW_REQUEST)) || req_is_special)
+	if ((!req && !(mq->flags & MMC_QUEUE_NEW_REQUEST)) || req_is_special) {
 		/*
 		 * Release host when there are no more requests
 		 * and after special request(discard, flush) is done.
 		 * In case sepecial request, there is no reentry to
 		 * the 'mmc_blk_issue_rq' with 'mqrq_prev->req'.
 		 */
+		mmc_blk_part_switch_to_up(card);
 		mmc_put_card(card);
+	}
+
 	return ret;
 }
 
@@ -2639,7 +2659,7 @@ static void mmc_blk_remove(struct mmc_card *card)
 	mmc_blk_remove_parts(card, md);
 	pm_runtime_get_sync(&card->dev);
 	mmc_claim_host(card->host);
-	mmc_blk_part_switch(card, md);
+	mmc_blk_part_switch_to_up(card);
 	mmc_release_host(card->host);
 	if (card->type != MMC_TYPE_SD_COMBO)
 		pm_runtime_disable(&card->dev);
@@ -2736,6 +2756,25 @@ static void __exit mmc_blk_exit(void)
 	mmc_unregister_driver(&mmc_driver);
 	unregister_blkdev(MMC_BLOCK_MAJOR, "mmc");
 }
+
+#ifdef CONFIG_TFFS_PANIC_LOG
+struct mmc_host *mmc_blk_get_host(struct gendisk *disk)
+{
+	struct mmc_blk_data *md;
+
+	if (disk->major != MMC_BLOCK_MAJOR)
+		return ERR_PTR(-EINVAL);
+
+	md = disk->private_data;
+	if (!md)
+		return NULL;
+
+	if (IS_ERR_OR_NULL(md->queue.card))
+		return ERR_CAST(md->queue.card);
+
+	return md->queue.card->host;
+}
+#endif
 
 module_init(mmc_blk_init);
 module_exit(mmc_blk_exit);
