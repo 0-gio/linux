@@ -18,6 +18,7 @@
 #include <linux/times.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
+#include <linux/ti_hil.h>
 #include <linux/jhash.h>
 #include <linux/random.h>
 #include <linux/slab.h>
@@ -25,6 +26,9 @@
 #include <asm/unaligned.h>
 #include <linux/if_vlan.h>
 #include "br_private.h"
+#ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
+static int fdb_insert_cnt = 0;
+#endif
 
 static struct kmem_cache *br_fdb_cache __read_mostly;
 static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
@@ -82,11 +86,33 @@ static void fdb_rcu_free(struct rcu_head *head)
 	kmem_cache_free(br_fdb_cache, ent);
 }
 
+static void fdb_delete_recipient(struct net_bridge *br, struct net_bridge_fdb_entry *f)
+{
+#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
+	struct net_bridge_group_recipient *pos;
+	struct hlist_node *temp;
+	/* When deleting the fdb update each net_bridge_group_recipient which
+	 * has it as recipient. Do so in an RCU-safe manner because the recipients
+	 * might be walked concurrently in br_forward_as_unicast(). the pg_list updaters
+	 * operate so under the br->multicast_lock so sync with that*/
+	spin_lock_bh(&br->multicast_lock);
+	hlist_for_each_entry_safe(pos, temp, &f->pg_list, fdb_list)
+		br_multicast_delete_recipient(pos);
+	spin_unlock_bh(&br->multicast_lock);
+#endif
+}
+
 static void fdb_delete(struct net_bridge *br, struct net_bridge_fdb_entry *f)
 {
 	hlist_del_rcu(&f->hlist);
 	fdb_notify(br, f, RTM_DELNEIGH);
+	fdb_delete_recipient(br, f);
 	call_rcu(&f->rcu, fdb_rcu_free);
+#ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
+	if (fdb_insert_cnt >= 1) {
+		fdb_insert_cnt--;
+	}
+#endif
 }
 
 void br_fdb_changeaddr(struct net_bridge_port *p, const unsigned char *newaddr)
@@ -187,7 +213,16 @@ void br_fdb_cleanup(unsigned long _data)
 				continue;
 			this_timer = f->updated + delay;
 			if (time_before_eq(this_timer, jiffies))
+			{
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+                if(!f->is_local)
+                    ti_hil_pp_event(TI_BRIDGE_FDB_DELETED, (void*)f);
+                if (!(f->ti_pp_fdb_status & TI_PP_FDB_ACTIVE))
 				fdb_delete(br, f);
+#else
+                    fdb_delete(br, f);
+#endif
+			}
 			else if (time_before(this_timer, next_timer))
 				next_timer = this_timer;
 		}
@@ -390,6 +425,12 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 {
 	struct net_bridge_fdb_entry *fdb;
 
+#ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
+    if (fdb_insert_cnt >= CONFIG_INTEL_MAX_BRIDGE_MACS) {
+        printk(KERN_WARNING "\n fdb_create reached max bridge macs limit \n");
+		return 0;
+    }
+#endif
 	fdb = kmem_cache_alloc(br_fdb_cache, GFP_ATOMIC);
 	if (fdb) {
 		memcpy(fdb->addr.addr, addr, ETH_ALEN);
@@ -398,7 +439,20 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 		fdb->is_local = 0;
 		fdb->is_static = 0;
 		fdb->updated = fdb->used = jiffies;
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+        fdb->ti_pp_fdb_status = TI_PP_FDB_INACTIVE;
+#endif
+#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
+		INIT_HLIST_HEAD(&fdb->pg_list);
+#endif
 		hlist_add_head_rcu(&fdb->hlist, head);
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+        if (!fdb->is_local)
+            ti_hil_pp_event(TI_BRIDGE_FDB_CREATED, (void *)fdb);
+#endif
+#ifdef CONFIG_INTEL_MAX_BRIDGE_MACS_LIMIT
+        fdb_insert_cnt++;
+#endif
 	}
 	return fdb;
 }
@@ -473,6 +527,9 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 			/* fastpath: update of existing entry */
 			fdb->dst = source;
 			fdb->updated = jiffies;
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+            ti_hil_pp_event(TI_BRIDGE_FDB_CREATED, (void *)fdb);
+#endif
 		}
 	} else {
 		spin_lock(&br->hash_lock);
@@ -775,6 +832,31 @@ static int __br_fdb_delete(struct net_bridge_port *p,
 
 	return err;
 }
+
+#ifdef CONFIG_LTQ_DIRECTCONNECT_DP
+/* named ppa for compatability with UGW, only used in DC_DP*/
+int ppa_br_fdb_delete(struct net_device *dev, const unsigned char *addr)
+{
+	struct net_bridge_port *p;
+	int err;
+
+	if (!dev || !addr) {
+		return -EINVAL;
+	}
+
+	p = br_port_get_rcu(dev);
+	if (!p) {
+		pr_info("bridge: %s not a bridge port\n",
+			dev->name);
+		return -EINVAL;
+	}
+
+	err = __br_fdb_delete(p, addr, 0);
+
+	return err;
+}
+EXPORT_SYMBOL(ppa_br_fdb_delete);
+#endif
 
 /* Remove neighbor entry with RTM_DELNEIGH */
 int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],

@@ -14,6 +14,7 @@
 #include <asm/desc.h>
 
 #undef memcpy			/* Use memcpy from misc.c */
+void *memcpy(void *dest, const void *src, size_t n);
 
 #include "eboot.h"
 

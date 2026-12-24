@@ -20,6 +20,12 @@
 
 #define CREATE_TRACE_POINTS
 #include <asm/trace/irq_vectors.h>
+#if defined(CONFIG_AVM_POWER)
+#include <linux/avm_power.h>
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+#include <linux/avm_profile.h>
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 
 atomic_t irq_err_count;
 
@@ -187,9 +193,15 @@ __visible unsigned int __irq_entry do_IRQ(struct pt_regs *regs)
 
 	irq_enter();
 	exit_idle();
+#if defined(CONFIG_AVM_POWER)
+    avm_cpu_wait_end();  /*--- auch wenn es wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/ 
+#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
 
 	irq = __this_cpu_read(vector_irq[vector]);
 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+     avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_to_desc(irq)), irq);
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 	if (!handle_irq(irq, regs)) {
 		ack_APIC_irq();
 
@@ -197,7 +209,9 @@ __visible unsigned int __irq_entry do_IRQ(struct pt_regs *regs)
 			pr_emerg("%s: %d.%d No irq handler for vector (irq %d)\n",
 				__func__, smp_processor_id(), vector, irq);
 	}
-
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+     avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)(irq_to_desc(irq)), irq);
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 	irq_exit();
 
 	set_irq_regs(old_regs);

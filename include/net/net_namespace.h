@@ -238,7 +238,7 @@ static inline struct net *hold_net(struct net *net)
 	return net;
 }
 
-static inline void release_net(struct net *net)
+static inline void release_net(struct net *net __maybe_unused)
 {
 }
 #endif

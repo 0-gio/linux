@@ -790,7 +790,10 @@ void __init timekeeping_init(void)
 	unsigned long flags;
 	struct timespec now, boot, tmp;
 
-	read_persistent_clock(&now);
+	if (IS_ENABLED(CONFIG_TIME_ALWAYS_BOOT_AT_EPOCH))
+		now = (struct timespec) {};
+	else
+		read_persistent_clock(&now);
 
 	if (!timespec_valid_strict(&now)) {
 		pr_warn("WARNING: Persistent clock returned invalid value!\n"

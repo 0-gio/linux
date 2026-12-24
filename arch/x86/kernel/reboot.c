@@ -28,6 +28,10 @@
 #include <linux/mc146818rtc.h>
 #include <asm/realmode.h>
 #include <asm/x86_init.h>
+#ifdef CONFIG_X86_PUMA6
+#include <linux/pci.h>
+#include <linux/punit_reboot_sync.h>
+#endif
 
 /*
  * Power off function, if any
@@ -504,6 +508,11 @@ static void native_machine_emergency_restart(void)
 	int attempt = 0;
 	int orig_reboot_type = reboot_type;
 	unsigned short mode;
+#ifdef CONFIG_X86_PUMA6
+        int id;
+        intelce_get_soc_info(&id, NULL);
+#endif
+
 
 	if (reboot_emergency)
 		emergency_vmx_disable_all();
@@ -521,9 +530,28 @@ static void native_machine_emergency_restart(void)
 			mach_reboot_fixups(); /* For board specific fixups */
 
 			for (i = 0; i < 10; i++) {
+/*
+ * The following code is for Intel Media SOC Gen3 base support.
+*/
+#ifdef CONFIG_X86_PUMA6
+/*
+ * Intel Media SOC Gen3 uses this specific method to reboot.
+*/
+				switch (id) {
+					case CE2600_SOC_DEVICE_ID:
+						/* Trigger cold boot for "reboot" linux command for CE2600 platform */
+						p_unit_reset_soc();
+					break;
+					default:
+						outb(0x2, 0xcf9);
+					break;
+				}
+#else
 				kb_wait();
 				udelay(50);
-				outb(0xfe, 0x64); /* Pulse reset low */
+				outb(0xfe, 0x64); /* pulse reset low */
+#endif
+
 				udelay(50);
 			}
 			if (attempt == 0 && orig_reboot_type == BOOT_ACPI) {
@@ -567,10 +595,13 @@ static void native_machine_emergency_restart(void)
 
 		case BOOT_CF9_COND:
 			if (port_cf9_safe) {
-				u8 cf9 = inb(0xcf9) & ~6;
+				u8 reboot_code = reboot_mode == REBOOT_WARM ?
+					0x06 : 0x0E;
+				u8 cf9 = inb(0xcf9) & ~0x0E;
 				outb(cf9|2, 0xcf9); /* Request hard reset */
 				udelay(50);
-				outb(cf9|6, 0xcf9); /* Actually do the reset */
+				/* Actually do the reset */
+				outb(cf9|reboot_code, 0xcf9);
 				udelay(50);
 			}
 			reboot_type = BOOT_KBD;
@@ -634,6 +665,19 @@ static void native_machine_halt(void)
 
 static void native_machine_power_off(void)
 {
+/*
+ * The following code is for Intel Media SOC Gen3 base support.
+*/
+#ifdef CONFIG_X86_PUMA6
+/*
+ * Intel Media SOC Gen3 uses this specific way to power off.
+*/
+	machine_shutdown();
+	while(1) {
+		outb(0x4, 0xcf9);
+		udelay(50);
+	}
+#else
 	if (pm_power_off) {
 		if (!reboot_force)
 			machine_shutdown();
@@ -641,6 +685,7 @@ static void native_machine_power_off(void)
 	}
 	/* A fallback in case there is no PM info available */
 	tboot_shutdown(TB_SHUTDOWN_HALT);
+#endif
 }
 
 struct machine_ops machine_ops = {

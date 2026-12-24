@@ -45,13 +45,13 @@ static inline int dma_submit_error(dma_cookie_t cookie)
 
 /**
  * enum dma_status - DMA transaction status
- * @DMA_SUCCESS: transaction completed successfully
+ * @DMA_COMPLETE: transaction completed
  * @DMA_IN_PROGRESS: transaction not yet processed
  * @DMA_PAUSED: transaction is paused
  * @DMA_ERROR: transaction failed
  */
 enum dma_status {
-	DMA_SUCCESS,
+	DMA_SUCCESS = 0, DMA_COMPLETE = 0,
 	DMA_IN_PROGRESS,
 	DMA_PAUSED,
 	DMA_ERROR,
@@ -446,27 +446,27 @@ struct dma_async_tx_descriptor {
 };
 
 #ifndef CONFIG_ASYNC_TX_ENABLE_CHANNEL_SWITCH
-static inline void txd_lock(struct dma_async_tx_descriptor *txd)
+static inline void txd_lock(struct dma_async_tx_descriptor *txd __maybe_unused)
 {
 }
-static inline void txd_unlock(struct dma_async_tx_descriptor *txd)
+static inline void txd_unlock(struct dma_async_tx_descriptor *txd __maybe_unused)
 {
 }
-static inline void txd_chain(struct dma_async_tx_descriptor *txd, struct dma_async_tx_descriptor *next)
+static inline void txd_chain(struct dma_async_tx_descriptor *txd __maybe_unused, struct dma_async_tx_descriptor *next __maybe_unused)
 {
 	BUG();
 }
-static inline void txd_clear_parent(struct dma_async_tx_descriptor *txd)
+static inline void txd_clear_parent(struct dma_async_tx_descriptor *txd __maybe_unused)
 {
 }
-static inline void txd_clear_next(struct dma_async_tx_descriptor *txd)
+static inline void txd_clear_next(struct dma_async_tx_descriptor *txd __maybe_unused)
 {
 }
-static inline struct dma_async_tx_descriptor *txd_next(struct dma_async_tx_descriptor *txd)
+static inline struct dma_async_tx_descriptor *txd_next(struct dma_async_tx_descriptor *txd __maybe_unused)
 {
 	return NULL;
 }
-static inline struct dma_async_tx_descriptor *txd_parent(struct dma_async_tx_descriptor *txd)
+static inline struct dma_async_tx_descriptor *txd_parent(struct dma_async_tx_descriptor *txd __maybe_unused)
 {
 	return NULL;
 }
@@ -867,7 +867,7 @@ static inline void async_dmaengine_put(void)
 {
 }
 static inline struct dma_chan *
-async_dma_find_channel(enum dma_transaction_type type)
+async_dma_find_channel(enum dma_transaction_type type __maybe_unused)
 {
 	return NULL;
 }
@@ -979,10 +979,10 @@ static inline enum dma_status dma_async_is_complete(dma_cookie_t cookie,
 {
 	if (last_complete <= last_used) {
 		if ((cookie <= last_complete) || (cookie > last_used))
-			return DMA_SUCCESS;
+			return DMA_COMPLETE;
 	} else {
 		if ((cookie <= last_complete) && (cookie > last_used))
-			return DMA_SUCCESS;
+			return DMA_COMPLETE;
 	}
 	return DMA_IN_PROGRESS;
 }
@@ -1013,11 +1013,11 @@ static inline struct dma_chan *dma_find_channel(enum dma_transaction_type tx_typ
 }
 static inline enum dma_status dma_sync_wait(struct dma_chan *chan, dma_cookie_t cookie)
 {
-	return DMA_SUCCESS;
+	return DMA_COMPLETE;
 }
 static inline enum dma_status dma_wait_for_async_tx(struct dma_async_tx_descriptor *tx)
 {
-	return DMA_SUCCESS;
+	return DMA_COMPLETE;
 }
 static inline void dma_issue_pending_all(void)
 {

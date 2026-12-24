@@ -236,6 +236,8 @@ struct mtd_info {
 	int (*_get_device) (struct mtd_info *mtd);
 	void (*_put_device) (struct mtd_info *mtd);
 
+	struct mtd_info* (*avm_sync_io_init)(struct mtd_info *mtd);
+
 	/* Backing device capabilities for this device
 	 * - provides mmap capabilities
 	 */

@@ -17,6 +17,7 @@
 #include <linux/suspend.h>
 #include <linux/reboot.h>
 #include <linux/acpi.h>
+#include <linux/pci.h>
 #include <linux/module.h>
 
 #include <asm/io.h>
@@ -501,6 +502,7 @@ static int acpi_suspend_enter(suspend_state_t pm_state)
 	acpi_status status = AE_OK;
 	u32 acpi_state = acpi_target_sleep_state;
 	int error;
+	unsigned int id = 0;
 
 	ACPI_FLUSH_CPU_CACHE();
 
@@ -520,8 +522,13 @@ static int acpi_suspend_enter(suspend_state_t pm_state)
 		break;
 	}
 
-	/* This violates the spec but is required for bug compatibility. */
-	acpi_write_bit_register(ACPI_BITREG_SCI_ENABLE, 1);
+#if IS_ENABLED(CONFIG_X86_PUMA6)
+        intelce_get_soc_info(&id, NULL);
+#endif
+        /* This violates the spec but is required for bug compatibility. */
+        if (CE2600_SOC_DEVICE_ID != id) {
+                acpi_write_bit_register(ACPI_BITREG_SCI_ENABLE, 1);
+        }
 
 	/* Reprogram control registers */
 	acpi_leave_sleep_state_prep(acpi_state);

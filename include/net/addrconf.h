@@ -84,6 +84,11 @@ int __ipv6_get_lladdr(struct inet6_dev *idev, struct in6_addr *addr,
 		      unsigned char banned_flags);
 int ipv6_get_lladdr(struct net_device *dev, struct in6_addr *addr,
 		    unsigned char banned_flags);
+#ifdef CONFIG_INTEL_NS_DEVICE_FILTER
+extern int intel_ipv6_ns_filter(struct net_device *dev,
+								struct in6_addr* dst_addr,
+								unsigned char banned_flags);
+#endif
 int ipv6_rcv_saddr_equal(const struct sock *sk, const struct sock *sk2);
 void addrconf_join_solict(struct net_device *dev, const struct in6_addr *addr);
 void addrconf_leave_solict(struct inet6_dev *idev, const struct in6_addr *addr);

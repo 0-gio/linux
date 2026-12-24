@@ -521,6 +521,9 @@ static int raw_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 	ipc.tx_flags = 0;
 	ipc.oif = sk->sk_bound_dev_if;
 
+#ifdef CONFIG_TI_META_DATA
+    ipc.ti_meta_info = 0;
+#endif
 	if (msg->msg_controllen) {
 		err = ip_cmsg_send(sock_net(sk), msg, &ipc);
 		if (unlikely(err)) {

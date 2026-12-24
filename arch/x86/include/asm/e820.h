@@ -35,7 +35,7 @@ extern void parse_e820_ext(u64 phys_addr, u32 data_len);
 	(defined(CONFIG_X86_32) && defined(CONFIG_HIBERNATION))
 extern void e820_mark_nosave_regions(unsigned long limit_pfn);
 #else
-static inline void e820_mark_nosave_regions(unsigned long limit_pfn)
+static inline void e820_mark_nosave_regions(unsigned long limit_pfn __maybe_unused)
 {
 }
 #endif
@@ -43,7 +43,7 @@ static inline void e820_mark_nosave_regions(unsigned long limit_pfn)
 #ifdef CONFIG_MEMTEST
 extern void early_memtest(unsigned long start, unsigned long end);
 #else
-static inline void early_memtest(unsigned long start, unsigned long end)
+static inline void early_memtest(unsigned long start __maybe_unused, unsigned long end __maybe_unused)
 {
 }
 #endif

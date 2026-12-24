@@ -353,7 +353,7 @@ static inline void hrtimer_init_on_stack(struct hrtimer *timer,
 {
 	hrtimer_init(timer, which_clock, mode);
 }
-static inline void destroy_hrtimer_on_stack(struct hrtimer *timer) { }
+static inline void destroy_hrtimer_on_stack(struct hrtimer *timer __maybe_unused) { }
 #endif
 
 /* Basic timer operations: */

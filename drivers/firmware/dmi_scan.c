@@ -787,7 +787,7 @@ int dmi_walk(void (*decode)(const struct dmi_header *, void *),
 	if (!dmi_available)
 		return -1;
 
-	buf = ioremap(dmi_base, dmi_len);
+	buf = ioremap_cache(dmi_base, dmi_len);
 	if (buf == NULL)
 		return -1;
 

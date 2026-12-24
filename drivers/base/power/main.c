@@ -33,6 +33,11 @@
 #include "../base.h"
 #include "power.h"
 
+#ifdef CONFIG_X86_PUMA6
+int suspend_device(struct device *dev, pm_message_t state);
+int resume_device(struct device *dev, pm_message_t state);
+#endif
+
 typedef int (*pm_callback_t)(struct device *);
 
 /*
@@ -55,7 +60,11 @@ struct suspend_stats suspend_stats;
 static DEFINE_MUTEX(dpm_list_mtx);
 static pm_message_t pm_transition;
 
+#ifdef CONFIG_X86_PUMA6
+int async_error;
+#else
 static int async_error;
+#endif
 
 static char *pm_verb(int event)
 {
@@ -662,6 +671,13 @@ static void async_resume(void *data, async_cookie_t cookie)
 	put_device(dev);
 }
 
+#ifdef CONFIG_X86_PUMA6
+int resume_device(struct device *dev, pm_message_t state)
+{
+        return device_resume(dev,state,false);
+}
+#endif
+
 static bool is_async(struct device *dev)
 {
 	return dev->power.async_suspend && pm_async_enabled
@@ -1174,6 +1190,13 @@ static int device_suspend(struct device *dev)
 
 	return __device_suspend(dev, pm_transition, false);
 }
+
+#ifdef CONFIG_X86_PUMA6
+int suspend_device(struct device *dev, pm_message_t state)
+{
+       return  __device_suspend(dev, state, false);
+}
+#endif
 
 /**
  * dpm_suspend - Execute "suspend" callbacks for all non-sysdev devices.

@@ -450,7 +450,7 @@ struct mm_struct {
 #define NUMA_PTE_SCAN_INIT	-1
 #define NUMA_PTE_SCAN_ACTIVE	-2
 
-static inline void mm_init_cpumask(struct mm_struct *mm)
+static inline void mm_init_cpumask(struct mm_struct *mm __maybe_unused)
 {
 #ifdef CONFIG_CPUMASK_OFFSTACK
 	mm->cpu_vm_mask_var = &mm->cpumask_allocation;
