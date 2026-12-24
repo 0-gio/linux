@@ -77,7 +77,7 @@ static inline void copy_user_page(void *vto, void *vfrom, unsigned long vaddr,
   #ifdef CONFIG_CPU_MIPS32
     typedef struct { unsigned long pte_low, pte_high; } pte_t;
     #define pte_val(x)    ((x).pte_low | ((unsigned long long)(x).pte_high << 32))
-    #define __pte(x)      ({ pte_t __pte = {(x), ((unsigned long long)(x)) >> 32}; __pte; })
+    #define __pte(x)      ({ pte_t __pte = {(x), (x) >> 32}; __pte; })
   #else
      typedef struct { unsigned long long pte; } pte_t;
      #define pte_val(x)	((x).pte)
@@ -141,7 +141,14 @@ typedef struct { unsigned long pgprot; } pgprot_t;
 
 #ifdef CONFIG_FLATMEM
 
+/*------------------------------------------------------------------------------------------*\
+ * AVM Speicher spaar Hack
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_UR8)
+#define pfn_valid(pfn)		((pfn >= (CONFIG_MIPS_UR8_PHY_MEMSTART >> PAGE_SHIFT)) && ((pfn) < max_mapnr))
+#else /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 #define pfn_valid(pfn)		((pfn) < max_mapnr)
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_UR8) ---*/
 
 #elif defined(CONFIG_SPARSEMEM)
 
@@ -165,6 +172,15 @@ typedef struct { unsigned long pgprot; } pgprot_t;
 
 #define VM_DATA_DEFAULT_FLAGS	(VM_READ | VM_WRITE | VM_EXEC | \
 				 VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC)
+
+#ifdef CONFIG_PAX_PAGEEXEC
+#ifdef CONFIG_PAX_MPROTECT
+#define __VM_STACK_FLAGS (((current->mm->pax_flags & MF_PAX_MPROTECT)?0:VM_MAYEXEC) | \
+			  ((current->mm->pax_flags & MF_PAX_PAGEEXEC)?0:VM_EXEC))
+#else
+#define __VM_STACK_FLAGS (VM_MAYEXEC | ((current->mm->pax_flags & MF_PAX_PAGEEXEC)?0:VM_EXEC))
+#endif
+#endif
 
 #define UNCAC_ADDR(addr)	((addr) - PAGE_OFFSET + UNCAC_BASE)
 #define CAC_ADDR(addr)		((addr) - UNCAC_BASE + PAGE_OFFSET)

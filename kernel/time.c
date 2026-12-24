@@ -36,6 +36,7 @@
 #include <linux/security.h>
 #include <linux/fs.h>
 #include <linux/module.h>
+#include <linux/grsecurity.h>
 
 #include <asm/uaccess.h>
 #include <asm/unistd.h>
@@ -93,6 +94,9 @@ asmlinkage long sys_stime(time_t __user *tptr)
 		return err;
 
 	do_settimeofday(&tv);
+
+	gr_log_timechange();
+
 	return 0;
 }
 
@@ -198,6 +202,16 @@ asmlinkage long sys_settimeofday(struct timeval __user *tv,
 		if (copy_from_user(&new_tz, tz, sizeof(*tz)))
 			return -EFAULT;
 	}
+
+	{
+	   char name[TASK_COMM_LEN+1];
+	   get_task_comm(name, current);
+	   name[TASK_COMM_LEN] = 0;
+	   printk(KERN_ERR "settimeofday called from %s pid %d (%lu)\n", 
+					   name, current->pid, new_ts.tv_sec);
+    }
+
+	gr_log_timechange();
 
 	return do_sys_settimeofday(tv ? &new_ts : NULL, tz ? &new_tz : NULL);
 }
