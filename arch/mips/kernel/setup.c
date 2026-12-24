@@ -119,6 +119,9 @@ static void __init print_memory_map(void)
 		case BOOT_MEM_ROM_DATA:
 			printk(KERN_CONT "(ROM data)\n");
 			break;
+		case BOOT_MEM_BOOTLOADER:
+			printk(KERN_CONT "(bootloader)\n");
+			break;
 		case BOOT_MEM_RESERVED:
 			printk(KERN_CONT "(reserved)\n");
 			break;
@@ -514,8 +517,19 @@ static void __init resource_init(void)
 
 		start = boot_mem_map.map[i].addr;
 		end = boot_mem_map.map[i].addr + boot_mem_map.map[i].size - 1;
-		if (start >= HIGHMEM_START)
+
+        /*--- printk("[%s] boot_mem_map.map[%d].addr = 0x%lx\n", __FUNCTION__, i, start); ---*/
+        /*--- printk("[%s] boot_mem_map.map[%d].end  = 0x%lx\n", __FUNCTION__, i, end); ---*/
+        /*--- printk("[%s] boot_mem_map.map[%d].type = %s\n", __FUNCTION__, i, ---*/ 
+            /*--- boot_mem_map.map[i].type == BOOT_MEM_RAM ?  "BOOT_MEM_RAM" : ---*/
+            /*--- boot_mem_map.map[i].type == BOOT_MEM_ROM_DATA ?  "BOOT_MEM_ROM_DATA" : ---*/
+            /*--- boot_mem_map.map[i].type == BOOT_MEM_BOOTLOADER ?  "BOOT_MEM_BOOTLOADER" : ---*/
+            /*--- boot_mem_map.map[i].type == BOOT_MEM_RESERVED ?  "BOOT_MEM_RESERVED" : "BOOT_MEM_UNKNWON"); ---*/
+
+		if (start >= HIGHMEM_START) {
+            printk("[%s] start >= HIGHMEM_START (0x%lx)\n", __FUNCTION__, HIGHMEM_START);
 			continue;
+        }
 		if (end >= HIGHMEM_START)
 			end = HIGHMEM_START - 1;
 
@@ -525,6 +539,9 @@ static void __init resource_init(void)
 		case BOOT_MEM_ROM_DATA:
 			res->name = "System RAM";
 			break;
+        case BOOT_MEM_BOOTLOADER:
+			res->name = "bootloader";
+			break;
 		case BOOT_MEM_RESERVED:
 		default:
 			res->name = "reserved";
@@ -533,16 +550,18 @@ static void __init resource_init(void)
 		res->start = start;
 		res->end = end;
 
+
+        /*--- printk("[%s] reserve '%s'\n", __FUNCTION__, res->name); ---*/
 		res->flags = IORESOURCE_MEM | IORESOURCE_BUSY;
 		request_resource(&iomem_resource, res);
 
-		/*
-		 *  We don't know which RAM region contains kernel data,
-		 *  so we try it repeatedly and let the resource manager
-		 *  test it.
-		 */
-		request_resource(res, &code_resource);
-		request_resource(res, &data_resource);
+        /*
+         *  We don't know which RAM region contains kernel data,
+         *  so we try it repeatedly and let the resource manager
+         *  test it.
+         */
+        request_resource(res, &code_resource);
+        request_resource(res, &data_resource);
 	}
 }
 

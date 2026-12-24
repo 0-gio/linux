@@ -526,7 +526,7 @@ static inline int page_zone_id(struct page *page)
 	return (page->flags >> ZONEID_PGSHIFT) & ZONEID_MASK;
 }
 
-static inline int zone_to_nid(struct zone *zone)
+static inline int zone_to_nid(struct zone *zone __attribute__ ((unused)))
 {
 #ifdef CONFIG_NUMA
 	return zone->node;
@@ -885,8 +885,8 @@ int vma_wants_writenotify(struct vm_area_struct *vma);
 extern pte_t *get_locked_pte(struct mm_struct *mm, unsigned long addr, spinlock_t **ptl);
 
 #ifdef __PAGETABLE_PUD_FOLDED
-static inline int __pud_alloc(struct mm_struct *mm, pgd_t *pgd,
-						unsigned long address)
+static inline int __pud_alloc(struct mm_struct *mm __attribute__ ((unused)), pgd_t *pgd __attribute__ ((unused)),
+						unsigned long address __attribute__ ((unused)))
 {
 	return 0;
 }
@@ -895,8 +895,8 @@ int __pud_alloc(struct mm_struct *mm, pgd_t *pgd, unsigned long address);
 #endif
 
 #ifdef __PAGETABLE_PMD_FOLDED
-static inline int __pmd_alloc(struct mm_struct *mm, pud_t *pud,
-						unsigned long address)
+static inline int __pmd_alloc(struct mm_struct *mm __attribute__ ((unused)), pud_t *pud __attribute__ ((unused)),
+						unsigned long address __attribute__ ((unused)))
 {
 	return 0;
 }
@@ -1268,12 +1268,12 @@ extern bool kernel_page_present(struct page *page);
 #endif /* CONFIG_HIBERNATION */
 #else
 static inline void
-kernel_map_pages(struct page *page, int numpages, int enable) {}
+kernel_map_pages(struct page *page __attribute__ ((unused)), int numpages __attribute__ ((unused)), int enable __attribute__ ((unused))) {}
 static inline void enable_debug_pagealloc(void)
 {
 }
 #ifdef CONFIG_HIBERNATION
-static inline bool kernel_page_present(struct page *page) { return true; }
+static inline bool kernel_page_present(struct page *page __attribute__ ((unused))) { return true; }
 #endif /* CONFIG_HIBERNATION */
 #endif
 

@@ -216,17 +216,17 @@ extern int irq_select_affinity(unsigned int irq);
 
 #else /* CONFIG_SMP */
 
-static inline int irq_set_affinity(unsigned int irq, const struct cpumask *m)
+static inline int irq_set_affinity(unsigned int irq __attribute__ ((unused)), const struct cpumask *m __attribute__ ((unused)))
 {
 	return -EINVAL;
 }
 
-static inline int irq_can_set_affinity(unsigned int irq)
+static inline int irq_can_set_affinity(unsigned int irq __attribute__ ((unused)))
 {
 	return 0;
 }
 
-static inline int irq_select_affinity(unsigned int irq)  { return 0; }
+static inline int irq_select_affinity(unsigned int irq __attribute__ ((unused)))  { return 0; }
 
 #endif /* CONFIG_SMP && CONFIG_GENERIC_HARDIRQS */
 
@@ -250,7 +250,7 @@ static inline void disable_irq_nosync_lockdep(unsigned int irq)
 #endif
 }
 
-static inline void disable_irq_nosync_lockdep_irqsave(unsigned int irq, unsigned long *flags)
+static inline void disable_irq_nosync_lockdep_irqsave(unsigned int irq, unsigned long *flags __attribute__ ((unused)))
 {
 	disable_irq_nosync(irq);
 #ifdef CONFIG_LOCKDEP
@@ -274,7 +274,7 @@ static inline void enable_irq_lockdep(unsigned int irq)
 	enable_irq(irq);
 }
 
-static inline void enable_irq_lockdep_irqrestore(unsigned int irq, unsigned long *flags)
+static inline void enable_irq_lockdep_irqrestore(unsigned int irq, unsigned long *flags __attribute__ ((unused)))
 {
 #ifdef CONFIG_LOCKDEP
 	local_irq_restore(*flags);

@@ -26,6 +26,7 @@
 #include <linux/io.h>
 #include <linux/types.h>
 #include <net/mac80211.h>
+#include "../regd.h"
 
 /* RX/TX descriptor hw structs
  * TODO: Driver part should only see sw structs */

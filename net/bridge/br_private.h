@@ -130,6 +130,9 @@ struct net_bridge
 	struct timer_list		topology_change_timer;
 	struct timer_list		gc_timer;
 	struct kobject			*ifobj;
+ 
+	int				        automatic_mac_disabled; /* AVM */
+ 
 };
 
 extern struct notifier_block br_device_notifier;
@@ -166,6 +169,10 @@ extern int br_fdb_insert(struct net_bridge *br,
 extern void br_fdb_update(struct net_bridge *br,
 			  struct net_bridge_port *source,
 			  const unsigned char *addr);
+
+/* AVM */
+extern void br_fdb_delete_by_mac_if_local_without_port(struct net_bridge *br, unsigned char *addr);
+
 
 /* br_forward.c */
 extern void br_deliver(const struct net_bridge_port *to,
@@ -231,6 +238,11 @@ extern void br_stp_set_port_priority(struct net_bridge_port *p,
 extern void br_stp_set_path_cost(struct net_bridge_port *p,
 				 u32 path_cost);
 extern ssize_t br_show_bridge_id(char *buf, const struct bridge_id *id);
+
+/* AVM */
+extern void br_stp_set_bridge_id(struct net_bridge *br, void *addr);
+
+
 
 /* br_stp_bpdu.c */
 struct stp_proto;

@@ -39,6 +39,7 @@
 #include <linux/kallsyms.h>
 #include <linux/perf_event.h>
 #include <linux/sched.h>
+#include <linux/avm_profile.h>
 
 #include <asm/uaccess.h>
 #include <asm/unistd.h>
@@ -1023,7 +1024,15 @@ static inline void __run_timers(struct tvec_base *base)
 				lock_map_acquire(&lockdep_map);
 
 				trace_timer_expire_entry(timer);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+                avm_simple_profiling_log(avm_profile_data_type_timer_begin, (unsigned int)fn, (unsigned int)data);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+		
 				fn(data);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+                avm_simple_profiling_log(avm_profile_data_type_timer_end, (unsigned int)fn, (unsigned int)data);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
+
 				trace_timer_expire_exit(timer);
 
 				lock_map_release(&lockdep_map);
@@ -1319,7 +1328,7 @@ SYSCALL_DEFINE0(getegid)
 
 #endif
 
-static void process_timeout(unsigned long __data)
+static inline void process_timeout(unsigned long __data)
 {
 	wake_up_process((struct task_struct *)__data);
 }

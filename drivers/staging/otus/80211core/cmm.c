@@ -933,7 +933,7 @@ void zfSendMmFrame(zdev_t* dev, u8_t frameType, u16_t* dst,
             /* DS parameter set */
             offset = zfMmAddIeDs(dev, buf, offset);
 
-            /* TODO ¡G IBSS */
+            /* TODO Â¡G IBSS */
             if ( wd->wlanMode == ZM_MODE_IBSS )
             {
                 offset = zfStaAddIeIbss(dev, buf, offset);
