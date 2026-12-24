@@ -28,4 +28,6 @@ struct gpio_keys_platform_data {
 	const char *name;		/* input device name */
 };
 
+
+
 #endif
