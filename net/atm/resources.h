@@ -17,6 +17,14 @@ extern struct atm_vcc *nodev_vccs; /* VCCs not linked to any device */
 struct sock *alloc_atm_vcc_sk(int family);
 void free_atm_vcc_sk(struct sock *sk);
 
+#ifdef CONFIG_PACKET_MMAP
+
+#include <linux/if_packet.h>
+
+int atm_mmap(struct file *file, struct socket *sock, struct vm_area_struct *vma);
+int atm_set_ring(struct sock *sk, struct tpacket_req *req, int closing);
+#endif
+
 
 #ifdef CONFIG_PROC_FS
 

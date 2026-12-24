@@ -14,16 +14,30 @@ export-objs		:= usb.o
 
 # Multipart objects.
 
-list-multi		:= usbcore.o hid.o
+#list-multi		:= usbcore.o hid.o usb-ohci-psp.o
+
+list-multi		:= usbcore.o hid.o usbohcicore.o
 usbcore-objs		:= usb.o usb-debug.o hub.o
 hid-objs		:= hid-core.o hid-input.o
+usbohcicore-objs        := usb-ohci.o
+#usb-ohci-psp-objs       := psp-usb-ohci.o psp-usb-host-config.o
 
 ifneq ($(CONFIG_USB_PWC),n)
 	export-objs		+= pwc-uncompress.o
 	list-multi		+= pwc.o
 endif
 
+ifneq ($(CONFIG_USB_VICAM),n)
+	export-objs		+= usbvideo.o
+endif
+	
+ifneq ($(CONFIG_USB_PSP_HOST11),n)
+	usbohcicore-objs	+=  psp-usb-ohci.o psp-usb-host-config.o
+endif
+
+
 pwc-objs		:= pwc-if.o pwc-misc.o pwc-ctrl.o pwc-uncompress.o
+vicam-objs		:= vicam.o usbvideo.o
 
 
 # Optional parts of multipart objects.
@@ -31,6 +45,9 @@ pwc-objs		:= pwc-if.o pwc-misc.o pwc-ctrl.o pwc-uncompress.o
 ifeq ($(CONFIG_USB_DEVICEFS),y)
 	usbcore-objs	+= devio.o inode.o drivers.o devices.o
 endif
+
+
+      
 
 ifeq ($(CONFIG_USB_HIDDEV),y)
 	hid-objs	+= hiddev.o
@@ -48,8 +65,11 @@ obj-	:=
 obj-$(CONFIG_USB)		+= usbcore.o
 obj-$(CONFIG_USB_UHCI)		+= usb-uhci.o
 obj-$(CONFIG_USB_UHCI_ALT)	+= uhci.o
-obj-$(CONFIG_USB_OHCI)		+= usb-ohci.o
-
+obj-$(CONFIG_USB_MPC8xx)	+= m8xxhci.o
+obj-$(CONFIG_USB_OHCI)		+= usbohcicore.o
+obj-$(CONFIG_USB_OHCI_SA1111)	+= usb-ohci-sa1111.o
+obj-$(CONFIG_USB_NON_PCI_OHCI)	+= usb-ohci-nonpci.o
+#obj-$(CONFIG_USB_PSP_HOST11)    += usb-ohci-psp.o
 obj-$(CONFIG_USB_MOUSE)		+= usbmouse.o
 obj-$(CONFIG_USB_HID)		+= hid.o
 obj-$(CONFIG_USB_KBD)		+= usbkbd.o
@@ -77,12 +97,24 @@ obj-$(CONFIG_USB_MICROTEK)	+= microtek.o
 obj-$(CONFIG_USB_HPUSBSCSI)	+= hpusbscsi.o
 obj-$(CONFIG_USB_BLUETOOTH)	+= bluetooth.o
 obj-$(CONFIG_USB_USBNET)	+= usbnet.o
+obj-$(CONFIG_USB_VICAM)		+= vicam.o usbvideo.o
 
 # Object files in subdirectories
 mod-subdirs	:= serial
 
+ifeq ($(CONFIG_USB_AHCI),m)
+  ifeq ($(CONFIG_USB_AHCI_TEST_MODE),y)
+    # Version for Chip Testing
+    subdir-m	+= ahcicheck
+  else
+    # Working Version for good AHCI Chips ;-D
+    subdir-m	+= ahci
+  endif
+endif
+
 subdir-$(CONFIG_USB_SERIAL)	+= serial
 subdir-$(CONFIG_USB_STORAGE)	+= storage
+subdir-$(CONFIG_USB_WLAN_AUTH)	+= usbauth
 
 ifeq ($(CONFIG_USB_SERIAL),y)
 	obj-y += serial/usb-serial.o
@@ -90,6 +122,10 @@ endif
 
 ifeq ($(CONFIG_USB_STORAGE),y)
 	obj-y += storage/storage.o
+endif
+
+ifeq ($(CONFIG_USB_WLAN_AUTH),y)
+	obj-y += usbauth/usbauth-driver.o
 endif
 
 include $(TOPDIR)/Rules.make
@@ -104,3 +140,9 @@ hid.o: $(hid-objs)
 
 pwc.o: $(pwc-objs)
 	$(LD) -r -o $@ $(pwc-objs)
+
+usbohcicore.o: $(usbohcicore-objs)
+	$(LD) -r -o $@ $(usbohcicore-objs)
+	
+#usb-ohci-psp.o: $(usb-ohci-psp-objs)
+#	$(LD) -r -o $@ $(usb-ohci-psp-objs)

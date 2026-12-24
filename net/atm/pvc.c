@@ -26,6 +26,9 @@
 #define NULL 0
 #endif
 
+#if defined (CONFIG_MIPS_AVALANCHE_ATM)
+extern int avsar_probe(void);
+#endif /* CONFIG_MIPS_AVALANCHE_ATM */
 
 static int pvc_shutdown(struct socket *sock,int how)
 {
@@ -94,7 +97,7 @@ static struct proto_ops SOCKOPS_WRAPPED(pvc_proto_ops) = {
 	getsockopt:	atm_getsockopt,
 	sendmsg:	atm_sendmsg,
 	recvmsg:	atm_recvmsg,
-	mmap:		sock_no_mmap,
+	mmap:		atm_mmap, /* sock_no_mmap, */
 	sendpage:	sock_no_sendpage,
 };
 
@@ -140,6 +143,12 @@ static int __init atmpvc_init(void)
 	error = atm_proc_init();
 	if (error) printk("atm_proc_init fails with %d\n",error);
 #endif
+
+#if defined(CONFIG_MIPS_AVALANCHE_ATM)
+        avsar_probe();
+#endif /* CONFIG_MIPS_AVALANCHE_ATM */
+
+
 	return 0;
 }
 
