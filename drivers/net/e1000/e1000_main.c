@@ -26,20 +26,56 @@
 
 *******************************************************************************/
 
+/*******************************************************************************
+  Includes Intel Corporation's changes/modifications dated: 05/2012.
+  Changed/modified portions - Copyright(c) 2012, Intel Corporation. 
+*******************************************************************************/
+
+
 #include "e1000.h"
+#include <linux/kconfig.h>
 #include <net/ip6_checksum.h>
 #include <linux/io.h>
+#include <asm/prom.h>
+#include <linux/env.h>
+#include <avm/profile/profile.h>
+#if IS_ENABLED(CONFIG_AVM_PA)
+#include <avm/pa/avm_pa.h>
+/* There are two known problems with driver-level support in conjunction with avmnet:
+ * JZ-43350: LAN-LAN-Durchsatz zu gering
+ * -> no HW acceleration by the switch (avmnet only works with bridged sessions,
+ *    registering a pid here prevents those at the moment)
+ * JZ-45848: Unregelmäßiger Aussetzer bei der Internet-Verbindung jeweils für ca. 10 sec.
+ * -> bypassing dev_queue_xmit for DOCSIS traffic causes DMA stalling,
+ *    it is assumed race conditions are causing this
+ *
+ * If those can be solved we can switch back driver-level support back on.
+ */
+#define AVM_PA_PID_ENABLED 0
+#endif
 
+#ifdef CONFIG_ARCH_GEN3
 /* Intel Media SOC GbE MDIO physical base address */
 static unsigned long ce4100_gbe_mdio_base_phy;
 /* Intel Media SOC GbE MDIO virtual base address */
-void __iomem *ce4100_gbe_mdio_base_virt;
-
+volatile void __iomem *ce4100_gbe_mdio_base_virt;
+static const char *phy_mode_name[] = {
+"Real Phy Mode",
+"Internal Fake Phy Mode",
+"External Fake Phy Mode",
+"Invalid Phy Mode",
+};
+#endif
 char e1000_driver_name[] = "e1000";
 static char e1000_driver_string[] = "Intel(R) PRO/1000 Network Driver";
 #define DRV_VERSION "7.3.21-k8-NAPI"
 const char e1000_driver_version[] = DRV_VERSION;
 static const char e1000_copyright[] = "Copyright (c) 1999-2006 Intel Corporation.";
+
+#if defined(CONFIG_AVM_CPMAC)
+/* VLAN master device for avmnet */
+struct avmnet_master_dev master_dev;
+#endif
 
 /* e1000_pci_tbl - PCI Device ID Table
  *
@@ -721,6 +757,11 @@ static void e1000_dump_eeprom(struct e1000_adapter *adapter)
 	int i;
 	u16 csum_old, csum_new = 0;
 
+#ifdef CONFIG_ARCH_GEN3
+	if (adapter->hw.mac_type == e1000_ce4100) 
+		eeprom.len = EEPROM_CE4100_FAKE_LENGTH;
+	else 
+#endif
 	eeprom.len = ops->get_eeprom_len(netdev);
 	eeprom.offset = 0;
 
@@ -817,6 +858,73 @@ static const struct net_device_ops e1000_netdev_ops = {
 #endif
 };
 
+#ifdef CONFIG_ARCH_GEN3
+static enum phy_mode g_phy_mode = INVALID_PHY; 
+
+int set_gmac_phy_mode(enum phy_mode mode)
+{
+#if 0
+    printk(KERN_ERR "[%s] mode: %s\n", __func__, mode == REAL_PHY ? "REAL_PHY" :
+                                                 mode == FAKE_PHY_INTERNAL ? "FAKE_PHY_INTERNAL" :
+                                                 mode == FAKE_PHY_EXTERNAL ? "FAKE_PHY_EXTERNAL" :
+                                                 mode == INVALID_PHY ? "INVALID_PHY" : "UNKNOWN");
+#endif
+    g_phy_mode = mode;
+	return 0;
+}
+
+static enum phy_mode  detect_phy_mode(void)
+{
+	u32 phy_base; /* L2 switch bar 0 */
+	u8 __iomem *virt_base;
+	u32 reg_val; /* slave config register */
+	struct pci_dev *pdev;
+	enum phy_mode ret = REAL_PHY;
+
+	pdev = pci_get_device(0x8086, 0x08BD, NULL);
+	if(!pdev)
+		return ret;
+
+	pci_read_config_dword(pdev, 0x10, &phy_base); 
+	pci_dev_put(pdev);
+
+	virt_base = ioremap_nocache(phy_base, 256 * 1024);
+	if(!virt_base)
+		return ret;
+
+	reg_val = readl(virt_base + 0x3A004);
+
+#if defined(CONFIG_AVM_CPMAC)
+	/* AVM/TKL: hack, force FAKE_PHY_EXTERNAL mode */
+	reg_val &= ~0b1011ul;
+	reg_val |= 0b1000ul;
+	writel(reg_val, virt_base + 0x3A004);
+	udelay(100);
+#endif
+
+	iounmap(virt_base);
+
+	reg_val = (reg_val & 0b1011);
+
+    switch (reg_val) {
+		case 0b0000:
+		case 0b1000:
+	        ret = FAKE_PHY_EXTERNAL;
+			printk("GMUX setting: GMAC0 is connected to external switch (RGMII0)\n");
+			break;
+	    case 0b1011:
+			ret = FAKE_PHY_INTERNAL;
+			printk("GMUX setting: GMAC0 is connected to internal switch (RGMII0)\n");
+			break;
+		case 0b1001:
+		case 0b1010:
+		default:
+			break;
+	}
+	return ret;
+}
+#endif
+
 /**
  * e1000_init_hw_struct - initialize members of hw struct
  * @adapter: board private struct
@@ -832,6 +940,9 @@ static int e1000_init_hw_struct(struct e1000_adapter *adapter,
 				struct e1000_hw *hw)
 {
 	struct pci_dev *pdev = adapter->pdev;
+#ifdef CONFIG_ARCH_GEN3
+	uint32_t socid;
+#endif
 
 	/* PCI config space info */
 	hw->vendor_id = pdev->vendor;
@@ -839,6 +950,23 @@ static int e1000_init_hw_struct(struct e1000_adapter *adapter,
 	hw->subsystem_vendor_id = pdev->subsystem_vendor;
 	hw->subsystem_id = pdev->subsystem_device;
 	hw->revision_id = pdev->revision;
+#ifdef CONFIG_ARCH_GEN3
+#if defined(CONFIG_AVM_CPMAC)
+	/* force phy detection */
+	g_phy_mode = INVALID_PHY;
+#endif
+	if (INVALID_PHY == g_phy_mode) {
+		intelce_get_soc_info(&socid, NULL);
+		if (CE2600_SOC_DEVICE_ID == socid) {
+			hw->phy_mode = detect_phy_mode();
+		} else {
+			hw->phy_mode = REAL_PHY;
+		}
+	} else {
+		hw->phy_mode = g_phy_mode;
+	}
+	printk("GBE working in %s\n", phy_mode_name[hw->phy_mode & 0x3]);
+#endif
 
 	pci_read_config_word(pdev, PCI_COMMAND, &hw->pci_cmd_word);
 
@@ -880,6 +1008,51 @@ static int e1000_init_hw_struct(struct e1000_adapter *adapter,
 
 	return 0;
 }
+
+#if IS_ENABLED(CONFIG_AVM_PA) && AVM_PA_PID_ENABLED
+static void e1000_avm_pa_dev_transmit(void *_netdev, struct sk_buff *skb)
+{
+	struct net_device *netdev = _netdev;
+	int ret;
+
+	ret = dev_hard_start_xmit(skb, netdev, netdev_get_tx_queue(netdev, 0));
+	if (!dev_xmit_complete(ret)) {
+		/* Could increment tx_dropped, but this driver doesn't maintain
+		 * those counters anywhere. */
+		kfree_skb(skb);
+	}
+
+	if (ret != NETDEV_TX_OK && net_ratelimit())
+		netdev_err(netdev, "Unable to transmit SKB: %s (%d)\n",
+			   (ret == NETDEV_TX_BUSY) ? "NETDEV_TX_BUSY" :
+			   (ret == NETDEV_TX_LOCKED) ? "NETDEV_TX_LOCKED" :
+			   "unknown reason", ret);
+}
+
+
+static int __devinit e1000_register_at_avm_pa(struct net_device *netdev, const char *pidname)
+{
+	int ret = 0;
+	struct avm_pa_pid_cfg avm_pa_cfg =  {
+		.framing = avm_pa_framing_ether,
+		.default_mtu = 1500,
+		.tx_func = e1000_avm_pa_dev_transmit,
+		.tx_arg = netdev,
+		0
+	};
+
+	strncpy(avm_pa_cfg.name, pidname, sizeof(avm_pa_cfg.name));
+
+	ret = avm_pa_dev_pid_register(AVM_PA_DEVINFO(netdev), &avm_pa_cfg);
+
+	if (ret)
+		netdev_err(netdev, "failed to register PID at AVM PA\n");
+	else
+		netdev_info(netdev, "registered PID at AVM PA\n");
+
+	return ret ? -EFAULT : 0;
+}
+#endif
 
 /**
  * e1000_probe - Device Initialization Routine
@@ -1038,6 +1211,32 @@ static int __devinit e1000_probe(struct pci_dev *pdev,
 
 	adapter->en_mng_pt = e1000_enable_mng_pass_thru(hw);
 
+#if defined(CONFIG_ARCH_GEN3)
+	{
+		u32 socid;
+		u16 data;
+		intelce_get_soc_info(&socid, NULL);
+
+		if(socid == CE2600_SOC_DEVICE_ID) {
+			unsigned char mac[ETH_ALEN];
+
+			if (prom_getmac("macb", mac) == NULL) {
+				e_err(probe, "macb missing in urlader environment!\n");
+			}
+			else {
+				for(i = 0; i < ETH_ALEN; i += 2) {
+					data =  mac[i + 0];
+					data |= mac[i + 1] << 8;
+
+					e1000_write_eeprom(hw, i, 1, &data);
+				}
+
+				e1000_update_eeprom_checksum(hw);
+			}
+		}
+	}
+#endif
+
 	/* initialize eeprom parameters */
 	if (e1000_init_eeprom_params(hw)) {
 		e_err(probe, "EEPROM initialization failed\n");
@@ -1166,7 +1365,6 @@ static int __devinit e1000_probe(struct pci_dev *pdev,
 				break;
 		}
 	}
-
 	/* reset the hardware with the new settings */
 	e1000_reset(adapter);
 
@@ -1191,6 +1389,34 @@ static int __devinit e1000_probe(struct pci_dev *pdev,
 	e_info(probe, "Intel(R) PRO/1000 Network Connection\n");
 
 	cards_found++;
+
+#if defined(CONFIG_AVM_CPMAC)
+	{
+		int result;
+
+		/* register this device with avmnet as VLAN master */
+		master_dev.master_dev = netdev;
+		master_dev.mdio_read = e1000_avmnet_mdio_read;
+		master_dev.mdio_write = e1000_avmnet_mdio_write;
+		master_dev.priv = hw;
+
+		result = avmnet_register_master(&master_dev);
+		if(result != 0){
+			pr_err("{%s] registering %s as VLAN master failed\n", __func__, netdev->name);
+		}
+		else {
+#if IS_ENABLED(CONFIG_AVM_PA) && AVM_PA_PID_ENABLED
+			e1000_register_at_avm_pa(netdev, "vlan_master");
+#endif
+		}
+	}
+#else
+
+#if IS_ENABLED(CONFIG_AVM_PA) && AVM_PA_PID_ENABLED
+	e1000_register_at_avm_pa(netdev, netdev->name);
+#endif
+#endif
+
 	return 0;
 
 err_register:
@@ -1230,6 +1456,10 @@ static void __devexit e1000_remove(struct pci_dev *pdev)
 	struct net_device *netdev = pci_get_drvdata(pdev);
 	struct e1000_adapter *adapter = netdev_priv(netdev);
 	struct e1000_hw *hw = &adapter->hw;
+
+#if defined(CONFIG_AVM_CPMAC)
+	(void) avmnet_unregister_master(&master_dev);
+#endif
 
 	set_bit(__E1000_DOWN, &adapter->flags);
 	del_timer_sync(&adapter->tx_fifo_stall_timer);
@@ -1926,6 +2156,7 @@ static void e1000_unmap_and_free_tx_resource(struct e1000_adapter *adapter,
 		buffer_info->dma = 0;
 	}
 	if (buffer_info->skb) {
+		avm_simple_profiling_skb(0, buffer_info->skb);
 		dev_kfree_skb_any(buffer_info->skb);
 		buffer_info->skb = NULL;
 	}
@@ -2057,6 +2288,7 @@ static void e1000_clean_rx_ring(struct e1000_adapter *adapter,
 			buffer_info->page = NULL;
 		}
 		if (buffer_info->skb) {
+			avm_simple_profiling_skb(0, buffer_info->skb);
 			dev_kfree_skb(buffer_info->skb);
 			buffer_info->skb = NULL;
 		}
@@ -2397,15 +2629,43 @@ static void e1000_watchdog(unsigned long data)
 	struct net_device *netdev = adapter->netdev;
 	struct e1000_tx_ring *txdr = adapter->tx_ring;
 	u32 link, tctl;
+#ifdef 	CONFIG_ARCH_GEN3
+	u16 link_up;
+	s32 ret_val;
 
+	/*
+	 * Test the PHY for link status on Intel CE SoC MAC.
+	 * If the link status is different than the last link status stored
+	 * in the adapter->hw structure, then set hw->get_link_status = 1
+	 */
+	ret_val = e1000_read_phy_reg(&adapter->hw, PHY_STATUS, &link_up);
+	ret_val = e1000_read_phy_reg(&adapter->hw, PHY_STATUS, &link_up);
+	if (ret_val)
+		pr_info("Link status detection from PHY failed!\n");
+
+	link_up = ((link_up & MII_SR_LINK_STATUS) != 0);
+	if(link_up != adapter->hw.cegbe_is_link_up)
+		adapter->hw.get_link_status = true;
+	else
+		adapter->hw.get_link_status = false;
+#endif
 	link = e1000_has_link(adapter);
 	if ((netif_carrier_ok(netdev)) && link)
 		goto link_up;
+	
+#ifdef CONFIG_ARCH_GEN3
+	if (hw->mac_type == e1000_ce4100) {
+		ret_val = e1000_read_phy_reg(&adapter->hw, PHY_STATUS, &link_up);
+		ret_val = e1000_read_phy_reg(&adapter->hw, PHY_STATUS, &link_up);
+		if (ret_val)
+			pr_info("Link status detection from PHY failed!\n");
+		link = ((link_up & MII_SR_LINK_STATUS) != 0);
+	}
+#endif
 
 	if (link) {
 		if (!netif_carrier_ok(netdev)) {
 			u32 ctrl;
-			bool txb2b = true;
 			/* update snapshot of PHY registers on LSC */
 			e1000_get_speed_and_duplex(hw,
 			                           &adapter->link_speed,
@@ -2427,11 +2687,9 @@ static void e1000_watchdog(unsigned long data)
 			adapter->tx_timeout_factor = 1;
 			switch (adapter->link_speed) {
 			case SPEED_10:
-				txb2b = false;
 				adapter->tx_timeout_factor = 16;
 				break;
 			case SPEED_100:
-				txb2b = false;
 				/* maybe add some timeout factor ? */
 				break;
 			}
@@ -2671,12 +2929,15 @@ static int e1000_tso(struct e1000_adapter *adapter,
 	u8 ipcss, ipcso, tucss, tucso, hdr_len;
 	int err;
 
+	avm_simple_profiling_skb(0, skb);
+
 	if (skb_is_gso(skb)) {
 		if (skb_header_cloned(skb)) {
 			err = pskb_expand_head(skb, 0, 0, GFP_ATOMIC);
 			if (err)
 				return err;
 		}
+		avm_simple_profiling_skb(0, skb);
 
 		hdr_len = skb_transport_offset(skb) + tcp_hdrlen(skb);
 		mss = skb_shinfo(skb)->gso_size;
@@ -2727,8 +2988,12 @@ static int e1000_tso(struct e1000_adapter *adapter,
 		if (++i == tx_ring->count) i = 0;
 		tx_ring->next_to_use = i;
 
+		avm_simple_profiling_skb(0, skb);
+
 		return true;
 	}
+	avm_simple_profiling_skb(0, skb);
+
 	return false;
 }
 
@@ -2740,6 +3005,8 @@ static bool e1000_tx_csum(struct e1000_adapter *adapter,
 	unsigned int i;
 	u8 css;
 	u32 cmd_len = E1000_TXD_CMD_DEXT;
+
+	avm_simple_profiling_skb(0, skb);
 
 	if (skb->ip_summed != CHECKSUM_PARTIAL)
 		return false;
@@ -2781,6 +3048,8 @@ static bool e1000_tx_csum(struct e1000_adapter *adapter,
 	if (unlikely(++i == tx_ring->count)) i = 0;
 	tx_ring->next_to_use = i;
 
+	avm_simple_profiling_skb(0, skb);
+
 	return true;
 }
 
@@ -2798,11 +3067,15 @@ static int e1000_tx_map(struct e1000_adapter *adapter,
 	struct e1000_buffer *buffer_info;
 	unsigned int len = skb_headlen(skb);
 	unsigned int offset = 0, size, count = 0, i;
-	unsigned int f;
+	unsigned int f, bytecount, segs;
+
+	avm_simple_profiling_skb(0, skb);
 
 	i = tx_ring->next_to_use;
 
 	while (len) {
+		avm_simple_profiling_skb(0, skb);
+
 		buffer_info = &tx_ring->buffer_info[i];
 		size = min(len, max_per_txd);
 		/* Workaround for Controller erratum --
@@ -2856,6 +3129,8 @@ static int e1000_tx_map(struct e1000_adapter *adapter,
 		}
 	}
 
+	avm_simple_profiling_skb(0, skb);
+
 	for (f = 0; f < nr_frags; f++) {
 		struct skb_frag_struct *frag;
 
@@ -2864,6 +3139,8 @@ static int e1000_tx_map(struct e1000_adapter *adapter,
 		offset = frag->page_offset;
 
 		while (len) {
+			avm_simple_profiling_skb(0, skb);
+
 			i++;
 			if (unlikely(i == tx_ring->count))
 				i = 0;
@@ -2899,8 +3176,16 @@ static int e1000_tx_map(struct e1000_adapter *adapter,
 		}
 	}
 
+	segs = skb_shinfo(skb)->gso_segs ?: 1;
+	/* multiply data chunks by size of headers */
+	bytecount = ((segs - 1) * skb_headlen(skb)) + skb->len;
+
 	tx_ring->buffer_info[i].skb = skb;
+	tx_ring->buffer_info[i].segs = segs;
+	tx_ring->buffer_info[i].bytecount = bytecount;
 	tx_ring->buffer_info[first].next_to_watch = i;
+
+	avm_simple_profiling_skb(0, skb);
 
 	return count;
 
@@ -2995,6 +3280,8 @@ static int e1000_82547_fifo_workaround(struct e1000_adapter *adapter,
 	u32 fifo_space = adapter->tx_fifo_size - adapter->tx_fifo_head;
 	u32 skb_fifo_len = skb->len + E1000_FIFO_HDR;
 
+	avm_simple_profiling_skb(0, skb);
+
 	skb_fifo_len = ALIGN(skb_fifo_len, E1000_FIFO_HDR);
 
 	if (adapter->link_duplex != HALF_DUPLEX)
@@ -3012,6 +3299,9 @@ no_fifo_stall_required:
 	adapter->tx_fifo_head += skb_fifo_len;
 	if (adapter->tx_fifo_head >= adapter->tx_fifo_size)
 		adapter->tx_fifo_head -= adapter->tx_fifo_size;
+
+	avm_simple_profiling_skb(0, skb);
+
 	return 0;
 }
 
@@ -3061,6 +3351,8 @@ static netdev_tx_t e1000_xmit_frame(struct sk_buff *skb,
 	int count = 0;
 	int tso;
 	unsigned int f;
+
+	avm_simple_profiling_skb(0, skb);
 
 	/* This goes back to the question of how to logically map a tx queue
 	 * to a flow.  Right now, performance is impacted slightly negatively
@@ -3165,6 +3457,8 @@ static netdev_tx_t e1000_xmit_frame(struct sk_buff *skb,
 
 	first = tx_ring->next_to_use;
 
+	avm_simple_profiling_skb(0, skb);
+
 	tso = e1000_tso(adapter, tx_ring, skb);
 	if (tso < 0) {
 		dev_kfree_skb_any(skb);
@@ -3181,6 +3475,8 @@ static netdev_tx_t e1000_xmit_frame(struct sk_buff *skb,
 	if (likely(skb->protocol == htons(ETH_P_IP)))
 		tx_flags |= E1000_TX_FLAGS_IPV4;
 
+	avm_simple_profiling_skb(0, skb);
+
 	count = e1000_tx_map(adapter, tx_ring, skb, first, max_per_txd,
 	                     nr_frags, mss);
 
@@ -3194,6 +3490,8 @@ static netdev_tx_t e1000_xmit_frame(struct sk_buff *skb,
 		tx_ring->buffer_info[first].time_stamp = 0;
 		tx_ring->next_to_use = first;
 	}
+
+	avm_simple_profiling_skb(0, skb);
 
 	return NETDEV_TX_OK;
 }
@@ -3573,14 +3871,8 @@ static bool e1000_clean_tx_irq(struct e1000_adapter *adapter,
 			cleaned = (i == eop);
 
 			if (cleaned) {
-				struct sk_buff *skb = buffer_info->skb;
-				unsigned int segs, bytecount;
-				segs = skb_shinfo(skb)->gso_segs ?: 1;
-				/* multiply data chunks by size of headers */
-				bytecount = ((segs - 1) * skb_headlen(skb)) +
-				            skb->len;
-				total_tx_packets += segs;
-				total_tx_bytes += bytecount;
+				total_tx_packets += buffer_info->segs;
+				total_tx_bytes += buffer_info->bytecount;
 			}
 			e1000_unmap_and_free_tx_resource(adapter, buffer_info);
 			tx_desc->upper.data = 0;
@@ -3592,6 +3884,10 @@ static bool e1000_clean_tx_irq(struct e1000_adapter *adapter,
 		eop_desc = E1000_TX_DESC(*tx_ring, eop);
 	}
 
+	/* Synchronize with E1000_DESC_UNUSED called from e1000_xmit_frame,
+	 * which will reuse the cleaned buffers.
+	 */
+	smp_wmb();
 	tx_ring->next_to_clean = i;
 
 #define TX_WAKE_THRESHOLD 32
@@ -3665,6 +3961,7 @@ static void e1000_rx_checksum(struct e1000_adapter *adapter, u32 status_err,
 	u16 status = (u16)status_err;
 	u8 errors = (u8)(status_err >> 24);
 
+	avm_simple_profiling_skb(0, skb);
 	skb_checksum_none_assert(skb);
 
 	/* 82543 or newer only */
@@ -3687,6 +3984,7 @@ static void e1000_rx_checksum(struct e1000_adapter *adapter, u32 status_err,
 		skb->ip_summed = CHECKSUM_UNNECESSARY;
 	}
 	adapter->hw_csum_good++;
+	avm_simple_profiling_skb(0, skb);
 }
 
 /**
@@ -3699,7 +3997,30 @@ static void e1000_consume_page(struct e1000_buffer *bi, struct sk_buff *skb,
 	skb->len += length;
 	skb->data_len += length;
 	skb->truesize += length;
+	avm_simple_profiling_skb(0, skb);
 }
+
+
+#if IS_ENABLED(CONFIG_AVM_PA) && AVM_PA_PID_ENABLED
+static int inline e1000_no_gro_avm_pa_receive(struct net_device *netdev, int use_vlan,
+					      u16 vlan_tci, struct sk_buff *skb)
+{
+	int ret;
+
+	if (use_vlan)
+		skb = __vlan_hwaccel_put_tag(skb, vlan_tci);
+
+	ret = avm_pa_dev_pid_receive(AVM_PA_DEVINFO(netdev), skb);
+	if (likely(ret >= 0))
+		return ret;
+
+	if (net_ratelimit())
+		netdev_err(netdev, "avm_pa_dev_pid_receive: error %d "
+			   "(cp. AVM_PA_RX_ERROR_…)\n", ret);
+
+	return -EFAULT;
+}
+#endif
 
 /**
  * e1000_receive_skb - helper function to handle rx indications
@@ -3711,12 +4032,19 @@ static void e1000_consume_page(struct e1000_buffer *bi, struct sk_buff *skb,
 static void e1000_receive_skb(struct e1000_adapter *adapter, u8 status,
 			      __le16 vlan, struct sk_buff *skb)
 {
-	skb->protocol = eth_type_trans(skb, adapter->netdev);
+	const u16 vlan_tci = le16_to_cpu(vlan) & E1000_RXD_SPC_VLAN_MASK;
+	const int use_vlan = adapter->vlgrp && (status & E1000_RXD_STAT_VP);
 
-	if ((unlikely(adapter->vlgrp && (status & E1000_RXD_STAT_VP))))
-		vlan_gro_receive(&adapter->napi, adapter->vlgrp,
-				 le16_to_cpu(vlan) & E1000_RXD_SPC_VLAN_MASK,
-				 skb);
+	avm_simple_profiling_skb(0, skb);
+
+#if IS_ENABLED(CONFIG_AVM_PA) && AVM_PA_PID_ENABLED
+	if (!e1000_no_gro_avm_pa_receive(adapter->netdev, use_vlan, vlan_tci, skb))
+		return;
+#endif
+
+	skb->protocol = eth_type_trans(skb, adapter->netdev);
+	if ((unlikely(use_vlan)))
+		vlan_gro_receive(&adapter->napi, adapter->vlgrp, vlan_tci, skb);
 	else
 		napi_gro_receive(&adapter->napi, skb);
 }
@@ -3762,6 +4090,7 @@ static bool e1000_clean_jumbo_rx_irq(struct e1000_adapter *adapter,
 
 		status = rx_desc->status;
 		skb = buffer_info->skb;
+		avm_simple_profiling_skb(0, skb);
 		buffer_info->skb = NULL;
 
 		if (++i == rx_ring->count) i = 0;
@@ -3772,6 +4101,7 @@ static bool e1000_clean_jumbo_rx_irq(struct e1000_adapter *adapter,
 
 		cleaned = true;
 		cleaned_count++;
+		avm_simple_profiling_skb(0, skb);
 		dma_unmap_page(&pdev->dev, buffer_info->dma,
 			       buffer_info->length, DMA_FROM_DEVICE);
 		buffer_info->dma = 0;
@@ -3782,8 +4112,10 @@ static bool e1000_clean_jumbo_rx_irq(struct e1000_adapter *adapter,
 		if (unlikely((status & E1000_RXD_STAT_EOP) &&
 		    (rx_desc->errors & E1000_RXD_ERR_FRAME_ERR_MASK))) {
 			u8 last_byte = *(skb->data + length - 1);
+			avm_simple_profiling_skb(0, skb);
 			if (TBI_ACCEPT(hw, status, rx_desc->errors, length,
 				       last_byte)) {
+				avm_simple_profiling_skb(0, skb);
 				spin_lock_irqsave(&adapter->stats_lock,
 				                  irq_flags);
 				e1000_tbi_adjust_stats(hw, &adapter->stats,
@@ -3792,6 +4124,7 @@ static bool e1000_clean_jumbo_rx_irq(struct e1000_adapter *adapter,
 				                       irq_flags);
 				length--;
 			} else {
+				avm_simple_profiling_skb(0, skb);
 				/* recycle both page and skb */
 				buffer_info->skb = skb;
 				/* an error means any chain goes out the window
@@ -3804,6 +4137,7 @@ static bool e1000_clean_jumbo_rx_irq(struct e1000_adapter *adapter,
 		}
 
 #define rxtop rx_ring->rx_skb_top
+		avm_simple_profiling_skb(0, skb);
 		if (!(status & E1000_RXD_STAT_EOP)) {
 			/* this descriptor is only the beginning (or middle) */
 			if (!rxtop) {
@@ -3820,8 +4154,10 @@ static bool e1000_clean_jumbo_rx_irq(struct e1000_adapter *adapter,
 				buffer_info->skb = skb;
 			}
 			e1000_consume_page(buffer_info, rxtop, length);
+			avm_simple_profiling_skb(0, skb);
 			goto next_desc;
 		} else {
+			avm_simple_profiling_skb(0, skb);
 			if (rxtop) {
 				/* end of the chain */
 				skb_fill_page_desc(rxtop,
@@ -3844,6 +4180,7 @@ static bool e1000_clean_jumbo_rx_irq(struct e1000_adapter *adapter,
 					memcpy(skb_tail_pointer(skb), vaddr, length);
 					kunmap_atomic(vaddr,
 					              KM_SKB_DATA_SOFTIRQ);
+					avm_simple_profiling_skb(0, skb);
 					/* re-use the page, so don't erase
 					 * buffer_info->page */
 					skb_put(skb, length);
@@ -3856,6 +4193,7 @@ static bool e1000_clean_jumbo_rx_irq(struct e1000_adapter *adapter,
 				}
 			}
 		}
+		avm_simple_profiling_skb(0, skb);
 
 		/* Receive Checksum Offload XXX recompute due to CRC strip? */
 		e1000_rx_checksum(adapter,
@@ -3863,6 +4201,7 @@ static bool e1000_clean_jumbo_rx_irq(struct e1000_adapter *adapter,
 		                  ((u32)(rx_desc->errors) << 24),
 		                  le16_to_cpu(rx_desc->csum), skb);
 
+		avm_simple_profiling_skb(0, skb);
 		pskb_trim(skb, skb->len - 4);
 
 		/* probably a little skewed due to removing CRC */
@@ -3877,8 +4216,10 @@ static bool e1000_clean_jumbo_rx_irq(struct e1000_adapter *adapter,
 		}
 
 		e1000_receive_skb(adapter, status, rx_desc->special, skb);
+		avm_simple_profiling_skb(0, skb);
 
 next_desc:
+		avm_simple_profiling_skb(0, skb);
 		rx_desc->status = 0;
 
 		/* return some buffers to hardware, one at a time is too slow */
@@ -3890,6 +4231,8 @@ next_desc:
 		/* use prefetched values */
 		rx_desc = next_rxd;
 		buffer_info = next_buffer;
+
+		avm_simple_profiling_skb(0, skb);
 	}
 	rx_ring->next_to_clean = i;
 
@@ -3927,6 +4270,7 @@ static void e1000_check_copybreak(struct net_device *netdev,
 	/* save the skb in buffer_info as good */
 	buffer_info->skb = *skb;
 	*skb = new_skb;
+	avm_simple_profiling_skb(0, *skb);
 }
 
 /**
@@ -3967,10 +4311,12 @@ static bool e1000_clean_rx_irq(struct e1000_adapter *adapter,
 
 		status = rx_desc->status;
 		skb = buffer_info->skb;
-		buffer_info->skb = NULL;
-
-		prefetch(skb->data - NET_IP_ALIGN);
-
+		avm_simple_profiling_skb(0, skb);
+		if(skb) {
+			/*--- mbahr@avm: skb can be zero !? ---*/
+			buffer_info->skb = NULL;
+			prefetch(skb->data - NET_IP_ALIGN);
+		}
 		if (++i == rx_ring->count) i = 0;
 		next_rxd = E1000_RX_DESC(*rx_ring, i);
 		prefetch(next_rxd);
@@ -4000,8 +4346,10 @@ static bool e1000_clean_rx_irq(struct e1000_adapter *adapter,
 			buffer_info->skb = skb;
 			if (status & E1000_RXD_STAT_EOP)
 				adapter->discarding = false;
+			avm_simple_profiling_skb(0, skb);
 			goto next_desc;
 		}
+		avm_simple_profiling_skb(0, skb);
 
 		if (unlikely(rx_desc->errors & E1000_RXD_ERR_FRAME_ERR_MASK)) {
 			u8 last_byte = *(skb->data + length - 1);
@@ -4019,6 +4367,7 @@ static bool e1000_clean_rx_irq(struct e1000_adapter *adapter,
 				goto next_desc;
 			}
 		}
+		avm_simple_profiling_skb(0, skb);
 
 		/* adjust length to remove Ethernet CRC, this must be
 		 * done after the TBI_ACCEPT workaround above */
@@ -4029,6 +4378,7 @@ static bool e1000_clean_rx_irq(struct e1000_adapter *adapter,
 		total_rx_packets++;
 
 		e1000_check_copybreak(netdev, buffer_info, length, &skb);
+		avm_simple_profiling_skb(0, skb);
 
 		skb_put(skb, length);
 
@@ -4037,10 +4387,13 @@ static bool e1000_clean_rx_irq(struct e1000_adapter *adapter,
 				  (u32)(status) |
 				  ((u32)(rx_desc->errors) << 24),
 				  le16_to_cpu(rx_desc->csum), skb);
+		avm_simple_profiling_skb(0, skb);
 
 		e1000_receive_skb(adapter, status, rx_desc->special, skb);
+		avm_simple_profiling_skb(0, skb);
 
 next_desc:
+		avm_simple_profiling_skb(0, skb);
 		rx_desc->status = 0;
 
 		/* return some buffers to hardware, one at a time is too slow */
@@ -4052,6 +4405,8 @@ next_desc:
 		/* use prefetched values */
 		rx_desc = next_rxd;
 		buffer_info = next_buffer;
+
+		avm_simple_profiling_skb(0, skb);
 	}
 	rx_ring->next_to_clean = i;
 
@@ -4090,12 +4445,14 @@ e1000_alloc_jumbo_rx_buffers(struct e1000_adapter *adapter,
 
 	while (cleaned_count--) {
 		skb = buffer_info->skb;
+		avm_simple_profiling_skb(0, skb);
 		if (skb) {
 			skb_trim(skb, 0);
 			goto check_page;
 		}
 
 		skb = netdev_alloc_skb_ip_align(netdev, bufsz);
+		avm_simple_profiling_skb(0, skb);
 		if (unlikely(!skb)) {
 			/* Better luck next round */
 			adapter->alloc_rx_buff_failed++;
@@ -4105,10 +4462,13 @@ e1000_alloc_jumbo_rx_buffers(struct e1000_adapter *adapter,
 		/* Fix for errata 23, can't cross 64kB boundary */
 		if (!e1000_check_64k_bound(adapter, skb->data, bufsz)) {
 			struct sk_buff *oldskb = skb;
+			avm_simple_profiling_skb(0, oldskb);
+			avm_simple_profiling_skb(0, skb);
 			e_err(rx_err, "skb align check failed: %u bytes at "
 			      "%p\n", bufsz, skb->data);
 			/* Try again, without freeing the previous */
 			skb = netdev_alloc_skb_ip_align(netdev, bufsz);
+			avm_simple_profiling_skb(0, skb);
 			/* Failed allocation, critical failure */
 			if (!skb) {
 				dev_kfree_skb(oldskb);
@@ -4125,10 +4485,12 @@ e1000_alloc_jumbo_rx_buffers(struct e1000_adapter *adapter,
 
 			/* Use new allocation */
 			dev_kfree_skb(oldskb);
+			avm_simple_profiling_skb(0, skb);
 		}
 		buffer_info->skb = skb;
 		buffer_info->length = adapter->rx_buffer_len;
 check_page:
+		avm_simple_profiling_skb(0, skb);
 		/* allocate a new page if necessary */
 		if (!buffer_info->page) {
 			buffer_info->page = alloc_page(GFP_ATOMIC);
@@ -4153,6 +4515,7 @@ check_page:
 				break; /* while !buffer_info->skb */
 			}
 		}
+		avm_simple_profiling_skb(0, skb);
 
 		rx_desc = E1000_RX_DESC(*rx_ring, i);
 		rx_desc->buffer_addr = cpu_to_le64(buffer_info->dma);
@@ -4199,6 +4562,7 @@ static void e1000_alloc_rx_buffers(struct e1000_adapter *adapter,
 
 	while (cleaned_count--) {
 		skb = buffer_info->skb;
+		avm_simple_profiling_skb(0, skb);
 		if (skb) {
 			skb_trim(skb, 0);
 			goto map_skb;
@@ -4210,6 +4574,7 @@ static void e1000_alloc_rx_buffers(struct e1000_adapter *adapter,
 			adapter->alloc_rx_buff_failed++;
 			break;
 		}
+		avm_simple_profiling_skb(0, skb);
 
 		/* Fix for errata 23, can't cross 64kB boundary */
 		if (!e1000_check_64k_bound(adapter, skb->data, bufsz)) {
@@ -4224,6 +4589,7 @@ static void e1000_alloc_rx_buffers(struct e1000_adapter *adapter,
 				adapter->alloc_rx_buff_failed++;
 				break;
 			}
+			avm_simple_profiling_skb(0, skb);
 
 			if (!e1000_check_64k_bound(adapter, skb->data, bufsz)) {
 				/* give up */
@@ -4235,10 +4601,12 @@ static void e1000_alloc_rx_buffers(struct e1000_adapter *adapter,
 
 			/* Use new allocation */
 			dev_kfree_skb(oldskb);
+			avm_simple_profiling_skb(0, skb);
 		}
 		buffer_info->skb = skb;
 		buffer_info->length = adapter->rx_buffer_len;
 map_skb:
+		avm_simple_profiling_skb(0, skb);
 		buffer_info->dma = dma_map_single(&pdev->dev,
 						  skb->data,
 						  buffer_info->length,
@@ -4256,6 +4624,7 @@ map_skb:
 		 * boundary crossing
 		 */
 
+		avm_simple_profiling_skb(0, skb);
 		/* Fix for errata 23, can't cross 64kB boundary */
 		if (!e1000_check_64k_bound(adapter,
 					(void *)(unsigned long)buffer_info->dma,
