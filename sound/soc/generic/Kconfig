@@ -1,4 +1,4 @@
 config SND_SIMPLE_CARD
-	tristate "ASoC Simple sound card support"
+	tristate
 	help
 	  This option enables generic simple sound card support
