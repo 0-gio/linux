@@ -43,6 +43,9 @@ static char __initdata saved_root_name[64];
 static int root_wait;
 
 dev_t ROOT_DEV;
+#ifdef CONFIG_MTD_ROOTFS_ROOT_DEV
+dev_t ROOTFS_DEV, ROOTFS2_DEV;
+#endif
 
 static int __init load_ramdisk(char *str)
 {
@@ -538,6 +541,10 @@ void __init mount_root(void)
 void __init prepare_namespace(void)
 {
 	int is_floppy;
+#ifdef CONFIG_MTD_ROOTFS_ROOT_DEV
+	char *r;
+	dev_t *d = NULL;
+#endif
 
 	if (root_delay) {
 		printk(KERN_INFO "Waiting %d sec before mounting root device...\n",
@@ -564,6 +571,20 @@ void __init prepare_namespace(void)
 			goto out;
 		}
 		ROOT_DEV = name_to_dev_t(root_device_name);
+#ifdef CONFIG_MTD_ROOTFS_ROOT_DEV
+		r = root_device_name;
+		if (ROOTFS2_DEV && (!strcmp(r, "/dev/mtdblock8") || !strcmp(r, "rootfs2"))) {
+			d = &ROOTFS2_DEV;
+		} else if (ROOTFS_DEV && (!strncmp(r, "/dev/mtdblock", 13) || !strcmp(r, "rootfs"))) {
+			d = &ROOTFS_DEV;
+		}
+
+		if (d != NULL && (MAJOR(ROOT_DEV) != MAJOR(*d) || MINOR(ROOT_DEV) != MINOR(*d))) {
+			printk("Override root device as %d:%d\n", MAJOR(*d), MINOR(*d));
+			ROOT_DEV = *d;
+		}
+#endif
+
 		if (strncmp(root_device_name, "/dev/", 5) == 0)
 			root_device_name += 5;
 	}
@@ -572,12 +593,31 @@ void __init prepare_namespace(void)
 		goto out;
 
 	/* wait for any asynchronous scanning to complete */
-	if ((ROOT_DEV == 0) && root_wait) {
+	if ((ROOT_DEV == 0) && root_wait && saved_root_name[0]) {
 		printk(KERN_INFO "Waiting for root device %s...\n",
 			saved_root_name);
 		while (driver_probe_done() != 0 ||
 			(ROOT_DEV = name_to_dev_t(saved_root_name)) == 0)
 			msleep(100);
+
+		async_synchronize_full();
+	} else if (config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV) &&
+			(ROOT_DEV == 0) && root_wait) {
+		pr_info(KERN_INFO "Waiting for root device ...\n");
+		/*
+		 * Though MMC devices get detected before kernel
+		 * reaches here, GPT partition table parsing happens
+		 * later. Since we assume the GPT partition "rootfs",
+		 * as the device to mount the Root FS from, the
+		 * "root=xxx" command line option might not be
+		 * present resulting in 'saved_root_name' being NULL.
+		 * Hence, don't try to do 'name_to_dev_t' on it.
+		 * Eventually, ROOT_DEV will get updated by the GPT
+		 * parsing code and we will break out of this loop.
+		 */
+		while (driver_probe_done() != 0 || ROOT_DEV == 0)
+			msleep(100);
+
 		async_synchronize_full();
 	}
 
@@ -622,6 +662,7 @@ int __init init_rootfs(void)
 	if (err)
 		return err;
 
+#if 0
 	if (IS_ENABLED(CONFIG_TMPFS) && !saved_root_name[0] &&
 		(!root_fs_names || strstr(root_fs_names, "tmpfs"))) {
 		err = shmem_init();
@@ -629,6 +670,9 @@ int __init init_rootfs(void)
 	} else {
 		err = init_ramfs_fs();
 	}
+#else
+	err = init_ramfs_fs();
+#endif
 
 	if (err)
 		unregister_filesystem(&rootfs_fs_type);

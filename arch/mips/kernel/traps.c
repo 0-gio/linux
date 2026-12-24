@@ -370,6 +370,7 @@ void __noreturn die(const char *str, struct pt_regs *regs)
 	unsigned long dvpret;
 #endif /* CONFIG_MIPS_MT_SMTC */
 
+	enable_oopsbuf(1);
 	oops_enter();
 
 	if (notify_die(DIE_OOPS, str, regs, 0, regs_to_trapnr(regs),
@@ -701,6 +702,7 @@ asmlinkage void do_ov(struct pt_regs *regs)
 	exception_exit(prev_state);
 }
 
+#ifdef CONFIG_MIPS_FPU_EMU
 int process_fpemu_return(int sig, void __user *fault_addr)
 {
 	if (sig == SIGSEGV || sig == SIGBUS) {
@@ -724,6 +726,7 @@ int process_fpemu_return(int sig, void __user *fault_addr)
 		return 0;
 	}
 }
+#endif /* CONFIG_MIPS_FPU_EMU */
 
 /*
  * XXX Delayed fp exceptions when doing a lazy ctx switch XXX

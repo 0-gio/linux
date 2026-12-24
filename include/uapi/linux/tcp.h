@@ -113,6 +113,10 @@ enum {
 #define TCP_TIMESTAMP		24
 #define TCP_NOTSENT_LOWAT	25	/* limit number of unsent bytes in write queue */
 
+#ifdef CONFIG_IP_NF_LFP
+#define TCP_LFP			0x12DAE8A
+#endif
+
 struct tcp_repair_opt {
 	__u32	opt_code;
 	__u32	opt_val;
