@@ -1,6 +1,31 @@
 menu "Core Netfilter Configuration"
 	depends on NET && INET && NETFILTER
 
+choice
+        prompt "NAT Types"
+        default NAT_LINUX
+
+        config  NAT_FCONE
+        bool "Full_Cone (EXPERIMENTAL)"
+
+        config  NAT_RCONE
+        bool "Restricted_Cone (EXPERIMENTAL)"
+
+        config  NAT_LINUX
+        bool "Linux"
+
+endchoice
+
+config NETFILTER_RALINK_SWQOS_SUPPORT
+       bool "Netfilter Ralink SWQoS support"
+       help
+         To support Ralink SW QoS, please enable it.
+         If unsure, say N.
+
+config NF_SHORTCUT_HOOK
+	bool "Netfilter Shortcut"
+	default n
+
 config NETFILTER_NETLINK
 	tristate
 
@@ -640,6 +665,18 @@ config NETFILTER_XT_TARGET_LOG
 	  any iptables table which records the packet header to the syslog.
 
 	  To compile it as a module, choose M here.  If unsure, say N.
+	  
+config NETFILTER_XT_TARGET_IMQ
+        tristate '"IMQ" target support'
+	depends on NETFILTER_XTABLES
+	depends on IP_NF_MANGLE || IP6_NF_MANGLE
+	select IMQ
+	default m if NETFILTER_ADVANCED=n
+        help
+          This option adds a `IMQ' target which is used to specify if and
+          to which imq device packets should get enqueued/dequeued.
+
+          To compile it as a module, choose M here.  If unsure, say N.
 
 config NETFILTER_XT_TARGET_MARK
 	tristate '"MARK" target support'
@@ -1250,7 +1287,20 @@ config NETFILTER_XT_MATCH_TIME
 
 	  If you want to compile it as a module, say M here.
 	  If unsure, say N.
+	  
+  config NETFILTER_XT_MATCH_LAYER7
+         tristate '"layer7" match support'
+         depends on NETFILTER_XTABLES
+         depends on NETFILTER_ADVANCED
+         depends on NF_CONNTRACK
 
+config NETFILTER_XT_MATCH_LAYER7_DEBUG
+    bool 'Layer 7 debugging output'
+    depends on NETFILTER_XT_MATCH_LAYER7
+    depends on SUPPORT_OPENWRT
+    help
+    	Say Y to get lots of debugging output.
+         
 config NETFILTER_XT_MATCH_U32
 	tristate '"u32" match support'
 	depends on NETFILTER_ADVANCED

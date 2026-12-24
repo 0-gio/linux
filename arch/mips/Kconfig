@@ -51,812 +51,84 @@ config ZONE_DMA
 
 choice
 	prompt "System type"
-	default SGI_IP22
+	default RALINK_MT7620
 
-config MIPS_ALCHEMY
-	bool "Alchemy processor based machines"
-	select 64BIT_PHYS_ADDR
+config RALINK_MT7620
+	bool "Ralink MT7620 board"
 	select CEVT_R4K
 	select CSRC_R4K
-	select IRQ_CPU
-	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_APM_EMULATION
-	select ARCH_REQUIRE_GPIOLIB
-	select SYS_SUPPORTS_ZBOOT
-	select USB_ARCH_HAS_OHCI
-	select USB_ARCH_HAS_EHCI
-
-config AR7
-	bool "Texas Instruments AR7"
-	select BOOT_ELF32
-	select DMA_NONCOHERENT
-	select CEVT_R4K
-	select CSRC_R4K
-	select IRQ_CPU
-	select NO_EXCEPT_FILL
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_HAS_EARLY_PRINTK
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-	select SYS_SUPPORTS_ZBOOT_UART16550
-	select ARCH_REQUIRE_GPIOLIB
-	select VLYNQ
-	select HAVE_CLK
-	help
-	  Support for the Texas Instruments AR7 System-on-a-Chip
-	  family: TNETD7100, 7200 and 7300.
-
-config ATH79
-	bool "Atheros AR71XX/AR724X/AR913X based boards"
-	select ARCH_REQUIRE_GPIOLIB
-	select BOOT_RAW
-	select CEVT_R4K
-	select CSRC_R4K
-	select DMA_NONCOHERENT
-	select HAVE_CLK
-	select IRQ_CPU
-	select MIPS_MACHINE
-	select SYS_HAS_CPU_MIPS32_R2
-	select SYS_HAS_EARLY_PRINTK
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	help
-	  Support for the Atheros AR71XX/AR724X/AR913X SoCs.
-
-config BCM47XX
-	bool "Broadcom BCM47XX based boards"
-	select ARCH_WANT_OPTIONAL_GPIOLIB
-	select BOOT_RAW
-	select CEVT_R4K
-	select CSRC_R4K
-	select DMA_NONCOHERENT
-	select FW_CFE
-	select HW_HAS_PCI
-	select IRQ_CPU
-	select NO_EXCEPT_FILL
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-	select SYS_HAS_EARLY_PRINTK
-	help
-	 Support for BCM47XX based boards
-
-config BCM63XX
-	bool "Broadcom BCM63XX based boards"
-	select CEVT_R4K
-	select CSRC_R4K
+	select BOOT_ELF32 if !SUPPORT_OPENWRT
+	select BOOT_RAW if SUPPORT_OPENWRT
 	select DMA_NONCOHERENT
 	select IRQ_CPU
-	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_HAS_EARLY_PRINTK
-	select SWAP_IO_SPACE
-	select ARCH_REQUIRE_GPIOLIB
-	select HAVE_CLK
-	help
-	 Support for BCM63XX based boards
-
-config MIPS_COBALT
-	bool "Cobalt Server"
-	select CEVT_R4K
-	select CSRC_R4K
-	select CEVT_GT641XX
-	select DMA_NONCOHERENT
-	select HW_HAS_PCI
-	select I8253
-	select I8259
-	select IRQ_CPU
-	select IRQ_GT641XX
-	select PCI_GT64XXX_PCI0
-	select PCI
-	select SYS_HAS_CPU_NEVADA
-	select SYS_HAS_EARLY_PRINTK
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-
-config MACH_DECSTATION
-	bool "DECstations"
-	select BOOT_ELF32
-	select CEVT_DS1287
-	select CEVT_R4K
-	select CSRC_IOASIC
-	select CSRC_R4K
-	select CPU_DADDI_WORKAROUNDS if 64BIT
-	select CPU_R4000_WORKAROUNDS if 64BIT
-	select CPU_R4400_WORKAROUNDS if 64BIT
-	select DMA_NONCOHERENT
-	select NO_IOPORT
-	select IRQ_CPU
-	select SYS_HAS_CPU_R3000
-	select SYS_HAS_CPU_R4X00
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-	select SYS_SUPPORTS_128HZ
-	select SYS_SUPPORTS_256HZ
-	select SYS_SUPPORTS_1024HZ
-	help
-	  This enables support for DEC's MIPS based workstations.  For details
-	  see the Linux/MIPS FAQ on <http://www.linux-mips.org/> and the
-	  DECstation porting pages on <http://decstation.unix-ag.org/>.
-
-	  If you have one of the following DECstation Models you definitely
-	  want to choose R4xx0 for the CPU Type:
-
-		DECstation 5000/50
-		DECstation 5000/150
-		DECstation 5000/260
-		DECsystem 5900/260
-
-	  otherwise choose R3000.
-
-config MACH_JAZZ
-	bool "Jazz family of machines"
-	select FW_ARC
-	select FW_ARC32
-	select ARCH_MAY_HAVE_PC_FDC
-	select CEVT_R4K
-	select CSRC_R4K
-	select DEFAULT_SGI_PARTITION if CPU_BIG_ENDIAN
-	select GENERIC_ISA_DMA
-	select HAVE_PCSPKR_PLATFORM
-	select IRQ_CPU
-	select I8253
-	select I8259
-	select ISA
-	select SYS_HAS_CPU_R4X00
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_100HZ
-	help
-	 This a family of machines based on the MIPS R4030 chipset which was
-	 used by several vendors to build RISC/os and Windows NT workstations.
-	 Members include the Acer PICA, MIPS Magnum 4000, MIPS Millennium and
-	 Olivetti M700-10 workstations.
-
-config MACH_JZ4740
-	bool "Ingenic JZ4740 based machines"
-	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-	select SYS_SUPPORTS_ZBOOT_UART16550
-	select DMA_NONCOHERENT
-	select IRQ_CPU
-	select ARCH_REQUIRE_GPIOLIB
-	select SYS_HAS_EARLY_PRINTK
-	select HAVE_PWM
-	select HAVE_CLK
-	select GENERIC_IRQ_CHIP
-
-config LANTIQ
-	bool "Lantiq based platforms"
-	select DMA_NONCOHERENT
-	select IRQ_CPU
-	select CEVT_R4K
-	select CSRC_R4K
 	select SYS_HAS_CPU_MIPS32_R1
 	select SYS_HAS_CPU_MIPS32_R2
-	select SYS_SUPPORTS_BIG_ENDIAN
 	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_MULTITHREADING
-	select SYS_HAS_EARLY_PRINTK
-	select ARCH_REQUIRE_GPIOLIB
-	select SWAP_IO_SPACE
-	select BOOT_RAW
-	select HAVE_MACH_CLKDEV
-	select CLKDEV_LOOKUP
-	select USE_OF
-	select PINCTRL
-	select PINCTRL_LANTIQ
-
-config LASAT
-	bool "LASAT Networks platforms"
-	select CEVT_R4K
-	select CSRC_R4K
-	select DMA_NONCOHERENT
-	select SYS_HAS_EARLY_PRINTK
-	select HW_HAS_PCI
-	select IRQ_CPU
-	select PCI_GT64XXX_PCI0
-	select MIPS_NILE4
-	select R5000_CPU_SCACHE
-	select SYS_HAS_CPU_R5000
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_64BIT_KERNEL if BROKEN
 	select SYS_SUPPORTS_LITTLE_ENDIAN
-
-config MACH_LOONGSON
-	bool "Loongson family of machines"
-	select SYS_SUPPORTS_ZBOOT
+	select HW_HAS_PCI
+	select SWAP_IO_SPACE
 	help
-	  This enables the support of Loongson family of machines.
+	  Ralink evaluation board based on MT7620
 
-	  Loongson is a family of general-purpose MIPS-compatible CPUs.
-	  developed at Institute of Computing Technology (ICT),
-	  Chinese Academy of Sciences (CAS) in the People's Republic
-	  of China. The chief architect is Professor Weiwu Hu.
-
-config MACH_LOONGSON1
-	bool "Loongson 1 family of machines"
-	select SYS_SUPPORTS_ZBOOT
-	help
-	  This enables support for the Loongson 1 based machines.
-
-	  Loongson 1 is a family of 32-bit MIPS-compatible SoCs developed by
-	  the ICT (Institute of Computing Technology) and the Chinese Academy
-	  of Sciences.
-
-config MIPS_MALTA
-	bool "MIPS Malta board"
-	select ARCH_MAY_HAVE_PC_FDC
-	select BOOT_ELF32
-	select BOOT_RAW
+config RALINK_MT7621
+	bool "Ralink MT7621 board"
 	select CEVT_R4K
 	select CSRC_R4K
-	select CSRC_GIC
+	select BOOT_ELF32 if !SUPPORT_OPENWRT
+	select BOOT_RAW if SUPPORT_OPENWRT
 	select DMA_NONCOHERENT
-	select GENERIC_ISA_DMA
-	select HAVE_PCSPKR_PLATFORM
 	select IRQ_CPU
-	select IRQ_GIC
+	select SYS_HAS_CPU_MIPS32_R1
+	select SYS_HAS_CPU_MIPS32_R2
+	select SYS_SUPPORTS_32BIT_KERNEL
+	select SYS_SUPPORTS_LITTLE_ENDIAN
 	select HW_HAS_PCI
-	select I8253
-	select I8259
-	select MIPS_BONITO64
+	select SWAP_IO_SPACE
+	select CPU_SUPPORTS_HIGHMEM
+	select SYS_SUPPORTS_HIGHMEM
 	select MIPS_CPU_SCACHE
-	select PCI_GT64XXX_PCI0
-	select MIPS_MSC
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_HAS_CPU_MIPS32_R2
-	select SYS_HAS_CPU_MIPS64_R1
-	select SYS_HAS_CPU_MIPS64_R2
-	select SYS_HAS_CPU_NEVADA
-	select SYS_HAS_CPU_RM7000
-	select SYS_HAS_EARLY_PRINTK
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_LITTLE_ENDIAN
+	select SYS_SUPPORTS_MULTITHREADING
+	select SYS_SUPPORTS_SMP
 	select SYS_SUPPORTS_MIPS_CMP
-	select SYS_SUPPORTS_MULTITHREADING
-	select SYS_SUPPORTS_SMARTMIPS
-	select SYS_SUPPORTS_ZBOOT
-	help
-	  This enables support for the MIPS Technologies Malta evaluation
-	  board.
-
-config MIPS_SEAD3
-	bool "MIPS SEAD3 board"
-	select BOOT_ELF32
-	select BOOT_RAW
-	select CEVT_R4K
-	select CSRC_R4K
-	select CSRC_GIC
-	select CPU_MIPSR2_IRQ_VI
-	select CPU_MIPSR2_IRQ_EI
-	select DMA_NONCOHERENT
-	select IRQ_CPU
 	select IRQ_GIC
-	select MIPS_CPU_SCACHE
-	select MIPS_MSC
-	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_HAS_CPU_MIPS32_R2
-	select SYS_HAS_CPU_MIPS64_R1
-	select SYS_HAS_EARLY_PRINTK
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-	select SYS_SUPPORTS_SMARTMIPS
-	select SYS_SUPPORTS_MICROMIPS
-	select USB_ARCH_HAS_EHCI
-	select USB_EHCI_BIG_ENDIAN_DESC
-	select USB_EHCI_BIG_ENDIAN_MMIO
-	select USE_OF
 	help
-	  This enables support for the MIPS Technologies SEAD3 evaluation
-	  board.
+	  Ralink evaluation board based on MT7621
 
-config NEC_MARKEINS
-	bool "NEC EMMA2RH Mark-eins board"
-	select SOC_EMMA2RH
-	select HW_HAS_PCI
-	help
-	  This enables support for the NEC Electronics Mark-eins boards.
-
-config MACH_VR41XX
-	bool "NEC VR4100 series based machines"
-	select CEVT_R4K
-	select CSRC_R4K
-	select SYS_HAS_CPU_VR41XX
-	select ARCH_REQUIRE_GPIOLIB
-
-config NXP_STB220
-	bool "NXP STB220 board"
-	select SOC_PNX833X
-	help
-	 Support for NXP Semiconductors STB220 Development Board.
-
-config NXP_STB225
-	bool "NXP 225 board"
-	select SOC_PNX833X
-	select SOC_PNX8335
-	help
-	 Support for NXP Semiconductors STB225 Development Board.
-
-config PMC_MSP
-	bool "PMC-Sierra MSP chipsets"
-	select CEVT_R4K
-	select CSRC_R4K
-	select DMA_NONCOHERENT
-	select SWAP_IO_SPACE
-	select NO_EXCEPT_FILL
-	select BOOT_RAW
-	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_HAS_CPU_MIPS32_R2
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select IRQ_CPU
-	select SERIAL_8250
-	select SERIAL_8250_CONSOLE
-	select USB_EHCI_BIG_ENDIAN_MMIO
-	select USB_EHCI_BIG_ENDIAN_DESC
-	help
-	  This adds support for the PMC-Sierra family of Multi-Service
-	  Processor System-On-A-Chips.  These parts include a number
-	  of integrated peripherals, interfaces and DSPs in addition to
-	  a variety of MIPS cores.
-
-config POWERTV
-	bool "Cisco PowerTV"
-	select BOOT_ELF32
-	select CEVT_R4K
-	select CPU_MIPSR2_IRQ_VI
-	select CPU_MIPSR2_IRQ_EI
-	select CSRC_POWERTV
-	select DMA_NONCOHERENT
-	select HW_HAS_PCI
-	select SYS_HAS_EARLY_PRINTK
-	select SYS_HAS_CPU_MIPS32_R2
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_HIGHMEM
-	select USB_OHCI_LITTLE_ENDIAN
-	help
-	  This enables support for the Cisco PowerTV Platform.
-
-config RALINK
-	bool "Ralink based machines"
-	select CEVT_R4K
-	select CSRC_R4K
-	select BOOT_RAW
+config RALINK_RT5350
+        bool "Ralink RT5350 board"
 	select DMA_NONCOHERENT
 	select IRQ_CPU
-	select USE_OF
-	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_HAS_CPU_MIPS32_R2
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-	select SYS_HAS_EARLY_PRINTK
-	select HAVE_MACH_CLKDEV
-	select CLKDEV_LOOKUP
-
-config SGI_IP22
-	bool "SGI IP22 (Indy/Indigo2)"
-	select FW_ARC
-	select FW_ARC32
-	select BOOT_ELF32
-	select CEVT_R4K
-	select CSRC_R4K
-	select DEFAULT_SGI_PARTITION
-	select DMA_NONCOHERENT
-	select HW_HAS_EISA
-	select I8253
-	select I8259
-	select IP22_CPU_SCACHE
-	select IRQ_CPU
-	select GENERIC_ISA_DMA_SUPPORT_BROKEN
-	select SGI_HAS_I8042
-	select SGI_HAS_INDYDOG
-	select SGI_HAS_HAL2
-	select SGI_HAS_SEEQ
-	select SGI_HAS_WD93
-	select SGI_HAS_ZILOG
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_R4X00
-	select SYS_HAS_CPU_R5000
-	#
-	# Disable EARLY_PRINTK for now since it leads to overwritten prom
-	# memory during early boot on some machines.
-	#
-	# See http://www.linux-mips.org/cgi-bin/mesg.cgi?a=linux-mips&i=20091119164009.GA15038%40deprecation.cyrius.com
-	# for a more details discussion
-	#
-	# select SYS_HAS_EARLY_PRINTK
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	help
-	  This are the SGI Indy, Challenge S and Indigo2, as well as certain
-	  OEM variants like the Tandem CMN B006S. To compile a Linux kernel
-	  that runs on these, say Y here.
-
-config SGI_IP27
-	bool "SGI IP27 (Origin200/2000)"
-	select FW_ARC
-	select FW_ARC64
-	select BOOT_ELF64
-	select DEFAULT_SGI_PARTITION
-	select DMA_COHERENT
-	select SYS_HAS_EARLY_PRINTK
-	select HW_HAS_PCI
-	select NR_CPUS_DEFAULT_64
-	select SYS_HAS_CPU_R10000
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_NUMA
-	select SYS_SUPPORTS_SMP
-	help
-	  This are the SGI Origin 200, Origin 2000 and Onyx 2 Graphics
-	  workstations.  To compile a Linux kernel that runs on these, say Y
-	  here.
-
-config SGI_IP28
-	bool "SGI IP28 (Indigo2 R10k)"
-	select FW_ARC
-	select FW_ARC64
-	select BOOT_ELF64
-	select CEVT_R4K
-	select CSRC_R4K
-	select DEFAULT_SGI_PARTITION
-	select DMA_NONCOHERENT
-	select GENERIC_ISA_DMA_SUPPORT_BROKEN
-	select IRQ_CPU
-	select HW_HAS_EISA
-	select I8253
-	select I8259
-	select SGI_HAS_I8042
-	select SGI_HAS_INDYDOG
-	select SGI_HAS_HAL2
-	select SGI_HAS_SEEQ
-	select SGI_HAS_WD93
-	select SGI_HAS_ZILOG
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_R10000
-	#
-	# Disable EARLY_PRINTK for now since it leads to overwritten prom
-	# memory during early boot on some machines.
-	#
-	# See http://www.linux-mips.org/cgi-bin/mesg.cgi?a=linux-mips&i=20091119164009.GA15038%40deprecation.cyrius.com
-	# for a more details discussion
-	#
-	# select SYS_HAS_EARLY_PRINTK
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-      help
-        This is the SGI Indigo2 with R10000 processor.  To compile a Linux
-        kernel that runs on these, say Y here.
-
-config SGI_IP32
-	bool "SGI IP32 (O2)"
-	select FW_ARC
-	select FW_ARC32
-	select BOOT_ELF32
-	select CEVT_R4K
-	select CSRC_R4K
-	select DMA_NONCOHERENT
-	select HW_HAS_PCI
-	select IRQ_CPU
-	select R5000_CPU_SCACHE
-	select RM7000_CPU_SCACHE
-	select SYS_HAS_CPU_R5000
-	select SYS_HAS_CPU_R10000 if BROKEN
-	select SYS_HAS_CPU_RM7000
-	select SYS_HAS_CPU_NEVADA
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	help
-	  If you want this kernel to run on SGI O2 workstation, say Y here.
-
-config SIBYTE_CRHINE
-	bool "Sibyte BCM91120C-CRhine"
-	select BOOT_ELF32
-	select DMA_COHERENT
-	select SIBYTE_BCM1120
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_SB1
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-
-config SIBYTE_CARMEL
-	bool "Sibyte BCM91120x-Carmel"
-	select BOOT_ELF32
-	select DMA_COHERENT
-	select SIBYTE_BCM1120
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_SB1
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-
-config SIBYTE_CRHONE
-	bool "Sibyte BCM91125C-CRhone"
-	select BOOT_ELF32
-	select DMA_COHERENT
-	select SIBYTE_BCM1125
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_SB1
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_HIGHMEM
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-
-config SIBYTE_RHONE
-	bool "Sibyte BCM91125E-Rhone"
-	select BOOT_ELF32
-	select DMA_COHERENT
-	select SIBYTE_BCM1125H
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_SB1
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-
-config SIBYTE_SWARM
-	bool "Sibyte BCM91250A-SWARM"
-	select BOOT_ELF32
-	select DMA_COHERENT
-	select HAVE_PATA_PLATFORM
-	select NR_CPUS_DEFAULT_2
-	select SIBYTE_SB1250
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_SB1
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_HIGHMEM
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-	select ZONE_DMA32 if 64BIT
-
-config SIBYTE_LITTLESUR
-	bool "Sibyte BCM91250C2-LittleSur"
-	select BOOT_ELF32
-	select DMA_COHERENT
-	select HAVE_PATA_PLATFORM
-	select NR_CPUS_DEFAULT_2
-	select SIBYTE_SB1250
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_SB1
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_HIGHMEM
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-
-config SIBYTE_SENTOSA
-	bool "Sibyte BCM91250E-Sentosa"
-	select BOOT_ELF32
-	select DMA_COHERENT
-	select NR_CPUS_DEFAULT_2
-	select SIBYTE_SB1250
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_SB1
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-
-config SIBYTE_BIGSUR
-	bool "Sibyte BCM91480B-BigSur"
-	select BOOT_ELF32
-	select DMA_COHERENT
-	select NR_CPUS_DEFAULT_4
-	select SIBYTE_BCM1x80
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_SB1
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_HIGHMEM
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-	select ZONE_DMA32 if 64BIT
-
-config SNI_RM
-	bool "SNI RM200/300/400"
-	select FW_ARC if CPU_LITTLE_ENDIAN
-	select FW_ARC32 if CPU_LITTLE_ENDIAN
-	select FW_SNIPROM if CPU_BIG_ENDIAN
-	select ARCH_MAY_HAVE_PC_FDC
-	select BOOT_ELF32
-	select CEVT_R4K
-	select CSRC_R4K
-	select DEFAULT_SGI_PARTITION if CPU_BIG_ENDIAN
-	select DMA_NONCOHERENT
-	select GENERIC_ISA_DMA
-	select HAVE_PCSPKR_PLATFORM
-	select HW_HAS_EISA
-	select HW_HAS_PCI
-	select IRQ_CPU
-	select I8253
-	select I8259
-	select ISA
-	select SWAP_IO_SPACE if CPU_BIG_ENDIAN
-	select SYS_HAS_CPU_R4X00
-	select SYS_HAS_CPU_R5000
-	select SYS_HAS_CPU_R10000
-	select R5000_CPU_SCACHE
-	select SYS_HAS_EARLY_PRINTK
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_HIGHMEM
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-	help
-	  The SNI RM200/300/400 are MIPS-based machines manufactured by
-	  Siemens Nixdorf Informationssysteme (SNI), parent company of Pyramid
-	  Technology and now in turn merged with Fujitsu.  Say Y here to
-	  support this machine type.
-
-config MACH_TX39XX
-	bool "Toshiba TX39 series based machines"
-
-config MACH_TX49XX
-	bool "Toshiba TX49 series based machines"
-
-config MIKROTIK_RB532
-	bool "Mikrotik RB532 boards"
-	select CEVT_R4K
-	select CSRC_R4K
-	select DMA_NONCOHERENT
-	select HW_HAS_PCI
-	select IRQ_CPU
-	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-	select SWAP_IO_SPACE
-	select BOOT_RAW
-	select ARCH_REQUIRE_GPIOLIB
-	help
-	  Support the Mikrotik(tm) RouterBoard 532 series,
-	  based on the IDT RC32434 SoC.
-
-config WR_PPMC
-	bool "Wind River PPMC board"
-	select CEVT_R4K
-	select CSRC_R4K
-	select IRQ_CPU
-	select BOOT_ELF32
-	select DMA_NONCOHERENT
-	select HW_HAS_PCI
-	select PCI_GT64XXX_PCI0
 	select SWAP_IO_SPACE
 	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_HAS_CPU_MIPS32_R2
-	select SYS_HAS_CPU_MIPS64_R1
-	select SYS_HAS_CPU_NEVADA
-	select SYS_HAS_CPU_RM7000
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
+        select SYS_HAS_CPU_MIPS32_R2
 	select SYS_SUPPORTS_LITTLE_ENDIAN
-	help
-	  This enables support for the Wind River MIPS32 4KC PPMC evaluation
-	  board, which is based on GT64120 bridge chip.
-
-config CAVIUM_OCTEON_SIMULATOR
-	bool "Cavium Networks Octeon Simulator"
-	select CEVT_R4K
-	select 64BIT_PHYS_ADDR
-	select DMA_COHERENT
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_HOTPLUG_CPU
-	select SYS_HAS_CPU_CAVIUM_OCTEON
-	select HOLES_IN_ZONE
-	help
-	  The Octeon simulator is software performance model of the Cavium
-	  Octeon Processor. It supports simulating Octeon processors on x86
-	  hardware.
-
-config CAVIUM_OCTEON_REFERENCE_BOARD
-	bool "Cavium Networks Octeon reference board"
-	select CEVT_R4K
-	select 64BIT_PHYS_ADDR
-	select DMA_COHERENT
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select EDAC_SUPPORT
-	select SYS_SUPPORTS_HOTPLUG_CPU
-	select SYS_HAS_EARLY_PRINTK
-	select SYS_HAS_CPU_CAVIUM_OCTEON
-	select SWAP_IO_SPACE
-	select HW_HAS_PCI
-	select ARCH_SUPPORTS_MSI
-	select ZONE_DMA32
-	select USB_ARCH_HAS_OHCI
-	select USB_ARCH_HAS_EHCI
-	select HOLES_IN_ZONE
-	help
-	  This option supports all of the Octeon reference boards from Cavium
-	  Networks. It builds a kernel that dynamically determines the Octeon
-	  CPU type and supports all known board reference implementations.
-	  Some of the supported boards are:
-		EBT3000
-		EBH3000
-		EBH3100
-		Thunder
-		Kodama
-		Hikari
-	  Say Y here for most Octeon reference boards.
-
-config NLM_XLR_BOARD
-	bool "Netlogic XLR/XLS based systems"
 	select BOOT_ELF32
-	select NLM_COMMON
-	select SYS_HAS_CPU_XLR
-	select SYS_SUPPORTS_SMP
+	select SYS_SUPPORTS_32BIT_KERNEL
+	select CSRC_R4K
+	select CEVT_R4K
+        help
+         Ralink evaluation board based on RT5350
+
+config RALINK_MT7628
+        bool "Ralink MT7628 board"
+	select DMA_NONCOHERENT
+	select IRQ_CPU
 	select HW_HAS_PCI
 	select SWAP_IO_SPACE
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select 64BIT_PHYS_ADDR
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select SYS_SUPPORTS_HIGHMEM
-	select DMA_COHERENT
-	select NR_CPUS_DEFAULT_32
-	select CEVT_R4K
-	select CSRC_R4K
-	select IRQ_CPU
-	select ARCH_SUPPORTS_MSI
-	select ZONE_DMA32 if 64BIT
-	select SYNC_R4K
-	select SYS_HAS_EARLY_PRINTK
-	select USB_ARCH_HAS_OHCI if USB_SUPPORT
-	select USB_ARCH_HAS_EHCI if USB_SUPPORT
-	help
-	  Support for systems based on Netlogic XLR and XLS processors.
-	  Say Y here if you have a XLR or XLS based board.
-
-config NLM_XLP_BOARD
-	bool "Netlogic XLP based systems"
-	select BOOT_ELF32
-	select NLM_COMMON
-	select SYS_HAS_CPU_XLP
-	select SYS_SUPPORTS_SMP
-	select HW_HAS_PCI
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_64BIT_KERNEL
-	select 64BIT_PHYS_ADDR
-	select SYS_SUPPORTS_BIG_ENDIAN
+	select SYS_HAS_CPU_MIPS32_R1
+        select SYS_HAS_CPU_MIPS32_R2
 	select SYS_SUPPORTS_LITTLE_ENDIAN
-	select SYS_SUPPORTS_HIGHMEM
-	select DMA_COHERENT
-	select NR_CPUS_DEFAULT_32
-	select CEVT_R4K
+	select BOOT_ELF32 if !SUPPORT_OPENWRT
+	select BOOT_RAW if SUPPORT_OPENWRT
+	select SYS_SUPPORTS_32BIT_KERNEL
 	select CSRC_R4K
-	select IRQ_CPU
-	select ZONE_DMA32 if 64BIT
-	select SYNC_R4K
-	select SYS_HAS_EARLY_PRINTK
-	select USE_OF
-	help
-	  This board is based on Netlogic XLP Processor.
-	  Say Y here if you have a XLP based board.
-
+	select CEVT_R4K
+        help
+         Ralink evaluation board based on MT7628
 endchoice
 
-source "arch/mips/alchemy/Kconfig"
-source "arch/mips/ath79/Kconfig"
-source "arch/mips/bcm47xx/Kconfig"
-source "arch/mips/bcm63xx/Kconfig"
-source "arch/mips/jazz/Kconfig"
-source "arch/mips/jz4740/Kconfig"
-source "arch/mips/lantiq/Kconfig"
-source "arch/mips/lasat/Kconfig"
-source "arch/mips/pmcs-msp71xx/Kconfig"
-source "arch/mips/powertv/Kconfig"
 source "arch/mips/ralink/Kconfig"
-source "arch/mips/sgi-ip27/Kconfig"
-source "arch/mips/sibyte/Kconfig"
-source "arch/mips/txx9/Kconfig"
-source "arch/mips/vr41xx/Kconfig"
-source "arch/mips/cavium-octeon/Kconfig"
-source "arch/mips/loongson/Kconfig"
-source "arch/mips/loongson1/Kconfig"
-source "arch/mips/netlogic/Kconfig"
+
 
 endmenu
 
@@ -897,7 +169,8 @@ config ARCH_MAY_HAVE_PC_FDC
 	bool
 
 config BOOT_RAW
-	bool
+	bool "Enable kernel to execute from load address."
+	default n
 
 config CEVT_BCM1480
 	bool
@@ -1495,6 +768,47 @@ config CPU_XLP
 	  Netlogic Microsystems XLP processors.
 endchoice
 
+config CPU_MIPS32_R2_EVA
+	bool "MIPS32 Release 2 with EVA support"
+	depends on SYS_HAS_CPU_MIPS32_R2_EVA
+	depends on CPU_MIPS32_R2
+	select EVA
+	help
+	  Choose this option to build a kernel for release 2 or later of the
+	  MIPS32 architecture working in EVA mode. EVA is an Extended Virtual
+	  Addressing but it actually allows extended direct physical memory
+	  addressing in kernel (more than 512MB - 2GB or 3GB). If you know the
+	  specific type of processor in your system, choose those that one
+	  otherwise CPU_MIPS32_R1 is a safe bet for any MIPS32 system.
+	  If unsure, select just CPU_MIPS32_R2 or even CPU_MIPS32_R1.
+
+config EVA_OLD_MALTA_MAP
+	bool "Old memory map on Malta (sys controller 1.418)"
+	depends on EVA
+	help
+	  Choose this option to build EVA kernel for old Malta memory map.
+	  All memory are located above 0x80000000 and first 256M is mirrored
+	  to first 0x80000000. IOCU doesn't work with this option.
+	  It is designed for systems with RocIt system controller 1.418/1.424
+	  and it is kept just for MTI testing purposes. (1.424 can be used
+	  with new memory map too).
+	  May or may not work with SMP - address aliasing is crazy for YAMON.
+
+config EVA_3GB
+	bool "EVA support for 3GB memory"
+	depends on EVA
+	depends on EVA_OLD_MALTA_MAP
+	help
+	  Choose this option to build a EVA kernel supporting up to 3GB of
+	  physical memory. This option shifts uncacheble IO registers from KSEG1
+	  to KSEG3 which becomes uncachable and KSEG1 (+KSEG0) can be used for
+	  additional 1GB physical memory. Actually, to minimize changes in
+	  drivers and code the same name (KSEG1) will still be used but it's
+	  address will be changed. The physical I/O address is still the same.
+	  On Malta board with old memory map it doesn't give you 3GB
+	  (because of PCI bridges loop) but it can be used as a start point
+	  for development.
+
 if CPU_LOONGSON2F
 config CPU_NOP_WORKAROUNDS
 	bool
@@ -1573,6 +887,9 @@ config SYS_HAS_CPU_MIPS32_R1
 	bool
 
 config SYS_HAS_CPU_MIPS32_R2
+	bool
+
+config SYS_HAS_CPU_MIPS32_R2_EVA
 	bool
 
 config SYS_HAS_CPU_MIPS64_R1
@@ -1684,6 +1001,9 @@ config CPU_MIPSR2
 	bool
 	default y if CPU_MIPS32_R2 || CPU_MIPS64_R2 || CPU_CAVIUM_OCTEON
 
+config EVA
+	bool
+
 config SYS_SUPPORTS_32BIT_KERNEL
 	bool
 config SYS_SUPPORTS_64BIT_KERNEL
@@ -1737,6 +1057,7 @@ endchoice
 
 config KVM_GUEST
 	bool "KVM Guest Kernel"
+	depends on BROKEN_ON_SMP
 	help
 	  Select this option if building a guest kernel for KVM (Trap & Emulate) mode
 
@@ -1882,60 +1203,49 @@ choice
 	prompt "MIPS MT options"
 
 config MIPS_MT_DISABLED
-	bool "Disable multithreading support."
+	bool "Disable multithreading support"
 	help
-	  Use this option if your workload can't take advantage of
-	  MIPS hardware multithreading support.  On systems that don't have
-	  the option of an MT-enabled processor this option will be the only
-	  option in this menu.
+	  Use this option if your platform does not support the MT ASE
+	  which is hardware multithreading support. On systems without
+	  an MT-enabled processor, this will be the only option that is
+	  available in this menu.
 
 config MIPS_MT_SMP
 	bool "Use 1 TC on each available VPE for SMP"
 	depends on SYS_SUPPORTS_MULTITHREADING
-	select CPU_MIPSR2_IRQ_VI
-	select CPU_MIPSR2_IRQ_EI
+	select CPU_MIPSR2_IRQ_VI if !RALINK_MT7621
+	select CPU_MIPSR2_IRQ_EI if !RALINK_MT7621
+	select SYNC_R4K
 	select MIPS_MT
-	select NR_CPUS_DEFAULT_2
 	select SMP
-	select SYS_SUPPORTS_SCHED_SMT if SMP
-	select SYS_SUPPORTS_SMP
 	select SMP_UP
+	select SYS_SUPPORTS_SMP
+	select SYS_SUPPORTS_SCHED_SMT
 	select MIPS_PERF_SHARED_TC_COUNTERS
 	help
-	  This is a kernel model which is known a VSMP but lately has been
-	  marketesed into SMVP.
-	  Virtual SMP uses the processor's VPEs  to implement virtual
-	  processors. In currently available configuration of the 34K processor
-	  this allows for a dual processor. Both processors will share the same
-	  primary caches; each will obtain the half of the TLB for it's own
-	  exclusive use. For a layman this model can be described as similar to
-	  what Intel calls Hyperthreading.
-
-	  For further information see http://www.linux-mips.org/wiki/34K#VSMP
+	  This is a kernel model which is known as SMVP. This is supported
+	  on cores with the MT ASE and uses the available VPEs to implement
+	  virtual processors which supports SMP. This is equivalent to the
+	  Intel Hyperthreading feature. For further information go to
+	  <http://www.imgtec.com/mips/mips-multithreading.asp>.
 
 config MIPS_MT_SMTC
-	bool "SMTC: Use all TCs on all VPEs for SMP"
+	bool "Use all TCs on all VPEs for SMP (DEPRECATED)"
 	depends on CPU_MIPS32_R2
 	#depends on CPU_MIPS64_R2		# once there is hardware ...
 	depends on SYS_SUPPORTS_MULTITHREADING
 	select CPU_MIPSR2_IRQ_VI
 	select CPU_MIPSR2_IRQ_EI
 	select MIPS_MT
-	select NR_CPUS_DEFAULT_8
 	select SMP
-	select SYS_SUPPORTS_SMP
 	select SMP_UP
+	select SYS_SUPPORTS_SMP
+	select NR_CPUS_DEFAULT_8
 	help
-	  This is a kernel model which is known a SMTC or lately has been
-	  marketesed into SMVP.
-	  is presenting the available TC's of the core as processors to Linux.
-	  On currently available 34K processors this means a Linux system will
-	  see up to 5 processors. The implementation of the SMTC kernel differs
-	  significantly from VSMP and cannot efficiently coexist in the same
-	  kernel binary so the choice between VSMP and SMTC is a compile time
-	  decision.
-
-	  For further information see http://www.linux-mips.org/wiki/34K#SMTC
+	  This is a kernel model which is known as SMTC. This is
+	  supported on cores with the MT ASE and presents all TCs
+	  available on all VPEs to support SMP. For further
+	  information see <http://www.linux-mips.org/wiki/34K#SMTC>.
 
 endchoice
 
@@ -1962,9 +1272,19 @@ config MIPS_MT_FPAFF
 	default y
 	depends on MIPS_MT_SMP || MIPS_MT_SMTC
 
+config MIPS_INCOMPATIBLE_FPU_EMULATION
+	bool "Emulation of incompatible FPU"
+	default n
+	depends on !CPU_MIPS32_R2 && !CPU_MIPS64_R1 && !CPU_MIPS64_R2
+	help
+	  Emulation of 32x32bit or 32x64bit FPU ELFs on incompatible FPU.
+	  CP0_Status.FR bit controls switch between both models but
+	  some CPU may not have this capability.
+	  If unsure, leave N here.
+
 config MIPS_VPE_LOADER
 	bool "VPE loader support."
-	depends on SYS_SUPPORTS_MULTITHREADING
+	depends on SYS_SUPPORTS_MULTITHREADING && MODULES
 	select CPU_MIPSR2_IRQ_VI
 	select CPU_MIPSR2_IRQ_EI
 	select MIPS_MT
@@ -2012,16 +1332,13 @@ config MIPS_VPE_APSP_API
 	help
 
 config MIPS_CMP
-	bool "MIPS CMP framework support"
-	depends on SYS_SUPPORTS_MIPS_CMP
+	bool "MIPS CMP support"
+	depends on SYS_SUPPORTS_MIPS_CMP && MIPS_MT_SMP
 	select SYNC_R4K
-	select SYS_SUPPORTS_SMP
-	select SYS_SUPPORTS_SCHED_SMT if SMP
 	select WEAK_ORDERING
 	default n
 	help
-	  This is a placeholder option for the GCMP work. It will need to
-	  be handled differently...
+	  Enable Coherency Manager processor (CMP) support.
 
 config SB1_PASS_1_WORKAROUNDS
 	bool
@@ -2116,6 +1433,8 @@ config CPU_R4400_WORKAROUNDS
 config HIGHMEM
 	bool "High Memory Support"
 	depends on 32BIT && CPU_SUPPORTS_HIGHMEM && SYS_SUPPORTS_HIGHMEM
+	depends on ( !SMP || NR_CPUS = 1 || NR_CPUS = 2 || NR_CPUS = 3 || NR_CPUS = 4 || NR_CPUS = 5 || NR_CPUS = 6 || NR_CPUS = 7 || NR_CPUS = 8 )
+	depends on !CPU_MIPS32_R2_EVA
 
 config CPU_SUPPORTS_HIGHMEM
 	bool
@@ -2206,12 +1525,6 @@ config SYS_SUPPORTS_MIPS_CMP
 config SYS_SUPPORTS_SMP
 	bool
 
-config NR_CPUS_DEFAULT_1
-	bool
-
-config NR_CPUS_DEFAULT_2
-	bool
-
 config NR_CPUS_DEFAULT_4
 	bool
 
@@ -2229,10 +1542,8 @@ config NR_CPUS_DEFAULT_64
 
 config NR_CPUS
 	int "Maximum number of CPUs (2-64)"
-	range 1 64 if NR_CPUS_DEFAULT_1
+	range 2 64
 	depends on SMP
-	default "1" if NR_CPUS_DEFAULT_1
-	default "2" if NR_CPUS_DEFAULT_2
 	default "4" if NR_CPUS_DEFAULT_4
 	default "8" if NR_CPUS_DEFAULT_8
 	default "16" if NR_CPUS_DEFAULT_16
@@ -2420,6 +1731,21 @@ config PCI
 	  your box. Other bus systems are ISA, EISA, or VESA. If you have PCI,
 	  say Y, otherwise N.
 
+config PCIE_PORT0
+	bool "PCIe Port0 support"
+	depends on PCI && RALINK_MT7621
+	default n
+
+config PCIE_PORT1
+	bool "PCIe Port1 support"
+	depends on PCI && RALINK_MT7621
+	default n
+
+config PCIE_PORT2
+	bool "PCIe Port2 support"
+	depends on PCI && RALINK_MT7621
+	default n
+
 config PCI_DOMAINS
 	bool
 
@@ -2507,6 +1833,7 @@ config TRAD_SIGNALS
 config MIPS32_COMPAT
 	bool "Kernel support for Linux/MIPS 32-bit binary compatibility"
 	depends on 64BIT
+	default y if CPU_SUPPORTS_32BIT_KERNEL && SYS_SUPPORTS_32BIT_KERNEL
 	help
 	  Select this option if you want Linux/MIPS 32-bit binary
 	  compatibility. Since all software available for Linux/MIPS is
@@ -2526,6 +1853,7 @@ config SYSVIPC_COMPAT
 config MIPS32_O32
 	bool "Kernel support for o32 binaries"
 	depends on MIPS32_COMPAT
+	default y if CPU_SUPPORTS_32BIT_KERNEL && SYS_SUPPORTS_32BIT_KERNEL
 	help
 	  Select this option if you want to run o32 binaries.  These are pure
 	  32-bit binaries as used by the 32-bit Linux/MIPS port.  Most of
@@ -2543,6 +1871,10 @@ config MIPS32_N32
 	  cases.
 
 	  If unsure, say N.
+
+comment "64bit kernel, but support of 32bit applications is disabled!"
+	depends on 64BIT && !MIPS32_O32 && !MIPS32_N32
+	depends on CPU_SUPPORTS_32BIT_KERNEL && SYS_SUPPORTS_32BIT_KERNEL
 
 config BINFMT_ELF32
 	bool
@@ -2590,3 +1922,5 @@ source "crypto/Kconfig"
 source "lib/Kconfig"
 
 source "arch/mips/kvm/Kconfig"
+
+source "ralink/Kconfig"
