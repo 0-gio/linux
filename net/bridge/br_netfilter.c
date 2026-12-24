@@ -46,12 +46,17 @@
 				 (skb->nf_bridge->data))->daddr.ipv4)
 #define store_orig_dstaddr(skb)	 (skb_origaddr(skb) = ip_hdr(skb)->daddr)
 #define dnat_took_place(skb)	 (skb_origaddr(skb) != ip_hdr(skb)->daddr)
+#define store_orig_srcaddr(skb, offset) \
+	((skb)->nf_bridge->data[(offset)/sizeof(unsigned long)] = ip_hdr(skb)->saddr)
+#define snat_took_place(skb, offset) \
+	((skb)->nf_bridge->data[(offset)/sizeof(unsigned long)] != ip_hdr(skb)->saddr)
 
 #ifdef CONFIG_SYSCTL
 static struct ctl_table_header *brnf_sysctl_header;
 static int brnf_call_iptables __read_mostly = 1;
 static int brnf_call_ip6tables __read_mostly = 1;
 static int brnf_call_arptables __read_mostly = 1;
+static int brnf_call_custom __read_mostly;
 static int brnf_filter_vlan_tagged __read_mostly = 0;
 static int brnf_filter_pppoe_tagged __read_mostly = 0;
 static int brnf_pass_vlan_indev __read_mostly = 0;
@@ -59,6 +64,7 @@ static int brnf_pass_vlan_indev __read_mostly = 0;
 #define brnf_call_iptables 1
 #define brnf_call_ip6tables 1
 #define brnf_call_arptables 1
+#define brnf_call_custom 1
 #define brnf_filter_vlan_tagged 0
 #define brnf_filter_pppoe_tagged 0
 #define brnf_pass_vlan_indev 0
@@ -72,6 +78,15 @@ static int brnf_pass_vlan_indev __read_mostly = 0;
 
 #define IS_ARP(skb) \
 	(!vlan_tx_tag_present(skb) && skb->protocol == htons(ETH_P_ARP))
+
+int brnf_call_ebtables __read_mostly = 0;
+EXPORT_SYMBOL_GPL(brnf_call_ebtables);
+
+bool br_netfilter_run_hooks(void)
+{
+	return brnf_call_iptables | brnf_call_ip6tables | brnf_call_arptables |
+	       brnf_call_ebtables | brnf_call_custom;
+}
 
 static inline __be16 vlan_proto(const struct sk_buff *skb)
 {
@@ -237,12 +252,15 @@ static inline void nf_bridge_pull_encap_header_rcsum(struct sk_buff *skb)
 	skb->network_header += len;
 }
 
-static inline void nf_bridge_save_header(struct sk_buff *skb)
+static inline void nf_bridge_save_header(struct sk_buff *skb, u_int8_t pf)
 {
 	int header_size = ETH_HLEN + nf_bridge_encap_header_len(skb);
 
 	skb_copy_from_linear_data_offset(skb, -header_size,
 					 skb->nf_bridge->data, header_size);
+
+	if (pf == NFPROTO_IPV4)
+		store_orig_srcaddr(skb, ALIGN(header_size, sizeof(unsigned long)));
 }
 
 static inline void nf_bridge_update_protocol(struct sk_buff *skb)
@@ -327,6 +345,8 @@ int nf_bridge_copy_header(struct sk_buff *skb)
 {
 	int err;
 	unsigned int header_size;
+	u_int8_t protocol = skb->protocol;
+	struct net_device *br = bridge_parent(skb->dev);
 
 	nf_bridge_update_protocol(skb);
 	header_size = ETH_HLEN + nf_bridge_encap_header_len(skb);
@@ -336,6 +356,11 @@ int nf_bridge_copy_header(struct sk_buff *skb)
 
 	skb_copy_to_linear_data_offset(skb, -header_size,
 				       skb->nf_bridge->data, header_size);
+
+	if ((protocol == htons(ETH_P_IP)) && br &&
+	    snat_took_place(skb, ALIGN(header_size, sizeof(unsigned long))))
+		skb_copy_to_linear_data_offset(skb, ETH_ALEN - header_size, br->dev_addr, ETH_ALEN);
+
 	__skb_push(skb, nf_bridge_encap_header_len(skb));
 	return 0;
 }
@@ -915,7 +940,7 @@ static unsigned int br_nf_post_routing(const struct nf_hook_ops *ops,
 	}
 
 	nf_bridge_pull_encap_header(skb);
-	nf_bridge_save_header(skb);
+	nf_bridge_save_header(skb, pf);
 	if (pf == NFPROTO_IPV4)
 		skb->protocol = htons(ETH_P_IP);
 	else
@@ -1051,6 +1076,13 @@ static struct ctl_table brnf_table[] = {
 	{
 		.procname	= "bridge-nf-pass-vlan-input-dev",
 		.data		= &brnf_pass_vlan_indev,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= brnf_sysctl_call_tables,
+	},
+	{
+		.procname	= "bridge-nf-call-custom",
+		.data		= &brnf_call_custom,
 		.maxlen		= sizeof(int),
 		.mode		= 0644,
 		.proc_handler	= brnf_sysctl_call_tables,
