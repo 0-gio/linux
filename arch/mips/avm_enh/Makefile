@@ -1,0 +1,9 @@
+lib-$(CONFIG_AVM_ENHANCED) += bug_table.o
+lib-$(CONFIG_AVM_ENHANCED) += avm_watch.o
+lib-$(CONFIG_AVM_ENHANCED) += bthelper.o
+lib-$(CONFIG_AVM_ENHANCED) += avm_writeprotect.o
+lib-$(CONFIG_AVM_ENHANCED) += unmappedmem_module.o
+obj-$(CONFIG_AVM_ENHANCED) += avm_led.o
+obj-$(CONFIG_AVM_ENHANCED) += avm_yieldconfig.o
+obj-$(CONFIG_AVM_ENHANCED) += expression.o
+obj-y += check_cpu_features.o
