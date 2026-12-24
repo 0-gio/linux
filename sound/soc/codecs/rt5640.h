@@ -1343,6 +1343,7 @@
 #define RT5640_EQ_LPF_SFT			0
 #define RT5640_EQ_LPF_DIS			(0x0)
 #define RT5640_EQ_LPF_EN			(0x1)
+#define RT5640_EQ_CTRL_MASK			(0x1ff)
 
 /* Memory Test (0xb2) */
 #define RT5640_MT_MASK				(0x1 << 15)
@@ -2096,9 +2097,30 @@ struct rt5640_priv {
 	int pll_src;
 	int pll_in;
 	int pll_out;
-
+	int eq_drc_mode; // mode A:0 ,  mode B:1
 	int dmic_en;
 	bool hp_mute;
 };
 
+#define EQ_REG_NUM 28
+typedef struct  hweq_s {
+	unsigned int reg[EQ_REG_NUM];
+	unsigned int value[EQ_REG_NUM];
+	unsigned int ctrl;
+} hweq_t;
+enum {
+	NORMAL=0,
+	SPKA,
+	SPKB,
+	MODE_NUM,
+};
+enum{
+	EQ_DRC_A=0,
+	EQ_DRC_B,
+	EQ_DRC_NUM,
+};
+int rt5640_update_eqmode(struct snd_soc_codec *codec, int mode);
+int rt5640_drc_init(struct snd_soc_codec *codec);
+int rt5640_drc_modeB(struct snd_soc_codec *codec);
 #endif
+
