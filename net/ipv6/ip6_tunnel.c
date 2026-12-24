@@ -16,6 +16,8 @@
  *      as published by the Free Software Foundation; either version
  *      2 of the License, or (at your option) any later version.
  *
+ *	Changes:
+ * Steven Barth <cyrus@openwrt.org>:		MAP-E FMR support
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -44,6 +46,9 @@
 
 #include <asm/uaccess.h>
 #include <linux/atomic.h>
+#include <linux/string.h>
+#include <linux/file.h>
+#include <linux/fs.h>
 
 #include <net/icmp.h>
 #include <net/ip.h>
@@ -57,6 +62,11 @@
 #include <net/inet_ecn.h>
 #include <net/net_namespace.h>
 #include <net/netns/generic.h>
+#include <net/netfilter/nf_hnat.h>
+#include <linux/inet.h>
+#include <net/checksum.h>
+#include <net/tcp.h>
+#include <net/udp.h>
 
 MODULE_AUTHOR("Ville Nuorvala");
 MODULE_DESCRIPTION("IPv6 tunneling device");
@@ -71,13 +81,31 @@ static bool log_ecn_error = true;
 module_param(log_ecn_error, bool, 0644);
 MODULE_PARM_DESC(log_ecn_error, "Log packets received with corrupted ECN");
 
-static u32 HASH(const struct in6_addr *addr1, const struct in6_addr *addr2)
+struct file *OpenFile(char *path, int flag, int mode)
 {
-	u32 hash = ipv6_addr_hash(addr1) ^ ipv6_addr_hash(addr2);
+	struct file *fp;
 
-	return hash_32(hash, HASH_SIZE_SHIFT);
+	fp = filp_open(path, flag, 0);
+	if (IS_ERR(fp)) {
+		printk("[%s(%d)] File didn't exist: %s [%ld]\n",
+			__FUNCTION__, __LINE__, path, PTR_ERR(fp));
+		return NULL;
+	}
+	return fp;
 }
 
+int CloseFile(struct file *fp)
+{
+	filp_close(fp,NULL);
+	return 0;
+}
+
+static u32 HASH(const struct in6_addr *addr)
+{
+	return hash_32(ipv6_addr_hash(addr), HASH_SIZE_SHIFT);
+}
+
+static void reChecksum(struct sk_buff *skb);
 static int ip6_tnl_dev_init(struct net_device *dev);
 static void ip6_tnl_dev_setup(struct net_device *dev);
 static struct rtnl_link_ops ip6_link_ops __read_mostly;
@@ -139,20 +167,29 @@ static struct net_device_stats *ip6_get_stats(struct net_device *dev)
 static struct ip6_tnl *
 ip6_tnl_lookup(struct net *net, const struct in6_addr *remote, const struct in6_addr *local)
 {
-	unsigned int hash = HASH(remote, local);
+	unsigned int hash = HASH(local);
 	struct ip6_tnl *t;
 	struct ip6_tnl_net *ip6n = net_generic(net, ip6_tnl_net_id);
 	struct in6_addr any;
+	struct __ip6_tnl_fmr *fmr;
 
 	for_each_ip6_tunnel_rcu(ip6n->tnls_r_l[hash]) {
-		if (ipv6_addr_equal(local, &t->parms.laddr) &&
-		    ipv6_addr_equal(remote, &t->parms.raddr) &&
-		    (t->dev->flags & IFF_UP))
+		if (!ipv6_addr_equal(local, &t->parms.laddr) ||
+				!(t->dev->flags & IFF_UP))
+			continue;
+
+		if (ipv6_addr_equal(remote, &t->parms.raddr))
 			return t;
+
+		for (fmr = t->parms.fmrs; fmr; fmr = fmr->next) {
+			if (ipv6_prefix_equal(remote, &fmr->ip6_prefix,
+					fmr->ip6_prefix_len))
+				return t;
+		}
 	}
 
 	memset(&any, 0, sizeof(any));
-	hash = HASH(&any, local);
+	hash = HASH(local);
 	for_each_ip6_tunnel_rcu(ip6n->tnls_r_l[hash]) {
 		if (ipv6_addr_equal(local, &t->parms.laddr) &&
 		    ipv6_addr_any(&t->parms.raddr) &&
@@ -160,7 +197,7 @@ ip6_tnl_lookup(struct net *net, const struct in6_addr *remote, const struct in6_
 			return t;
 	}
 
-	hash = HASH(remote, &any);
+	hash = HASH(&any);
 	for_each_ip6_tunnel_rcu(ip6n->tnls_r_l[hash]) {
 		if (ipv6_addr_equal(remote, &t->parms.raddr) &&
 		    ipv6_addr_any(&t->parms.laddr) &&
@@ -196,7 +233,7 @@ ip6_tnl_bucket(struct ip6_tnl_net *ip6n, const struct __ip6_tnl_parm *p)
 
 	if (!ipv6_addr_any(remote) || !ipv6_addr_any(local)) {
 		prio = 1;
-		h = HASH(remote, local);
+		h = HASH(local);
 	}
 	return &ip6n->tnls[prio][h];
 }
@@ -371,6 +408,12 @@ ip6_tnl_dev_uninit(struct net_device *dev)
 	struct ip6_tnl *t = netdev_priv(dev);
 	struct net *net = t->net;
 	struct ip6_tnl_net *ip6n = net_generic(net, ip6_tnl_net_id);
+
+	while (t->parms.fmrs) {
+		struct __ip6_tnl_fmr *next = t->parms.fmrs->next;
+		kfree(t->parms.fmrs);
+		t->parms.fmrs = next;
+	}
 
 	if (dev == ip6n->fb_tnl_dev)
 		RCU_INIT_POINTER(ip6n->tnls_wc[0], NULL);
@@ -768,6 +811,116 @@ int ip6_tnl_rcv_ctl(struct ip6_tnl *t,
 }
 EXPORT_SYMBOL_GPL(ip6_tnl_rcv_ctl);
 
+
+/**
+ * ip4ip6_fmr_calc - calculate target / source IPv6-address based on FMR
+ *   @dest: destination IPv6 address buffer
+ *   @skb: received socket buffer
+ *   @fmr: MAP FMR
+ *   @xmit: Calculate for xmit or rcv
+ **/
+static void ip4ip6_fmr_calc(struct in6_addr *dest,
+		const struct iphdr *iph, const uint8_t *end,
+		const struct __ip6_tnl_fmr *fmr, bool xmit, bool draft)
+{
+	int psidlen = fmr->ea_len - (32 - fmr->ip4_prefix_len);
+	u8 *portp = NULL;
+	bool use_dest_addr;
+	const struct iphdr *dsth = iph;
+
+	if ((u8*)dsth >= end)
+		return;
+
+	/* find significant IP header */
+	if (iph->protocol == IPPROTO_ICMP) {
+		struct icmphdr *ih = (struct icmphdr*)(((u8*)dsth) + dsth->ihl * 4);
+		if (ih && ((u8*)&ih[1]) <= end && (
+			ih->type == ICMP_DEST_UNREACH ||
+			ih->type == ICMP_SOURCE_QUENCH ||
+			ih->type == ICMP_TIME_EXCEEDED ||
+			ih->type == ICMP_PARAMETERPROB ||
+			ih->type == ICMP_REDIRECT))
+				dsth = (const struct iphdr*)&ih[1];
+	}
+
+	/* in xmit-path use dest port by default and source port only if
+		this is an ICMP reply to something else; vice versa in rcv-path */
+	use_dest_addr = (xmit && dsth == iph) || (!xmit && dsth != iph);
+
+	/* get dst port */
+	if (((u8*)&dsth[1]) <= end && (
+		dsth->protocol == IPPROTO_UDP ||
+		dsth->protocol == IPPROTO_TCP ||
+		dsth->protocol == IPPROTO_SCTP ||
+		dsth->protocol == IPPROTO_DCCP)) {
+			/* for UDP, TCP, SCTP and DCCP source and dest port
+			follow IPv4 header directly */
+			portp = ((u8*)dsth) + dsth->ihl * 4;
+
+			if (use_dest_addr)
+				portp += sizeof(u16);
+	} else if (iph->protocol == IPPROTO_ICMP) {
+		struct icmphdr *ih = (struct icmphdr*)(((u8*)dsth) + dsth->ihl * 4);
+
+		/* use icmp identifier as port */
+		if (((u8*)&ih) <= end && (
+		    (use_dest_addr && (
+		    ih->type == ICMP_ECHOREPLY ||
+			ih->type == ICMP_TIMESTAMPREPLY ||
+			ih->type == ICMP_INFO_REPLY ||
+			ih->type == ICMP_ADDRESSREPLY)) ||
+			(!use_dest_addr && (
+			ih->type == ICMP_ECHO ||
+			ih->type == ICMP_TIMESTAMP ||
+			ih->type == ICMP_INFO_REQUEST ||
+			ih->type == ICMP_ADDRESS)
+			)))
+				portp = (u8*)&ih->un.echo.id;
+	}
+
+	if ((portp && &portp[2] <= end) || psidlen == 0) {
+		int frombyte = fmr->ip6_prefix_len / 8;
+		int fromrem = fmr->ip6_prefix_len % 8;
+		int bytes = sizeof(struct in6_addr) - frombyte;
+		const u32 *addr = (use_dest_addr) ? &iph->daddr : &iph->saddr;
+		u64 eabits = ((u64)ntohl(*addr)) << (32 + fmr->ip4_prefix_len);
+		u64 t = 0;
+
+		/* extract PSID from port and add it to eabits */
+		u16 psidbits = 0;
+		if (psidlen > 0) {
+			psidbits = ((u16)portp[0]) << 8 | ((u16)portp[1]);
+			psidbits >>= 16 - psidlen - fmr->offset;
+			psidbits = (u16)(psidbits << (16 - psidlen));
+			eabits |= ((u64)psidbits) << (48 - (fmr->ea_len - psidlen));
+		}
+
+		/* rewrite destination address */
+		int i = draft ? 9 : 10;
+		*dest = fmr->ip6_prefix;
+		memcpy(&dest->s6_addr[i], addr, sizeof(*addr));
+		psidbits = htons(psidbits >> (16 - psidlen));
+		memcpy(&dest->s6_addr[i + 4], &psidbits, sizeof(psidbits));
+
+		/*
+		*dest = fmr->ip6_prefix;
+		memcpy(&dest->s6_addr[10], addr, sizeof(*addr));
+		dest->s6_addr16[7] = htons(psidbits >> (16 - psidlen));
+		*/
+
+		if (bytes > sizeof(u64))
+			bytes = sizeof(u64);
+
+		/* insert eabits */
+		memcpy(&t, &dest->s6_addr[frombyte], bytes);
+		t = be64_to_cpu(t) & ~(((((u64)1) << fmr->ea_len) - 1)
+			<< (64 - fmr->ea_len - fromrem));
+		t = cpu_to_be64(t | (eabits >> fromrem));
+		memcpy(&dest->s6_addr[frombyte], &t, bytes);
+	}
+}
+
+
 /**
  * ip6_tnl_rcv - decapsulate IPv6 packet and retransmit it locally
  *   @skb: received socket buffer
@@ -787,6 +940,7 @@ static int ip6_tnl_rcv(struct sk_buff *skb, __u16 protocol,
 	const struct ipv6hdr *ipv6h = ipv6_hdr(skb);
 	u8 tproto;
 	int err;
+	bool draft = false;
 
 	rcu_read_lock();
 	t = ip6_tnl_lookup(dev_net(skb->dev), &ipv6h->saddr, &ipv6h->daddr);
@@ -813,6 +967,38 @@ static int ip6_tnl_rcv(struct sk_buff *skb, __u16 protocol,
 		skb_reset_network_header(skb);
 		skb->protocol = htons(protocol);
 		memset(skb->cb, 0, sizeof(struct inet6_skb_parm));
+		if (protocol == ETH_P_IP && t->parms.fmrs &&
+			!ipv6_addr_equal(&ipv6h->saddr, &t->parms.raddr)) {
+				/* Packet didn't come from BR, so lookup FMR */
+				struct __ip6_tnl_fmr *fmr;
+				struct in6_addr expected = t->parms.raddr;
+				for (fmr = t->parms.fmrs; fmr; fmr = fmr->next)
+					if (ipv6_prefix_equal(&ipv6h->saddr,
+						&fmr->ip6_prefix, fmr->ip6_prefix_len))
+							break;
+
+				if (t->parms.flags & IP6_TNL_F_USE_FMR_DRAFT) {
+					draft = true;
+				}
+				/* Check that IPv6 matches IPv4 source to prevent spoofing */
+				if (fmr)
+					ip4ip6_fmr_calc(&expected, ip_hdr(skb),
+							skb_tail_pointer(skb), fmr, false, draft);
+
+				if (!ipv6_addr_equal(&ipv6h->saddr, &expected)) {
+					rcu_read_unlock();
+					goto discard;
+				}
+		}
+
+		/* For CE to CE in same address case.
+		   Change back source address to fake for match MASQUERADE contrack. */
+		struct iphdr  *iph = ip_hdr(skb);
+		if (iph->saddr == iph->daddr) {
+			iph->saddr = in_aton("169.254.7.7");
+			//re-calculator checksum
+			reChecksum(skb);
+		}
 
 		__skb_tunnel_rx(skb, t->dev, t->net);
 
@@ -1092,6 +1278,48 @@ tx_err_dst_release:
 	return err;
 }
 
+static void reChecksum(struct sk_buff *skb)
+{
+	struct iphdr  *iph = ip_hdr(skb);
+
+	//Repoint to the correct ip header.
+	skb_set_transport_header(skb, sizeof(struct iphdr));
+
+	skb->ip_summed = CHECKSUM_NONE;
+	skb->csum_valid = 0;
+	iph->check = 0;
+	iph->check = ip_fast_csum((unsigned char *)iph, iph->ihl);
+
+	if ( (iph->protocol == IPPROTO_TCP) || (iph->protocol == IPPROTO_UDP) ) {
+		if(skb_is_nonlinear(skb))
+			skb_linearize(skb);
+
+		if (iph->protocol == IPPROTO_TCP) {
+			struct tcphdr *tcpHdr;
+			unsigned int tcplen;
+
+			tcpHdr = tcp_hdr(skb);
+			skb->csum =0;
+			tcplen = ntohs(iph->tot_len) - iph->ihl*4;
+			tcpHdr->check = 0;
+			tcpHdr->check = tcp_v4_check(tcplen, iph->saddr, iph->daddr, csum_partial((char *)tcpHdr, tcplen, 0));
+
+			//printk(KERN_INFO "[checksum]: TCP Len :%d, Computed TCP Checksum :%x : Network : %x\n", tcplen, tcpHdr->check, htons(tcpHdr->check));
+		} else if (iph->protocol == IPPROTO_UDP) {
+			struct udphdr *udpHdr;
+			unsigned int udplen;
+
+			udpHdr = udp_hdr(skb);
+			skb->csum =0;
+			udplen = ntohs(iph->tot_len) - iph->ihl*4;
+			udpHdr->check = 0;
+			udpHdr->check = udp_v4_check(udplen, iph->saddr, iph->daddr,csum_partial((char *)udpHdr, udplen, 0));;
+
+			//printk(KERN_INFO "[checksum]: UDP Len :%d, Computed UDP Checksum :%x : Network : %x\n", udplen, udpHdr->check, htons(udpHdr->check));
+		}
+	}
+}
+
 static inline int
 ip4ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 {
@@ -1103,6 +1331,8 @@ ip4ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 	__u32 mtu;
 	u8 tproto;
 	int err;
+	struct __ip6_tnl_fmr *fmr;
+	bool draft = false;
 
 	/* ensure we can access the full inner ip header */
 	if (!pskb_may_pull(skb, sizeof(struct iphdr)))
@@ -1115,11 +1345,21 @@ ip4ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 	if (tproto != IPPROTO_IPIP && tproto != 0)
 		return -1;
 
+	/* if match fake destination addr,
+	   replace destination address to source address */
+	if(iph->daddr == in_aton("169.254.7.7")) {
+		memcpy(skb->data+16, skb->data+12, 4);
+		//re-calculator checksum
+		reChecksum(skb);
+	}
+
 	if (!(t->parms.flags & IP6_TNL_F_IGN_ENCAP_LIMIT))
 		encap_limit = t->parms.encap_limit;
 
 	memcpy(&fl6, &t->fl.u.ip6, sizeof(fl6));
 	fl6.flowi6_proto = IPPROTO_IPIP;
+
+	fl6.flowi6_uid = sock_net_uid(dev_net(dev), NULL);
 
 	dsfield = ipv4_get_dsfield(iph);
 
@@ -1128,6 +1368,21 @@ ip4ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 					  & IPV6_TCLASS_MASK;
 	if (t->parms.flags & IP6_TNL_F_USE_ORIG_FWMARK)
 		fl6.flowi6_mark = skb->mark;
+
+	/* try to find matching FMR */
+	for (fmr = t->parms.fmrs; fmr; fmr = fmr->next) {
+		unsigned mshift = 32 - fmr->ip4_prefix_len;
+		if (ntohl(fmr->ip4_prefix.s_addr) >> mshift ==
+				ntohl(ip_hdr(skb)->daddr) >> mshift)
+			break;
+	}
+
+	if (t->parms.flags & IP6_TNL_F_USE_FMR_DRAFT) {
+		draft = true;
+	}
+	/* change dstaddr according to FMR */
+	if (fmr)
+		ip4ip6_fmr_calc(&fl6.daddr, ip_hdr(skb), skb_tail_pointer(skb), fmr, true, draft);
 
 	err = ip6_tnl_xmit2(skb, dev, dsfield, &fl6, encap_limit, &mtu);
 	if (err != 0) {
@@ -1153,6 +1408,8 @@ ip6ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 	__u32 mtu;
 	u8 tproto;
 	int err;
+	struct __ip6_tnl_fmr *fmr;
+	bool draft = false;
 
 	if (unlikely(!pskb_may_pull(skb, sizeof(*ipv6h))))
 		return -1;
@@ -1178,6 +1435,7 @@ ip6ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 
 	memcpy(&fl6, &t->fl.u.ip6, sizeof(fl6));
 	fl6.flowi6_proto = IPPROTO_IPV6;
+	fl6.flowi6_uid = sock_net_uid(dev_net(dev), NULL);
 
 	dsfield = ipv6_get_dsfield(ipv6h);
 	if (t->parms.flags & IP6_TNL_F_USE_ORIG_TCLASS)
@@ -1186,6 +1444,21 @@ ip6ip6_tnl_xmit(struct sk_buff *skb, struct net_device *dev)
 		fl6.flowlabel |= ip6_flowlabel(ipv6h);
 	if (t->parms.flags & IP6_TNL_F_USE_ORIG_FWMARK)
 		fl6.flowi6_mark = skb->mark;
+
+	/* try to find matching FMR */
+	for (fmr = t->parms.fmrs; fmr; fmr = fmr->next) {
+		unsigned mshift = 32 - fmr->ip4_prefix_len;
+		if (ntohl(fmr->ip4_prefix.s_addr) >> mshift ==
+				ntohl(ip_hdr(skb)->daddr) >> mshift)
+			break;
+	}
+
+	if (t->parms.flags & IP6_TNL_F_USE_FMR_DRAFT) {
+		draft = true;
+	}
+	/* change dstaddr according to FMR */
+	if (fmr)
+		ip4ip6_fmr_calc(&fl6.daddr, ip_hdr(skb), skb_tail_pointer(skb), fmr, true, draft);
 
 	err = ip6_tnl_xmit2(skb, dev, dsfield, &fl6, encap_limit, &mtu);
 	if (err != 0) {
@@ -1301,6 +1574,14 @@ ip6_tnl_change(struct ip6_tnl *t, const struct __ip6_tnl_parm *p)
 	t->parms.flowinfo = p->flowinfo;
 	t->parms.link = p->link;
 	t->parms.proto = p->proto;
+
+       while (t->parms.fmrs) {
+               struct __ip6_tnl_fmr *next = t->parms.fmrs->next;
+               kfree(t->parms.fmrs);
+               t->parms.fmrs = next;
+       }
+       t->parms.fmrs = p->fmrs;
+
 	dst_cache_reset(&t->dst_cache);
 	ip6_tnl_link_config(t);
 	return 0;
@@ -1339,6 +1620,7 @@ ip6_tnl_parm_from_user(struct __ip6_tnl_parm *p, const struct ip6_tnl_parm *u)
 	p->flowinfo = u->flowinfo;
 	p->link = u->link;
 	p->proto = u->proto;
+	p->fmrs = NULL;
 	memcpy(p->name, u->name, sizeof(u->name));
 }
 
@@ -1514,6 +1796,22 @@ int ip6_tnl_get_iflink(const struct net_device *dev)
 }
 EXPORT_SYMBOL(ip6_tnl_get_iflink);
 
+static int ipip6_dev_hnat_check(struct hnat_hw_path *path)
+{
+
+	struct net_device *dev = path->real_dev;
+	struct ip6_tnl *tnl = netdev_priv(dev);
+
+	if (path->flags & HNAT_PATH_DSLITE)
+		return -EEXIST;
+
+	path->flags |= HNAT_PATH_DSLITE;
+	path->real_dev = tnl->dev;
+
+	return 0;
+
+}
+
 static const struct net_device_ops ip6_tnl_netdev_ops = {
 	.ndo_init	= ip6_tnl_dev_init,
 	.ndo_uninit	= ip6_tnl_dev_uninit,
@@ -1522,6 +1820,7 @@ static const struct net_device_ops ip6_tnl_netdev_ops = {
 	.ndo_change_mtu = ip6_tnl_change_mtu,
 	.ndo_get_stats	= ip6_get_stats,
 	.ndo_get_iflink = ip6_tnl_get_iflink,
+	.ndo_hnat_check = ipip6_dev_hnat_check,
 };
 
 
@@ -1634,8 +1933,216 @@ static int ip6_tnl_validate(struct nlattr *tb[], struct nlattr *data[])
 	return 0;
 }
 
+static const struct nla_policy ip6_tnl_fmr_policy[IFLA_IPTUN_FMR_MAX + 1] = {
+	[IFLA_IPTUN_FMR_IP6_PREFIX] = { .len = sizeof(struct in6_addr) },
+	[IFLA_IPTUN_FMR_IP4_PREFIX] = { .len = sizeof(struct in_addr) },
+	[IFLA_IPTUN_FMR_IP6_PREFIX_LEN] = { .type = NLA_U8 },
+	[IFLA_IPTUN_FMR_IP4_PREFIX_LEN] = { .type = NLA_U8 },
+	[IFLA_IPTUN_FMR_EA_LEN] = { .type = NLA_U8 },
+	[IFLA_IPTUN_FMR_OFFSET] = { .type = NLA_U8 }
+};
+
+static int fmr_install(struct net_device *dev,
+		       struct __ip6_tnl_parm *parms)
+{
+	struct file *fp;
+	char fpath[20];
+	char *buf = NULL, *line_buf = NULL;
+	int BUF_SIZE = 1024;
+	int line_buf_pos = 0;
+	int ret, cnt = 0, unit = -1;
+
+	struct __ip6_tnl_fmr *nfmr;
+	struct in6_addr ddr6;
+	struct in_addr ddr;
+	char ip6_prefix[INET6_ADDRSTRLEN], ip4_prefix[INET_ADDRSTRLEN];
+	int ip6_prefix_len, ip4_prefix_len, offset, ea_len;
+
+	loff_t pos = 0;
+	mm_segment_t oldfs;
+
+	if (sscanf(dev->name, "v4tun%d", &unit) != 1) {
+		printk(KERN_ERR "[%s(%d)][%s]tunnel dev mismatch.\n",
+			__FUNCTION__, __LINE__, dev->name);
+		return 0;
+	}
+
+	if (unit < 0)
+		return 0;
+
+	snprintf(fpath, sizeof(fpath), "/tmp/v6maps.%d", unit);
+	if (!(fp = OpenFile(fpath, O_RDONLY, 0664)))
+		return 0;
+
+	line_buf = kcalloc(BUF_SIZE + 1, sizeof(char), GFP_KERNEL);
+	if (!line_buf) {
+		printk(KERN_ERR "[%s(%d)][%s]kcalloc failed.\n",
+			__FUNCTION__, __LINE__, dev->name);
+		CloseFile(fp);
+		return 0;
+	}
+
+	buf = kcalloc(BUF_SIZE + 1, sizeof(char), GFP_KERNEL);
+	if (!buf) {
+		printk(KERN_ERR "[%s(%d)][%s]kcalloc failed.\n",
+			__FUNCTION__, __LINE__, dev->name);
+		CloseFile(fp);
+		return 0;
+	}
+
+	oldfs = get_fs();
+	set_fs(KERNEL_DS);
+
+	while (1) {
+		ret = vfs_read(fp, buf, BUF_SIZE, &pos);
+		if (ret < 0) {
+			printk(KERN_ERR "[%s(%d)][%s]vfs_read failed to read.\n",
+				__FUNCTION__, __LINE__, dev->name);
+			kfree(buf);
+			CloseFile(fp);
+			return 0;
+		} else if (ret == 0) {
+			break;  // End of file
+		}
+
+		if (line_buf_pos + ret >= BUF_SIZE) {
+			BUF_SIZE *= 2;
+			line_buf = krealloc(line_buf, BUF_SIZE, GFP_KERNEL);
+			if (!line_buf) {
+				printk(KERN_ERR "[%s(%d)][%s]krealloc failed.\n",
+					__FUNCTION__, __LINE__, dev->name);
+				kfree(buf);
+				CloseFile(fp);
+				return 0;
+			}
+		}
+
+		memcpy(&line_buf[line_buf_pos], buf, ret);
+		line_buf_pos += ret;
+		line_buf[line_buf_pos] = '\0';
+
+		char *line_start = line_buf;
+		char *line_end = strchr(line_start, '\n');
+		while (line_end != NULL) {
+
+			*line_end = '\0';
+
+			if (sscanf(line_start, "%s %d %s %d %d %d",
+				ip4_prefix, &ip4_prefix_len, ip6_prefix,
+				&ip6_prefix_len, &ea_len, &offset) != 6)
+				goto next;
+			if (!(nfmr = kzalloc(sizeof(*nfmr), GFP_KERNEL)))
+				goto next;
+
+			nfmr->offset = 6;
+
+			in6_pton(ip6_prefix, sizeof(ip6_prefix), (void *)&ddr6, -1, NULL);
+			memcpy(&nfmr->ip6_prefix, &ddr6, sizeof(nfmr->ip6_prefix));
+
+			in4_pton(ip4_prefix, sizeof(ip4_prefix), (void*)&ddr, -1, NULL);
+			memcpy(&nfmr->ip4_prefix, &ddr, sizeof(nfmr->ip4_prefix));
+
+			nfmr->ip6_prefix_len = ip6_prefix_len;
+			nfmr->ip4_prefix_len = ip4_prefix_len;
+			nfmr->ea_len = ea_len;
+			nfmr->offset = offset;
+
+			nfmr->next = parms->fmrs;
+			parms->fmrs = nfmr;
+			cnt++;
+			printk(KERN_INFO "[%s(%d)]FMR:[%s]\n",
+				__FUNCTION__, __LINE__, line_start);
+		next:
+			line_start = line_end + 1;
+			line_end = strchr(line_start, '\n');
+		}
+
+		// Move the remaining partial line to the beginning of the buffer
+		int remaining_len = line_buf_pos - (line_start - line_buf);
+		memmove(line_buf, line_start, remaining_len);
+		line_buf_pos = remaining_len;
+	}
+
+	// Process the remaining partial line if there is any
+	if (line_buf_pos > 0) {
+		printk(KERN_INFO "[%s(%d)]LAST:[%s]\n",
+			__FUNCTION__, __LINE__, line_buf);
+	}
+
+	set_fs(oldfs);
+	kfree(buf);
+	kfree(line_buf);
+	CloseFile(fp);
+
+	if (cnt)
+		printk("[%s][%s]FMR is installed.(%d)\n",
+			__FUNCTION__, dev->name, cnt);
+	else
+		printk(KERN_ERR "[%s][%s]Install FMR err.\n",
+			__FUNCTION__, dev->name);
+	return cnt;
+}
+
+static void fmr_nla_install(struct nlattr *data[],
+			   struct net_device *dev,
+			   struct __ip6_tnl_parm *parms)
+{
+	unsigned rem;
+	struct nlattr *fmr;
+	int cnt = 0;
+
+	nla_for_each_nested(fmr, data[IFLA_IPTUN_FMRS], rem) {
+		struct nlattr *fmrd[IFLA_IPTUN_FMR_MAX + 1], *c;
+		struct __ip6_tnl_fmr *nfmr;
+
+		nla_parse_nested(fmrd, IFLA_IPTUN_FMR_MAX,
+			fmr, ip6_tnl_fmr_policy);
+
+		if (!(nfmr = kzalloc(sizeof(*nfmr), GFP_KERNEL)))
+			continue;
+
+		nfmr->offset = 6;
+
+		if ((c = fmrd[IFLA_IPTUN_FMR_IP6_PREFIX])) {
+			nla_memcpy(&nfmr->ip6_prefix, fmrd[IFLA_IPTUN_FMR_IP6_PREFIX],
+				sizeof(nfmr->ip6_prefix));
+			//printk("[%s(%d)]%lu<%pI6>\n", __FUNCTION__, __LINE__, sizeof(nfmr->ip6_prefix), &nfmr->ip6_prefix);
+		}
+
+		if ((c = fmrd[IFLA_IPTUN_FMR_IP4_PREFIX])) {
+			nla_memcpy(&nfmr->ip4_prefix, fmrd[IFLA_IPTUN_FMR_IP4_PREFIX],
+				sizeof(nfmr->ip4_prefix));
+			//printk("[%s(%d)]%lu<%pI4>\n", __FUNCTION__, __LINE__, sizeof(nfmr->ip4_prefix), &nfmr->ip4_prefix);
+		}
+
+		if ((c = fmrd[IFLA_IPTUN_FMR_IP6_PREFIX_LEN]))
+			nfmr->ip6_prefix_len = nla_get_u8(c);
+
+		if ((c = fmrd[IFLA_IPTUN_FMR_IP4_PREFIX_LEN]))
+			nfmr->ip4_prefix_len = nla_get_u8(c);
+
+		if ((c = fmrd[IFLA_IPTUN_FMR_EA_LEN]))
+			nfmr->ea_len = nla_get_u8(c);
+
+		if ((c = fmrd[IFLA_IPTUN_FMR_OFFSET]))
+			nfmr->offset = nla_get_u8(c);
+
+		cnt++;
+		nfmr->next = parms->fmrs;
+		parms->fmrs = nfmr;
+	}
+
+	if (cnt)
+		printk("[%s][%s]FMR is installed.(%d)\n",
+			__FUNCTION__, dev->name, cnt);
+	else
+		printk(KERN_ERR "[%s][%s]Install FMR err.\n",
+			__FUNCTION__, dev->name);
+}
+
 static void ip6_tnl_netlink_parms(struct nlattr *data[],
-				  struct __ip6_tnl_parm *parms)
+				  struct __ip6_tnl_parm *parms,
+				  struct net_device *dev)
 {
 	memset(parms, 0, sizeof(*parms));
 
@@ -1665,6 +2172,14 @@ static void ip6_tnl_netlink_parms(struct nlattr *data[],
 
 	if (data[IFLA_IPTUN_PROTO])
 		parms->proto = nla_get_u8(data[IFLA_IPTUN_PROTO]);
+
+	if (data[IFLA_IPTUN_FMRS]) {
+		if (!fmr_install(dev, parms)) {
+			/* secondary solution for install FMR, but there are
+			   only some rules because the data exceeds 1024 bytes. */
+			fmr_nla_install(data, dev, parms);
+		}
+	}
 }
 
 static int ip6_tnl_newlink(struct net *src_net, struct net_device *dev,
@@ -1674,7 +2189,7 @@ static int ip6_tnl_newlink(struct net *src_net, struct net_device *dev,
 	struct ip6_tnl *nt, *t;
 
 	nt = netdev_priv(dev);
-	ip6_tnl_netlink_parms(data, &nt->parms);
+	ip6_tnl_netlink_parms(data, &nt->parms, dev);
 
 	t = ip6_tnl_locate(net, &nt->parms, 0);
 	if (!IS_ERR(t))
@@ -1694,7 +2209,7 @@ static int ip6_tnl_changelink(struct net_device *dev, struct nlattr *tb[],
 	if (dev == ip6n->fb_tnl_dev)
 		return -EINVAL;
 
-	ip6_tnl_netlink_parms(data, &p);
+	ip6_tnl_netlink_parms(data, &p, dev);
 
 	t = ip6_tnl_locate(net, &p, 0);
 	if (!IS_ERR(t)) {
@@ -1717,6 +2232,12 @@ static void ip6_tnl_dellink(struct net_device *dev, struct list_head *head)
 
 static size_t ip6_tnl_get_size(const struct net_device *dev)
 {
+	const struct ip6_tnl *t = netdev_priv(dev);
+	struct __ip6_tnl_fmr *c;
+	int fmrs = 0;
+	for (c = t->parms.fmrs; c; c = c->next)
+		++fmrs;
+
 	return
 		/* IFLA_IPTUN_LINK */
 		nla_total_size(4) +
@@ -1734,6 +2255,24 @@ static size_t ip6_tnl_get_size(const struct net_device *dev)
 		nla_total_size(4) +
 		/* IFLA_IPTUN_PROTO */
 		nla_total_size(1) +
+		/* IFLA_IPTUN_FMRS */
+		nla_total_size(0) +
+		(
+			/* nest */
+			nla_total_size(0) +
+			/* IFLA_IPTUN_FMR_IP6_PREFIX */
+			nla_total_size(sizeof(struct in6_addr)) +
+			/* IFLA_IPTUN_FMR_IP4_PREFIX */
+			nla_total_size(sizeof(struct in_addr)) +
+			/* IFLA_IPTUN_FMR_EA_LEN */
+			nla_total_size(1) +
+			/* IFLA_IPTUN_FMR_IP6_PREFIX_LEN */
+			nla_total_size(1) +
+			/* IFLA_IPTUN_FMR_IP4_PREFIX_LEN */
+			nla_total_size(1) +
+			/* IFLA_IPTUN_FMR_OFFSET */
+			nla_total_size(1)
+		) * fmrs +
 		0;
 }
 
@@ -1741,6 +2280,9 @@ static int ip6_tnl_fill_info(struct sk_buff *skb, const struct net_device *dev)
 {
 	struct ip6_tnl *tunnel = netdev_priv(dev);
 	struct __ip6_tnl_parm *parm = &tunnel->parms;
+	struct __ip6_tnl_fmr *c;
+	int fmrcnt = 0;
+	struct nlattr *fmrs;
 
 	if (nla_put_u32(skb, IFLA_IPTUN_LINK, parm->link) ||
 	    nla_put_in6_addr(skb, IFLA_IPTUN_LOCAL, &parm->laddr) ||
@@ -1749,8 +2291,27 @@ static int ip6_tnl_fill_info(struct sk_buff *skb, const struct net_device *dev)
 	    nla_put_u8(skb, IFLA_IPTUN_ENCAP_LIMIT, parm->encap_limit) ||
 	    nla_put_be32(skb, IFLA_IPTUN_FLOWINFO, parm->flowinfo) ||
 	    nla_put_u32(skb, IFLA_IPTUN_FLAGS, parm->flags) ||
-	    nla_put_u8(skb, IFLA_IPTUN_PROTO, parm->proto))
+	    nla_put_u8(skb, IFLA_IPTUN_PROTO, parm->proto) ||
+	    !(fmrs = nla_nest_start(skb, IFLA_IPTUN_FMRS)))
 		goto nla_put_failure;
+
+	for (c = parm->fmrs; c; c = c->next) {
+		struct nlattr *fmr = nla_nest_start(skb, ++fmrcnt);
+		if (!fmr ||
+			nla_put(skb, IFLA_IPTUN_FMR_IP6_PREFIX,
+				sizeof(c->ip6_prefix), &c->ip6_prefix) ||
+			nla_put(skb, IFLA_IPTUN_FMR_IP4_PREFIX,
+				sizeof(c->ip4_prefix), &c->ip4_prefix) ||
+			nla_put_u8(skb, IFLA_IPTUN_FMR_IP6_PREFIX_LEN, c->ip6_prefix_len) ||
+			nla_put_u8(skb, IFLA_IPTUN_FMR_IP4_PREFIX_LEN, c->ip4_prefix_len) ||
+			nla_put_u8(skb, IFLA_IPTUN_FMR_EA_LEN, c->ea_len) ||
+			nla_put_u8(skb, IFLA_IPTUN_FMR_OFFSET, c->offset))
+				goto nla_put_failure;
+
+		nla_nest_end(skb, fmr);
+	}
+	nla_nest_end(skb, fmrs);
+
 	return 0;
 
 nla_put_failure:
@@ -1774,6 +2335,7 @@ static const struct nla_policy ip6_tnl_policy[IFLA_IPTUN_MAX + 1] = {
 	[IFLA_IPTUN_FLOWINFO]		= { .type = NLA_U32 },
 	[IFLA_IPTUN_FLAGS]		= { .type = NLA_U32 },
 	[IFLA_IPTUN_PROTO]		= { .type = NLA_U8 },
+	[IFLA_IPTUN_FMRS]		= { .type = NLA_NESTED },
 };
 
 static struct rtnl_link_ops ip6_link_ops __read_mostly = {
