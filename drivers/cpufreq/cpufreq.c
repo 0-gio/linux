@@ -927,6 +927,7 @@ static int cpufreq_add_dev(struct sys_device *sys_dev)
 				  * run in cpufreq_set_policy */
 
 	/* set default policy */
+    policy->cur = cpufreq_driver->get(cpu);
 	ret = __cpufreq_set_policy(policy, &new_policy);
 	policy->user_policy.policy = policy->policy;
 	policy->user_policy.governor = policy->governor;
