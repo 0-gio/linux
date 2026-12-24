@@ -587,6 +587,8 @@ static int proc_pid_maps_get_line (char *buf, struct vm_area_struct *map)
 	return len;
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 ssize_t proc_pid_read_maps (struct task_struct *task, struct file * file, char * buf,
 			  size_t count, loff_t *ppos)
 {
@@ -675,6 +677,26 @@ out:
 	return retval;
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+ssize_t proc_pid_read_addr (struct task_struct *task, struct file * file, char * buf,
+			  size_t count, loff_t *ppos)
+{
+	int len = 0;
+
+    snprintf(buf, count, "task=0x%x pid=%u\n", (unsigned int)task, task->pid);
+    len = strlen(buf);
+
+    if(*ppos >= len)
+        return 0;
+
+    *ppos += len;
+
+	return len;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 #ifdef CONFIG_SMP
 int proc_pid_cpu(struct task_struct *task, char * buffer)
 {

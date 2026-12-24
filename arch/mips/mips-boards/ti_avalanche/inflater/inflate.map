@@ -1,0 +1,55 @@
+
+Memory Configuration
+
+Name             Origin             Length             Attributes
+*default*        0x0000000000000000 0xffffffffffffffff
+
+Linker script and memory map
+
+LOAD /home/mpommerenke/Image.HEAD/kernel_4mb_build/kernel/linux-2.4.17_mvl21/vmlinux
+                0xffffffff94172000                . = _fbss
+
+.text           0xffffffff94172000     0x1b20
+ *(.text)
+ .text          0xffffffff94172000     0x1900 inflate.o
+                0xffffffff941738d0                printf
+                0xffffffff941737d4                tikernelunzip
+ *(.rodata)
+ .rodata        0xffffffff94173900      0x220 inflate.o
+ *(.rodata1)
+ *(.gnu.warning)
+ *(.text.init)
+ *(.data.init)
+
+.data           0xffffffff94173b20    0x91e4d
+ *(*)
+ .bss           0xffffffff94173b20      0x440 inflate.o
+                0xffffffff94173b40                prnt
+                0xffffffff94173b4c                bytes_out
+                0xffffffff94173b3c                ke
+ .reginfo       0xffffffff94173f60       0x18 inflate.o
+ .pdr           0xffffffff94173f78      0x280 inflate.o
+ .comment       0xffffffff941741f8       0x12 inflate.o
+ .data          0xffffffff9417420a    0x91763 zimage.o
+                0xffffffff9420596d                _binary_zimage_gz_end
+                0xffffffff9420596d                kernelimage_end
+                0xffffffff9417420a                _binary_zimage_gz_start
+                0xffffffff9417420a                kernelimage
+
+bss             0xffffffff9420596d     0xa693
+                0xffffffff9420596d                inflate_bss_start = .
+ *(.dynbss)
+ *(.bss)
+ *(COMMON)
+ *(.sbss)
+ *(.scommon)
+                0xffffffff9420596d                inflate_bss_end = .
+                0xffffffff94208000                . = ALIGN (0x8000)
+ *fill*         0xffffffff9420596d 0x100002693 00
+                0xffffffff94208000                inflate_slide_window = .
+                0xffffffff94210000                . = (. + 0x8000)
+ *fill*         0xffffffff94208000 0x100008000 00
+                0xffffffff94210000                inflate_free_memory_start = .
+LOAD inflate.o
+LOAD zimage.o
+OUTPUT(inflate elf32-tradlittlemips)
