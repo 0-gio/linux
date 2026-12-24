@@ -70,16 +70,17 @@ static const char *const tcp_conntrack_names[] = {
 static unsigned int nf_ct_tcp_timeout_max_retrans __read_mostly    =   5 MINS;
 static unsigned int nf_ct_tcp_timeout_unacknowledged __read_mostly =   5 MINS;
 
+/* shorten timeout. by HouXB, 24Nov10 */
 static unsigned int tcp_timeouts[TCP_CONNTRACK_MAX] __read_mostly = {
-	[TCP_CONNTRACK_SYN_SENT]	= 2 MINS,
-	[TCP_CONNTRACK_SYN_RECV]	= 60 SECS,
-	[TCP_CONNTRACK_ESTABLISHED]	= 5 DAYS,
-	[TCP_CONNTRACK_FIN_WAIT]	= 2 MINS,
-	[TCP_CONNTRACK_CLOSE_WAIT]	= 60 SECS,
+	[TCP_CONNTRACK_SYN_SENT]	= 30 SECS,
+	[TCP_CONNTRACK_SYN_RECV]	= 30 SECS,
+	[TCP_CONNTRACK_ESTABLISHED]	= 30 MINS,
+	[TCP_CONNTRACK_FIN_WAIT]	= 30 SECS,
+	[TCP_CONNTRACK_CLOSE_WAIT]	= 30 SECS,
 	[TCP_CONNTRACK_LAST_ACK]	= 30 SECS,
-	[TCP_CONNTRACK_TIME_WAIT]	= 2 MINS,
-	[TCP_CONNTRACK_CLOSE]		= 10 SECS,
-	[TCP_CONNTRACK_SYN_SENT2]	= 2 MINS,
+	[TCP_CONNTRACK_TIME_WAIT]	= 30 SECS,
+	[TCP_CONNTRACK_CLOSE]		= 1 SECS,
+	[TCP_CONNTRACK_SYN_SENT2]	= 30 SECS,
 };
 
 #define sNO TCP_CONNTRACK_NONE
@@ -901,6 +902,7 @@ static int tcp_packet(struct nf_conn *ct,
 		 * If the ignored packet is invalid, the receiver will send
 		 * a RST we'll catch below.
 		 */
+#ifndef CONFIG_ATHRS17_HNAT
 		if (index == TCP_SYNACK_SET
 		    && ct->proto.tcp.last_index == TCP_SYN_SET
 		    && ct->proto.tcp.last_dir != dir
@@ -919,6 +921,7 @@ static int tcp_packet(struct nf_conn *ct,
 			nf_ct_kill(ct);
 			return NF_DROP;
 		}
+#endif
 		ct->proto.tcp.last_index = index;
 		ct->proto.tcp.last_dir = dir;
 		ct->proto.tcp.last_seq = ntohl(th->seq);
@@ -978,6 +981,7 @@ static int tcp_packet(struct nf_conn *ct,
 		spin_unlock_bh(&ct->lock);
 		return -NF_ACCEPT;
 	}
+
      in_window:
 	/* From now on we have got in-window packets */
 	ct->proto.tcp.last_index = index;
