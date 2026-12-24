@@ -1,0 +1,1 @@
+../../../../../linux/drivers/char/ubik2/Makefile.26

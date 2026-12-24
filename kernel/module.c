@@ -61,6 +61,9 @@
 #include <linux/bsearch.h>
 #include <uapi/linux/module.h>
 #include "module-internal.h"
+#if defined(CONFIG_AVM_FASTIRQ)
+#include <asm/avm_enh/avm_fiq_os.h>
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/module.h>
@@ -538,7 +541,11 @@ bool is_module_percpu_address(unsigned long addr)
 {
 	struct module *mod;
 	unsigned int cpu;
-
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(!firq_is_linux_context()) {
+        return false;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	preempt_disable();
 
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -2402,14 +2409,24 @@ static void dynamic_debug_remove(struct _ddebug *debug)
 		ddebug_remove_module(debug->modname);
 }
 
+#if !defined(CONFIG_AVM_ENHANCED)
 void * __weak module_alloc(unsigned long size)
 {
 	return vmalloc_exec(size);
 }
+#endif/*--- #if !defined(CONFIG_AVM_ENHANCED) ---*/
 
-static void *module_alloc_update_bounds(unsigned long size)
+static void *module_alloc_update_bounds(unsigned long size
+#if defined(CONFIG_AVM_ENHANCED)
+                                       , char *name, enum _module_alloc_type_ type
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+        )
 {
-	void *ret = module_alloc(size);
+	void *ret = module_alloc(size
+#if defined(CONFIG_AVM_ENHANCED)
+                            , name , type
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+            );
 
 	if (ret) {
 		mutex_lock(&module_mutex);
@@ -2833,7 +2850,11 @@ static int move_module(struct module *mod, struct load_info *info)
 	void *ptr;
 
 	/* Do the allocs. */
-	ptr = module_alloc_update_bounds(mod->core_size);
+	ptr = module_alloc_update_bounds(mod->core_size
+#if defined(CONFIG_AVM_ENHANCED)
+	                                 , mod->name , module_alloc_type_core
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+	                                );
 	/*
 	 * The pointer to this block is stored in the module structure
 	 * which is inside the block. Just mark it as not being a
@@ -2847,7 +2868,11 @@ static int move_module(struct module *mod, struct load_info *info)
 	mod->module_core = ptr;
 
 	if (mod->init_size) {
-		ptr = module_alloc_update_bounds(mod->init_size);
+		ptr = module_alloc_update_bounds(mod->init_size
+#if defined(CONFIG_AVM_ENHANCED)
+		                                 , mod->name , module_alloc_type_init
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+		                                );
 		/*
 		 * The pointer to this block is stored in the module structure
 		 * which is inside the block. This block doesn't need to be
@@ -3553,14 +3578,20 @@ const char *module_address_lookup(unsigned long addr,
 	struct module *mod;
 	const char *ret = NULL;
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(!firq_is_linux_context()) {
+        return NULL;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
 		if (mod->state == MODULE_STATE_UNFORMED)
 			continue;
 		if (within_module(addr, mod)) {
-			if (modname)
-				*modname = mod->name;
-			ret = get_ksymbol(mod, addr, size, offset);
+		if (modname)
+			*modname = mod->name;
+		ret = get_ksymbol(mod, addr, size, offset);
 			break;
 		}
 	}
@@ -3576,6 +3607,12 @@ const char *module_address_lookup(unsigned long addr,
 int lookup_module_symbol_name(unsigned long addr, char *symname)
 {
 	struct module *mod;
+
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(!firq_is_linux_context()) {
+        return -ERANGE;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -3601,6 +3638,11 @@ int lookup_module_symbol_attrs(unsigned long addr, unsigned long *size,
 			unsigned long *offset, char *modname, char *name)
 {
 	struct module *mod;
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(!firq_is_linux_context()) {
+        return -ERANGE;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -3629,6 +3671,12 @@ int module_get_kallsym(unsigned int symnum, unsigned long *value, char *type,
 			char *name, char *module_name, int *exported)
 {
 	struct module *mod;
+
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(!firq_is_linux_context()) {
+        return -ERANGE;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -3671,6 +3719,11 @@ unsigned long module_kallsyms_lookup_name(const char *name)
 	char *colon;
 	unsigned long ret = 0;
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(!firq_is_linux_context()) {
+        return ret;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	/* Don't lock: we're in enough trouble already. */
 	preempt_disable();
 	if ((colon = strchr(name, ':')) != NULL) {
@@ -3775,6 +3828,7 @@ static int m_show(struct seq_file *m, void *p)
 	/* Used by oprofile and other similar tools. */
 	seq_printf(m, " 0x%pK", mod->module_core);
 
+
 	/* Taints info */
 	if (mod->taints)
 		seq_printf(m, " %s", module_flags(mod, buf));
@@ -3820,6 +3874,11 @@ const struct exception_table_entry *search_module_extables(unsigned long addr)
 {
 	const struct exception_table_entry *e = NULL;
 	struct module *mod;
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(!firq_is_linux_context()) {
+        return e;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -3852,6 +3911,11 @@ bool is_module_address(unsigned long addr)
 {
 	bool ret;
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(!firq_is_linux_context()) {
+        return false;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	preempt_disable();
 	ret = __module_address(addr) != NULL;
 	preempt_enable();
@@ -3877,7 +3941,7 @@ struct module *__module_address(unsigned long addr)
 		if (mod->state == MODULE_STATE_UNFORMED)
 			continue;
 		if (within_module(addr, mod))
-			return mod;
+	return mod;
 	}
 	return NULL;
 }
@@ -3894,7 +3958,11 @@ EXPORT_SYMBOL_GPL(__module_address);
 bool is_module_text_address(unsigned long addr)
 {
 	bool ret;
-
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(!firq_is_linux_context()) {
+        return false;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	preempt_disable();
 	ret = __module_text_address(addr) != NULL;
 	preempt_enable();
@@ -3928,6 +3996,12 @@ void print_modules(void)
 	struct module *mod;
 	char buf[8];
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(!firq_is_linux_context()) {
+        return;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+
 	printk(KERN_DEFAULT "Modules linked in:");
 	/* Most callers should already have preempt disabled, but make sure */
 	preempt_disable();
@@ -3935,6 +4009,15 @@ void print_modules(void)
 		if (mod->state == MODULE_STATE_UNFORMED)
 			continue;
 		pr_cont(" %s%s", mod->name, module_flags(mod, buf));
+#if !defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_BCM_KF_EXTRA_DEBUG)
+	{
+		printk(" init_addr(%p - %p), core_addr(%p - %p)\n",
+			mod->module_init,
+			mod->module_init+mod->init_text_size,
+			mod->module_core, 
+			mod->module_core+mod->core_text_size);
+	}
+#endif
 	}
 	preempt_enable();
 	if (last_unloaded_module[0])
