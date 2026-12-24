@@ -113,7 +113,11 @@ struct x86_msi_ops x86_msi = {
 	.setup_msi_irqs		= native_setup_msi_irqs,
 	.compose_msi_msg	= native_compose_msi_msg,
 	.teardown_msi_irq	= native_teardown_msi_irq,
+#ifdef CONFIG_INTEL_PCI_MULTI_MSI
+	.teardown_msi_irqs	= native_teardown_msi_irqs,
+#else
 	.teardown_msi_irqs	= default_teardown_msi_irqs,
+#endif
 	.restore_msi_irqs	= default_restore_msi_irqs,
 	.setup_hpet_msi		= default_setup_hpet_msi,
 };

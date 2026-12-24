@@ -3,6 +3,8 @@
 #
 
 obj-y				+= mem.o random.o
+obj-$(CONFIG_X86_PUMA6)         += iosf/
+obj-$(CONFIG_X86_PUMA6)         += aep/
 obj-$(CONFIG_TTY_PRINTK)	+= ttyprintk.o
 obj-y				+= misc.o
 obj-$(CONFIG_ATARI_DSP56K)	+= dsp56k.o
@@ -62,3 +64,12 @@ obj-$(CONFIG_JS_RTC)		+= js-rtc.o
 js-rtc-y = rtc.o
 
 obj-$(CONFIG_TILE_SROM)		+= tile-srom.o
+
+obj-$(CONFIG_TFFS)		+= tffs/
+obj-$(CONFIG_AVM_PIGLET_NOEMIF)	+= Piglet_noemif/
+obj-$(CONFIG_AVM_SAMMEL)        += avm_new/
+obj-$(CONFIG_AVM_POWER)         += avm_power/
+obj-$(CONFIG_AVM_NET_TRACE)	+= avm_net_trace/
+obj-$(CONFIG_UBIK2)		+= ubik2/
+obj-$(CONFIG_AVM_DECT_IO)	+= dect_io/
+

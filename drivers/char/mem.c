@@ -37,6 +37,26 @@
 
 #define DEVPORT_MINOR	4
 
+#ifdef CONFIG_X86_PUMA6
+int range_is_sys_ram(unsigned long pfn, unsigned long size)
+{
+        u64 from = ((u64)pfn) << PAGE_SHIFT;
+        u64 to = from + size;
+        u64 cursor = from;
+
+        while (cursor < to) {
+                if (page_is_ram(pfn)) {
+                        printk(KERN_INFO "system ram! pfn 0x%x.\n", (unsigned int)pfn);
+                        return 1;
+                }
+                cursor += PAGE_SIZE;
+                pfn++;
+        }
+        return 0;
+}
+EXPORT_SYMBOL(range_is_sys_ram);
+#endif
+
 static inline unsigned long size_inside_page(unsigned long start,
 					     unsigned long size)
 {

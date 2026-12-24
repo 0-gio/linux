@@ -264,6 +264,12 @@ struct irq_desc irq_desc[NR_IRQS] __cacheline_aligned_in_smp = {
 	}
 };
 
+#ifdef CONFIG_X86_PUMA6
+#ifdef CONFIG_SMP
+EXPORT_SYMBOL(irq_desc);
+#endif
+#endif
+
 int __init early_irq_init(void)
 {
 	int count, i, node = first_online_node;

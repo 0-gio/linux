@@ -24,13 +24,19 @@
 #include <linux/sysctl.h>
 #include <linux/smpboot.h>
 #include <linux/sched/rt.h>
+#include <linux/atomic.h>
+#include <linux/ar7wdt.h>
 
 #include <asm/irq_regs.h>
 #include <linux/kvm_para.h>
 #include <linux/perf_event.h>
 
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/avm_enh/avm_enh.h>
+#endif
+
 int watchdog_user_enabled = 1;
-int __read_mostly watchdog_thresh = 10;
+int __read_mostly watchdog_thresh = 5;
 static int __read_mostly watchdog_running;
 static u64 __read_mostly sample_period;
 
@@ -46,6 +52,8 @@ static DEFINE_PER_CPU(bool, hard_watchdog_warn);
 static DEFINE_PER_CPU(bool, watchdog_nmi_touch);
 static DEFINE_PER_CPU(unsigned long, hrtimer_interrupts_saved);
 static DEFINE_PER_CPU(struct perf_event *, watchdog_ev);
+static DEFINE_PER_CPU(unsigned long, last_tstmp);
+static DEFINE_PER_CPU(int, last_ar7wdt_hw_trigger_cnt);
 #endif
 
 /* boot commands */
@@ -213,13 +221,58 @@ static struct perf_event_attr wd_hw_attr = {
 	.disabled	= 1,
 };
 
+static atomic_t nmi_expired = ATOMIC_INIT(0);
+extern atomic_t ar7wdt_hw_trigger_cnt;
+DEFINE_PER_CPU(unsigned long, last_nmi_irq_tstmp);
+
 /* Callback function for perf event subsystem */
 static void watchdog_overflow_callback(struct perf_event *event,
 		 struct perf_sample_data *data,
 		 struct pt_regs *regs)
 {
+	int last_ar7_cnt = __this_cpu_read(last_ar7wdt_hw_trigger_cnt);
+	unsigned long last = __this_cpu_read(last_tstmp);
+	unsigned long now = get_timestamp();
+	unsigned int cpu_id = smp_processor_id();
+	int ar7_cnt;
+
 	/* Ensure the watchdog never gets throttled */
 	event->hw.interrupts = 0;
+
+	__this_cpu_write(last_nmi_irq_tstmp, now);
+
+	if (!last) {
+		__this_cpu_write(last_tstmp, now);
+		return;
+	}
+
+	if (time_before(now, last + 20))
+		return;
+
+	__this_cpu_write(last_tstmp, now);
+
+	if (cpu_id == 0) {
+		AVM_WATCHDOG_emergency_retrigger();
+		/* Ignore above trigger when comparing counters */
+		++last_ar7_cnt;
+	}
+
+	mb();
+	ar7_cnt = atomic_read(&ar7wdt_hw_trigger_cnt);
+
+	if (last_ar7_cnt == ar7_cnt || atomic_read(&nmi_expired) != 0) {
+		atomic_set(&nmi_expired, 1);
+#if defined(CONFIG_AVM_ENHANCED)
+		nmi_exception_prepare(regs);
+		return;
+#endif
+		panic("No ar7wdt pings received!\n");
+	}
+
+	__this_cpu_write(last_ar7wdt_hw_trigger_cnt, ar7_cnt);
+
+	if (IS_ENABLED(CONFIG_AVM_WATCHDOG))
+		return;
 
 	if (__this_cpu_read(watchdog_nmi_touch) == true) {
 		__this_cpu_write(watchdog_nmi_touch, false);
@@ -239,9 +292,9 @@ static void watchdog_overflow_callback(struct perf_event *event,
 		if (__this_cpu_read(hard_watchdog_warn) == true)
 			return;
 
-		if (hardlockup_panic)
+		if (hardlockup_panic) {
 			panic("Watchdog detected hard LOCKUP on cpu %d", this_cpu);
-		else
+		} else
 			WARN(1, "Watchdog detected hard LOCKUP on cpu %d", this_cpu);
 
 		__this_cpu_write(hard_watchdog_warn, true);
@@ -261,12 +314,57 @@ static void watchdog_interrupt_count(void)
 static int watchdog_nmi_enable(unsigned int cpu);
 static void watchdog_nmi_disable(unsigned int cpu);
 
+#ifdef DEBUG
+static void avm_log_nmi_tstmps(void)
+{
+	static DEFINE_PER_CPU(unsigned long, prev_nmi_tstmp);
+	static DEFINE_PER_CPU(unsigned long, prev_nmi_irq_tstmp);
+	unsigned long last = __this_cpu_read(last_tstmp);
+	unsigned long last_irq = __this_cpu_read(last_nmi_irq_tstmp);
+	int ar7wdt_cnt = atomic_read(&ar7wdt_hw_trigger_cnt);
+	unsigned long now = get_timestamp();
+	bool nmi_seen, nmi_active;
+
+	nmi_seen = last_irq != __this_cpu_read(prev_nmi_irq_tstmp);
+
+	nmi_active = last != __this_cpu_read(prev_nmi_tstmp);
+	__this_cpu_write(prev_nmi_tstmp, last);
+	__this_cpu_write(prev_nmi_irq_tstmp, last);
+
+	if (!last)
+		pr_warn("NMI on cpu %u not yet active, %s (seen %lu seconds ago), ar7wdt cnt: %d\n",
+				smp_processor_id(),
+				nmi_seen ? "seen" : "unseen",
+				last_irq ? (now - last_irq) : 0,
+				ar7wdt_cnt);
+	else if (time_after(now, last + 120))
+		pr_warn("NMI on cpu %u delayed: last active %lu seconds ago (%s), "
+				"%s (seen %lu secs ago), ar7wdt_cnt: %d\n",
+				smp_processor_id(),
+				now - last,
+				nmi_active ? "active" : "inactive",
+				nmi_seen ? "seen" : "unseen",
+				last_irq ? (now - last_irq) : 0,
+				ar7wdt_cnt);
+	else
+		pr_info("NMI on cpu %u last seen %lu secs ago, ar7wdt cnt: %d\n",
+				smp_processor_id(),
+				last_irq ? (now - last_irq) : 0,
+				ar7wdt_cnt);
+}
+#else
+static void avm_log_nmi_tstmps(void)
+{ }
+#endif
+
 /* watchdog kicker functions */
 static enum hrtimer_restart watchdog_timer_fn(struct hrtimer *hrtimer)
 {
 	unsigned long touch_ts = __this_cpu_read(watchdog_touch_ts);
 	struct pt_regs *regs = get_irq_regs();
 	int duration;
+
+	avm_log_nmi_tstmps();
 
 	/* kick the hardlockup detector */
 	watchdog_interrupt_count();
@@ -313,9 +411,21 @@ static enum hrtimer_restart watchdog_timer_fn(struct hrtimer *hrtimer)
 		if (__this_cpu_read(soft_watchdog_warn) == true)
 			return HRTIMER_RESTART;
 
+		if (IS_ENABLED(CONFIG_AVM_ENHANCED) && softlockup_panic) {
+			console_verbose();
+			printk_avm_console_bend(0); /* force serial-output */
+		}
+
 		printk(KERN_EMERG "BUG: soft lockup - CPU#%d stuck for %us! [%s:%d]\n",
 			smp_processor_id(), duration,
 			current->comm, task_pid_nr(current));
+
+		if (IS_ENABLED(CONFIG_AVM_ENHANCED) && IS_ENABLED(CONFIG_SMP) &&
+		    softlockup_panic) {
+			/*--- get information about all cpus ! ---*/
+			BUG();
+		}
+
 		print_modules();
 		print_irqtrace_events(current);
 		if (regs)
@@ -408,6 +518,7 @@ static int watchdog_nmi_enable(unsigned int cpu)
 	struct perf_event_attr *wd_attr;
 	struct perf_event *event = per_cpu(watchdog_ev, cpu);
 
+	pr_err("[%s] Enabling NMI on %d\n", __func__, cpu);
 	/* is it already setup and enabled? */
 	if (event && event->state > PERF_EVENT_STATE_OFF)
 		goto out;
@@ -461,6 +572,7 @@ static void watchdog_nmi_disable(unsigned int cpu)
 {
 	struct perf_event *event = per_cpu(watchdog_ev, cpu);
 
+	pr_err("[%s] Disabling NMI on %d\n", __func__, cpu);
 	if (event) {
 		perf_event_disable(event);
 		per_cpu(watchdog_ev, cpu) = NULL;

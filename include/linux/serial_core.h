@@ -66,8 +66,10 @@ struct uart_ops {
 	void		(*set_ldisc)(struct uart_port *, int new);
 	void		(*pm)(struct uart_port *, unsigned int state,
 			      unsigned int oldstate);
+	void		(*wake_peer)(struct uart_port *);
+#ifdef CONFIG_X86_PUMA6
 	int		(*set_wake)(struct uart_port *, unsigned int state);
-
+#endif
 	/*
 	 * Return a string describing the type of the port
 	 */
@@ -142,7 +144,9 @@ struct uart_port {
 #define UPIO_MEM32		(3)
 #define UPIO_AU			(4)			/* Au1x00 and RT288x type IO */
 #define UPIO_TSI		(5)			/* Tsi108/109 type IO */
-
+#ifdef CONFIG_X86_PUMA6
+#define UPIO_DWAPB		(6)
+#endif
 	unsigned int		read_status_mask;	/* driver specific */
 	unsigned int		ignore_status_mask;	/* driver specific */
 	struct uart_state	*state;			/* pointer to parent state */
@@ -170,6 +174,7 @@ struct uart_port {
 #define UPF_BUGGY_UART		((__force upf_t) (1 << 14))
 #define UPF_NO_TXEN_TEST	((__force upf_t) (1 << 15))
 #define UPF_MAGIC_MULTIPLIER	((__force upf_t) (1 << 16))
+#define UPF_AVM_POLLING		((__force upf_t) (1 << 20))
 /* Port has hardware-assisted h/w flow control (iow, auto-RTS *not* auto-CTS) */
 #define UPF_HARD_FLOW		((__force upf_t) (1 << 21))
 /* Port has hardware-assisted s/w flow control */
@@ -311,6 +316,13 @@ int uart_match_port(struct uart_port *port1, struct uart_port *port2);
  */
 int uart_suspend_port(struct uart_driver *reg, struct uart_port *port);
 int uart_resume_port(struct uart_driver *reg, struct uart_port *port);
+
+/*
+ * Uart enable/disable control
+ * */
+#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
+int uart_sysfs_create_uart_enable_ctrl(void);
+#endif
 
 #define uart_circ_empty(circ)		((circ)->head == (circ)->tail)
 #define uart_circ_clear(circ)		((circ)->head = (circ)->tail = 0)

@@ -21,7 +21,7 @@
 
 /* Free memory management - zoned buddy allocator.  */
 #ifndef CONFIG_FORCE_MAX_ZONEORDER
-#define MAX_ORDER 11
+#define MAX_ORDER 14
 #else
 #define MAX_ORDER CONFIG_FORCE_MAX_ZONEORDER
 #endif
@@ -987,7 +987,7 @@ static inline int zonelist_zone_idx(struct zoneref *zoneref)
 	return zoneref->zone_idx;
 }
 
-static inline int zonelist_node_idx(struct zoneref *zoneref)
+static inline int zonelist_node_idx(struct zoneref *zoneref __maybe_unused)
 {
 #ifdef CONFIG_NUMA
 	/* zone_to_nid not available in this context */
@@ -1292,8 +1292,8 @@ unsigned long __init node_memmap_size_bytes(int, unsigned long, unsigned long);
 int memmap_valid_within(unsigned long pfn,
 					struct page *page, struct zone *zone);
 #else
-static inline int memmap_valid_within(unsigned long pfn,
-					struct page *page, struct zone *zone)
+static inline int memmap_valid_within(unsigned long pfn __maybe_unused,
+					struct page *page __maybe_unused, struct zone *zone __maybe_unused)
 {
 	return 1;
 }

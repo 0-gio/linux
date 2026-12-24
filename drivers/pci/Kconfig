@@ -16,6 +16,15 @@ config PCI_MSI
 
 	   If you don't know what to do here, say Y.
 
+config INTEL_PCI_MULTI_MSI
+	bool "PCI multiple MSI support for x86 (EXPERIMENTAL)"
+	depends on PCI_MSI && X86
+	default n
+	help
+	   This allows device drivers to use multiple MSIs
+
+	   If unsure, say N.
+
 config PCI_DEBUG
 	bool "PCI Debugging"
 	depends on PCI && DEBUG_KERNEL

@@ -424,3 +424,31 @@ header-y += x25.h
 header-y += xattr.h
 header-y += xfrm.h
 header-y += hw_breakpoint.h
+
+avm_labile_headers += avm_dect_api.h
+avm_labile_headers += avm_event.h
+avm_labile_headers += avm_kernel_config.h
+avm_labile_headers += avm_led_event.h
+avm_labile_headers += avm_net_trace_ioctl.h
+avm_labile_headers += avm_power.h
+avm_labile_headers += capi_oslib.h
+avm_labile_headers += capidef.h
+avm_labile_headers += codec_dsp.h
+avm_labile_headers += dio_fpapi.h
+avm_labile_headers += import_rtp.h
+avm_labile_headers += new_capi.h
+avm_labile_headers += primitiv.h
+avm_labile_headers += rprot_nettty.h
+avm_labile_headers += tffs.h
+avm_labile_headers += ulpcmlink.h
+avm_labile_headers += zugriff.h
+
+
+# Check existence of avm_labile_headers ('wildcard' functions requires complete
+# path, 'header-y' forbids absolute path names).
+header-y += $(patsubst $(srctree)/include/uapi/linux/%,%,\
+  $(wildcard \
+   $(addprefix $(srctree)/include/uapi/linux/,\
+    $(avm_labile_headers))))
+
+-include $(srctree)/avm/make/generated/uapi-compat-headers.make

@@ -807,7 +807,9 @@ static void __net_exit ip4_frags_ns_ctl_unregister(struct net *net)
 
 	table = net->ipv4.frags_hdr->ctl_table_arg;
 	unregister_net_sysctl_table(net->ipv4.frags_hdr);
-	kfree(table);
+
+	if (!net_eq(net, &init_net))
+		kfree(table);
 }
 
 static void ip4_frags_ctl_register(void)

@@ -43,6 +43,21 @@
 #include <linux/usb/serial.h>
 #include "usb-wwan.h"
 
+
+/* == 20160222 AVM/VGJ - CHANGESET: Specific GSM Device ID ==
+**== Use params instead of default tables ==*/
+#define OPTION_USE_ID_PARAMS
+#ifdef OPTION_USE_ID_PARAMS
+static __u16 vendor  = 0;
+static __u16 product = 0;
+
+module_param(vendor, ushort, 0);
+MODULE_PARM_DESC(vendor, "User specified USB idVendor");
+
+module_param(product, ushort, 0);
+MODULE_PARM_DESC(product, "User specified USB idProduct");
+#endif
+
 /* Function prototypes */
 static int  option_probe(struct usb_serial *serial,
 			const struct usb_device_id *id);
@@ -540,6 +555,16 @@ static void option_instat_callback(struct urb *urb);
 #define WETELECOM_PRODUCT_WMD200		0x6801
 #define WETELECOM_PRODUCT_6802			0x6802
 #define WETELECOM_PRODUCT_WMD300		0x6803
+
+/* == 20160222 AVM/VGJ - CHANGESET: Specific GSM Device ID ==
+**== Use params instead of default tables ==*/
+#ifdef OPTION_USE_ID_PARAMS
+static struct usb_device_id option_ids[] = {
+	{ },				/* Optional parameter entry */
+	{ }					/* Terminating entry */
+};
+
+#else
 
 /* some devices interfaces need special handling due to a number of reasons */
 enum option_blacklist_reason {
@@ -2024,6 +2049,8 @@ static const struct usb_device_id option_ids[] = {
 	{ USB_DEVICE_AND_INTERFACE_INFO(0x03f0, 0x421d, 0xff, 0xff, 0xff) }, /* HP lt2523 (Novatel E371) */
 	{ } /* Terminating entry */
 };
+#endif
+
 MODULE_DEVICE_TABLE(usb, option_ids);
 
 /* The card has three separate interfaces, which the serial driver
@@ -2068,6 +2095,31 @@ struct option_private {
 	u8 bInterfaceNumber;
 };
 
+/* == 20160222 AVM/VGJ - CHANGESET: Specific GSM Device ID ==
+**== Use params instead of default tables ==*/
+#ifdef OPTION_USE_ID_PARAMS	
+static int __init option_init(void)
+{
+	if (vendor > 0 && product > 0) {
+		/* Add user specified VID/PID to reserved element of table. */
+		option_ids[0].match_flags = USB_DEVICE_ID_MATCH_DEVICE;
+		option_ids[0].idVendor = vendor;
+		option_ids[0].idProduct = product;
+	}
+	return usb_serial_register_drivers(serial_drivers, KBUILD_MODNAME, option_ids);
+}
+
+static void __exit option_exit(void)
+{
+	usb_serial_deregister_drivers(serial_drivers);
+}
+
+module_init(option_init);
+module_exit(option_exit);
+
+#define is_blacklisted(a,b,c) 0
+
+#else
 module_usb_serial_driver(serial_drivers, option_ids);
 
 static bool is_blacklisted(const u8 ifnum, enum option_blacklist_reason reason,
@@ -2093,6 +2145,7 @@ static bool is_blacklisted(const u8 ifnum, enum option_blacklist_reason reason,
 	}
 	return false;
 }
+#endif
 
 static int option_probe(struct usb_serial *serial,
 			const struct usb_device_id *id)
@@ -2104,6 +2157,35 @@ static int option_probe(struct usb_serial *serial,
 	/* Never bind to the CD-Rom emulation interface	*/
 	if (iface_desc->bInterfaceClass == 0x08)
 		return -ENODEV;
+
+/* == 20160222 AVM/VGJ - CHANGESET: Specific GSM Device ID ==
+**== Use params instead of default tables ==*/
+#ifdef OPTION_USE_ID_PARAMS
+	{
+	
+		struct usb_host_interface *host_iface = serial->interface->cur_altsetting;
+		struct usb_endpoint_descriptor *endpoint;
+		int num_bulk_out=0;
+		int num_bulk_in=0;
+		int i;
+
+		for (i = 0; i < iface_desc->bNumEndpoints; i++) {
+			endpoint = &host_iface->endpoint[i].desc;
+			if ((endpoint->bmAttributes & 0x03) == 0x02) {
+				if (endpoint->bEndpointAddress & 0x80) {
+					++num_bulk_in;
+				} else {
+					++num_bulk_out;
+				}
+			}
+		}
+
+		/* we need both directions */
+		if (num_bulk_out == 0 || num_bulk_in == 0) {
+			return -ENODEV;
+		}
+	}
+#endif
 
 	/*
 	 * Don't bind reserved interfaces (like network ones) which often have

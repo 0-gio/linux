@@ -123,7 +123,7 @@ static inline pte_t ptep_get_and_clear_full(struct mm_struct *mm,
 static inline void pte_clear_not_present_full(struct mm_struct *mm,
 					      unsigned long address,
 					      pte_t *ptep,
-					      int full)
+					      int full __maybe_unused)
 {
 	pte_clear(mm, address, ptep);
 }
@@ -519,7 +519,7 @@ static inline int is_zero_pfn(unsigned long pfn)
 	return pfn == zero_pfn;
 }
 
-static inline unsigned long my_zero_pfn(unsigned long addr)
+static inline unsigned long my_zero_pfn(unsigned long addr __maybe_unused)
 {
 	extern unsigned long zero_pfn;
 	return zero_pfn;
@@ -720,32 +720,32 @@ extern pte_t pte_mknuma(pte_t pte);
 extern pmd_t pmd_mknuma(pmd_t pmd);
 #endif /* CONFIG_ARCH_USES_NUMA_PROT_NONE */
 #else
-static inline int pmd_numa(pmd_t pmd)
+static inline int pmd_numa(pmd_t pmd __maybe_unused)
 {
 	return 0;
 }
 
-static inline int pte_numa(pte_t pte)
+static inline int pte_numa(pte_t pte __maybe_unused)
 {
 	return 0;
 }
 
-static inline pte_t pte_mknonnuma(pte_t pte)
+static inline pte_t pte_mknonnuma(pte_t pte __maybe_unused)
 {
 	return pte;
 }
 
-static inline pmd_t pmd_mknonnuma(pmd_t pmd)
+static inline pmd_t pmd_mknonnuma(pmd_t pmd __maybe_unused)
 {
 	return pmd;
 }
 
-static inline pte_t pte_mknuma(pte_t pte)
+static inline pte_t pte_mknuma(pte_t pte __maybe_unused)
 {
 	return pte;
 }
 
-static inline pmd_t pmd_mknuma(pmd_t pmd)
+static inline pmd_t pmd_mknuma(pmd_t pmd __maybe_unused)
 {
 	return pmd;
 }

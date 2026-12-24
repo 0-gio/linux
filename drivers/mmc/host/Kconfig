@@ -37,6 +37,17 @@ config MMC_SDHCI
 
 	  If unsure, say N.
 
+config AVM_MMC_SDHCI_ERRORSTATS
+	bool "SDHCI error statistics"
+	depends on MMC_SDHCI
+	help
+	  This enables sdhci error statistics for the mmc host, adding
+	  counters for the error flags in the SDHCI Error Interrupt Status
+	  Register.  The statistics can be read from debugfs, and are logged
+	  to the console.
+
+	  This is an AVM extension.
+
 config MMC_SDHCI_IO_ACCESSORS
 	bool
 	depends on MMC_SDHCI
@@ -84,6 +95,7 @@ config MMC_RICOH_MMC
 config MMC_SDHCI_ACPI
 	tristate "SDHCI support for ACPI enumerated SDHCI controllers"
 	depends on MMC_SDHCI && ACPI
+	select MMC_SDHCI_IO_ACCESSORS
 	help
 	  This selects support for ACPI enumerated SDHCI controllers,
 	  identified by ACPI Compatibility ID PNP0D40 or specific

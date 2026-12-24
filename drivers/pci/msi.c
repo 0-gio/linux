@@ -1094,3 +1094,25 @@ void pci_msi_init_pci_dev(struct pci_dev *dev)
 	if (dev->msix_cap)
 		msix_set_enable(dev, 0);
 }
+
+#ifdef CONFIG_INTEL_PCI_MULTI_MSI
+void pci_enable_multi_msi_support(struct pci_dev *dev)
+{
+	dev->mmsi_support = 1;
+	dev_info(&dev->dev, "Multi MSI support enabled\n");
+}
+EXPORT_SYMBOL(pci_enable_multi_msi_support);
+
+void pci_disable_multi_msi_support(struct pci_dev *dev)
+{
+	dev->mmsi_support = 0;
+	dev_info(&dev->dev, "Multi MSI support disabled\n");
+}
+EXPORT_SYMBOL(pci_disable_multi_msi_support);
+
+int pci_multi_msi_support_enabled(struct pci_dev *dev)
+{
+	return dev->mmsi_support;
+}
+EXPORT_SYMBOL(pci_multi_msi_support_enabled);
+#endif

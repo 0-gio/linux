@@ -129,6 +129,16 @@ static void mmc_bus_shutdown(struct device *dev)
 	struct mmc_host *host = card->host;
 	int ret;
 
+	/*
+	 * When typing 'reboot' on Atom shell, Atom is going down (and turn off
+	 * the eMMC) At the end it notify to the PMC on the reboot request,
+	 * then the PMC notify to the ARM, with RSWARN message,
+	 * then the ARM start the reboot process, but every access
+	 * to eMMC is failing. This work around will not turn off the eMMC
+	 * if the capability is set
+	 */
+	if (host->caps2 & MMC_CAP2_NO_SHUTDOWN_BUS)
+		return;
 	if (dev->driver && drv->shutdown)
 		drv->shutdown(card);
 
@@ -201,6 +211,21 @@ static int mmc_runtime_resume(struct device *dev)
 		ret = host->bus_ops->runtime_resume(host);
 
 	return ret;
+}
+
+static int mmc_runtime_idle(struct device *dev)
+{
+	return 0;
+}
+#else
+static int mmc_runtime_suspend(struct device *dev)
+{
+	return 0;
+}
+
+static int mmc_runtime_resume(struct device *dev)
+{
+	return 0;
 }
 
 static int mmc_runtime_idle(struct device *dev)

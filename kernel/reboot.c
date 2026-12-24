@@ -41,7 +41,11 @@ enum reboot_mode reboot_mode DEFAULT_REBOOT_MODE;
  */
 int reboot_default = 1;
 int reboot_cpu;
+#ifdef CONFIG_X86_PUMA6
+enum reboot_type reboot_type = BOOT_KBD;
+#else
 enum reboot_type reboot_type = BOOT_ACPI;
+#endif
 int reboot_force;
 
 /*
@@ -224,11 +228,24 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
 	if (ret)
 		return ret;
 
+/*
+ * The following code is for Intel Media SOC Gen3 base support.
+*/
+
+/*
+ * Since the power management is not enabled for Intel Media SOC
+ * Gen3, so the pm_power_off is not set, and therefore the command
+ * LINUX_REBOOT_CMD_POWER_OFF will be changed to LINUX_REBOOT_CMD_HALT.
+ * To let the poweroff command proceed, we comment out the following
+ * piece of code.
+*/
+#ifndef CONFIG_X86_PUMA6
 	/* Instead of trying to make the power_off code look like
 	 * halt when pm_power_off is not set do it the easy way.
 	 */
 	if ((cmd == LINUX_REBOOT_CMD_POWER_OFF) && !pm_power_off)
 		cmd = LINUX_REBOOT_CMD_HALT;
+#endif
 
 	mutex_lock(&reboot_mutex);
 	switch (cmd) {

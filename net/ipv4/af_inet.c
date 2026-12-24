@@ -119,6 +119,9 @@
 #include <linux/mroute.h>
 #endif
 
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
 
 /* The inetsw table contains everything that inet_create needs to
  * build a new socket.
@@ -1549,6 +1552,7 @@ static const struct net_protocol tcp_protocol = {
 };
 
 static const struct net_protocol udp_protocol = {
+	.early_demux =	udp_v4_early_demux,
 	.handler =	udp_rcv,
 	.err_handler =	udp_err,
 	.no_policy =	1,
@@ -1781,6 +1785,18 @@ static int __init inet_init(void)
 	ipv4_proc_init();
 
 	ipfrag_init();
+
+#ifdef CONFIG_AVM_PA
+	{
+		struct avm_pa_pid_cfg cfg;
+		snprintf(cfg.name, sizeof(cfg.name), "ipv4");
+		cfg.framing = avm_pa_framing_ptype;
+		cfg.default_mtu = 0xffff;
+		cfg.ptype = &ip_packet_type;
+		if(avm_pa_dev_pid_register(AVM_PA_PTYPE_DEVINFO(&ip_packet_type), &cfg) < 0)
+			printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
+	}
+#endif
 
 	dev_add_pack(&ip_packet_type);
 

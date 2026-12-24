@@ -135,4 +135,14 @@ config UIO_MF624
 
 	  If you compile this as a module, it will be called uio_mf624.
 
+config UIO_PCI_CE2600
+	tristate "Intel CE2600 PCI devices "
+	depends on X86_PUMA6
+	depends on PCI
+	default n
+	help
+	  Driver for CE2600 PCI MoCA and L2SW devices.  This
+	  driver requires a userspace component that recognizes and
+	  loads devices.
+
 endif

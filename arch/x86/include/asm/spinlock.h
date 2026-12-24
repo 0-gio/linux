@@ -51,12 +51,12 @@ static inline void __ticket_enter_slowpath(arch_spinlock_t *lock)
 }
 
 #else  /* !CONFIG_PARAVIRT_SPINLOCKS */
-static __always_inline void __ticket_lock_spinning(arch_spinlock_t *lock,
-							__ticket_t ticket)
+static __always_inline void __ticket_lock_spinning(arch_spinlock_t *lock __maybe_unused,
+							__ticket_t ticket __maybe_unused)
 {
 }
-static inline void __ticket_unlock_kick(arch_spinlock_t *lock,
-							__ticket_t ticket)
+static inline void __ticket_unlock_kick(arch_spinlock_t *lock __maybe_unused,
+							__ticket_t ticket __maybe_unused)
 {
 }
 
@@ -177,7 +177,7 @@ static inline int arch_spin_is_contended(arch_spinlock_t *lock)
 #define arch_spin_is_contended	arch_spin_is_contended
 
 static __always_inline void arch_spin_lock_flags(arch_spinlock_t *lock,
-						  unsigned long flags)
+						  unsigned long flags __maybe_unused)
 {
 	arch_spin_lock(lock);
 }

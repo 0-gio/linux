@@ -44,6 +44,7 @@ struct mtd_blktrans_dev {
 	struct kref ref;
 	struct gendisk *disk;
 	struct attribute_group *disk_attributes;
+    struct semaphore        thread_sem;
 	struct workqueue_struct *wq;
 	struct work_struct work;
 	struct request_queue *rq;

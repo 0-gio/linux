@@ -172,7 +172,7 @@ static inline int __TestClearPage##uname(struct page *page)		\
 	__SETPAGEFLAG(uname, lname)  __CLEARPAGEFLAG(uname, lname)
 
 #define PAGEFLAG_FALSE(uname) 						\
-static inline int Page##uname(const struct page *page)			\
+static inline int Page##uname(const struct page *page __maybe_unused)			\
 			{ return 0; }
 
 #define TESTSCFLAG(uname, lname)					\
