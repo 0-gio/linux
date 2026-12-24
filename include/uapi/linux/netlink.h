@@ -30,7 +30,13 @@
 
 #define NETLINK_INET_DIAG	NETLINK_SOCK_DIAG
 
-#define MAX_LINKS 32		
+#if defined(CONFIG_TP_AVIRA_PATCH)
+#define NETLINK_URL_CLASS       38
+#define NETLINK_BLOCK_RULE      39
+#endif
+
+
+#define MAX_LINKS 64
 
 struct sockaddr_nl {
 	__kernel_sa_family_t	nl_family;	/* AF_NETLINK	*/

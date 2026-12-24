@@ -29,6 +29,11 @@ struct gpio_led_data {
 	u8 new_level;
 	u8 can_sleep;
 	u8 blinking;
+#ifdef CONFIG_DECO_LED_GPIO
+    u8 virtuals;
+	struct gpio_desc *mixed[LED_MAX_CHANNEL_NUM];
+#endif
+
 	int (*platform_gpio_blink_set)(struct gpio_desc *desc, int state,
 			unsigned long *delay_on, unsigned long *delay_off);
 };
@@ -39,11 +44,42 @@ static void gpio_led_work(struct work_struct *work)
 		container_of(work, struct gpio_led_data, work);
 
 	if (led_dat->blinking) {
-		led_dat->platform_gpio_blink_set(led_dat->gpiod,
-					led_dat->new_level, NULL, NULL);
+#ifdef CONFIG_DECO_LED_GPIO
+        if (!led_dat->virtuals)
+#endif
+        {
+            led_dat->platform_gpio_blink_set(led_dat->gpiod,
+                    led_dat->new_level, NULL, NULL);
+        }
+#ifdef CONFIG_DECO_LED_GPIO
+        else
+        {
+            int i=0;
+            for (i = 0; i < led_dat->virtuals; ++i) {
+                led_dat->platform_gpio_blink_set(led_dat->mixed[i], led_dat->new_level,
+                        NULL, NULL);
+            }
+        }
+#endif
+
 		led_dat->blinking = 0;
-	} else
-		gpiod_set_value_cansleep(led_dat->gpiod, led_dat->new_level);
+	} else {
+#ifdef CONFIG_DECO_LED_GPIO
+        if (!led_dat->virtuals)
+#endif
+        {
+            gpiod_set_value_cansleep(led_dat->gpiod, led_dat->new_level);
+        }
+#ifdef CONFIG_DECO_LED_GPIO
+        else
+        {
+            int i=0;
+            for (i = 0; i < led_dat->virtuals; ++i) {
+                gpiod_set_value_cansleep(led_dat->mixed[i], led_dat->new_level);
+            }
+        }
+#endif
+    }
 }
 
 static void gpio_led_set(struct led_classdev *led_cdev,
@@ -67,11 +103,41 @@ static void gpio_led_set(struct led_classdev *led_cdev,
 		schedule_work(&led_dat->work);
 	} else {
 		if (led_dat->blinking) {
-			led_dat->platform_gpio_blink_set(led_dat->gpiod, level,
-							 NULL, NULL);
+#ifdef CONFIG_DECO_LED_GPIO
+            if (!led_dat->virtuals)
+#endif
+            {
+                led_dat->platform_gpio_blink_set(led_dat->gpiod, level,
+                        NULL, NULL);
+            } 
+#ifdef CONFIG_DECO_LED_GPIO
+            else
+            {
+                int i=0;
+                for (i = 0; i < led_dat->virtuals; ++i) {
+                    led_dat->platform_gpio_blink_set(led_dat->mixed[i], level,
+                        NULL, NULL);
+                }
+            }
+#endif
+
 			led_dat->blinking = 0;
 		} else
-			gpiod_set_value(led_dat->gpiod, level);
+#ifdef CONFIG_DECO_LED_GPIO
+            if (!led_dat->virtuals)
+#endif
+            {
+                gpiod_set_value(led_dat->gpiod, level);
+            } 
+#ifdef CONFIG_DECO_LED_GPIO
+            else
+            {
+                int i=0;
+                for (i = 0; i < led_dat->virtuals; ++i) {
+                    gpiod_set_value(led_dat->mixed[i], level);
+                }
+            }
+#endif
 	}
 }
 
@@ -94,7 +160,12 @@ static int create_gpio_led(const struct gpio_led *template,
 	int ret, state;
 
 	led_dat->gpiod = template->gpiod;
+#ifdef CONFIG_DECO_LED_GPIO
+	led_dat->virtuals = template->virtuals;
+	if (!led_dat->gpiod && !led_dat->virtuals) {
+#else
 	if (!led_dat->gpiod) {
+#endif
 		/*
 		 * This is the legacy code path for platform code that
 		 * still uses GPIO numbers. Ultimately we would like to get
@@ -122,26 +193,56 @@ static int create_gpio_led(const struct gpio_led *template,
 			return PTR_ERR(led_dat->gpiod);
 	}
 
+#ifdef CONFIG_DECO_LED_GPIO
+	else if (!led_dat->gpiod && led_dat->virtuals) {
+        int i = 0;
+        for (i = 0; i < LED_MAX_CHANNEL_NUM; ++i) {
+            led_dat->mixed[i] = template->mixed[i];
+        }
+
+    }
+#endif
+
 	led_dat->cdev.name = template->name;
 	led_dat->cdev.default_trigger = template->default_trigger;
-	led_dat->can_sleep = gpiod_cansleep(led_dat->gpiod);
-	led_dat->blinking = 0;
-	if (blink_set) {
-		led_dat->platform_gpio_blink_set = blink_set;
-		led_dat->cdev.blink_set = gpio_blink_set;
-	}
-	led_dat->cdev.brightness_set = gpio_led_set;
-	if (template->default_state == LEDS_GPIO_DEFSTATE_KEEP)
-		state = !!gpiod_get_value_cansleep(led_dat->gpiod);
-	else
-		state = (template->default_state == LEDS_GPIO_DEFSTATE_ON);
-	led_dat->cdev.brightness = state ? LED_FULL : LED_OFF;
-	if (!template->retain_state_suspended)
-		led_dat->cdev.flags |= LED_CORE_SUSPENDRESUME;
+#ifdef CONFIG_DECO_LED_GPIO
+	if (!led_dat->virtuals) 
+#endif
+    {
+        led_dat->can_sleep = gpiod_cansleep(led_dat->gpiod);
+        led_dat->blinking = 0;
+        if (blink_set) {
+            led_dat->platform_gpio_blink_set = blink_set;
+            led_dat->cdev.blink_set = gpio_blink_set;
+        }
+        led_dat->cdev.brightness_set = gpio_led_set;
+        if (template->default_state == LEDS_GPIO_DEFSTATE_KEEP)
+            state = !!gpiod_get_value_cansleep(led_dat->gpiod);
+        else
+            state = (template->default_state == LEDS_GPIO_DEFSTATE_ON);
+        led_dat->cdev.brightness = state ? LED_FULL : LED_OFF;
+        if (!template->retain_state_suspended)
+            led_dat->cdev.flags |= LED_CORE_SUSPENDRESUME;
 
-	ret = gpiod_direction_output(led_dat->gpiod, state);
-	if (ret < 0)
-		return ret;
+        ret = gpiod_direction_output(led_dat->gpiod, state);
+        if (ret < 0)
+            return ret;
+    }
+#ifdef CONFIG_DECO_LED_GPIO
+	else 
+    {
+        led_dat->can_sleep = 0;
+        led_dat->blinking = 0;
+        if (blink_set) {
+            led_dat->platform_gpio_blink_set = blink_set;
+            led_dat->cdev.blink_set = gpio_blink_set;
+        }
+        led_dat->cdev.brightness_set = gpio_led_set;
+        led_dat->cdev.brightness = LED_OFF;
+        if (!template->retain_state_suspended)
+            led_dat->cdev.flags |= LED_CORE_SUSPENDRESUME;
+    }
+#endif
 
 	INIT_WORK(&led_dat->work, gpio_led_work);
 
@@ -172,6 +273,10 @@ static struct gpio_leds_priv *gpio_leds_create(struct platform_device *pdev)
 	struct gpio_leds_priv *priv;
 	int count, ret;
 	struct device_node *np;
+#ifdef CONFIG_DECO_LED_GPIO
+    u32 indexes[LED_MAX_CHANNEL_NUM] = {0};
+    int result;
+#endif
 
 	count = device_get_child_node_count(dev);
 	if (!count)
@@ -185,12 +290,30 @@ static struct gpio_leds_priv *gpio_leds_create(struct platform_device *pdev)
 		struct gpio_led led = {};
 		const char *state = NULL;
 
-		led.gpiod = devm_get_gpiod_from_child(dev, NULL, child);
-		if (IS_ERR(led.gpiod)) {
-			fwnode_handle_put(child);
-			ret = PTR_ERR(led.gpiod);
-			goto err;
-		}
+#ifdef CONFIG_DECO_LED_GPIO
+        result = fwnode_property_read_u32_array(child, "virtuals", indexes, LED_MAX_CHANNEL_NUM);
+        if(result >= 0) {
+            int i;
+            led.gpiod = NULL;
+            for (i = 0; i < LED_MAX_CHANNEL_NUM; ++i) {
+                if(indexes[i] >= LED_MAX_CHANNEL_NUM){
+                    break;
+                }
+                led.mixed[i] = priv->leds[indexes[i]].gpiod;
+            }
+            led.virtuals = i;
+        } else{
+            led.virtuals = 0;
+#endif
+            led.gpiod = devm_get_gpiod_from_child(dev, NULL, child);
+            if (IS_ERR(led.gpiod)) {
+                fwnode_handle_put(child);
+                ret = PTR_ERR(led.gpiod);
+                goto err;
+            }
+#ifdef CONFIG_DECO_LED_GPIO
+        }
+#endif
 
 		np = to_of_node(child);
 

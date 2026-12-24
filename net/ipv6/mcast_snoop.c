@@ -53,6 +53,9 @@ static int ipv6_mc_check_exthdrs(struct sk_buff *skb)
 
 	ip6h = ipv6_hdr(skb);
 
+	// 此处的判断会导致RS报文发不出来，故注释掉。参考sdk 9.0，修改判断。 -- by liujn 20200605
+	// if (ip6h->nexthdr != IPPROTO_HOPOPTS && ip6h->nexthdr != IPPROTO_ICMPV6)
+	// 	return -ENOMSG;
 	if (ip6h->nexthdr != IPPROTO_HOPOPTS)
 		return -ENOMSG;
 
@@ -120,6 +123,7 @@ static int ipv6_mc_check_mld_msg(struct sk_buff *skb)
 	switch (mld->mld_type) {
 	case ICMPV6_MGM_REDUCTION:
 	case ICMPV6_MGM_REPORT:
+	case ICMPV6_NDISC_NBR_SOLICITATION:
 		/* fall through */
 		return 0;
 	case ICMPV6_MLD2_REPORT:

@@ -210,6 +210,20 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
 	.suppress_frag_ndisc	= 1,
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+    .ndisc_mbit = -1,
+    .ndisc_obit = -1,
+#endif
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+	.default_gateway = "",
+#endif
+#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
+    .sendrs =  1,
+#endif	
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 16Apr13 */
+	.slaac_addr		= "",
+#endif
+
 	.accept_ra_mtu		= 1,
 	.stable_secret		= {
 		.initialized = false,
@@ -254,6 +268,20 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
 	.suppress_frag_ndisc	= 1,
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+    .ndisc_mbit = -1,
+    .ndisc_obit = -1,
+#endif
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+	.default_gateway = "",
+#endif
+#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
+    .sendrs =  1,
+#endif	
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 16Apr13 */
+	.slaac_addr		= "",
+#endif
+
 	.accept_ra_mtu		= 1,
 	.stable_secret		= {
 		.initialized = false,
@@ -1768,6 +1796,35 @@ struct inet6_ifaddr *ipv6_get_ifaddr(struct net *net, const struct in6_addr *add
 	return result;
 }
 
+/* ipv6_dev_find()
+ *	Find (and hold) net device that has the given address.
+ *	Or NULL on failure.
+ */
+struct net_device *ipv6_dev_find(struct net *net, struct in6_addr *addr,
+				 int strict)
+{
+	struct inet6_ifaddr *ifp;
+	struct net_device *dev;
+
+	ifp = ipv6_get_ifaddr(net, addr, NULL, strict);
+	if (!ifp)
+		return NULL;
+
+	if (!ifp->idev) {
+		in6_ifa_put(ifp);
+		return NULL;
+	}
+
+	dev = ifp->idev->dev;
+	if (dev)
+		dev_hold(dev);
+
+	in6_ifa_put(ifp);
+
+	return dev;
+}
+EXPORT_SYMBOL(ipv6_dev_find);
+
 /* Gets referenced address, destroys ifaddr */
 
 static void addrconf_dad_stop(struct inet6_ifaddr *ifp, int dad_failed)
@@ -2053,6 +2110,7 @@ static int ipv6_generate_eui64(u8 *eui, struct net_device *dev)
 	case ARPHRD_IEEE1394:
 		return addrconf_ifid_ieee1394(eui, dev);
 	case ARPHRD_TUNNEL6:
+	case ARPHRD_RAWIP:
 		return addrconf_ifid_ip6tnl(eui, dev);
 	}
 	return -1;
@@ -2411,6 +2469,11 @@ void addrconf_prefix_rcv(struct net_device *dev, u8 *opt, int len, bool sllao)
 				flags |= RTF_EXPIRES;
 				expires = jiffies_to_clock_t(rt_expires);
 			}
+
+			/*added by xieping, lte ipv6 no need to add prefix route*/
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC
+			if(strcmp(dev->name, "rmnet_mhi0.1") != 0)
+#endif
 			addrconf_prefix_route(&pinfo->prefix, pinfo->prefix_len,
 					      dev, expires, flags);
 		}
@@ -2481,6 +2544,11 @@ ok:
 				return;
 			}
 
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 16Apr13 */
+						sprintf(in6_dev->cnf.slaac_addr, "%pI6 %d", &addr, pinfo->prefix_len);
+						printk("\nslaac_addr:%pI6 %d\n", &addr, pinfo->prefix_len);
+#endif
+
 			update_lft = 0;
 			create = 1;
 			spin_lock_bh(&ifp->lock);
@@ -2496,6 +2564,12 @@ ok:
 			unsigned long now;
 			u32 stored_lft;
 
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 16Apr13 */
+			char tmpSlaacAddr[256] = {0};
+			sprintf(tmpSlaacAddr, "%pI6 %d", &addr, pinfo->prefix_len);
+			if(strcmp(tmpSlaacAddr,in6_dev->cnf.slaac_addr))
+				sprintf(in6_dev->cnf.slaac_addr, "%pI6 %d", &addr, pinfo->prefix_len);
+#endif
 			/* update lifetime (RFC2462 5.5.3 e) */
 			spin_lock_bh(&ifp->lock);
 			now = jiffies;
@@ -3076,7 +3150,8 @@ static void addrconf_dev_config(struct net_device *dev)
 	    (dev->type != ARPHRD_IEEE802154) &&
 	    (dev->type != ARPHRD_IEEE1394) &&
 	    (dev->type != ARPHRD_TUNNEL6) &&
-	    (dev->type != ARPHRD_6LOWPAN)) {
+	    (dev->type != ARPHRD_6LOWPAN) &&
+            (dev->type != ARPHRD_RAWIP)) {
 		/* Alas, we support only Ethernet autoconfiguration. */
 		return;
 	}
@@ -4679,6 +4754,10 @@ static inline void ipv6_store_devconf(struct ipv6_devconf *cnf,
 	array[DEVCONF_FORCE_TLLAO] = cnf->force_tllao;
 	array[DEVCONF_NDISC_NOTIFY] = cnf->ndisc_notify;
 	array[DEVCONF_SUPPRESS_FRAG_NDISC] = cnf->suppress_frag_ndisc;
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+    array[DEVCONF_NDISC_MBIT] = cnf->ndisc_mbit;
+    array[DEVCONF_NDISC_OBIT] = cnf->ndisc_obit;
+#endif	
 	array[DEVCONF_ACCEPT_RA_FROM_LOCAL] = cnf->accept_ra_from_local;
 	array[DEVCONF_ACCEPT_RA_MTU] = cnf->accept_ra_mtu;
 	array[DEVCONF_IGNORE_ROUTES_WITH_LINKDOWN] = cnf->ignore_routes_with_linkdown;
@@ -5347,6 +5426,41 @@ int addrconf_sysctl_proxy_ndp(struct ctl_table *ctl, int write,
 	return ret;
 }
 
+static int addrconf_sendrs(struct ctl_table *ctl, int write,
+			    void __user *buffer, size_t *lenp, loff_t *ppos)
+{
+	int *valp = ctl->data;
+	int ret = 0;
+
+	struct net *net = NULL;
+	struct inet6_ifaddr *ifp = NULL;
+	struct inet6_dev *i6dev = NULL;
+	ret = proc_dointvec(ctl, write, buffer, lenp, ppos);
+
+	if (write)
+	{
+		net = (struct net *)ctl->extra2;
+		i6dev = (struct inet6_dev *)ctl->extra1;
+		if (valp == &net->ipv6.devconf_dflt->sendrs)
+			return 0;
+
+		read_lock(&i6dev->lock);
+		list_for_each_entry(ifp, &i6dev->addr_list, if_list) 
+		{
+			if (ipv6_accept_ra(ifp->idev) && 0 == ifp->idev->cnf.disable_ipv6)
+			{
+				if (ipv6_addr_type(&ifp->addr) & IPV6_ADDR_LINKLOCAL)
+				{
+					ndisc_send_rs(i6dev->dev,&ifp->addr, &in6addr_linklocal_allrouters);
+				}
+			}
+		}
+		read_unlock(&i6dev->lock);
+		return 0;
+	}
+	return ret;
+}
+
 static int addrconf_sysctl_stable_secret(struct ctl_table *ctl, int write,
 					 void __user *buffer, size_t *lenp,
 					 loff_t *ppos)
@@ -5705,6 +5819,49 @@ static struct addrconf_sysctl_table
 			.mode		= 0644,
 			.proc_handler	= proc_dointvec
 		},
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+               {
+                       .procname   =   "ndisc_mbit",
+                       .data           =       &ipv6_devconf.ndisc_mbit,
+                       .maxlen         =       sizeof(int),
+                       .mode           =       0644,
+                       .proc_handler   = proc_dointvec
+               },
+               {
+                       .procname   =   "ndisc_obit",
+                       .data           =       &ipv6_devconf.ndisc_obit,
+                       .maxlen         =       sizeof(int),
+                       .mode           =       0644,
+                       .proc_handler   = proc_dointvec
+               },
+#endif
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+		{
+			.procname	= "default_gateway",
+			.data		= &ipv6_devconf.default_gateway,
+			.maxlen		= 64,
+			.mode		= 0444,
+			.proc_handler 	= proc_dostring,
+		},
+#endif
+#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
+        {
+			.procname       = "sendrs",
+			.data           = &ipv6_devconf.sendrs,
+			.maxlen         = sizeof(int),
+			.mode           = 0644,
+			.proc_handler   = addrconf_sendrs,
+		},
+#endif
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	/* Add by HYY, 16Apr13 */
+		{
+			.procname	=	"slaac_addr",
+			.data		=	&ipv6_devconf.slaac_addr,
+			.maxlen		=	48,
+			.mode		=	0644,
+			.proc_handler	=	&proc_dostring,
+		},
+#endif
 		{
 			.procname	= "accept_ra_from_local",
 			.data		= &ipv6_devconf.accept_ra_from_local,

@@ -73,6 +73,8 @@
 #include <linux/netfilter.h>
 #include <linux/netfilter_ipv6.h>
 
+#include <linux/version.h>
+
 /* Set to 3 to get tracing... */
 #define ND_DEBUG 1
 
@@ -81,6 +83,12 @@ do {								\
 	if (val <= ND_DEBUG)					\
 		net_##level##_ratelimited(fmt, ##__VA_ARGS__);	\
 } while (0)
+
+#define IP6_ADDR_LEN	40
+#define MAX_IP6_NUM	128
+static int proc_init = 0;
+static int total = 0;
+static char ip6_addr_list[MAX_IP6_NUM][IP6_ADDR_LEN]; 
 
 static u32 ndisc_hash(const void *pkey,
 		      const struct net_device *dev,
@@ -594,6 +602,7 @@ void ndisc_send_ns(struct net_device *dev, const struct in6_addr *solicit,
 
 	ndisc_send_skb(skb, daddr, saddr);
 }
+EXPORT_SYMBOL(ndisc_send_ns);
 
 void ndisc_send_rs(struct net_device *dev, const struct in6_addr *saddr,
 		   const struct in6_addr *daddr)
@@ -702,6 +711,42 @@ static int pndisc_is_router(const void *pkey,
 	return ret;
 }
 
+static int proc_ip6_addr_show(struct seq_file *seq, void *v)
+{
+
+	int i = 0;
+	for(i = 0; i < total; i++)
+	{
+		seq_printf(seq, "%s\n", ip6_addr_list[i]);
+	}
+        return 0;
+}
+
+static int proc_ip6_addr_open(struct inode *inode, struct file *file)
+{
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 43))
+        return single_open(file, proc_ip6_addr_show, PDE(inode)->data);
+#else
+        return single_open(file, proc_ip6_addr_show, PDE_DATA(inode));
+#endif
+}
+
+static ssize_t proc_ip6_addr_write(struct file *file,
+                                       const char __user *buf,
+                                       size_t count,
+                                       loff_t *ppos)
+{
+	return 0;
+}
+
+static const struct file_operations proc_ip6_addr_fops = {
+        .owner   = THIS_MODULE,
+        .open    = proc_ip6_addr_open,
+        .read    = seq_read,
+        .write   = proc_ip6_addr_write,
+        .release = single_release,
+};
+
 static void ndisc_recv_ns(struct sk_buff *skb)
 {
 	struct nd_msg *msg = (struct nd_msg *)skb_transport_header(skb);
@@ -718,6 +763,10 @@ static void ndisc_recv_ns(struct sk_buff *skb)
 	int dad = ipv6_addr_any(saddr);
 	bool inc;
 	int is_router = -1;
+	u8 addr[16];
+	int is_ip6_exist = 0;
+	char buf[IP6_ADDR_LEN];
+	int i = 0;
 
 	if (skb->len < sizeof(struct nd_msg)) {
 		ND_PRINTK(2, warn, "NS: packet too short\n");
@@ -761,6 +810,33 @@ static void ndisc_recv_ns(struct sk_buff *skb)
 				  "NS: bad DAD packet (link-layer address option)\n");
 			return;
 		}
+	}
+
+	memcpy(addr, saddr, 16);
+
+	sprintf(buf, "%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x", addr[0],addr[1],addr[2],addr[3],addr[4],addr[5],addr[6],addr[7],addr[8],addr[9],addr[10],addr[11],addr[12],addr[13],addr[14],addr[15]);
+
+	for(i = 0; i < total; i++)
+	{
+		if(!strncmp(ip6_addr_list[i], buf, IP6_ADDR_LEN - 1))
+		{
+			is_ip6_exist = 1;
+			break;
+		}
+	}	
+
+	if(0 == is_ip6_exist && total < MAX_IP6_NUM)
+	{
+		memset(ip6_addr_list[total], 0, IP6_ADDR_LEN);
+		sprintf(ip6_addr_list[total], "%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x", addr[0],addr[1],addr[2],addr[3],addr[4],addr[5],addr[6],addr[7],addr[8],addr[9],addr[10],addr[11],addr[12],addr[13],addr[14],addr[15]);
+
+		total++;
+	}
+	else if(total >= MAX_IP6_NUM)
+	{
+		total = 0;
+		memset(ip6_addr_list[total], 0, IP6_ADDR_LEN);
+		sprintf(ip6_addr_list[total], "%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x", addr[0],addr[1],addr[2],addr[3],addr[4],addr[5],addr[6],addr[7],addr[8],addr[9],addr[10],addr[11],addr[12],addr[13],addr[14],addr[15]);
 	}
 
 	inc = ipv6_addr_is_multicast(daddr);
@@ -886,6 +962,11 @@ static void ndisc_recv_na(struct sk_buff *skb)
 	struct inet6_ifaddr *ifp;
 	struct neighbour *neigh;
 
+	u8 addr[16];
+	int is_ip6_exist = 0;
+	char buf[IP6_ADDR_LEN];
+	int i = 0;
+
 	if (skb->len < sizeof(struct nd_msg)) {
 		ND_PRINTK(2, warn, "NA: packet too short\n");
 		return;
@@ -914,6 +995,33 @@ static void ndisc_recv_na(struct sk_buff *skb)
 			return;
 		}
 	}
+
+	memcpy(addr, &msg->target, 16);
+	sprintf(buf, "%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x", addr[0],addr[1],addr[2],addr[3],addr[4],addr[5],addr[6],addr[7],addr[8],addr[9],addr[10],addr[11],addr[12],addr[13],addr[14],addr[15]);
+
+	for(i = 0; i < total; i++)
+	{
+		if(!strncmp(ip6_addr_list[i], buf, IP6_ADDR_LEN - 1))
+		{
+			is_ip6_exist = 1;
+			break;
+		}
+	}	
+
+	if(0 == is_ip6_exist && total < MAX_IP6_NUM)
+	{
+		memset(ip6_addr_list[total], 0, IP6_ADDR_LEN);
+		sprintf(ip6_addr_list[total], "%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x", addr[0],addr[1],addr[2],addr[3],addr[4],addr[5],addr[6],addr[7],addr[8],addr[9],addr[10],addr[11],addr[12],addr[13],addr[14],addr[15]);
+
+		total++;
+	}
+	else if(total >= MAX_IP6_NUM)
+	{
+		total = 0;
+		memset(ip6_addr_list[total], 0, IP6_ADDR_LEN);
+		sprintf(ip6_addr_list[total], "%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x", addr[0],addr[1],addr[2],addr[3],addr[4],addr[5],addr[6],addr[7],addr[8],addr[9],addr[10],addr[11],addr[12],addr[13],addr[14],addr[15]);
+	}
+
 	ifp = ipv6_get_ifaddr(dev_net(dev), &msg->target, dev, 1);
 	if (ifp) {
 		if (skb->pkt_type != PACKET_LOOPBACK
@@ -1171,6 +1279,72 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 	if (old_if_flags != in6_dev->if_flags)
 		send_ifinfo_notify = true;
 
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+    in6_dev->cnf.ndisc_mbit = ra_msg->icmph.icmp6_addrconf_managed ? 1 : 0;
+    in6_dev->cnf.ndisc_obit = ra_msg->icmph.icmp6_addrconf_other ? 1 : 0;
+#endif
+
+/*for wanDetect Router Advertisement*/
+#define GET_DEV_BY_NAME(Dev, NAME) \
+	do{\
+		Dev = dev_get_by_name(&init_net, NAME);\
+		if (NULL == Dev)\
+		{\
+			printk("%s %d dev name = %s is not exist.\n", __FUNCTION__, __LINE__, NAME);\
+		}\
+		else \
+		{\
+		    dev_put(Dev);\
+        }\
+	}while(0)
+
+	if (0x86 == skb->data[0]) /*recv RA*/
+	{
+		struct net_device *wan_dev = NULL;
+		struct net_device *ppp_dev = NULL;
+		
+		if (skb->dev->priv_flags_sec & IFF_INDICATE_DEV0)
+		{
+			printk("##########[%s %d] eth0 recv Router Advertisement\n", __func__, __LINE__);
+			GET_DEV_BY_NAME(wan_dev, "eth0");
+		}
+		else if (skb->dev->priv_flags_sec & IFF_INDICATE_DEV1)
+		{
+			printk("##########[%s %d] eth1 recv Router Advertisement\n", __func__, __LINE__);
+			GET_DEV_BY_NAME(wan_dev, "eth1");
+		}
+
+		// 如果wan_dev未空且为pppoev6拨号，由于pppoev6接口是在br-wan的基础上建立，
+		// 因此pppoev6拨号使用br-wan的priv_flags_sec. by liujianan 20190723
+		if (wan_dev == NULL)
+		{
+			if (strncmp(skb->dev->name, "pppoev6-wanv6", strlen("pppoev6")) == 0)
+			{
+				GET_DEV_BY_NAME(ppp_dev, "br-wan");
+				// printk("!!! ppp_dev->dev %s : priv_flags_sec is %x\n", ppp_dev->name, ppp_dev->priv_flags_sec);
+				if (ppp_dev->priv_flags_sec & IFF_INDICATE_DEV0)
+				{
+					printk("###### pppoev6 [%s %d] eth0 recv Router Advertisement\n", __func__, __LINE__);
+					GET_DEV_BY_NAME(wan_dev, "eth0");
+				}
+				else if (ppp_dev->priv_flags_sec & IFF_INDICATE_DEV1)
+				{
+					printk("####### pppoev6 [%s %d] eth1 recv Router Advertisement\n", __func__, __LINE__);
+					GET_DEV_BY_NAME(wan_dev, "eth1");
+				}
+				dev_put(ppp_dev);
+			}
+		}
+
+		if (wan_dev != NULL)
+		{
+			if (!(wan_dev->priv_flags & IFF_EBRIDGE))
+				wan_dev->priv_flags_sec |= IFF_WANV6_DEV;
+			dev_put(wan_dev);
+		}
+
+	}
+
 	if (!in6_dev->cnf.accept_ra_defrtr) {
 		ND_PRINTK(2, info,
 			  "RA: %s, defrtr is false for dev: %s\n",
@@ -1225,20 +1399,28 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 		rt = rt6_add_dflt_router(&ipv6_hdr(skb)->saddr, skb->dev, pref);
 		if (!rt) {
 			ND_PRINTK(0, err,
-				  "RA: %s failed to add default route\n",
+				  "RA: %s failed to add default route, PPPoEv6 with IPv4 session in slaac ip config mode?\n",
 				  __func__);
-			return;
+			/* 
+			 * PPPoEv6 with IPv4 session in slaac ip config may get a NULL rt, need to let it run 
+			 * ahead to configure ip address in the function addrconf_prefix_rcv. 
+			 */
+			//return;
+		} else {
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+			printk("%s get default gateway\n",skb->dev->name);
+			sprintf(in6_dev->cnf.default_gateway, "%pI6", &rt->rt6i_gateway);
+#endif
+			neigh = dst_neigh_lookup(&rt->dst, &ipv6_hdr(skb)->saddr);
+			if (!neigh) {
+				ND_PRINTK(0, err,
+					  "RA: %s got default router without neighbour\n",
+					  __func__);
+				ip6_rt_put(rt);
+				return;
+			}
+			neigh->flags |= NTF_ROUTER;
 		}
-
-		neigh = dst_neigh_lookup(&rt->dst, &ipv6_hdr(skb)->saddr);
-		if (!neigh) {
-			ND_PRINTK(0, err,
-				  "RA: %s got default router without neighbour\n",
-				  __func__);
-			ip6_rt_put(rt);
-			return;
-		}
-		neigh->flags |= NTF_ROUTER;
 	} else if (rt) {
 		rt->rt6i_flags = (rt->rt6i_flags & ~RTF_PREF_MASK) | RTF_PREF(pref);
 	}
@@ -1646,6 +1828,21 @@ int ndisc_rcv(struct sk_buff *skb)
 		ND_PRINTK(2, warn, "NDISC: invalid ICMPv6 code: %d\n",
 			  msg->icmph.icmp6_code);
 		return 0;
+	}
+
+	if(proc_init == 0)
+	{
+		if (!proc_create("ip6_list",
+                         S_IRUGO | S_IWUGO,
+                         NULL,
+                         &proc_ip6_addr_fops))
+		{
+				printk("cannot create proc ip6_list sta dev name\n");
+		}
+		else
+		{
+			proc_init = 1;
+		}
 	}
 
 	memset(NEIGH_CB(skb), 0, sizeof(struct neighbour_cb));

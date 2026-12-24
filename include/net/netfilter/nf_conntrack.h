@@ -85,6 +85,14 @@ struct nf_conn {
 	spinlock_t	lock;
 	u16		cpu;
 
+#ifdef CONFIG_TP_IMAGE
+	u_int8_t is_spt_flow;
+	u_int8_t is_sniffer_wanted;
+	u_int8_t nss_tries;
+	unsigned long int rec_start_time;
+	unsigned long int rec_start_count;
+#endif
+
 	/* XXX should I move this to the tail ? - Y.K */
 	/* These are my tuples; original and reply */
 	struct nf_conntrack_tuple_hash tuplehash[IP_CT_DIR_MAX];
