@@ -1,4 +1,4 @@
-/* $Id: vaddrs.h,v 1.27 2001/07/04 00:18:18 davem Exp $ */
+/* $Id: vaddrs.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
 #ifndef _SPARC_VADDRS_H
 #define _SPARC_VADDRS_H
 

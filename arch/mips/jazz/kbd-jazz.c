@@ -1,4 +1,4 @@
-/* $Id: kbd-jazz.c,v 1.1 1998/10/28 12:38:10 ralf Exp $
+/* $Id: kbd-jazz.c,v 1.1.1.1 2003/06/23 22:18:23 jharrell Exp $
  *
  * Low-level hardware access stuff for Jazz family machines.
  *

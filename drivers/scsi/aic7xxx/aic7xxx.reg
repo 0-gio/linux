@@ -39,7 +39,7 @@
  *
  * $FreeBSD: src/sys/dev/aic7xxx/aic7xxx.reg,v 1.31 2000/11/10 20:13:40 gibbs Exp $
  */
-VERSION = "$Id: //depot/aic7xxx/aic7xxx/aic7xxx.reg#24 $"
+VERSION = "$Id: aic7xxx.reg,v 1.1.1.1 2003/06/23 22:18:34 jharrell Exp $"
 
 /*
  * This file is processed by the aic7xxx_asm utility for use in assembling

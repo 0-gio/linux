@@ -27,7 +27,7 @@ typedef elf_fpreg_t elf_fpregset_t[ELF_NFPREG];
 									\
 	if (__h->e_machine != EM_MIPS)					\
 		__res = 0;						\
-	if (__h->e_flags & EF_MIPS_ARCH)				\
+	if ((__h->e_flags & EF_MIPS_ARCH)>0x60000000)				\
 		__res = 0;						\
 									\
 	__res;								\

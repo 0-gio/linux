@@ -228,7 +228,7 @@ extern __inline__ int atomic_sub_return(int i, atomic_t * v)
  * other cases.  Note that the guaranteed
  * useful range of an atomic_t is only 24 bits.
  */
-#define atomic_inc_and_test(v) (atomic_inc_return(1, (v)) == 0)
+#define atomic_inc_and_test(v) (atomic_inc_return((v)) == 0)
 
 /*
  * atomic_dec_and_test - decrement by 1 and test
@@ -269,8 +269,9 @@ extern __inline__ int atomic_sub_return(int i, atomic_t * v)
  * result is greater than or equal to zero.  Note that the guaranteed
  * useful range of an atomic_t is only 24 bits.
  *
- * Currently not implemented for MIPS.
  */
+
+#define atomic_add_negative(i,v) (atomic_add_return((i), (v)) < 0)
 
 /* Atomic operations are already serializing */
 #define smp_mb__before_atomic_dec()	barrier()

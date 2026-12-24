@@ -1,4 +1,4 @@
-/* $Id: string.h,v 1.20 2001/09/27 04:36:24 kanoj Exp $
+/* $Id: string.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * string.h: External definitions for optimized assembly string
  *           routines for the Linux Kernel.
  *

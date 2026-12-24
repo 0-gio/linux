@@ -1,5 +1,5 @@
 /*
- * $Id: l440gx.c,v 1.7 2001/10/02 15:05:14 dwmw2 Exp $
+ * $Id: l440gx.c,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
  *
  * BIOS Flash chip on Intel 440GX board.
  */

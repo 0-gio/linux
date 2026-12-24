@@ -1,4 +1,4 @@
-/* $Id: statfs.h,v 1.4 1996/06/07 00:41:05 ecd Exp $ */
+/* $Id: statfs.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
 #ifndef _SPARC_STATFS_H
 #define _SPARC_STATFS_H
 

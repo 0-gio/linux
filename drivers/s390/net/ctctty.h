@@ -1,5 +1,5 @@
 /*
- * $Id: ctctty.h,v 1.4 2001/03/22 12:46:01 felfert Exp $
+ * $Id: ctctty.h,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  *
  * CTC / ESCON network driver, tty interface.
  *

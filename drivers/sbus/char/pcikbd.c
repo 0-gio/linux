@@ -1,4 +1,4 @@
-/* $Id: pcikbd.c,v 1.61 2001/08/18 09:40:46 davem Exp $
+/* $Id: pcikbd.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  * pcikbd.c: Ultra/AX PC keyboard support.
  *
  * Copyright (C) 1997  Eddie C. Dost  (ecd@skynet.be)

@@ -5,7 +5,7 @@
  *	Authors:
  *	Pedro Roque		<roque@di.fc.ul.pt>
  *
- *	$Id: icmp.c,v 1.37 2001/09/18 22:29:10 davem Exp $
+ *	$Id: icmp.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
  *
  *	Based on net/ipv4/icmp.c
  *

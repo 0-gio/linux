@@ -1,4 +1,4 @@
-/* $Id: isar.c,v 1.1.4.1 2001/11/20 14:19:36 kai Exp $
+/* $Id: isar.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * isar.c   ISAR (Siemens PSB 7110) specific routines
  *

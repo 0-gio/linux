@@ -56,7 +56,7 @@
  * aspects of configuring a WaveFront soundcard, particularly the
  * effects processor.
  *
- * $Id: wavfront.c,v 0.7 1998/09/09 15:47:36 pbd Exp $
+ * $Id: wavfront.c,v 1.1.1.1 2003/06/23 22:18:35 jharrell Exp $
  *
  * This program is distributed under the GNU GENERAL PUBLIC LICENSE (GPL)
  * Version 2 (June 1991). See the "COPYING" file distributed with this software

@@ -17,7 +17,7 @@
  *                 from .s file by awk -f s2h.awk
  */
 /**************************************************************************
- * * Copyright © ARM Limited 1998.  All rights reserved.
+ * * Copyright ¨ ARM Limited 1998.  All rights reserved.
  * ***********************************************************************/
 /* ************************************************************************
  * 
@@ -26,7 +26,7 @@
  * 	NOTE: This is a multi-hosted header file for use with uHAL and
  * 	      supported debuggers.
  * 
- * 	$Id: platform.s,v 1.32 2000/02/18 10:51:39 asims Exp $
+ * 	$Id: platform.h,v 1.1.1.1 2003/06/23 22:18:39 jharrell Exp $
  * 
  * ***********************************************************************/
 

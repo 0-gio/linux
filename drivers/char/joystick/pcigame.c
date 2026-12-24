@@ -1,5 +1,5 @@
 /*
- * $Id: pcigame.c,v 1.10 2001/04/26 10:24:46 vojtech Exp $
+ * $Id: pcigame.c,v 1.1.1.1 2003/06/23 22:18:26 jharrell Exp $
  *
  *  Copyright (c) 2000-2001 Vojtech Pavlik
  *

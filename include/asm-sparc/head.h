@@ -1,4 +1,4 @@
-/* $Id: head.h,v 1.39 2000/05/26 22:18:45 ecd Exp $ */
+/* $Id: head.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
 #ifndef __SPARC_HEAD_H
 #define __SPARC_HEAD_H
 

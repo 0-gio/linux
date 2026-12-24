@@ -41,7 +41,7 @@
 #include "hosts.h"
 
 /*
-static const char RCSid[] = "$Header: /vger/u4/cvs/linux/drivers/scsi/hosts.c,v 1.20 1996/12/12 19:18:32 davem Exp $";
+static const char RCSid[] = "$Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/scsi/hosts.c,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $";
 */
 
 /*

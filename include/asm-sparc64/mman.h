@@ -1,4 +1,4 @@
-/* $Id: mman.h,v 1.2 2000/03/15 02:44:26 davem Exp $ */
+/* $Id: mman.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
 #ifndef __SPARC64_MMAN_H__
 #define __SPARC64_MMAN_H__
 

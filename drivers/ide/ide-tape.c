@@ -3,7 +3,7 @@
  *
  * Copyright (C) 1995 - 1999 Gadi Oxman <gadio@netvision.net.il>
  *
- * $Header$
+ * $Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/ide/ide-tape.c,v 1.1.1.1 2003/06/23 22:18:26 jharrell Exp $
  *
  * This driver was constructed as a student project in the software laboratory
  * of the faculty of electrical engineering in the Technion - Israel's

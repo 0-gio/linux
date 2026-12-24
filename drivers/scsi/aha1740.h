@@ -1,6 +1,6 @@
 #ifndef _AHA1740_H
 
-/* $Id$
+/* $Id: aha1740.h,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $
  *
  * Header file for the adaptec 1740 driver for Linux
  *

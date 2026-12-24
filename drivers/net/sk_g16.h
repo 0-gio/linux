@@ -4,7 +4,7 @@
  * of the GNU General Public License, incorporated herein by reference.
  *
  * Module         : sk_g16.h
- * Version        : $Revision$  
+ * Version        : $Revision: 1.1.1.1 $  
  *
  * Author         : M.Hipp (mhipp@student.uni-tuebingen.de)
  * changes by     : Patrick J.D. Weichmann
@@ -15,7 +15,13 @@
  *                  the am7990 (LANCE) chip used for writing a
  *                  network device driver which uses this chip 
  *
- * $Log$
+ * $Log: sk_g16.h,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:29  jharrell
+ * Imported kernel sources
+ *
+ * Revision 1.1.1.1  2002/03/18 15:11:55  jharrell
+ * 2.4.17 sherman import
+ *
 -*/
 
 #ifndef SK_G16_H

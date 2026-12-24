@@ -7,7 +7,7 @@
  */
 
 /*
-    $Header: /usr/src/linux/include/linux/RCS/scsi.h,v 1.3 1993/09/24 12:20:33 drew Exp $
+    $Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/include/scsi/scsi.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
 
     For documentation on the OPCODES, MESSAGES, and SENSE values,
     please consult the SCSI standard.

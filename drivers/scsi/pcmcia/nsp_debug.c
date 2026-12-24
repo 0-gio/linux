@@ -6,7 +6,7 @@
     the GNU General Public License.
 =========================================================================*/
 
-/* $Id: nsp_debug.c,v 1.8 2001/09/07 04:32:28 elca Exp $ */
+/* $Id: nsp_debug.c,v 1.1.1.1 2003/06/23 22:18:34 jharrell Exp $ */
 
 /*
  * Show the command data of a command

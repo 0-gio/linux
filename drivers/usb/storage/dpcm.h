@@ -1,6 +1,6 @@
 /* Driver for Microtech DPCM-USB CompactFlash/SmartMedia reader
  *
- * $Id: dpcm.h,v 1.2 2000/08/25 00:13:51 mdharm Exp $
+ * $Id: dpcm.h,v 1.1.1.1 2003/06/23 22:18:36 jharrell Exp $
  *
  * DPCM driver v0.1:
  *

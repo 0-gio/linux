@@ -7,7 +7,7 @@
  * 
  * (In all truth, Jed Schimmel wrote all this code.)
  *
- * $Id: sgiwd93.c,v 1.19 2000/02/04 07:40:47 ralf Exp $
+ * $Id: sgiwd93.c,v 1.1.1.1 2003/06/23 22:18:34 jharrell Exp $
  */
 #include <linux/init.h>
 #include <linux/types.h>

@@ -30,7 +30,10 @@
  */
 
 /*
- * $Log: cumana_NCR5380.h,v $
+ * $Log: sun3_scsi.h,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:34  jharrell
+ * Imported kernel sources
+ *
  */
 
 #ifndef SUN3_NCR5380_H

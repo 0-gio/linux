@@ -29,6 +29,9 @@ text("#ifndef _MIPS_OFFSET_H");
 text("#define _MIPS_OFFSET_H");
 linefeed;
 
+#ifdef CONFIG_CPU_LX45XXX
+extern unsigned int dspProduct;
+#endif
 void output_ptreg_defines(void)
 {
 	text("/* MIPS pt_regs offsets. */");
@@ -70,6 +73,11 @@ void output_ptreg_defines(void)
 	offset("#define PT_BVADDR ", struct pt_regs, cp0_badvaddr);
 	offset("#define PT_STATUS ", struct pt_regs, cp0_status);
 	offset("#define PT_CAUSE  ", struct pt_regs, cp0_cause);
+#ifdef CONFIG_CPU_LX45XXX
+	offset("#define PT_ESTATUS ", struct pt_regs, cp0_estatus);
+	offset("#define PT_ECAUSE  ", struct pt_regs, cp0_ecause);
+#endif
+
 	size("#define PT_SIZE   ", struct pt_regs);
 	linefeed;
 }
@@ -121,10 +129,6 @@ void output_thread_defines(void)
 	       thread.irix_trampoline);
 	offset("#define THREAD_OLDCTX  ", struct task_struct, \
 	       thread.irix_oldctx);
-	offset("#define THREAD_DSEEPC  ", struct task_struct, \
-	       thread.dsemul_epc);
-	offset("#define THREAD_DSEAERPC ", struct task_struct, \
-	       thread.dsemul_aerpc);
 	linefeed;
 }
 

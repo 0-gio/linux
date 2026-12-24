@@ -2,7 +2,7 @@
 #define __LINUX_UHCI_H
 
 /*
-   $Id: usb-uhci.h,v 1.58 2001/08/28 16:45:00 acher Exp $
+   $Id: usb-uhci.h,v 1.1.1.1 2003/06/23 22:18:35 jharrell Exp $
  */
 #define MODNAME "usb-uhci"
 #define UHCI_LATENCY_TIMER 0

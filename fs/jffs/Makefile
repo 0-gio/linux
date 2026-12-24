@@ -1,7 +1,7 @@
 #
 # Makefile for the linux Journalling Flash FileSystem (JFFS) routines.
 #
-# $Id: Makefile,v 1.11 2001/09/25 20:59:41 dwmw2 Exp $
+# $Id: Makefile,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $
 #
 # Note! Dependencies are done automagically by 'make dep', which also
 # removes any old dependencies. DON'T put your own dependencies here

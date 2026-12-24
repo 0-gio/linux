@@ -2,7 +2,7 @@
 #define _HIDDEV_H
 
 /*
- * $Id: hiddev.h,v 1.2 2001/04/26 11:26:09 vojtech Exp $
+ * $Id: hiddev.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  *
  *  Copyright (c) 1999-2000 Vojtech Pavlik
  *

@@ -1,4 +1,4 @@
-/* $Id$
+/* $Id: bagetlance.c,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
  * bagetlance.c: Ethernet driver for VME Lance cards on Baget/MIPS
  *      This code stealed and adopted from linux/drivers/net/atarilance.c
  *      See that for author info

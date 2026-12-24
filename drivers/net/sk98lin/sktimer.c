@@ -2,8 +2,8 @@
  *
  * Name:	sktimer.c
  * Project:	PCI Gigabit Ethernet Adapter
- * Version:	$Revision: 1.11 $
- * Date:	$Date: 1998/12/17 13:24:13 $
+ * Version:	$Revision: 1.1.1.1 $
+ * Date:	$Date: 2003/06/23 22:18:30 $
  * Purpose:	High level timer functions.
  *
  ******************************************************************************/
@@ -36,6 +36,12 @@
  * History:
  *
  *	$Log: sktimer.c,v $
+ *	Revision 1.1.1.1  2003/06/23 22:18:30  jharrell
+ *	Imported kernel sources
+ *	
+ *	Revision 1.2  2002/05/29 17:42:33  jharrell
+ *	Alignment with MontaVista Linux  (2.1)
+ *	
  *	Revision 1.11  1998/12/17 13:24:13  gklug
  *	fix: restart problem: do NOT destroy timer queue if init 1 is done
  *	
@@ -82,7 +88,7 @@
 	Event queue and dispatcher
 */
 static const char SysKonnectFileId[] =
-	"$Header: /usr56/projects/ge/schedule/sktimer.c,v 1.11 1998/12/17 13:24:13 gklug Exp $" ;
+	"$Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/net/sk98lin/sktimer.c,v 1.1.1.1 2003/06/23 22:18:30 jharrell Exp $" ;
 
 #include "h/skdrv1st.h"		/* Driver Specific Definitions */
 #include "h/skdrv2nd.h"		/* Adapter Control- and Driver specific Def. */

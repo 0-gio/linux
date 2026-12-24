@@ -1,5 +1,5 @@
 /*
- * $Id: spaceorb.c,v 1.7 2000/05/29 11:19:51 vojtech Exp $
+ * $Id: spaceorb.c,v 1.1.1.1 2003/06/23 22:18:26 jharrell Exp $
  *
  *  Copyright (c) 1999-2000 Vojtech Pavlik
  * 

@@ -1,4 +1,4 @@
-/* $Id: tpqic02.h,v 1.5 1996/12/14 23:01:38 root Exp root $
+/* $Id: tpqic02.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  *
  * Include file for QIC-02 driver for Linux.
  *

@@ -37,7 +37,7 @@
  * String handling code courtesy of Gerard Roudier's <groudier@club-internet.fr>
  * sym driver.
  *
- * $Id: //depot/aic7xxx/linux/drivers/scsi/aic7xxx/aic7xxx_proc.c#13 $
+ * $Id: aic7xxx_proc.c,v 1.1.1.1 2003/06/23 22:18:34 jharrell Exp $
  */
 #include "aic7xxx_osm.h"
 #include "aic7xxx_inline.h"

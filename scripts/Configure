@@ -116,7 +116,7 @@ ${var}:\\
 #	readln prompt default oldval
 #
 function readln () {
-	if [ "$DEFAULT" = "-d" -a -n "$3" ]; then
+	if [ "$DEFAULT" = "-d" -a \( -n "$3" -o "$HHL_CONFIG_DEFAULTNEW" = "y" \) ]; then
 		echo "$1"
 		ans=$2
 	else
@@ -565,11 +565,11 @@ fi
 
 . $CONFIG_IN
 
-rm -f .config.old
-if [ -f .config ]; then
-	mv .config .config.old
-fi
-mv .tmpconfig .config
+#rm -f .config.old
+#if [ -f .config ]; then
+#	mv .config .config.old
+#fi
+#mv .tmpconfig .config
 mv .tmpconfig.h include/linux/autoconf.h
 
 echo

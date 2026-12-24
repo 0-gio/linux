@@ -1,5 +1,5 @@
 
-# $Id: Config.in,v 1.71 2001/10/03 11:38:38 dwmw2 Exp $
+# $Id: Config.in,v 1.1.1.1 2002/03/18 15:11:53 jharrell Exp $
 
 mainmenu_option next_comment
 comment 'Memory Technology Devices (MTD)'
@@ -7,6 +7,12 @@ comment 'Memory Technology Devices (MTD)'
 tristate 'Memory Technology Device (MTD) support' CONFIG_MTD
 
 if [ "$CONFIG_MTD" = "y" -o "$CONFIG_MTD" = "m" ]; then
+    tristate 'AVM Tiny Flash File System (TFFS 1.0) support' CONFIG_TFFS
+    if [ "$CONFIG_TFFS" != "y" ] ; then
+        tristate 'AVM Tiny Flash File System (TFFS 2.0) support' CONFIG_TFFS2
+    fi
+
+
    bool 'Debugging' CONFIG_MTD_DEBUG
    if [ "$CONFIG_MTD_DEBUG" = "y" ]; then
       int '  Debugging verbosity (0 = quiet, 3 = noisy)' CONFIG_MTD_DEBUG_VERBOSE 0
@@ -30,13 +36,13 @@ comment 'User Modules And Translation Layers'
       bool '    Write support for NFTL (BETA)' CONFIG_NFTL_RW
    fi
 
-   source drivers/mtd/chips/Config.in
+   source ./drivers/mtd/chips/Config.in
 
-   source drivers/mtd/maps/Config.in
+   source ./drivers/mtd/maps/Config.in
 
-   source drivers/mtd/devices/Config.in
+   source ./drivers/mtd/devices/Config.in
 
-   source drivers/mtd/nand/Config.in
+   source ./drivers/mtd/nand/Config.in
 
 fi
 

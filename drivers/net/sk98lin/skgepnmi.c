@@ -2,8 +2,8 @@
  *
  * Name:	skgepnmi.c
  * Project:	GEnesis, PCI Gigabit Ethernet Adapter
- * Version:	$Revision: 1.87 $
- * Date:	$Date: 2001/04/06 13:35:09 $
+ * Version:	$Revision: 1.1.1.1 $
+ * Date:	$Date: 2003/06/23 22:18:30 $
  * Purpose:	Private Network Management Interface
  *
  ****************************************************************************/
@@ -26,6 +26,12 @@
  * History:
  *
  *	$Log: skgepnmi.c,v $
+ *	Revision 1.1.1.1  2003/06/23 22:18:30  jharrell
+ *	Imported kernel sources
+ *	
+ *	Revision 1.2  2002/05/29 17:42:33  jharrell
+ *	Alignment with MontaVista Linux  (2.1)
+ *	
  *	Revision 1.87  2001/04/06 13:35:09  mkunz
  *	-Bugs fixed in handling of OID_SKGE_MTU and the VPD OID's
  *	
@@ -362,7 +368,7 @@
 
 
 static const char SysKonnectFileId[] =
-	"@(#) $Id: skgepnmi.c,v 1.87 2001/04/06 13:35:09 mkunz Exp $"
+	"@(#) $Id: skgepnmi.c,v 1.1.1.1 2003/06/23 22:18:30 jharrell Exp $"
 	" (C) SysKonnect.";
 
 #include "h/skdrv1st.h"

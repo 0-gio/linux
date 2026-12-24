@@ -96,7 +96,7 @@
 #include <asm/cache.h>
 
 static char version[] __initdata =
-	"82596.c $Revision: 1.20 $\n";
+	"82596.c $Revision: 1.1.1.1 $\n";
 
 /* DEBUG flags
  */

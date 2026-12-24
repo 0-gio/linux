@@ -1,5 +1,5 @@
 /*
- * $Id: input.c,v 1.20 2001/05/17 15:50:27 vojtech Exp $
+ * $Id: input.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  *  Copyright (c) 1999-2001 Vojtech Pavlik
  *

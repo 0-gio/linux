@@ -1,7 +1,7 @@
 /*
  * SyncLink Multiprotocol Serial Adapter Driver
  *
- * $Id: synclink.h,v 3.5 2001/03/26 17:04:36 ez Exp $
+ * $Id: synclink.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  *
  * Copyright (C) 1998-2000 by Microgate Corporation
  * 

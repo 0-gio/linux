@@ -6,5 +6,5 @@
 #bool '    IPv6: firewall support' CONFIG_IPV6_FIREWALL
 
 if [ "$CONFIG_NETFILTER" != "n" ]; then
-   source net/ipv6/netfilter/Config.in
+   source ./net/ipv6/netfilter/Config.in
 fi

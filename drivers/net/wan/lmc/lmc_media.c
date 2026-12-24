@@ -1,4 +1,4 @@
-/* $Id: lmc_media.c,v 1.13 2000/04/11 05:25:26 asj Exp $ */
+/* $Id: lmc_media.c,v 1.1.1.1 2003/06/23 22:18:31 jharrell Exp $ */
 
 #include <linux/version.h>
 #include <linux/config.h>

@@ -45,7 +45,7 @@ ipt_tcpmss_target(struct sk_buff **pskb,
 	const struct ipt_tcpmss_info *tcpmssinfo = targinfo;
 	struct tcphdr *tcph;
 	struct iphdr *iph;
-	u_int16_t tcplen, newtotlen, oldval, newmss;
+	u_int16_t tcplen, newtotlen, oldval, newmss, srcmss;
 	unsigned int i;
 	u_int8_t *opt;
 
@@ -93,6 +93,9 @@ ipt_tcpmss_target(struct sk_buff **pskb,
 		}
 
 		newmss = (*pskb)->dst->pmtu - sizeof(struct iphdr) - sizeof(struct tcphdr);
+		srcmss = in->mtu - sizeof(struct iphdr) - sizeof(struct tcphdr);
+		if(srcmss < newmss)
+			newmss = srcmss;
 	} else
 		newmss = tcpmssinfo->mss;
 

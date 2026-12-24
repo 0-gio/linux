@@ -1,10 +1,13 @@
 #ifndef _ATP870U_H
 
-/* $Id: atp870u.h,v 1.0 1997/05/07 15:09:00 root Exp root $
+/* $Id: atp870u.h,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $
 
  * Header file for the ACARD 870U/W driver for Linux
  *
  * $Log: atp870u.h,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:33  jharrell
+ * Imported kernel sources
+ *
  * Revision 1.0  1997/05/07  15:09:00  root
  * Initial revision
  *

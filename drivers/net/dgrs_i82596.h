@@ -1,7 +1,7 @@
 /*
  *	i82596 ethernet controller bits and structures (little endian)
  *
- *	$Id: i82596.h,v 1.8 1996/09/03 11:19:03 rick Exp $
+ *	$Id: dgrs_i82596.h,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
  */
 
 /************************************************************************/

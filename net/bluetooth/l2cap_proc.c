@@ -25,7 +25,7 @@
 /*
  * BlueZ L2CAP proc fs support.
  *
- * $Id: l2cap_proc.c,v 1.2 2001/06/02 01:40:09 maxk Exp $
+ * $Id: l2cap_proc.c,v 1.1.1.1 2003/06/23 22:18:44 jharrell Exp $
  */
 
 #include <linux/config.h>

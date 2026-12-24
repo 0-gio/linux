@@ -1,4 +1,4 @@
-/* $Id: cgsixfb.c,v 1.26 2001/10/16 05:44:44 davem Exp $
+/* $Id: cgsixfb.c,v 1.1.1.1 2003/06/23 22:18:36 jharrell Exp $
  * cgsixfb.c: CGsix (GX,GXplus) frame buffer driver
  *
  * Copyright (C) 1996,1998 Jakub Jelinek (jj@ultra.linux.cz)

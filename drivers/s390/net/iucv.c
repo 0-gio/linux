@@ -1,5 +1,5 @@
 /*
- * $Id$
+ * $Id: iucv.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  *
  * IUCV network driver
  *
@@ -29,7 +29,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- * RELEASE-TAG: IUCV lowlevel driver $Revision$
+ * RELEASE-TAG: IUCV lowlevel driver $Revision: 1.1.1.1 $
  *
  */
 

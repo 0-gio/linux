@@ -1,4 +1,4 @@
-/* $Id: ioc3.h,v 1.2 2000/11/16 19:49:17 pfg Exp $
+/* $Id: ioc3.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $
  *
  * Copyright (C) 1999 Ralf Baechle
  * This file is part of the Linux driver for the SGI IOC3.

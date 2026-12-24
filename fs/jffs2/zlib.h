@@ -1,4 +1,4 @@
-/*	$Id: zlib.h,v 1.2 1997/12/23 10:47:44 paulus Exp $	*/
+/*	$Id: zlib.h,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $	*/
 
 /*
  * This file is derived from zlib.h and zconf.h from the zlib-1.0.4

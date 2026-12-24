@@ -2,8 +2,8 @@
  *
  * Name:	skhwt.h
  * Project:	Genesis, PCI Gigabit Ethernet Adapter
- * Version:	$Revision: 1.4 $
- * Date:	$Date: 1998/08/19 09:50:58 $
+ * Version:	$Revision: 1.1.1.1 $
+ * Date:	$Date: 2003/06/23 22:18:30 $
  * Purpose:	Defines for the hardware timer functions
  *
  ******************************************************************************/
@@ -36,6 +36,12 @@
  * History:
  *
  *	$Log: skgehwt.h,v $
+ *	Revision 1.1.1.1  2003/06/23 22:18:30  jharrell
+ *	Imported kernel sources
+ *	
+ *	Revision 1.2  2002/05/29 17:42:33  jharrell
+ *	Alignment with MontaVista Linux  (2.1)
+ *	
  *	Revision 1.4  1998/08/19 09:50:58  gklug
  *	fix: remove struct keyword from c-code (see CCC) add typedefs
  *	

@@ -20,7 +20,7 @@
  *	license in recognition of the original copyright.
  *				-- Alan Cox.
  *
- *	$Id: ipfwadm_core.c,v 1.9 2001/09/18 22:29:10 davem Exp $
+ *	$Id: ipfwadm_core.c 1.1 2003/11/20 10:19:00Z mpommerenke Exp $
  *
  *	Ported from BSD to Linux,
  *		Alan Cox 22/Nov/1994.

@@ -12,7 +12,7 @@
 #ifndef _SD_H
 #define _SD_H
 /*
-   $Header: /usr/src/linux/kernel/blk_drv/scsi/RCS/sd.h,v 1.1 1992/07/24 06:27:38 root Exp root $
+   $Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/scsi/sd.h,v 1.1.1.1 2003/06/23 22:18:34 jharrell Exp $
  */
 
 #ifndef _SCSI_H

@@ -1,4 +1,4 @@
-/* $Id: irix5sys.h,v 1.2 1998/08/17 10:16:25 ralf Exp $
+/* $Id: irix5sys.h,v 1.1.1.1 2003/06/23 22:18:23 jharrell Exp $
  *
  * irix5sys.h: 32-bit IRIX5 ABI system call table.
  *

@@ -5,7 +5,7 @@
  *
  *		IPv4 Forwarding Information Base: semantics.
  *
- * Version:	$Id: fib_semantics.c,v 1.18 2001/10/31 21:55:54 davem Exp $
+ * Version:	$Id: fib_semantics.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
  *
  * Authors:	Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
  *

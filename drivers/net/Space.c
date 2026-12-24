@@ -90,6 +90,7 @@ extern int apne_probe(struct net_device *);
 extern int bionet_probe(struct net_device *);
 extern int pamsnet_probe(struct net_device *);
 extern int cs89x0_probe(struct net_device *dev);
+extern int cerf89x0_probe(struct net_device *dev);
 extern int ethertap_probe(struct net_device *dev);
 extern int hplance_probe(struct net_device *dev);
 extern int bagetlance_probe(struct net_device *);
@@ -101,7 +102,12 @@ extern int macsonic_probe(struct net_device *dev);
 extern int mac8390_probe(struct net_device *dev);
 extern int mac89x0_probe(struct net_device *dev);
 extern int mc32_probe(struct net_device *dev);
-  
+
+#ifdef CONFIG_MIPS_AVALANCHE_VMAC
+extern int vmac_probe(struct net_device *dev);
+#endif  /* CONFIG_MIPS_AVALANCHE_VMAC */
+
+
 /* Detachable devices ("pocket adaptors") */
 extern int de600_probe(struct net_device *);
 extern int de620_probe(struct net_device *);
@@ -258,6 +264,9 @@ static struct devprobe isa_probes[] __initdata = {
 #ifdef CONFIG_CS89x0
  	{cs89x0_probe, 0},
 #endif
+#ifdef CONFIG_CERF_CS8900A
+	{cerf89x0_probe, 0},
+#endif
 #ifdef CONFIG_AT1700
 	{at1700_probe, 0},
 #endif
@@ -376,6 +385,9 @@ static struct devprobe mips_probes[] __initdata = {
 #endif
 #ifdef CONFIG_BAGETLANCE        /* Lance-based Baget ethernet boards */
         {bagetlance_probe, 0},
+#endif
+#ifdef CONFIG_MIPS_AVALANCHE_VMAC
+	{vmac_probe, 0},
 #endif
 	{NULL, 0},
 };

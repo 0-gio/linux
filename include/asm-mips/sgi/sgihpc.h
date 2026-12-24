@@ -1,4 +1,4 @@
-/* $Id: sgihpc.h,v 1.2 1999/12/06 23:13:21 ralf Exp $
+/* $Id: sgihpc.h,v 1.1.1.1 2003/06/23 22:18:41 jharrell Exp $
  *
  * sgihpc.h: Various HPC I/O controller defines.  The HPC is basically
  *           the approximate functional equivalent of the Sun SYSIO

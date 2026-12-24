@@ -1,5 +1,5 @@
 /*
- * $Id: amijoy.c,v 1.5 2000/07/21 22:52:24 vojtech Exp $
+ * $Id: amijoy.c,v 1.1.1.1 2003/06/23 22:18:26 jharrell Exp $
  *
  *  Copyright (c) 1998-2000 Vojtech Pavlik
  *

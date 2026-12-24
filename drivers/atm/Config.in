@@ -92,4 +92,31 @@ if [ "$CONFIG_PCI" = "y" -o "$CONFIG_SBUS" = "y" ]; then
     fi
   fi
 fi
+
+#
+# Texas Instruments AVALANCHE ADSL/ATM support
+#
+if [ "$CONFIG_MIPS_AVALANCHE" = "y" -o "$CONFIG_MIPS_AVALANCHE_D" = "y" ]; then
+     tristate 'Texas Instruments EVM3 ATM/ADSL support' CONFIG_MIPS_AVALANCHE_ATM
+fi
+
+#
+# Texas Instruments SANGAM ADSL/ATM support
+#
+if [ "$CONFIG_MIPS_SANGAM" = "y" ]; then
+     tristate 'Texas Instruments/ATM SANGAM ATM/ADSL support' CONFIG_MIPS_SANGAM_ATM
+    if [ "$CONFIG_MIPS_SANGAM_ATM" != "n" ]; then
+        bool 'Texas Instruments/AVM McSP support' CONFIG_MCSP_SANGAM
+    fi
+    if [ "$CONFIG_MIPS_SANGAM_ATM" != "n" ]; then
+        bool 'AVM AWatch support' CONFIG_AVM_ATM_AWATCH
+        bool 'AVM P-Test support' CONFIG_AVM_ATM_PTEST
+        bool 'AVM McSP/Bluetooth support' CONFIG_AVM_BLUETOOTH
+        bool 'AVM DSP Printf on the Mips' CONFIG_AVM_DSP_PRINTF
+        bool 'AVM No Overlay Reload' CONFIG_AVM_ATM_NO_DSP_OVERLAY_RELOAD
+        bool 'AVM DSP Messages'  CONFIG_AVM_ATM_DSP_MSG
+        bool 'AVM AFE Register Access on the Mips' CONFIG_AVM_ATM_AFE_REGISTER_ACCESS
+    fi
+fi
+
 endmenu

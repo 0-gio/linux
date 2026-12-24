@@ -1,4 +1,4 @@
-/* $Id: indy_hpc.c,v 1.9 1999/12/04 03:59:00 ralf Exp $
+/* $Id: indy_hpc.c,v 1.1.1.1 2003/06/23 22:18:24 jharrell Exp $
  *
  * indy_hpc.c: Routines for generic manipulation of the HPC controllers.
  *

@@ -11,6 +11,8 @@ O_TARGET := ethernet.o
 
 OBJS	:= eth.o
 
+export-objs := eth.o
+
 ifeq ($(CONFIG_SYSCTL),y)
 OBJS += sysctl_net_ether.o
 endif

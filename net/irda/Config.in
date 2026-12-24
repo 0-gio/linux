@@ -10,9 +10,9 @@ if [ "$CONFIG_NET" != "n" ]; then
 
    if [ "$CONFIG_IRDA" != "n" ]; then
       comment 'IrDA protocols'
-      source net/irda/irlan/Config.in
-      source net/irda/irnet/Config.in
-      source net/irda/ircomm/Config.in
+      source ./net/irda/irlan/Config.in
+      source ./net/irda/irnet/Config.in
+      source ./net/irda/ircomm/Config.in
       bool '  Ultra (connectionless) protocol' CONFIG_IRDA_ULTRA
       bool '  IrDA protocol options' CONFIG_IRDA_OPTIONS
       if [ "$CONFIG_IRDA_OPTIONS" != "n" ]; then
@@ -24,7 +24,7 @@ if [ "$CONFIG_NET" != "n" ]; then
    fi
 
    if [ "$CONFIG_IRDA" != "n" ]; then
-      source drivers/net/irda/Config.in
+      source ./drivers/net/irda/Config.in
    fi
    endmenu
 fi

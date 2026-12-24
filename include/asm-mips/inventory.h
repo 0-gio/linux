@@ -1,5 +1,5 @@
 /*
- * $Id:$
+ * $Id: inventory.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $
  */
 #ifndef __ASM_MIPS_INVENTORY_H
 #define __ASM_MIPS_INVENTORY_H

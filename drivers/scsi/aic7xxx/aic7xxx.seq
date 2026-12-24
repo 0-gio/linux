@@ -40,7 +40,7 @@
  * $FreeBSD: src/sys/dev/aic7xxx/aic7xxx.seq,v 1.106 2000/11/12 05:19:46 gibbs Exp $
  */
 
-VERSION = "$Id: //depot/aic7xxx/aic7xxx/aic7xxx.seq#37 $"
+VERSION = "$Id: aic7xxx.seq,v 1.1.1.1 2003/06/23 22:18:34 jharrell Exp $"
 
 #include "aic7xxx.reg"
 #include "scsi_message.h"

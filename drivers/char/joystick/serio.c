@@ -1,5 +1,5 @@
 /*
- * $Id: serio.c,v 1.5 2000/06/04 17:44:59 vojtech Exp $
+ * $Id: serio.c,v 1.1.1.1 2003/06/23 22:18:26 jharrell Exp $
  *
  *  Copyright (c) 1999-2000 Vojtech Pavlik
  *

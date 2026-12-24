@@ -1,4 +1,4 @@
-/* $Id: md.h,v 1.1.1.1 1999/03/15 19:41:02 pjlahaie Exp $
+/* $Id: md.h,v 1.1.1.1 2003/06/23 22:18:41 jharrell Exp $
  * md.h: High speed xor_block operation for RAID4/5 
  *
  */

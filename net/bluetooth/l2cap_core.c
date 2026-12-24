@@ -25,7 +25,7 @@
 /*
  * BlueZ L2CAP core and sockets.
  *
- * $Id: l2cap_core.c,v 1.19 2001/08/03 04:19:50 maxk Exp $
+ * $Id: l2cap_core.c,v 1.1.1.1 2003/06/23 22:18:44 jharrell Exp $
  */
 #define VERSION "1.1"
 

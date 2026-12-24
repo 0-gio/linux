@@ -8,7 +8,7 @@
  *		as published by the Free Software Foundation; either version
  *		2 of the License, or (at your option) any later version.
  *
- * Version:	$Id: af_unix.c,v 1.126 2001/11/13 05:06:28 davem Exp $
+ * Version:	$Id: af_unix.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
  *
  * Fixes:
  *		Linus Torvalds	:	Assorted bug cures.

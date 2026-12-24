@@ -1,4 +1,4 @@
-/* $Id: dbri.c,v 1.27 2001/10/08 22:19:50 davem Exp $
+/* $Id: dbri.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  * drivers/sbus/audio/dbri.c
  *
  * Copyright (C) 1997 Rudolf Koenig (rfkoenig@immd4.informatik.uni-erlangen.de)

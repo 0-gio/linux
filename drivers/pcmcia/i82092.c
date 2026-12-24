@@ -6,7 +6,7 @@
  * Author: Arjan Van De Ven <arjanv@redhat.com>
  * Loosly based on i82365.c from the pcmcia-cs package
  *
- * $Id: i82092aa.c,v 1.2 2001/10/23 14:43:34 arjanv Exp $
+ * $Id: i82092.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  */
 
 #include <linux/kernel.h>

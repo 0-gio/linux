@@ -1,5 +1,5 @@
 /*
- * $Id: serport.c,v 1.7 2001/05/25 19:00:27 jdeneux Exp $
+ * $Id: serport.c,v 1.1.1.1 2003/06/23 22:18:26 jharrell Exp $
  *
  *  Copyright (c) 1999-2001 Vojtech Pavlik
  *

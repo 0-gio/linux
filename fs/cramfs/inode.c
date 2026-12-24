@@ -214,6 +214,8 @@ static struct super_block * cramfs_read_super(struct super_block *sb, void *data
 		memcpy(&super, cramfs_read(sb, 512, sizeof(super)), sizeof(super));
 		if (super.magic != CRAMFS_MAGIC) {
 			printk(KERN_ERR "cramfs: wrong magic\n");
+			printk(KERN_ERR "expected 0x%08x got 0x%08x\n", CRAMFS_MAGIC, super.magic);
+			printk("Reading magic from address 0x%08x\n",&(super.magic));
 			goto out;
 		}
 	}

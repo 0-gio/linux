@@ -1,4 +1,4 @@
-/* $Id: bkm_a4t.c,v 1.1.4.1 2001/11/20 14:19:35 kai Exp $
+/* $Id: bkm_a4t.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * low level stuff for T-Berkom A4T
  *
@@ -24,7 +24,7 @@
 
 extern const char *CardType[];
 
-const char *bkm_a4t_revision = "$Revision: 1.1.4.1 $";
+const char *bkm_a4t_revision = "$Revision: 1.1.1.1 $";
 
 
 static inline u_char

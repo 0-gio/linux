@@ -1,4 +1,4 @@
-/* $Id: rtc.h,v 1.3 2001/03/21 09:56:31 magnusmn Exp $ */
+/* $Id: rtc.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $ */
 
 #ifndef RTC_H
 #define RTC_H

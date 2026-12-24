@@ -5,6 +5,12 @@
  * Added /proc/sys/net directories for each protocol family. [MS]
  *
  * $Log: sysctl_net.c,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:44  jharrell
+ * Imported kernel sources
+ *
+ * Revision 1.1.1.1  2002/03/18 15:12:18  jharrell
+ * 2.4.17 sherman import
+ *
  * Revision 1.2  1996/05/08  20:24:40  shaver
  * Added bits for NET_BRIDGE and the NET_IPV4_ARP stuff and
  * NET_IPV4_IP_FORWARD.

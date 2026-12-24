@@ -1,5 +1,5 @@
 /*
- * $Id: dbox2-flash.c,v 1.4 2001/10/02 15:05:14 dwmw2 Exp $
+ * $Id: dbox2-flash.c,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
  *
  * Nokia / Sagem D-Box 2 flash driver
  */
@@ -146,5 +146,5 @@ module_exit(cleanup_dbox2_flash);
 
 
 MODULE_LICENSE("GPL");
-MODULE_AUTHOR("K·ri DavÌsson <kd@flaga.is>");
+MODULE_AUTHOR("Kﬂri Davçsson <kd@flaga.is>");
 MODULE_DESCRIPTION("MTD map driver for Nokia/Sagem D-Box 2 board");

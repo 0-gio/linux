@@ -1,4 +1,4 @@
-/* $Id: ptifddi.c,v 1.14 2001/04/14 01:12:04 davem Exp $
+/* $Id: ptifddi.c,v 1.1.1.1 2003/06/23 22:18:29 jharrell Exp $
  * ptifddi.c: Network driver for Performance Technologies single-attach
  *            and dual-attach FDDI sbus cards.
  *

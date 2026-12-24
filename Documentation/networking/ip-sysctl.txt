@@ -511,4 +511,4 @@ IPv6 Update by:
 Pekka Savola
 pekkas@netcore.fi
 
-$Id: ip-sysctl.txt,v 1.19 2001/05/16 17:11:04 davem Exp $
+$Id: ip-sysctl.txt,v 1.1.1.1 2003/06/23 22:18:22 jharrell Exp $

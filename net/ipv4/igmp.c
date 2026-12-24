@@ -8,7 +8,7 @@
  *	the older version didn't come out right using gcc 2.5.8, the newer one
  *	seems to fall out with gcc 2.6.2.
  *
- *	Version: $Id: igmp.c,v 1.46 2001/07/27 09:27:29 davem Exp $
+ *	Version: $Id: igmp.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
  *
  *	Authors:
  *		Alan Cox <Alan.Cox@linux.org>

@@ -1,6 +1,6 @@
 /* -*- linux-c -*-
  *
- *	$Id: sysrq.h,v 1.3 1997/07/17 11:54:33 mj Exp $
+ *	$Id: sysrq.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  *
  *	Linux Magic System Request Key Hacks
  *

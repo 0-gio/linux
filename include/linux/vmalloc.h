@@ -20,11 +20,22 @@ struct vm_struct {
 
 extern struct vm_struct * get_vm_area (unsigned long size, unsigned long flags);
 extern void vfree(void * addr);
-extern void * __vmalloc (unsigned long size, int gfp_mask, pgprot_t prot);
 extern long vread(char *buf, char *addr, unsigned long count);
 extern void vmfree_area_pages(unsigned long address, unsigned long size);
 extern int vmalloc_area_pages(unsigned long address, unsigned long size,
                               int gfp_mask, pgprot_t prot);
+
+#if defined (CONFIG_AVM_MEM_MONITORING)
+
+extern void * __vmalloc (unsigned long size, int gfp_mask, pgprot_t prot, const char * file);
+
+#define	vmalloc(s)	__vmalloc((s),GFP_KERNEL|__GFP_HIGHMEM,PAGE_KERNEL,__FILE__)
+#define	vmalloc_dma(s)	__vmalloc((s),GFP_KERNEL|GFP_DMA,PAGE_KERNEL,__FILE__)
+#define	vmalloc_32(s)	__vmalloc((s),GFP_KERNEL,PAGE_KERNEL,__FILE__);
+
+#else
+
+extern void * __vmalloc (unsigned long size, int gfp_mask, pgprot_t prot);
 
 /*
  *	Allocate any pages
@@ -52,6 +63,8 @@ static inline void * vmalloc_32(unsigned long size)
 {
 	return __vmalloc(size, GFP_KERNEL, PAGE_KERNEL);
 }
+
+#endif
 
 /*
  * vmlist_lock is a read-write spinlock that protects vmlist

@@ -1,5 +1,5 @@
 /*
- * $Id: dmascc.c,v 1.27 2000/06/01 14:46:23 oe1kib Exp $
+ * $Id: dmascc.c,v 1.1.1.1 2003/06/23 22:18:29 jharrell Exp $
  *
  * Driver for high-speed SCC boards (those with DMA support)
  * Copyright (C) 1997-2000 Klaus Kudielka

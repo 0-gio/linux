@@ -10,7 +10,7 @@
  *  (yes I wrote some of the orig. code back in 1991!)
  *  (mailto:Steve.Ralston@lsil.com)
  *
- *  $Id: isense.c,v 1.28.14.1 2001/08/24 20:07:04 sralston Exp $
+ *  $Id: isense.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  */
 /*=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=*/
 /*

@@ -1,5 +1,5 @@
 /*
- * $Id: usbkbd.c,v 1.20 2001/04/26 08:34:49 vojtech Exp $
+ * $Id: usbkbd.c,v 1.1.1.1 2003/06/23 22:18:35 jharrell Exp $
  *
  *  Copyright (c) 1999-2001 Vojtech Pavlik
  *

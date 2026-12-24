@@ -1,5 +1,5 @@
 /*
- * $Id: pmc551.c,v 1.19 2001/10/02 15:05:13 dwmw2 Exp $
+ * $Id: pmc551.c,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
  *
  * PMC551 PCI Mezzanine Ram Device
  *

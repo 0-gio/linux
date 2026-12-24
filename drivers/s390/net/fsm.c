@@ -1,5 +1,5 @@
 /**
- * $Id: fsm.c,v 1.3 2001/06/18 16:49:19 felfert Exp $
+ * $Id: fsm.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  *
  * A generic FSM based on fsm used in isdn4linux
  *

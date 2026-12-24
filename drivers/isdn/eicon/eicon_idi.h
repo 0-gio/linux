@@ -1,4 +1,4 @@
-/* $Id: eicon_idi.h,v 1.1.4.1 2001/11/20 14:19:35 kai Exp $
+/* $Id: eicon_idi.h,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * ISDN lowlevel-module for the Eicon active cards.
  * IDI-Interface

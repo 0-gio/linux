@@ -19,9 +19,9 @@
  the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.
 
  *
- * $Source: /homes/cvs/ftape-stacked/ftape/zftape/zftape-ctl.h,v $
- * $Revision: 1.2 $
- * $Date: 1997/10/05 19:19:02 $
+ * $Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/zftape/zftape-ctl.h,v $
+ * $Revision: 1.1.1.1 $
+ * $Date: 2003/06/23 22:18:26 $
  *
  *      This file contains the non-standard IOCTL related definitions
  *      for the QIC-40/80 floppy-tape driver for Linux.

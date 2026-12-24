@@ -1,4 +1,4 @@
-/* $Id: linux_logo.h,v 1.6 1998/07/30 16:30:20 jj Exp $
+/* $Id: linux_logo.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $
  * include/asm-ia64/linux_logo.h: This is a linux logo
  *                                to be displayed on boot.
  *

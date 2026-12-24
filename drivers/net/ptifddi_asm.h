@@ -1,4 +1,4 @@
-/* $Id: ptifddi_asm.h,v 1.3 1997/04/16 10:27:28 jj Exp $ */
+/* $Id: ptifddi_asm.h,v 1.1.1.1 2003/06/23 22:18:29 jharrell Exp $ */
 #ifndef _PTIFDDI_ASM_H
 #define _PTIFDDI_ASM_H
 

@@ -1,4 +1,4 @@
-/* $Id: tpam.h,v 1.1.2.1 2001/11/20 14:19:38 kai Exp $
+/* $Id: tpam.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  *
  * Turbo PAM ISDN driver for Linux. (Kernel Driver)
  *

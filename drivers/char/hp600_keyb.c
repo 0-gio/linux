@@ -1,5 +1,5 @@
 /*
- *	$Id$ 
+ *	$Id: hp600_keyb.c,v 1.1.1.1 2003/06/23 22:18:25 jharrell Exp $ 
  *	Copyright (C) 2000 YAEGASHI Takeshi
  *	HP600 keyboard scan routine and translation table
  *	Copyright (C) 2000 Niibe Yutaka

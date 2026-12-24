@@ -1,4 +1,4 @@
-/* $Id: zs.h,v 1.3 1999/09/21 14:38:18 davem Exp $
+/* $Id: zs.h,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  * zs.h: Definitions for the Sparc Zilog serial driver.
  *
  * Copyright (C) 1995 David S. Miller (davem@caip.rutgers.edu)

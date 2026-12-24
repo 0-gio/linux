@@ -1,4 +1,4 @@
-/* $Id: pgtable.h,v 1.154 2001/12/05 06:05:36 davem Exp $
+/* $Id: pgtable.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * pgtable.h: SpitFire page table operations.
  *
  * Copyright 1996,1997 David S. Miller (davem@caip.rutgers.edu)

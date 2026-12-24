@@ -56,9 +56,9 @@
 
 /*      Global vars.
  */
-char ft_src[] __initdata = "$Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-init.c,v $";
-char ft_rev[] __initdata = "$Revision: 1.8 $";
-char ft_dat[] __initdata = "$Date: 1997/11/06 00:38:08 $";
+char ft_src[] __initdata = "$Source: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/char/ftape/lowlevel/ftape-init.c,v $";
+char ft_rev[] __initdata = "$Revision: 1.1.1.1 $";
+char ft_dat[] __initdata = "$Date: 2003/06/23 22:18:26 $";
 
 
 /*  Called by modules package when installing the driver

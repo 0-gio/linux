@@ -74,6 +74,9 @@ static inline int tc_classify(struct sk_buff *skb, struct tcf_proto *tp, struct 
 		    (err = tp->classify(skb, tp, res)) >= 0)
 			return err;
 	}
+	/* The cb field previously carried the original source address, 
+	 * required for classification .*/
+	*(__u32 *)skb->cb  = 0;
 	return -1;
 }
 

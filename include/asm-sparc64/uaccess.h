@@ -1,4 +1,4 @@
-/* $Id: uaccess.h,v 1.34 2001/09/27 04:36:24 kanoj Exp $ */
+/* $Id: uaccess.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
 #ifndef _ASM_UACCESS_H
 #define _ASM_UACCESS_H
 

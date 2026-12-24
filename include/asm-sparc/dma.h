@@ -1,4 +1,4 @@
-/* $Id: dma.h,v 1.35 1999/12/27 06:37:09 anton Exp $
+/* $Id: dma.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * include/asm-sparc/dma.h
  *
  * Copyright 1995 (C) David S. Miller (davem@caip.rutgers.edu)

@@ -1,4 +1,4 @@
-/* $Id: rawhdlc.c,v 1.1.4.1 2001/11/20 14:19:36 kai Exp $
+/* $Id: rawhdlc.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * support routines for cards that don't support HDLC
  *

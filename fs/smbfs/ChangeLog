@@ -42,7 +42,7 @@ ChangeLog for smbfs.
 	  both server and client, using flush with to force win9x to remember
 	  the right filesize.
 
-2001-04-25 René Scharfe <l.s.r@web.de>
+2001-04-25 Ren‰ Scharfe <l.s.r@web.de>
 
 	* inode.c: Don't clear s_flags and allow ro mounts
 

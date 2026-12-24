@@ -1,7 +1,7 @@
 /*
  * (C) 2001, 2001 Red Hat, Inc.
  * GPL'd
- * $Id: gen_probe.h,v 1.1 2001/09/02 18:50:13 dwmw2 Exp $
+ * $Id: gen_probe.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  */
 
 #ifndef __LINUX_MTD_GEN_PROBE_H__

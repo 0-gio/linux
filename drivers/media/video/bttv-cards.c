@@ -809,7 +809,7 @@ struct tvcard bttv_tvcards[] = {
 },{
 
 /* ---- card 0x34 ---------------------------------- */
-	/* David Härdeman <david@2gen.com> */
+	/* David H„rdeman <david@2gen.com> */
 	name:           "Pinnacle PCTV Studio Pro",
 	video_inputs:   3,
 	audio_inputs:   1,
@@ -837,7 +837,7 @@ struct tvcard bttv_tvcards[] = {
 	tuner_type:	TUNER_PHILIPS_PAL_I,
 	has_radio:	1,
 },{
-	/* Tim Röstermundt <rosterm@uni-muenster.de>
+	/* Tim R÷stermundt <rosterm@uni-muenster.de>
 	   in de.comp.os.unix.linux.hardware:
 		options bttv card=0 pll=1 radio=1 gpiomask=0x18e0
 		audiomux=0x44c71f,0x44d71f,0,0x44d71f,0x44dfff
@@ -1501,7 +1501,7 @@ static void __devinit avermedia_eeprom(struct bttv *btv)
 
 /*
  * reset/enable the MSP on some Hauppauge cards
- * Thanks to Kyösti Mälkki (kmalkki@cc.hut.fi)!
+ * Thanks to Ky÷sti M„lkki (kmalkki@cc.hut.fi)!
  *
  * Hauppauge:  pin  5
  * Voodoo:     pin 20

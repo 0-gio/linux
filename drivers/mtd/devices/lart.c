@@ -2,7 +2,7 @@
 /*
  * MTD driver for the 28F160F3 Flash Memory (non-CFI) on LART.
  *
- * $Id: lart.c,v 1.2 2001/10/02 15:05:13 dwmw2 Exp $
+ * $Id: lart.c,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
  *
  * Author: Abraham vd Merwe <abraham@2d3d.co.za>
  *

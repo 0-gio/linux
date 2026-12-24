@@ -4,7 +4,7 @@
  * Copyright (C) 1996 David S. Miller (dm@engr.sgi.com)
  * Copyright (C) 1999 Andrew R. Baker (andrewb@uab.edu) - Indigo2 changes
  *
- * $Id: indy_mc.c,v 1.7 1999/12/04 03:59:00 ralf Exp $
+ * $Id: indy_mc.c,v 1.1.1.1 2003/06/23 22:18:24 jharrell Exp $
  */
 #include <linux/init.h>
 #include <linux/kernel.h>

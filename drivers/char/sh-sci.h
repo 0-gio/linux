@@ -1,4 +1,4 @@
-/* $Id: sh-sci.h,v 1.8 2000/03/08 15:19:39 gniibe Exp $
+/* $Id: sh-sci.h,v 1.1.1.1 2003/06/23 22:18:26 jharrell Exp $
  *
  *  linux/drivers/char/sh-sci.h
  *
@@ -202,6 +202,7 @@ struct sci_port {
 	struct async_icount icount;
 	struct tq_struct tqueue;
 	unsigned long event;
+	int break_flag;
 };
 
 #define SCI_IN(size, offset)					\

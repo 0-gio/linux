@@ -33,6 +33,12 @@
 
 /*
  * $Log: ecoscsi.c,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:24  jharrell
+ * Imported kernel sources
+ *
+ * Revision 1.2  2002/05/29 17:42:32  jharrell
+ * Alignment with MontaVista Linux  (2.1)
+ *
  * Revision 1.2  1998/03/08 05:49:47  davem
  * Merge to 2.1.89
  *

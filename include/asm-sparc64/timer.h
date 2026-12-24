@@ -1,4 +1,4 @@
-/* $Id: timer.h,v 1.3 2000/05/09 17:40:15 davem Exp $
+/* $Id: timer.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * timer.h: System timer definitions for sun5.
  *
  * Copyright (C) 1997 David S. Miller (davem@caip.rutgers.edu)

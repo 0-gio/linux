@@ -104,7 +104,7 @@
 #include <asm/uaccess.h>
 
 static char version[] __initdata =
-	"$Id: dgrs.c,v 1.13 2000/06/06 04:07:00 rick Exp $";
+	"$Id: dgrs.c,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $";
 
 /*
  *	DGRS include files

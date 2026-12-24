@@ -1,4 +1,4 @@
-/* $Id: hfc_sx.c,v 1.1.4.1 2001/11/20 14:19:35 kai Exp $
+/* $Id: hfc_sx.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * level driver for CCD´s hfc-s+/sp based cards
  *
@@ -20,7 +20,7 @@
 
 extern const char *CardType[];
 
-static const char *hfcsx_revision = "$Revision: 1.1.4.1 $";
+static const char *hfcsx_revision = "$Revision: 1.1.1.1 $";
 
 /***************************************/
 /* IRQ-table for CCDs demo board       */

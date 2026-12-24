@@ -1,5 +1,5 @@
 /*
- *	$Header: /home/cvsroot/Driver/osst.h,v 1.12 2001/10/11 00:30:15 riede Exp $
+ *	$Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/scsi/osst.h,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $
  */
 
 #include <asm/byteorder.h>

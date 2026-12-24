@@ -4,7 +4,7 @@
  * Copyright (C) 1998 Harald Koerfgen, Frieder Streffer and Paul M. Antoine
  * Copyright (C) 2000 Maciej W. Rozycki
  *
- * $Id: memory.c,v 1.3 1999/10/09 00:00:58 ralf Exp $
+ * $Id: memory.c,v 1.1.1.1 2003/06/23 22:18:23 jharrell Exp $
  */
 #include <linux/init.h>
 #include <linux/config.h>

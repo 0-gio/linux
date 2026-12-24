@@ -1,4 +1,4 @@
-/* $Id: linux_logo.h,v 1.8 1998/07/30 16:30:24 jj Exp $
+/* $Id: linux_logo.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $
  * include/asm-i386/linux_logo.h: This is a linux logo
  *                                to be displayed on boot.
  *
@@ -21,7 +21,7 @@
 #include <linux/init.h>
 #include <linux/version.h>
 
-#define linux_logo_banner "Linux/ia32 version " UTS_RELEASE
+#define linux_logo_banner "MontaVista Linux/ia32 version " UTS_RELEASE
 
 #include <linux/linux_logo.h>
 

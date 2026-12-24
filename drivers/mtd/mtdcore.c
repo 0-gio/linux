@@ -1,5 +1,5 @@
 /*
- * $Id: mtdcore.c,v 1.31 2001/10/02 15:05:11 dwmw2 Exp $
+ * $Id: mtdcore.c,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
  *
  * Core registration and callback routines for MTD
  * drivers and users.

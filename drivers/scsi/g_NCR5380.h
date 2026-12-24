@@ -26,7 +26,10 @@
  */
 
 /*
- * $Log: generic_NCR5380.h,v $
+ * $Log: g_NCR5380.h,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:33  jharrell
+ * Imported kernel sources
+ *
  */
 
 #ifndef GENERIC_NCR5380_H

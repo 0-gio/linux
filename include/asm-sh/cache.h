@@ -1,4 +1,4 @@
-/* $Id: cache.h,v 1.3 2000/07/04 06:24:49 gniibe Exp $
+/* $Id: cache.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  *
  * include/asm-sh/cache.h
  *

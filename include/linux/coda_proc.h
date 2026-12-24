@@ -14,7 +14,7 @@
 
 void coda_sysctl_init(void);
 void coda_sysctl_clean(void);
-void coda_upcall_stats(int opcode, unsigned long jiffies);
+void coda_upcall_stats(int opcode, unsigned long _jiffies);
 
 #include <linux/sysctl.h>
 #include <linux/coda_fs_i.h>

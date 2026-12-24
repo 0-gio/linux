@@ -1,4 +1,4 @@
-/* $Id: errno.h,v 1.6 1997/04/15 09:03:38 davem Exp $ */
+/* $Id: errno.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $ */
 #ifndef _SPARC_ERRNO_H
 #define _SPARC_ERRNO_H
 

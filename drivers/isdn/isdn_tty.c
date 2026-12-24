@@ -1,4 +1,4 @@
-/* $Id: isdn_tty.c,v 1.1.4.1 2001/11/20 14:19:34 kai Exp $
+/* $Id: isdn_tty.c,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * Linux ISDN subsystem, tty functions and AT-command emulator (linklevel).
  *
@@ -53,7 +53,7 @@ static int bit2si[8] =
 static int si2bit[8] =
 {4, 1, 4, 4, 4, 4, 4, 4};
 
-char *isdn_tty_revision = "$Revision: 1.1.4.1 $";
+char *isdn_tty_revision = "$Revision: 1.1.1.1 $";
 
 
 /* isdn_tty_try_read() is called from within isdn_tty_rcv_skb()

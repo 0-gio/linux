@@ -1,4 +1,4 @@
-/* $Id: creatorfb.c,v 1.37 2001/10/16 05:44:44 davem Exp $
+/* $Id: creatorfb.c,v 1.1.1.1 2003/06/23 22:18:36 jharrell Exp $
  * creatorfb.c: Creator/Creator3D frame buffer driver
  *
  * Copyright (C) 1997,1998,1999 Jakub Jelinek (jj@ultra.linux.cz)

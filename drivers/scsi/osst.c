@@ -16,14 +16,14 @@
   Copyright 1992 - 2000 Kai Makisara
 		 email Kai.Makisara@metla.fi
 
-  $Header: /home/cvsroot/Driver/osst.c,v 1.65 2001/11/11 20:38:56 riede Exp $
+  $Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/scsi/osst.c,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $
 
   Microscopic alterations - Rik Ling, 2000/12/21
   Last modified: Wed Feb  2 22:04:05 2000 by makisara@kai.makisara.local
   Some small formal changes - aeb, 950809
 */
 
-static const char * cvsid = "$Id: osst.c,v 1.65 2001/11/11 20:38:56 riede Exp $";
+static const char * cvsid = "$Id: osst.c,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $";
 const char * osst_version = "0.9.10";
 
 /* The "failure to reconnect" firmware bug */

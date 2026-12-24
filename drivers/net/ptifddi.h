@@ -1,4 +1,4 @@
-/* $Id: ptifddi.h,v 1.3 1999/08/20 00:31:08 davem Exp $
+/* $Id: ptifddi.h,v 1.1.1.1 2003/06/23 22:18:29 jharrell Exp $
  * ptifddi.c: Defines for Performance Technologies FDDI sbus cards.
  *
  * Copyright (C) 1996 David S. Miller (davem@caip.rutgers.edu)

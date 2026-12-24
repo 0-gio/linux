@@ -45,6 +45,9 @@
 
 /*
  * $Log: AM53C974.c,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:32  jharrell
+ * Imported kernel sources
+ *
  */
 
 #ifdef AM53C974_DEBUG

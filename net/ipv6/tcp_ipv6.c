@@ -5,7 +5,7 @@
  *	Authors:
  *	Pedro Roque		<roque@di.fc.ul.pt>	
  *
- *	$Id: tcp_ipv6.c,v 1.142 2001/11/06 22:21:08 davem Exp $
+ *	$Id: tcp_ipv6.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
  *
  *	Based on: 
  *	linux/net/ipv4/tcp.c

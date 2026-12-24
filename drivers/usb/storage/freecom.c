@@ -1,6 +1,6 @@
 /* Driver for Freecom USB/IDE adaptor
  *
- * $Id: freecom.c,v 1.19 2001/11/11 05:42:34 mdharm Exp $
+ * $Id: freecom.c,v 1.1.1.1 2003/06/23 22:18:36 jharrell Exp $
  *
  * Freecom v0.1:
  *

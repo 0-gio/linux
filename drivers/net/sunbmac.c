@@ -1,4 +1,4 @@
-/* $Id: sunbmac.c,v 1.28 2001/10/21 06:35:29 davem Exp $
+/* $Id: sunbmac.c,v 1.1.1.1 2003/06/23 22:18:29 jharrell Exp $
  * sunbmac.c: Driver for Sparc BigMAC 100baseT ethernet adapters.
  *
  * Copyright (C) 1997, 1998, 1999 David S. Miller (davem@redhat.com)

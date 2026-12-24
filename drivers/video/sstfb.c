@@ -13,7 +13,7 @@
  *     (initial work on voodoo2 port)
  *
  *
- * $Id: sstfb.c,v 1.26.4.1 2001/08/29 01:30:37 ghoz Exp $
+ * $Id: sstfb.c,v 1.1.1.1 2003/06/23 22:18:36 jharrell Exp $
  */
 
 /*

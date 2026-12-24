@@ -38,7 +38,7 @@
  * TO PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
  *
  *****************************************************************************/
-static char ixj_h_rcsid[] = "$Id: ixj.h,v 4.1 2001/08/04 14:49:27 craigs Exp $";
+static char ixj_h_rcsid[] = "$Id: ixj.h,v 1.1.1.1 2003/06/23 22:18:35 jharrell Exp $";
 
 #define IXJ_VERSION 3031
 

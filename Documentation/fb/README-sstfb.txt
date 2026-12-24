@@ -163,5 +163,5 @@ ghoz.
 Ghozlane Toumi <gtoumi@messel.emse.fr>
 
 
-$Date: 2001/08/29 00:21:11 $
+$Date: 2003/06/23 22:18:22 $
 http://sstfb.sourceforge.net/README

@@ -79,7 +79,10 @@
  */
 
 /*
- * $Log: generic_NCR5380.c,v $
+ * $Log: g_NCR5380.c,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:33  jharrell
+ * Imported kernel sources
+ *
  */
 
 /* settings for DTC3181E card with only Mustek scanner attached */

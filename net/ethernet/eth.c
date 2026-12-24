@@ -212,6 +212,7 @@ int eth_header_parse(struct sk_buff *skb, unsigned char *haddr)
 	memcpy(haddr, eth->h_source, ETH_ALEN);
 	return ETH_ALEN;
 }
+EXPORT_SYMBOL(eth_header_parse);
 
 int eth_header_cache(struct neighbour *neigh, struct hh_cache *hh)
 {

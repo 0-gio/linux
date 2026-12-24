@@ -1,6 +1,6 @@
 #ifndef GVP11_H
 
-/* $Id: gvp11.h,v 1.4 1997/01/19 23:07:12 davem Exp $
+/* $Id: gvp11.h,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $
  *
  * Header file for the GVP Series II SCSI controller for Linux
  *

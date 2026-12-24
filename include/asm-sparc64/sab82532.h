@@ -1,4 +1,4 @@
-/* $Id: sab82532.h,v 1.7 2001/05/23 23:09:10 ecd Exp $
+/* $Id: sab82532.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * sab82532.h: Register Definitions for the Siemens SAB82532 DUSCC
  *
  * Copyright (C) 1997  Eddie C. Dost  (ecd@skynet.be)

@@ -2,7 +2,7 @@
 #define _LINUX_JOYSTICK_H
 
 /*
- * $Id: joystick.h,v 1.3 2000/11/30 11:07:05 vojtech Exp $
+ * $Id: joystick.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  *
  *  Copyright (C) 1996-2000 Vojtech Pavlik
  *

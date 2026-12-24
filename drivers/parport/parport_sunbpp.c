@@ -1,4 +1,4 @@
-/* $Id: parport_sunbpp.c,v 1.12 2001/05/26 03:01:42 davem Exp $
+/* $Id: parport_sunbpp.c,v 1.1.1.1 2003/06/23 22:18:31 jharrell Exp $
  * Parallel-port routines for Sun architecture
  * 
  * Author: Derrick J. Brashear <shadow@dementia.org>

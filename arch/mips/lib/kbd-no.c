@@ -1,4 +1,4 @@
-/* $Id: kbd-no.c,v 1.1 1998/10/28 12:38:14 ralf Exp $
+/* $Id: kbd-no.c,v 1.1.1.1 2003/06/23 22:18:23 jharrell Exp $
  *
  * This file is subject to the terms and conditions of the GNU General Public
  * License.  See the file "COPYING" in the main directory of this archive

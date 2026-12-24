@@ -5,7 +5,7 @@
  *	Authors:
  *	Pedro Roque		<roque@di.fc.ul.pt>	
  *
- *	$Id: ip6_fw.c,v 1.16 2001/10/31 08:17:58 davem Exp $
+ *	$Id: ip6_fw.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
  *
  *	This program is free software; you can redistribute it and/or
  *      modify it under the terms of the GNU General Public License

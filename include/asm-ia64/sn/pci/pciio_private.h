@@ -1,4 +1,4 @@
-/* $Id$
+/* $Id: pciio_private.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $
  *
  * This file is subject to the terms and conditions of the GNU General Public
  * License.  See the file "COPYING" in the main directory of this archive
@@ -15,7 +15,7 @@
  * PCI drivers should NOT include this file.
  */
 
-#ident "sys/PCI/pciio_private: $Revision: 1.13 $"
+#ident "sys/PCI/pciio_private: $Revision: 1.1.1.1 $"
 
 /*
  * All PCI providers set up PIO using this information.

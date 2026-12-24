@@ -1,4 +1,4 @@
-/* $Id: semaphore.h,v 1.3 2001/05/08 13:54:09 bjornw Exp $ */
+/* $Id: semaphore.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $ */
 
 /* On the i386 these are coded in asm, perhaps we should as well. Later.. */
 

@@ -1,5 +1,5 @@
 /*
- *  $Id: ipconfig.h,v 1.4 2001/04/30 04:51:46 davem Exp $
+ *  $Id: ipconfig.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  *
  *  Copyright (C) 1997 Martin Mares
  *

@@ -28,6 +28,12 @@
 
 /*
  * $Log: eql.c,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:28  jharrell
+ * Imported kernel sources
+ *
+ * Revision 1.1.1.1  2002/03/18 15:11:55  jharrell
+ * 2.4.17 sherman import
+ *
  * Revision 1.2  1996/04/11 17:51:52  guru
  * Added one-line eql_remove_slave patch.
  *
@@ -122,7 +128,7 @@
 #include <asm/uaccess.h>
 
 static char version[] __initdata = 
-	"Equalizer1996: $Revision: 1.2.1 $ $Date: 1996/09/22 13:52:00 $ Simon Janes (simon@ncm.com)\n";
+	"Equalizer1996: $Revision: 1.1.1.1 $ $Date: 2003/06/23 22:18:28 $ Simon Janes (simon@ncm.com)\n";
 
 #ifndef EQL_DEBUG
 /* #undef EQL_DEBUG      -* print nothing at all, not even a boot-banner */

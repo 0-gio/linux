@@ -37,7 +37,10 @@
  */
 
 /*
- * $Log: mac_NCR5380.c,v $
+ * $Log: mac_scsi.c,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:33  jharrell
+ * Imported kernel sources
+ *
  */
 
 #define AUTOSENSE

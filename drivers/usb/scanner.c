@@ -240,7 +240,7 @@
  *      htpp://home.zonnet.nl/bertrik/hp3300c/hp3300c.htm.
  *    - Added Minolta Dimage Scan Dual II ID's.  Thanks to Jose Paulo
  *      Moitinho de Almeida <moitinho@civil.ist.utl.pt>
- *    - Confirmed addition for SnapScan E20.  Thanks to Steffen Hübner
+ *    - Confirmed addition for SnapScan E20.  Thanks to Steffen H’bner
  *      <hueb_s@gmx.de>.
  *    - Added Lifetec LT9385 ID's.  Thanks to Van Bruwaene Kris
  *      <krvbr@yahoo.co.uk>
@@ -281,7 +281,7 @@
  * 0.4.7  11/28/2001
  *    - Fixed typo in Documentation/scanner.txt.  Thanks to
  *      Karel <karel.vervaeke@pandora.be> for pointing it out.
- *    - Added ID's for a Memorex 6136u. Thanks to Álvaro Gaspar de
+ *    - Added ID's for a Memorex 6136u. Thanks to Âlvaro Gaspar de
  *      Valenzuela" <agaspard@utsi.edu>.
  *    - Added ID's for Agfa e25.  Thanks to Heinrich 
  *      Rust <Heinrich.Rust@gmx.de>.  Also reported to work with

@@ -23,7 +23,7 @@
 */
 
 /*
- * $Id: hci_vhci.h,v 1.2 2001/08/01 01:02:20 maxk Exp $
+ * $Id: hci_vhci.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  */
 
 #ifndef __HCI_VHCI_H

@@ -30,7 +30,7 @@
 #ifndef _VXFS_EXTERN_H_
 #define _VXFS_EXTERN_H_
 
-#ident "$Id: vxfs_extern.h,v 1.21 2001/08/07 16:13:30 hch Exp hch $"
+#ident "$Id: vxfs_extern.h,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $"
 
 /*
  * Veritas filesystem driver - external prototypes.

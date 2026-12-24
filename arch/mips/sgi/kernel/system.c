@@ -3,7 +3,7 @@
  *
  * Copyright (C) 1996 David S. Miller (dm@engr.sgi.com)
  *
- * $Id: system.c,v 1.8 1999/10/09 00:00:59 ralf Exp $
+ * $Id: system.c,v 1.1.1.1 2003/06/23 22:18:24 jharrell Exp $
  */
 #include <linux/init.h>
 #include <linux/kernel.h>

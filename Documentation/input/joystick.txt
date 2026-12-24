@@ -1,7 +1,7 @@
 		       Linux Joystick driver v2.0.0
 	       (c) 1996-2000 Vojtech Pavlik <vojtech@suse.cz>
 			     Sponsored by SuSE
-	   $Id: joystick.txt,v 1.6 2001/06/05 09:57:01 vojtech Exp $
+	   $Id: joystick.txt,v 1.1.1.1 2003/06/23 22:18:22 jharrell Exp $
 ----------------------------------------------------------------------------
 
 0. Disclaimer

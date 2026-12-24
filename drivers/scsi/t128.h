@@ -36,6 +36,9 @@
 
 /*
  * $Log: t128.h,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:34  jharrell
+ * Imported kernel sources
+ *
  */
 
 #ifndef T128_H

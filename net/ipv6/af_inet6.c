@@ -7,7 +7,7 @@
  *
  *	Adapted from linux/net/ipv4/af_inet.c
  *
- *	$Id: af_inet6.c,v 1.65 2001/10/02 02:22:36 davem Exp $
+ *	$Id: af_inet6.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
  *
  * 	Fixes:
  *	piggy, Karl Knutson	:	Socket protocol table

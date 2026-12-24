@@ -1,6 +1,6 @@
 /* Driver for SanDisk SDDR-09 SmartMedia reader
  *
- * $Id: sddr09.c,v 1.21 2001/11/06 03:18:36 mdharm Exp $
+ * $Id: sddr09.c,v 1.1.1.1 2003/06/23 22:18:36 jharrell Exp $
  *
  * SDDR09 driver v0.1:
  *

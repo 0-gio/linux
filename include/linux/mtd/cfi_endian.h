@@ -1,5 +1,5 @@
 /*
- * $Id: cfi_endian.h,v 1.10 2001/06/18 11:00:46 abz Exp $
+ * $Id: cfi_endian.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  *
  */
 

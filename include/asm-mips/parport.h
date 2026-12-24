@@ -1,4 +1,4 @@
-/* $Id$
+/* $Id: parport.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $
  *
  * Copyright (C) 1999, 2000  Tim Waugh <tim@cyberelk.demon.co.uk>
  *

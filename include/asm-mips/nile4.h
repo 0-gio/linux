@@ -8,7 +8,7 @@
  *
  *	NEC Vrc 5074 System Controller Data Sheet, June 1998
  *
- *  $Id: nile4.h,v 1.1 2000/01/26 00:07:45 ralf Exp $
+ *  $Id: nile4.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $
  */
 
 

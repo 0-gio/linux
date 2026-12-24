@@ -1,4 +1,4 @@
-/* $Id: isdnloop.h,v 1.1.4.1 2001/11/20 14:19:37 kai Exp $
+/* $Id: isdnloop.h,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  *
  * Loopback lowlevel module for testing of linklevel.
  *

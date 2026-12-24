@@ -1,5 +1,5 @@
 /*
- *	$Id: compat.c,v 1.1 1998/02/16 10:35:50 mj Exp $
+ *	$Id: compat.c,v 1.1.1.1 2003/06/23 22:18:31 jharrell Exp $
  *
  *	PCI Bus Services -- Function For Backward Compatibility
  *

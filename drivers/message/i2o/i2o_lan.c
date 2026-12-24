@@ -13,9 +13,9 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  *
- *	Authors: 	Auvo Häkkinen <Auvo.Hakkinen@cs.Helsinki.FI>
- *	Fixes:		Juha Sievänen <Juha.Sievanen@cs.Helsinki.FI>
- *	 		Taneli Vähäkangas <Taneli.Vahakangas@cs.Helsinki.FI>
+ *	Authors: 	Auvo H„kkinen <Auvo.Hakkinen@cs.Helsinki.FI>
+ *	Fixes:		Juha Siev„nen <Juha.Sievanen@cs.Helsinki.FI>
+ *	 		Taneli V„h„kangas <Taneli.Vahakangas@cs.Helsinki.FI>
  *			Deepak Saxena <deepak@plexity.net>
  *
  *	Tested:		in FDDI environment (using SysKonnect's DDM)

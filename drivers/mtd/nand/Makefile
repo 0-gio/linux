@@ -1,7 +1,7 @@
 #
 # linux/drivers/nand/Makefile
 #
-# $Id: Makefile,v 1.5 2001/09/19 22:39:59 dwmw2 Exp $
+# $Id: Makefile,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
 
 O_TARGET	:= nandlink.o
 

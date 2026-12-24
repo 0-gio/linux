@@ -1,4 +1,4 @@
-$Id: INTERFACE.fax,v 1.1.4.1 2001/11/20 14:19:33 kai Exp $
+$Id: INTERFACE.fax,v 1.1.1.1 2003/06/23 22:18:22 jharrell Exp $
 
 
 Description of the fax-subinterface between linklevel and hardwarelevel of 

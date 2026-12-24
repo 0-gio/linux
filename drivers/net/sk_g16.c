@@ -6,12 +6,12 @@
  *
  * Module         : sk_g16.c
  *
- * Version        : $Revision: 1.1 $
+ * Version        : $Revision: 1.1.1.1 $
  *
  * Author         : Patrick J.D. Weichmann
  *
  * Date Created   : 94/05/26
- * Last Updated   : $Date: 1994/06/30 16:25:15 $
+ * Last Updated   : $Date: 2003/06/23 22:18:29 $
  *
  * Description    : Schneider & Koch G16 Ethernet Device Driver for
  *                  Linux Kernel >= 1.1.22
@@ -23,7 +23,7 @@
  *
 -*/
 
-static const char rcsid[] = "$Id: sk_g16.c,v 1.1 1994/06/30 16:25:15 root Exp $";
+static const char rcsid[] = "$Id: sk_g16.c,v 1.1.1.1 2003/06/23 22:18:29 jharrell Exp $";
 
 /*
  * The Schneider & Koch (SK) G16 Network device driver is based

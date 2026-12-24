@@ -1,6 +1,6 @@
 Linux Magic System Request Key Hacks
 Documentation for sysrq.c version 1.15
-Last update: $Date: 2001/01/28 10:15:59 $
+Last update: $Date: 2003/06/23 22:18:21 $
 
 *  What is the magic SysRq key?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

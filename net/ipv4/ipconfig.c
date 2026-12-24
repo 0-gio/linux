@@ -1,5 +1,5 @@
 /*
- *  $Id: ipconfig.c,v 1.43 2001/11/21 20:27:34 davem Exp $
+ *  $Id: ipconfig.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
  *
  *  Automatic Configuration of IP -- use DHCP, BOOTP, RARP, or
  *  user-supplied information to configure own IP address and routes.
@@ -101,7 +101,7 @@
  */
 int ic_set_manually __initdata = 0;		/* IPconfig parameters set manually */
 
-int ic_enable __initdata = 0;			/* IP config enabled? */
+int ic_enable __initdata = 1;			/* IP config enabled? */
 
 /* Protocol choice */
 int ic_proto_enabled __initdata = 0

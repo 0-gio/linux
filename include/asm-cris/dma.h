@@ -1,4 +1,4 @@
-/* $Id: dma.h,v 1.2 2001/05/09 12:17:42 johana Exp $
+/* $Id: dma.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $
  * linux/include/asm/dma.h: Defines for using and allocating dma channels.
  */
 

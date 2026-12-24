@@ -36,7 +36,7 @@
  * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
  * POSSIBILITY OF SUCH DAMAGES.
  *
- * $Id: //depot/aic7xxx/linux/drivers/scsi/aic7xxx/aic7xxx_linux_host.h#5 $
+ * $Id: aic7xxx_linux_host.h,v 1.1.1.1 2003/06/23 22:18:34 jharrell Exp $
  */
 
 #ifndef _AIC7XXX_LINUX_HOST_H_

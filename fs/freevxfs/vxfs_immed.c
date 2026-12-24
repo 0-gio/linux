@@ -27,7 +27,7 @@
  * SUCH DAMAGE.
  */
 
-#ident "$Id: vxfs_immed.c,v 1.10 2001/04/25 18:11:23 hch Exp hch $"
+#ident "$Id: vxfs_immed.c,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $"
 
 /*
  * Veritas filesystem driver - support for 'immed' inodes.

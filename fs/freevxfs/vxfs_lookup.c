@@ -27,7 +27,7 @@
  * SUCH DAMAGE.
  */
 
-#ident "$Id: vxfs_lookup.c,v 1.19 2001/05/30 19:50:20 hch Exp hch $"
+#ident "$Id: vxfs_lookup.c,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $"
 
 /*
  * Veritas filesystem driver - lookup and other directory related code.

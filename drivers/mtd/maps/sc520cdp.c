@@ -16,7 +16,7 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA
  *
- * $Id: sc520cdp.c,v 1.9 2001/10/02 15:05:14 dwmw2 Exp $
+ * $Id: sc520cdp.c,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
  *
  *
  * The SC520CDP is an evaluation board for the Elan SC520 processor available

@@ -10,7 +10,7 @@
  *
  * <achim@vortex.de>
  *
- * $Id: gdth.h,v 1.44 2001/08/21 11:19:05 achim Exp $
+ * $Id: gdth.h,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $
  */
 
 #include <linux/version.h>

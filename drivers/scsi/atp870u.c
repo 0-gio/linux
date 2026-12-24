@@ -1,4 +1,4 @@
-/* $Id: atp870u.c,v 1.0 1997/05/07 15:22:00 root Exp root $
+/* $Id: atp870u.c,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $
  *  linux/kernel/atp870u.c
  *
  *  Copyright (C) 1997	Wu Ching Chen
@@ -39,7 +39,7 @@
 void mydlyu(unsigned int);
 
 /*
- *   static const char RCSid[] = "$Header: /usr/src/linux/kernel/blk_drv/scsi/RCS/atp870u.c,v 1.0 1997/05/07 15:22:00 root Exp root $";
+ *   static const char RCSid[] = "$Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/scsi/atp870u.c,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $";
  */
 
 static unsigned char admaxu = 1;

@@ -27,7 +27,7 @@
  * SUCH DAMAGE.
  */
 
-#ident "$Id: vxfs_subr.c,v 1.5 2001/04/26 22:49:51 hch Exp hch $"
+#ident "$Id: vxfs_subr.c,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $"
 
 /*
  * Veritas filesystem driver - shared subroutines.

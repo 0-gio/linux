@@ -1,4 +1,4 @@
-/* $Id: dmy.c,v 1.10 2001/10/08 22:19:50 davem Exp $
+/* $Id: dmy.c,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  * drivers/sbus/audio/dummy.c
  *
  * Copyright 1998 Derrick J Brashear (shadow@andrew.cmu.edu)

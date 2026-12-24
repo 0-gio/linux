@@ -1,7 +1,7 @@
 #ifndef A3000_H
 #define A3000_H
 
-/* $Id: a3000.h,v 1.4 1997/01/19 23:07:10 davem Exp $
+/* $Id: a3000.h,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $
  *
  * Header file for the Amiga 3000 built-in SCSI controller for Linux
  *

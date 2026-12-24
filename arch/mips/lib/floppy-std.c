@@ -1,4 +1,4 @@
-/* $Id: floppy-std.c,v 1.2 1999/01/04 16:03:51 ralf Exp $
+/* $Id: floppy-std.c,v 1.1.1.1 2003/06/23 22:18:23 jharrell Exp $
  *
  * This file is subject to the terms and conditions of the GNU General Public
  * License.  See the file "COPYING" in the main directory of this archive

@@ -1,4 +1,4 @@
-/* $Id: linux_logo.h,v 1.7 2001/06/08 23:01:58 davem Exp $
+/* $Id: linux_logo.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * include/asm-sparc/linux_logo.h: This is a linux logo
  *                                 to be displayed on boot.
  *

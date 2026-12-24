@@ -8,7 +8,7 @@
    Changed (and renamed) for OnStream SCSI drives garloff@suse.de
    2000-06-21
 
-   $Header: /home/cvsroot/Driver/osst_options.h,v 1.5 2001/01/07 22:19:15 riede Exp $
+   $Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/scsi/osst_options.h,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $
 */
 
 #ifndef _OSST_OPTIONS_H

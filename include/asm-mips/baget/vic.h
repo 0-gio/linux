@@ -1,4 +1,4 @@
-/* $Id$
+/* $Id: vic.h,v 1.1.1.1 2003/06/23 22:18:41 jharrell Exp $
  *
  * vic.h: Various VIC controller defines.  The VIC is an interrupt controller
  *        used in Baget/MIPS series.

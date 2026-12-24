@@ -1244,6 +1244,10 @@ int __init pktsched_init(void)
 #ifdef CONFIG_NET_CLS
 	tc_filter_init();
 #endif
+#ifdef CONFIG_NET_SCH_PRIOWRR
+#warning INIT_QDISC - priowrr	
+	INIT_QDISC(priowrr);
+#endif
 
 #ifdef CONFIG_PROC_FS
 	create_proc_read_entry("net/psched", 0, 0, psched_read_proc, NULL);

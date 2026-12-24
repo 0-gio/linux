@@ -886,13 +886,21 @@ int __pppoe_xmit(struct sock *sk, struct sk_buff *skb)
 		 * give dev_queue_xmit something it can free.
 		 */
 		skb2 = skb_clone(skb, GFP_ATOMIC);
+		if (skb2 == NULL)
+			goto abort;
 	}
 
 	ph = (struct pppoe_hdr *) skb_push(skb2, sizeof(struct pppoe_hdr));
 	memcpy(ph, &hdr, sizeof(struct pppoe_hdr));
 	skb2->protocol = __constant_htons(ETH_P_PPP_SES);
 
-	skb2->nh.raw = skb2->data;
+#ifdef CONFIG_NET_SCH_PRIOWRR
+    /* Do not initialize the network header for QOS U32 classifier. This is a common
+     * function shared by the control and data paths. The network header should be
+     * initialized before this is called. */
+#else
+    skb2->nh.raw = skb2->data;
+#endif
 
 	skb2->dev = dev;
 

@@ -1,7 +1,7 @@
 /*
  *		INETPEER - A storage for permanent information about peers
  *
- *  Version:	$Id: inetpeer.h,v 1.1 2000/01/06 00:41:51 davem Exp $
+ *  Version:	$Id: inetpeer.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  *
  *  Authors:	Andrey V. Savochkin <saw@msu.ru>
  */

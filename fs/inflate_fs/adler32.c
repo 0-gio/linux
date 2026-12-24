@@ -3,7 +3,7 @@
  * For conditions of distribution and use, see copyright notice in zlib.h 
  */
 
-/* @(#) $Id$ */
+/* @(#) $Id: adler32.c,v 1.1.1.1 2003/06/23 22:18:37 jharrell Exp $ */
 
 #include <linux/zlib_fs.h>
 

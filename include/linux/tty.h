@@ -33,8 +33,8 @@
  * (Note: the *_driver.minor_start values 1, 64, 128, 192 are
  * hardcoded at present.)
  */
-#define NR_PTYS		256	/* ptys/major */
-#define NR_LDISCS	16
+#define NR_PTYS		32	/* ptys/major */
+#define NR_LDISCS	4	
 
 /*
  * Unix98 PTY's can be defined as any multiple of NR_PTYS up to

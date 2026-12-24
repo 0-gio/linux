@@ -1,4 +1,4 @@
-/* $Id: pbm.h,v 1.27 2001/08/12 13:18:23 davem Exp $
+/* $Id: pbm.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * pbm.h: UltraSparc PCI controller software state.
  *
  * Copyright (C) 1997, 1998, 1999 David S. Miller (davem@redhat.com)

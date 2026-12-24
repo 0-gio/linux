@@ -34,6 +34,12 @@
 
 /*
  * $Log: cumana_1.c,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:24  jharrell
+ * Imported kernel sources
+ *
+ * Revision 1.2  2002/05/29 17:42:32  jharrell
+ * Alignment with MontaVista Linux  (2.1)
+ *
  * Revision 1.3  1998/05/03 20:45:32  alan
  * ARM SCSI update. This adds the eesox driver and massively updates the
  * Cumana driver. The folks who bought cumana arent anal retentive all

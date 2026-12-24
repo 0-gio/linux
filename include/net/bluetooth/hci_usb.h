@@ -23,7 +23,7 @@
 */
 
 /*
- * $Id: hci_usb.h,v 1.3 2001/06/02 01:40:08 maxk Exp $
+ * $Id: hci_usb.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  */
 
 #ifdef __KERNEL__

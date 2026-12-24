@@ -12,8 +12,8 @@
  * used by rstatd/perfmeter
  */
 
-#define DK_MAX_MAJOR 16
-#define DK_MAX_DISK 16
+#define DK_MAX_MAJOR 1
+#define DK_MAX_DISK 1
 
 struct kernel_stat {
 	unsigned int per_cpu_user[NR_CPUS],

@@ -1,5 +1,5 @@
 /*
- * $Id: chipreg.c,v 1.12 2001/10/02 15:29:53 dwmw2 Exp $
+ * $Id: chipreg.c,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
  *
  * Registration for chip drivers
  *

@@ -5,7 +5,7 @@
  *
  *		Implementation of the Transmission Control Protocol(TCP).
  *
- * Version:	$Id: tcp_ipv4.c,v 1.237 2001/12/05 08:54:10 davem Exp $
+ * Version:	$Id: tcp_ipv4.c,v 1.1.1.1 2003/06/23 22:18:45 jharrell Exp $
  *
  *		IPv4 specific functions
  *

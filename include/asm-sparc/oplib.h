@@ -1,4 +1,4 @@
-/* $Id: oplib.h,v 1.21 2000/08/26 02:38:04 anton Exp $
+/* $Id: oplib.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * oplib.h:  Describes the interface and available routines in the
  *           Linux Prom library.
  *

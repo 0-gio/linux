@@ -62,6 +62,12 @@
 /***
  *
  * $Log: ltpc.c,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:29  jharrell
+ * Imported kernel sources
+ *
+ * Revision 1.1.1.1  2002/03/18 15:11:56  jharrell
+ * 2.4.17 sherman import
+ *
  * Revision 1.1.2.1  2000/03/01 05:35:07  jgarzik
  * at and tr cleanup
  *

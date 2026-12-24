@@ -1,7 +1,7 @@
 #
 # linux/drivers/chips/Makefile
 #
-# $Id: Makefile,v 1.7 2001/10/05 06:53:51 dwmw2 Exp $
+# $Id: Makefile,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
 
 O_TARGET	:= chipslink.o
 

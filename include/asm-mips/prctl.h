@@ -3,7 +3,7 @@
  *
  * The IRIX kernel maps a page at PRDA_ADDRESS with the
  * contents of prda and fills it the bits on prda_sys.
- * $Id$
+ * $Id: prctl.h,v 1.1.1.1 2003/06/23 22:18:40 jharrell Exp $
  */
 
 #ifndef __PRCTL_H__

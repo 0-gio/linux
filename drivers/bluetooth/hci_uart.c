@@ -25,7 +25,7 @@
 /*
  * BlueZ HCI UART driver.
  *
- * $Id: hci_uart.c,v 1.5 2001/07/05 18:42:44 maxk Exp $    
+ * $Id: hci_uart.c,v 1.1.1.1 2003/06/23 22:18:25 jharrell Exp $    
  */
 #define VERSION "1.0"
 

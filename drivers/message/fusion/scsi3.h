@@ -8,7 +8,7 @@
  *  Written By: Steven J. Ralston (19960517)
  *  (mailto:Steve.Ralston@lsil.com)
  *
- *  $Id: scsi3.h,v 1.5 2001/04/06 14:31:32 sralston Exp $
+ *  $Id: scsi3.h,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
  */
 
 #ifndef SCSI3_H_INCLUDED

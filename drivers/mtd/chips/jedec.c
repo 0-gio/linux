@@ -11,7 +11,7 @@
  * not going to guess how to send commands to them, plus I expect they will
  * all speak CFI..
  *
- * $Id: jedec.c,v 1.12 2001/11/06 14:37:35 dwmw2 Exp $
+ * $Id: jedec.c,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
  */
 
 #include <linux/mtd/jedec.h>
@@ -40,6 +40,7 @@ static const struct JEDECTable JEDEC_table[] =
    {0x01A4,"AMD Am29F040",512*1024,64*1024,MTD_CAP_NORFLASH},
    {0x20E3,"AMD Am29W040B",512*1024,64*1024,MTD_CAP_NORFLASH},
    {0xC2AD,"Macronix MX29F016",2*1024*1024,64*1024,MTD_CAP_NORFLASH},
+   {0x014F,"AMD Am29LV040B",512*1024,64*1024,MTD_CAP_NORFLASH},
    {}};
 
 static const struct JEDECTable *jedec_idtoinf(__u8 mfr,__u8 id);
@@ -736,7 +737,8 @@ static int flash_erase(struct mtd_info *mtd, struct erase_info *instr)
 	    priv->chips[J].length = 0;
       }      
    }
-       	    
+
+   instr->state = MTD_ERASE_DONE;
    //printk("done\n");
    if (instr->callback)
 	instr->callback(instr);

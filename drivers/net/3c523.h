@@ -15,7 +15,7 @@
  *
  * See 3c523.c for details.
  *
- * $Header: /home/chrisb/linux-1.2.13-3c523/drivers/net/RCS/3c523.h,v 1.6 1996/01/20 05:09:00 chrisb Exp chrisb $
+ * $Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/net/3c523.h,v 1.1.1.1 2003/06/23 22:18:28 jharrell Exp $
  */
 
 /*

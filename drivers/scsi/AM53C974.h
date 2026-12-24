@@ -22,6 +22,9 @@
 
 /*
  * $Log: AM53C974.h,v $
+ * Revision 1.1.1.1  2003/06/23 22:18:32  jharrell
+ * Imported kernel sources
+ *
  */
 
 #ifndef AM53C974_H

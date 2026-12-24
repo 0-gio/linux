@@ -3,7 +3,7 @@
 /*
  * Definitions for tcp compression routines.
  *
- * $Header: slcompress.h,v 1.10 89/12/31 08:53:02 van Exp $
+ * $Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/include/net/slhc_vj.h,v 1.1.1.1 2003/06/23 22:18:43 jharrell Exp $
  *
  * Copyright (c) 1989 Regents of the University of California.
  * All rights reserved.

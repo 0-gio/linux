@@ -1,4 +1,4 @@
-/* $Id: isa.h,v 1.1 2001/05/11 04:31:55 davem Exp $
+/* $Id: isa.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
  * isa.h: Sparc64 layer for PCI to ISA bridge devices.
  *
  * Copyright (C) 2001 David S. Miller (davem@redhat.com)

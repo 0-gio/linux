@@ -1,4 +1,4 @@
-/* $Id: baget.c,v 1.1 1999/01/17 03:49:37 ralf Exp $
+/* $Id: baget.c,v 1.1.1.1 2003/06/23 22:18:23 jharrell Exp $
  *
  * baget.c: Baget low level stuff
  *

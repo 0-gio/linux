@@ -1,4 +1,4 @@
-/* $Id: amd7930.h,v 1.8 1999/09/21 14:37:10 davem Exp $
+/* $Id: amd7930.h,v 1.1.1.1 2003/06/23 22:18:32 jharrell Exp $
  * drivers/sbus/audio/amd7930.h
  *
  * Copyright (C) 1996 Thomas K. Dyas (tdyas@noc.rutgers.edu)
