@@ -55,7 +55,6 @@ void resume_device_irqs(void)
 
 		if (!(desc->status & IRQ_SUSPENDED))
 			continue;
-
 		spin_lock_irqsave(&desc->lock, flags);
 		__enable_irq(desc, irq, true);
 		spin_unlock_irqrestore(&desc->lock, flags);
