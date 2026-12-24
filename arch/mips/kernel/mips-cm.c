@@ -16,6 +16,7 @@
 #include <asm/mipsregs.h>
 
 void __iomem *mips_cm_base;
+void __iomem *mips_cm_custom_base;
 void __iomem *mips_cm_l2sync_base;
 int mips_cm_is64;
 
@@ -230,6 +231,16 @@ int mips_cm_probe(void)
 		       (unsigned long)addr);
 		mips_cm_base = NULL;
 		return -ENODEV;
+	}
+
+	if (read_gcr_custom_status() & CM_GCR_Cx_CUSTOM_STATUS_GGU_EX_MSK && read_gcr_custom_base() & CM_GCR_Cx_CUSTOM_BASE_GGU_EN_MSK) {
+		addr = read_gcr_custom_base() & CM_GCR_Cx_CUSTOM_BASE_CUSTOM_BASE_MSK;
+		if (!addr)
+			return -ENODEV;
+
+		mips_cm_custom_base = ioremap_nocache(addr, MIPS_CM_GCR_CUSTOM_SIZE);
+		if (!mips_cm_custom_base)
+			return -ENXIO;
 	}
 
 	/* set default target to memory */
