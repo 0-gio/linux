@@ -573,6 +573,14 @@ config RING_BUFFER_STARTUP_TEST
 
 	 If unsure, say N
 
+config TRACE_FSNOTIFY_EVENTS
+	bool "Trace fsnotify events"
+	depends on FSNOTIFY
+	select GENERIC_TRACER
+	default n
+	help
+	  Enable tracing fsnotify events
+
 endif # FTRACE
 
 endif # TRACING_SUPPORT
