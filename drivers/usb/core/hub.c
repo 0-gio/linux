@@ -29,6 +29,10 @@
 #include <asm/byteorder.h>
 
 #include "usb.h"
+#ifdef CONFIG_AVM_POWERMETER
+#include <linux/avm_power.h>
+#include <linux/avm_hw_config.h>
+#endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
 /* if we are in debug mode, always announce new devices */
 #ifdef DEBUG
@@ -1658,6 +1662,21 @@ void usb_disconnect(struct usb_device **pdev)
 	dev_info(&udev->dev, "USB disconnect, device number %d\n",
 			udev->devnum);
 
+#if defined(CONFIG_AVM_POWERMETER)
+	{
+		unsigned nextmA = 0;
+		unsigned avm_powerdevice = 0;
+
+			if (udev->level == 1) {
+				avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+				printk (KERN_INFO "Bus#%u disconnect: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+				PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+			}
+	}
+#endif // CONFIG_AVM_POWERMETER
+
+
+
 	usb_lock_device(udev);
 
 	/* Free up all the children before we remove this device */
@@ -1905,6 +1924,20 @@ int usb_new_device(struct usb_device *udev)
 	announce_device(udev);
 
 	device_enable_async_suspend(&udev->dev);
+
+#if defined(CONFIG_AVM_POWERMETER)
+	{
+		unsigned nextmA = 100;
+		unsigned avm_powerdevice = 0;
+		if (udev->level == 1) {
+			avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+			printk (KERN_INFO "Bus#%u connect: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+			PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+		}
+	}
+#endif // CONFIG_AVM_POWERMETER
+
+
 	/* Register the device.  The device driver is responsible
 	 * for configuring the device and invoking the add-device
 	 * notifier chain (used by usbfs and possibly others).

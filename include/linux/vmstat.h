@@ -312,7 +312,7 @@ static inline void __dec_zone_page_state(struct page *page,
 
 #define set_pgdat_percpu_threshold(pgdat, callback) { }
 
-static inline void refresh_cpu_vm_stats(int cpu) { }
+static inline void refresh_cpu_vm_stats(int cpu __attribute__((unused))) { }
 #endif
 
 #endif /* _LINUX_VMSTAT_H */

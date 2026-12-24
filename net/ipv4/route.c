@@ -1914,8 +1914,10 @@ static int ip_route_input_mc(struct sk_buff *skb, __be32 daddr, __be32 saddr,
 
 	hash = rt_hash(daddr, saddr, dev->ifindex, rt_genid(dev_net(dev)));
 	rth = rt_intern_hash(hash, rth, skb, dev->ifindex);
-	return IS_ERR(rth) ? PTR_ERR(rth) : 0;
-
+	err = 0;
+	if (IS_ERR(rth))
+		err = PTR_ERR(rth);
+	return err;
 e_nobufs:
 	return -ENOBUFS;
 e_inval:

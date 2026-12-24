@@ -1,3 +1,11 @@
+
+/******************************************************************
+ 
+ Includes Intel Corporation's changes/modifications dated: 01/2013.
+ Changed/modified portions - Copyright(c) 2013, Intel Corporation. 
+
+******************************************************************/
+
 #ifndef _LINUX_MM_H
 #define _LINUX_MM_H
 
@@ -30,6 +38,10 @@ extern unsigned long num_physpages;
 extern unsigned long totalram_pages;
 extern void * high_memory;
 extern int page_cluster;
+
+#if defined(CONFIG_MACH_PUMA6)
+extern phys_addr_t puma6_memory_end;
+#endif
 
 #ifdef CONFIG_SYSCTL
 extern int sysctl_legacy_va_layout;
@@ -284,6 +296,9 @@ static inline int get_page_unless_zero(struct page *page)
 }
 
 extern int page_is_ram(unsigned long pfn);
+#ifdef CONFIG_ARCH_GEN3
+int range_is_sys_ram(unsigned long pfn, unsigned long size);
+#endif
 
 /* Support for virtually mapped pages */
 struct page *vmalloc_to_page(const void *addr);
@@ -314,21 +329,21 @@ static inline int is_vmalloc_or_module_addr(const void *x)
 }
 #endif
 
-static inline void compound_lock(struct page *page)
+static inline void compound_lock(struct page *page __attribute__((unused)))
 {
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
 	bit_spin_lock(PG_compound_lock, &page->flags);
 #endif
 }
 
-static inline void compound_unlock(struct page *page)
+static inline void compound_unlock(struct page *page __attribute__((unused)))
 {
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
 	bit_spin_unlock(PG_compound_lock, &page->flags);
 #endif
 }
 
-static inline unsigned long compound_lock_irqsave(struct page *page)
+static inline unsigned long compound_lock_irqsave(struct page *page __attribute__((unused)))
 {
 	unsigned long uninitialized_var(flags);
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
@@ -338,8 +353,8 @@ static inline unsigned long compound_lock_irqsave(struct page *page)
 	return flags;
 }
 
-static inline void compound_unlock_irqrestore(struct page *page,
-					      unsigned long flags)
+static inline void compound_unlock_irqrestore(struct page *page __attribute__((unused)),
+					      unsigned long flags __attribute__((unused)))
 {
 #ifdef CONFIG_TRANSPARENT_HUGEPAGE
 	compound_unlock(page);
@@ -657,7 +672,7 @@ static inline int page_zone_id(struct page *page)
 	return (page->flags >> ZONEID_PGSHIFT) & ZONEID_MASK;
 }
 
-static inline int zone_to_nid(struct zone *zone)
+static inline int zone_to_nid(struct zone *zone __attribute__((unused)))
 {
 #ifdef CONFIG_NUMA
 	return zone->node;
@@ -1157,7 +1172,7 @@ static inline void setmax_mm_hiwater_rss(unsigned long *maxrss,
 #if defined(SPLIT_RSS_COUNTING)
 void sync_mm_rss(struct task_struct *task, struct mm_struct *mm);
 #else
-static inline void sync_mm_rss(struct task_struct *task, struct mm_struct *mm)
+static inline void sync_mm_rss(struct task_struct *task __attribute__((unused)), struct mm_struct *mm __attribute__((unused)))
 {
 }
 #endif
@@ -1202,8 +1217,8 @@ static inline pte_t *get_locked_pte(struct mm_struct *mm, unsigned long addr,
 }
 
 #ifdef __PAGETABLE_PUD_FOLDED
-static inline int __pud_alloc(struct mm_struct *mm, pgd_t *pgd,
-						unsigned long address)
+static inline int __pud_alloc(struct mm_struct *mm __attribute__((unused)), pgd_t *pgd __attribute__((unused)),
+						unsigned long address __attribute__((unused)))
 {
 	return 0;
 }
@@ -1212,8 +1227,8 @@ int __pud_alloc(struct mm_struct *mm, pgd_t *pgd, unsigned long address);
 #endif
 
 #ifdef __PAGETABLE_PMD_FOLDED
-static inline int __pmd_alloc(struct mm_struct *mm, pud_t *pud,
-						unsigned long address)
+static inline int __pmd_alloc(struct mm_struct *mm __attribute__((unused)), pud_t *pud __attribute__((unused)),
+						unsigned long address __attribute__((unused)))
 {
 	return 0;
 }
@@ -1363,7 +1378,7 @@ extern void sparse_memory_present_with_active_regions(int nid);
 
 #if !defined(CONFIG_ARCH_POPULATES_NODE_MAP) && \
     !defined(CONFIG_HAVE_ARCH_EARLY_PFN_TO_NID)
-static inline int __early_pfn_to_nid(unsigned long pfn)
+static inline int __early_pfn_to_nid(unsigned long pfn __attribute__((unused)))
 {
 	return 0;
 }
@@ -1607,7 +1622,7 @@ extern bool kernel_page_present(struct page *page);
 #endif /* CONFIG_HIBERNATION */
 #else
 static inline void
-kernel_map_pages(struct page *page, int numpages, int enable) {}
+kernel_map_pages(struct page *page __attribute__((unused)), int numpages __attribute__((unused)), int enable __attribute__((unused))) {}
 static inline void enable_debug_pagealloc(void)
 {
 }

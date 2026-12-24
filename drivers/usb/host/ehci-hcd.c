@@ -44,6 +44,12 @@
 #include <asm/system.h>
 #include <asm/unaligned.h>
 
+#ifdef CONFIG_X86
+#include <asm/mach_avm.h>
+#include <linux/avm_hw_config.h>
+	static int gpio_usb_power = -1;
+#endif
+
 /*-------------------------------------------------------------------------*/
 
 /*
@@ -1300,6 +1306,17 @@ static int __init ehci_hcd_init(void)
 	}
 #endif
 
+#ifdef CONFIG_X86
+	{
+		if(avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_usb_pwr_en0", &gpio_usb_power, NULL) == 0) {
+			avm_gpio_ctrl(gpio_usb_power, GPIO_PIN, GPIO_OUTPUT_PIN);
+			avm_gpio_out_bit(gpio_usb_power , 1);
+			/* Let some time to power up the ports */
+			msleep (200);
+		} 	
+	}
+#endif
+
 #ifdef PLATFORM_DRIVER
 	retval = platform_driver_register(&PLATFORM_DRIVER);
 	if (retval < 0)
@@ -1329,8 +1346,8 @@ static int __init ehci_hcd_init(void)
 	if (retval < 0)
 		goto clean4;
 #endif
-	return retval;
 
+	return retval;
 #ifdef XILINX_OF_PLATFORM_DRIVER
 	/* platform_driver_unregister(&XILINX_OF_PLATFORM_DRIVER); */
 clean4:
@@ -1356,6 +1373,12 @@ clean0:
 	ehci_debug_root = NULL;
 err_debug:
 #endif
+
+#ifdef CONFIG_X86
+	if(gpio_usb_power >= 0) {
+		avm_gpio_out_bit(gpio_usb_power , 0);
+	} 	
+#endif
 	clear_bit(USB_EHCI_LOADED, &usb_hcds_loaded);
 	return retval;
 }
@@ -1380,6 +1403,11 @@ static void __exit ehci_hcd_cleanup(void)
 #endif
 #ifdef DEBUG
 	debugfs_remove(ehci_debug_root);
+#endif
+#ifdef CONFIG_X86
+	if(gpio_usb_power >= 0) {
+		avm_gpio_out_bit(gpio_usb_power , 0);
+	} 	
 #endif
 	clear_bit(USB_EHCI_LOADED, &usb_hcds_loaded);
 }

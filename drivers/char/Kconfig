@@ -592,6 +592,298 @@ config TELCLOCK
 	  /sys/devices/platform/telco_clock, with a number of files for
 	  controlling the behavior of this hardware.
 
+config TFFS
+	bool "AVM (T)iny (F)lash (F)ile (S)ystem"
+	default y
+	  
+choice
+	prompt "Select TFFS version"
+	depends on TFFS
+	
+config TFFS2
+    select ZLIB_INFLATE
+    select ZLIB_DEFLATE
+    bool "AVM TFFS v2"
+
+config TFFS3
+    select ZLIB_INFLATE
+    select ZLIB_DEFLATE
+    bool "AVM TFFS v3"
+
+endchoice
+
+config TFFS_DEV_MTDNOR
+    bool "Enable support for NOR MTD as TFFS backing device"
+    default n
+    depends on TFFS3
+
+config TFFS_DEV_MTDNAND
+    bool "Enable support for NAND MTD as TFFS backing device"
+    default n
+    depends on TFFS3
+
+config TFFS_DEV_BDEV
+    bool "Enable support for block device as TFFS backing device"
+    default n
+    depends on TFFS3
+
+config TFFS_DEV_CACHE
+    bool "Enable support for caching only (dummy) TFFS backing device"
+    default n
+    depends on TFFS3
+
+config TFFS_DEV_REMOTE
+    bool "Enable support for limited access to TFFS on remote event node"
+    default n
+    depends on TFFS3 && AVM_EVENT_20
+    
+config TFFS_DEV_LEGACY
+    bool "Enable support for legacy TFFS v2 format"
+    default y
+    depends on TFFS3
+
+config TFFS_MTD_DEVICE_0
+    int "MTD partition used for first TFFS buffer"
+    default 3
+    depends on TFFS2 || TFFS_DEV_LEGACY
+
+config TFFS_MTD_DEVICE_1
+    int "MTD partition used for second TFFS buffer"
+    default 4
+    depends on TFFS2 || TFFS_DEV_LEGACY
+
+config TFFS_ENV
+    depends on TFFS
+    bool "AVM TFFS Environment support"
+    default y
+
+config TFFS_CRYPT
+    depends on TFFS
+    bool "AVM TFFS crypt support"
+    default y
+
+config TFFS_PANIC_LOG
+    bool "Enable TFFS Panic Log"
+    depends on TFFS
+
+config TFFS_PANIC_LOG_ID
+    int "TFFS ID for TFFS panic log"
+    depends on TFFS_PANIC_LOG
+
+config AVM_NET_TRACE
+	bool "AVM net trace"
+	default y
+	help
+	  This driver provides tracing of network packets in pcap format.
+
+config AVM_DECT_IO
+	tristate "AVM dect IO managment support"
+	default n
+	help
+	  This driver provides power managment functions for AVMs own drivers.
+	  
+	  To compile this driver as a module, choose M here. The module
+	  will be called avm.
+
+config AVM_DECT_SYNC
+	int "AVM dect sync support"
+    depends on AVM_DECT_IO
+	default -1
+	help
+	  the number of gpio for sync-usage, -1: ignore sync 
+
+config AVM_SAMMEL
+	tristate "AVM general support (LED, Event, Watchdog)"
+	default y
+	help
+	  This driver provides general functions for AVMs own drivers.
+	  
+	  To compile this driver as a module, choose M here. The module
+	  will be called avm.
+
+config AVM_EVENT
+	bool "AVM event support"
+    depends on AVM_SAMMEL
+	default y
+	help
+	  This driver provides support for event handling.
+
+config AVM_EVENT_20
+	bool "AVM event support Version 2.0"
+    depends on AVM_SAMMEL && AVM_EVENT
+	default y
+	help
+	  This driver provides support for event handling.
+
+
+config AVM_EVENTNODE_PUMA6
+    bool "Remote AVM events on Puma6"
+    depends on AVM_EVENT && (MACH_PUMA6 || ARCH_GEN3)
+    default n
+    help
+      This driver enables distribution of AVM events between Atom and ARM core on Puma6.
+
+config AVM_CRASHPANIC_LOG_SINK
+    bool "Sink(Receiver) of Remote-Panic/Crash Log"
+    depends on AVM_EVENTNODE_PUMA6
+    default n
+    help
+      Send Panic/Crash-Log over Remote-Event-Interface
+
+config AVM_LED_EVENTS
+	tristate "support for AVM Led event based version"
+	default n
+
+config AVM_WATCHDOG
+	bool "Watchdog support"
+    depends on AVM_SAMMEL
+	default n
+	help
+	  This driver provides the watchdog support.
+
+config AVM_DEBUG
+	bool "support for AVM Debug"
+    depends on AVM_SAMMEL
+	default y
+
+config AVM_PUSH_BUTTON
+	bool "Push button support"
+    depends on AVM_EVENT
+	default n
+	help
+	  This driver provides push button support.
+
+config AVM_PUSH_BUTTON_TIME_1
+    int "Time to start push button event 2 [ms]"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON
+	default 2000
+
+config AVM_PUSH_BUTTON_TIME_2
+    int "Time to start push button event 3 [ms]"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON
+	default 6000
+
+config AVM_PUSH_BUTTON_GPIO 
+	int "Push button GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON
+	default 8
+	help
+	  This is the GPIO for avm event push button support
+
+config AVM_PUSH_BUTTON2
+	bool "second Push button support"
+    depends on AVM_EVENT
+	default n
+	help
+	  This driver provides push button support.
+
+config AVM_PUSH_BUTTON2_GPIO 
+	int "second Push button GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON && AVM_PUSH_BUTTON2
+	default 6
+	help
+	  This is the GPIO for avm event push button support
+
+config AVM_PUSH_BUTTON3
+	bool "Switch support"
+    depends on AVM_EVENT
+	default n
+	help
+	  This driver provides switch support.
+
+config AVM_PUSH_BUTTON3_GPIO 
+	int "Switch GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON && AVM_PUSH_BUTTON3
+	default 6
+	help
+	  This is the GPIO for avm event switch support
+
+config AVM_PUSH_BUTTON4
+	bool "4th Push button support"
+    depends on AVM_EVENT
+	default n
+	help
+	  This driver provides 4th Push button support.
+
+config AVM_PUSH_BUTTON4_GPIO 
+	int "4th Push button GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON && AVM_PUSH_BUTTON4
+	default 31
+	help
+	  This is the GPIO for avm event 4th Push button support
+
+config AVM_PUSH_BUTTON5
+	bool "5th Push button support"
+    depends on AVM_EVENT
+	default n
+	help
+	  This driver provides 5th Push button support.
+
+config AVM_PUSH_BUTTON5_GPIO 
+	int "5th Push button GPIO"
+    depends on AVM_EVENT && AVM_PUSH_BUTTON && AVM_PUSH_BUTTON5
+	default 31
+	help
+	  This is the GPIO for avm event 5th Push button support
+
+config AVM_FLASH_UPDATE
+	tristate "FLASH_UPDATE Driver Support (AVM)"
+	default n
+
+config AVM_PIGLET
+	tristate "AVM Piglet load support"
+	default n
+	help
+	  This driver provides the piglet load support.
+
+config AVM_PIGLET_NOEMIF
+	tristate "AVM Piglet load support (No Emif)"
+	default n
+	help
+	  This driver provides the piglet load support (without Emif).
+
+config AVM_PIGLET_DECT
+	bool "AVM Piglet DECT Loader support"
+    depends on AVM_PIGLET_NOEMIF
+	default y
+	help
+	  This driver provides the DECT loader support in piglet
+
+config AVM_NET_TRACE
+        bool "AVM net trace"
+        default y
+        help
+          This driver provides tracing of network packets in pcap format.
+
+config AVM_POWER
+	bool "AVM power managment support"
+	default y
+	help
+	  This driver provides power managment functions for AVMs own drivers.
+	  
+config AVM_POWERMETER
+	bool "AVM powermeter support"
+    depends on AVM_POWER
+	default y
+	help
+	  This driver provides power managment ressource info function for AVMs own drivers.
+
+config AVM_POWER_REMOTE_SOURCE
+	bool "Powermanagment Remote-Source"
+    depends on AVM_POWER && AVM_EVENTNODE_PUMA6
+	default y
+	help
+	  This powermanager service send messages to other cpu
+
+config AVM_POWER_REMOTE_SINK
+	bool "Powermanagment Remote-Sink"
+    depends on AVM_POWER && AVM_EVENTNODE_PUMA6
+	default y
+	help
+	  This powermanager service receive messages from other cpu
+
+source "drivers/char/ubik2/Kconfig"
+
 config DEVPORT
 	bool
 	depends on !M68K
@@ -615,6 +907,15 @@ config MSM_SMD_PKT
 	help
 	  Enables userspace clients to read and write to some packet SMD
 	  ports via device interface for MSM chipset.
+
+config AVM_RCAPI
+	tristate "AVM remote CAPI and generic remote Device support"
+	default y
+	help
+	  This driver provides remote CAPI and generic Device support (local side)
+	  
+	  To compile this driver as a module, choose M here. The module
+	  will be called avm.
 
 endmenu
 

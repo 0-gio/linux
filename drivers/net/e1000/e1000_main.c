@@ -26,15 +26,30 @@
 
 *******************************************************************************/
 
+/*******************************************************************************
+  Includes Intel Corporation's changes/modifications dated: 05/2012.
+  Changed/modified portions - Copyright(c) 2012, Intel Corporation. 
+*******************************************************************************/
+
+
 #include "e1000.h"
 #include <net/ip6_checksum.h>
 #include <linux/io.h>
+#include <asm/prom.h>
+#include <linux/env.h>
 
+#ifdef CONFIG_ARCH_GEN3
 /* Intel Media SOC GbE MDIO physical base address */
 static unsigned long ce4100_gbe_mdio_base_phy;
 /* Intel Media SOC GbE MDIO virtual base address */
-void __iomem *ce4100_gbe_mdio_base_virt;
-
+volatile void __iomem *ce4100_gbe_mdio_base_virt;
+static const char *phy_mode_name[] = {
+"Real Phy Mode",
+"Internal Fake Phy Mode",
+"External Fake Phy Mode",
+"Invalid Phy Mode",
+};
+#endif
 char e1000_driver_name[] = "e1000";
 static char e1000_driver_string[] = "Intel(R) PRO/1000 Network Driver";
 #define DRV_VERSION "7.3.21-k8-NAPI"
@@ -721,6 +736,11 @@ static void e1000_dump_eeprom(struct e1000_adapter *adapter)
 	int i;
 	u16 csum_old, csum_new = 0;
 
+#ifdef CONFIG_ARCH_GEN3
+	if (adapter->hw.mac_type == e1000_ce4100) 
+		eeprom.len = EEPROM_CE4100_FAKE_LENGTH;
+	else 
+#endif
 	eeprom.len = ops->get_eeprom_len(netdev);
 	eeprom.offset = 0;
 
@@ -817,6 +837,64 @@ static const struct net_device_ops e1000_netdev_ops = {
 #endif
 };
 
+#ifdef CONFIG_ARCH_GEN3
+static enum phy_mode g_phy_mode = INVALID_PHY; 
+
+int set_gmac_phy_mode(enum phy_mode mode)
+{
+#if 0
+    printk(KERN_ERR "[%s] mode: %s\n", __func__, mode == REAL_PHY ? "REAL_PHY" :
+                                                 mode == FAKE_PHY_INTERNAL ? "FAKE_PHY_INTERNAL" :
+                                                 mode == FAKE_PHY_EXTERNAL ? "FAKE_PHY_EXTERNAL" :
+                                                 mode == INVALID_PHY ? "INVALID_PHY" : "UNKNOWN");
+#endif
+    g_phy_mode = mode;
+	return 0;
+}
+
+static enum phy_mode  detect_phy_mode(void)
+{
+	u32 phy_base; /* L2 switch bar 0 */
+	u8 __iomem *virt_base;
+	u32 reg_val; /* slave config register */
+	struct pci_dev *pdev;
+	enum phy_mode ret = REAL_PHY;
+
+	pdev = pci_get_device(0x8086, 0x08BD, NULL);
+	if(!pdev)
+		return ret;
+
+	pci_read_config_dword(pdev, 0x10, &phy_base); 
+	pci_dev_put(pdev);
+
+	virt_base = ioremap_nocache(phy_base, 256 * 1024);
+	if(!virt_base)
+		return ret;
+
+	reg_val = readl(virt_base + 0x3A004);
+	iounmap(virt_base);
+
+	reg_val = (reg_val & 0b1011);
+
+    switch (reg_val) {
+		case 0b0000:
+		case 0b1000:
+	        ret = FAKE_PHY_EXTERNAL;
+			printk("GMUX setting: GMAC0 is connected to external switch (RGMII0)\n");
+			break;
+	    case 0b1011:
+			ret = FAKE_PHY_INTERNAL;
+			printk("GMUX setting: GMAC0 is connected to internal switch (RGMII0)\n");
+			break;
+		case 0b1001:
+		case 0b1010:
+		default:
+			break;
+	}
+	return ret;
+}
+#endif
+
 /**
  * e1000_init_hw_struct - initialize members of hw struct
  * @adapter: board private struct
@@ -832,6 +910,9 @@ static int e1000_init_hw_struct(struct e1000_adapter *adapter,
 				struct e1000_hw *hw)
 {
 	struct pci_dev *pdev = adapter->pdev;
+#ifdef CONFIG_ARCH_GEN3
+	uint32_t socid;
+#endif
 
 	/* PCI config space info */
 	hw->vendor_id = pdev->vendor;
@@ -839,6 +920,19 @@ static int e1000_init_hw_struct(struct e1000_adapter *adapter,
 	hw->subsystem_vendor_id = pdev->subsystem_vendor;
 	hw->subsystem_id = pdev->subsystem_device;
 	hw->revision_id = pdev->revision;
+#ifdef CONFIG_ARCH_GEN3
+	if (INVALID_PHY == g_phy_mode) {
+		intelce_get_soc_info(&socid, NULL);
+		if (CE2600_SOC_DEVICE_ID == socid) {
+			hw->phy_mode = detect_phy_mode();
+		} else {
+			hw->phy_mode = REAL_PHY;
+		}
+	} else {
+		hw->phy_mode = g_phy_mode;
+	}
+	printk("GBE working in %s\n", phy_mode_name[hw->phy_mode & 0x3]);
+#endif
 
 	pci_read_config_word(pdev, PCI_COMMAND, &hw->pci_cmd_word);
 
@@ -1038,6 +1132,32 @@ static int __devinit e1000_probe(struct pci_dev *pdev,
 
 	adapter->en_mng_pt = e1000_enable_mng_pass_thru(hw);
 
+#if defined(CONFIG_ARCH_GEN3)
+	{
+		u32 socid;
+		u16 data;
+		intelce_get_soc_info(&socid, NULL);
+
+		if(socid == CE2600_SOC_DEVICE_ID) {
+			unsigned char mac[ETH_ALEN];
+
+			if (prom_getmac("macb", mac) == NULL) {
+				e_err(probe, "macb missing in urlader environment!\n");
+			}
+			else {
+				for(i = 0; i < ETH_ALEN; i += 2) {
+					data =  mac[i + 0];
+					data |= mac[i + 1] << 8;
+
+					e1000_write_eeprom(hw, i, 1, &data);
+				}
+
+				e1000_update_eeprom_checksum(hw);
+			}
+		}
+	}
+#endif
+
 	/* initialize eeprom parameters */
 	if (e1000_init_eeprom_params(hw)) {
 		e_err(probe, "EEPROM initialization failed\n");
@@ -1166,7 +1286,6 @@ static int __devinit e1000_probe(struct pci_dev *pdev,
 				break;
 		}
 	}
-
 	/* reset the hardware with the new settings */
 	e1000_reset(adapter);
 
@@ -2397,10 +2516,39 @@ static void e1000_watchdog(unsigned long data)
 	struct net_device *netdev = adapter->netdev;
 	struct e1000_tx_ring *txdr = adapter->tx_ring;
 	u32 link, tctl;
+#ifdef 	CONFIG_ARCH_GEN3
+	u16 link_up;
+	s32 ret_val;
 
+	/*
+	 * Test the PHY for link status on Intel CE SoC MAC.
+	 * If the link status is different than the last link status stored
+	 * in the adapter->hw structure, then set hw->get_link_status = 1
+	 */
+	ret_val = e1000_read_phy_reg(&adapter->hw, PHY_STATUS, &link_up);
+	ret_val = e1000_read_phy_reg(&adapter->hw, PHY_STATUS, &link_up);
+	if (ret_val)
+		pr_info("Link status detection from PHY failed!\n");
+
+	link_up = ((link_up & MII_SR_LINK_STATUS) != 0);
+	if(link_up != adapter->hw.cegbe_is_link_up)
+		adapter->hw.get_link_status = true;
+	else
+		adapter->hw.get_link_status = false;
+#endif
 	link = e1000_has_link(adapter);
 	if ((netif_carrier_ok(netdev)) && link)
 		goto link_up;
+	
+#ifdef CONFIG_ARCH_GEN3
+	if (hw->mac_type == e1000_ce4100) {
+		ret_val = e1000_read_phy_reg(&adapter->hw, PHY_STATUS, &link_up);
+		ret_val = e1000_read_phy_reg(&adapter->hw, PHY_STATUS, &link_up);
+		if (ret_val)
+			pr_info("Link status detection from PHY failed!\n");
+		link = ((link_up & MII_SR_LINK_STATUS) != 0);
+	}
+#endif
 
 	if (link) {
 		if (!netif_carrier_ok(netdev)) {
@@ -3967,10 +4115,11 @@ static bool e1000_clean_rx_irq(struct e1000_adapter *adapter,
 
 		status = rx_desc->status;
 		skb = buffer_info->skb;
-		buffer_info->skb = NULL;
-
-		prefetch(skb->data - NET_IP_ALIGN);
-
+		if(skb) {
+			/*--- mbahr@avm: skb can be zero !? ---*/
+			buffer_info->skb = NULL;
+			prefetch(skb->data - NET_IP_ALIGN);
+		}
 		if (++i == rx_ring->count) i = 0;
 		next_rxd = E1000_RX_DESC(*rx_ring, i);
 		prefetch(next_rxd);

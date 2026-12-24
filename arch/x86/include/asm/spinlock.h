@@ -201,7 +201,7 @@ static __always_inline void arch_spin_unlock(arch_spinlock_t *lock)
 }
 
 static __always_inline void arch_spin_lock_flags(arch_spinlock_t *lock,
-						  unsigned long flags)
+						  unsigned long flags __attribute__((unused)))
 {
 	arch_spin_lock(lock);
 }

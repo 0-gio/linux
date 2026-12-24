@@ -71,7 +71,7 @@ config BROKEN_ON_SMP
 
 config INIT_ENV_ARG_LIMIT
 	int
-	default 32 if !UML
+	default 64 if !UML
 	default 128 if UML
 	help
 	  Maximum of each of the number of arguments and environment
@@ -1272,6 +1272,10 @@ config PROFILING
 	help
 	  Say Y here to enable the extended profiling support mechanisms used
 	  by profilers such as OProfile.
+
+config AVM_SIMPLE_PROFILING
+    bool "Enable AVM Simple Profiling"
+    default n
 
 #
 # Place an empty function call at each tracepoint site. Can be
