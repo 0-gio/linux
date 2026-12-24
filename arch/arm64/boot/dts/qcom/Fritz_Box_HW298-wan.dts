@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include "Fritz_Box_HW298.dts"
+
+/ {
+	avm-dtbsuffix = "wan";
+
+	avm-portinfo {
+		p1 {
+			/delete-property/ description;
+			description = "qca8385_2.5G_p4";
+		};
+	};
+};
+
+&avm_mac_addr_maceth_0 {
+	status = "ok";
+};
+
+&gpon_off_wan_on_hog {
+	status = "ok";
+};
+
+&rtk_disable {
+	status = "ok";
+};
