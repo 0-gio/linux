@@ -67,7 +67,7 @@ static int fwh_xxlock_oneblock(struct map_info *map, struct flchip *chip,
 
 	chip->oldstate = chip->state;
 	chip->state = xxlt->state;
-	map_write(map, CMD(xxlt->val), adr);
+	map_cmd_write(map, CMD(xxlt->val), adr);
 
 	/* Done and happy. */
 	chip->state = chip->oldstate;

@@ -15,8 +15,9 @@
 #include <linux/compiler.h>
 #include <asm/fpstate.h>
 
-#define THREAD_SIZE_ORDER	1
-#define THREAD_SIZE		8192
+#define THREAD_SIZE_ORDER	CONFIG_THREAD_SIZE_ORDER
+#define THREAD_SIZE		    (1 << (PAGE_SHIFT + THREAD_SIZE_ORDER))
+#define THREAD_HALF_SIZE    (1 << (PAGE_SHIFT + THREAD_SIZE_ORDER - 1))
 #define THREAD_START_SP		(THREAD_SIZE - 8)
 
 #ifndef __ASSEMBLY__
@@ -148,6 +149,14 @@ extern void iwmmxt_task_switch(struct thread_info *);
  * Change these and you break ASM code in entry-common.S
  */
 #define _TIF_WORK_MASK		0x000000ff
+
+#ifndef __ASSEMBLY__
+#define __HAVE_ARCH_THREAD_INFO_ALLOCATOR
+
+void thread_info_cache_init(void);
+extern struct thread_info *alloc_thread_info(struct task_struct *tsk);
+extern void free_thread_info(struct thread_info *ti);
+#endif
 
 #endif /* __KERNEL__ */
 #endif /* __ASM_ARM_THREAD_INFO_H */

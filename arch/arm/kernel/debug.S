@@ -22,7 +22,10 @@
 #if defined(CONFIG_DEBUG_ICEDCC)
 		@@ debug using ARM EmbeddedICE DCC channel
 
-#if defined(CONFIG_CPU_V6)
+#if defined(CONFIG_ARM_PUMA5)
+#include <mach/debug-macro.S>
+
+#elif defined(CONFIG_CPU_V6)
 
 		.macro	addruart, rx
 		.endm
@@ -48,6 +51,7 @@
 		bne	1001b
 1002:
 		.endm
+
 
 #else
 
@@ -77,11 +81,13 @@
 1002:
 		.endm
 
-#endif	/* CONFIG_CPU_V6 */
 
+#endif	/* CONFIG_CPU_V6 */
 #else
 #include <mach/debug-macro.S>
 #endif	/* CONFIG_DEBUG_ICEDCC */
+
+
 
 /*
  * Useful debugging routines

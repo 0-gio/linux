@@ -29,6 +29,9 @@ obj-$(CONFIG_SPI_S3C24XX)		+= spi_s3c24xx.o
 obj-$(CONFIG_SPI_TXX9)			+= spi_txx9.o
 obj-$(CONFIG_SPI_XILINX)		+= xilinx_spi.o
 obj-$(CONFIG_SPI_SH_SCI)		+= spi_sh_sci.o
+obj-$(CONFIG_ARM_AVALANCHE_SPI)	 += avalanche_spi_bitbang.o
+obj-$(CONFIG_ARM_AVALANCHE_SPI)	 += avalanche_spi_master.o
+obj-$(CONFIG_SPI_TI_CODEC) 		 += spi_ticodec.o
 # 	... add above this line ...
 
 # SPI protocol drivers (device/link on bus)
@@ -42,3 +45,4 @@ obj-$(CONFIG_SPI_TLE62X0)	+= tle62x0.o
 
 # SPI slave drivers (protocol for that link)
 # 	... add above this line ...
+include $(TOPDIR)//drivers/spi/Makefile.ifx

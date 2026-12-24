@@ -540,5 +540,21 @@ config MTD_PLATRAM
 
 	  This selection automatically selects the map_ram driver.
 
+config MTD_PLATNOR
+	tristate "Map driver for platform device NOR (mtd-nor)"
+	help
+	  Map driver for NOR areas described via the platform device
+	  system.
+
+	  This selection automatically selects the map_nor driver.
+
+
+
+
+if LANTIQ
+#IFX plaform specific
+source "drivers/mtd/maps/Kconfig.ifx"
+endif
+
 endmenu
 

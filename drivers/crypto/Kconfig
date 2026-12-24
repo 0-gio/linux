@@ -61,6 +61,14 @@ config CRYPTO_DEV_GEODE
 	  To compile this driver as a module, choose M here: the module
 	  will be called geode-aes.
 
+
+
+
+if LANTIQ
+#IFX plaform specific
+source "drivers/crypto/Kconfig.ifx"
+endif
+
 config ZCRYPT
 	tristate "Support for PCI-attached cryptographic adapters"
 	depends on S390

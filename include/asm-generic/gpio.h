@@ -175,12 +175,12 @@ static inline void gpio_set_value_cansleep(unsigned gpio, int value)
 
 /* sysfs support is only available with gpiolib, where it's optional */
 
-static inline int gpio_export(unsigned gpio, bool direction_may_change)
+static inline int gpio_export(unsigned gpio __attribute__((unused)), bool direction_may_change __attribute__((unused)))
 {
 	return -ENOSYS;
 }
 
-static inline void gpio_unexport(unsigned gpio)
+static inline void gpio_unexport(unsigned gpio __attribute__((unused)))
 {
 }
 #endif	/* CONFIG_GPIO_SYSFS */

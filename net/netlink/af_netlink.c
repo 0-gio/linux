@@ -177,7 +177,6 @@ static void netlink_table_grab(void)
 
 	if (atomic_read(&nl_table_users)) {
 		DECLARE_WAITQUEUE(wait, current);
-
 		add_wait_queue_exclusive(&nl_table_wait, &wait);
 		for (;;) {
 			set_current_state(TASK_UNINTERRUPTIBLE);
@@ -203,18 +202,22 @@ static void netlink_table_ungrab(void)
 static inline void
 netlink_lock_table(void)
 {
-	/* read_lock() synchronizes us to netlink_table_grab */
-
+	int current_table_users = -1;
+    /* read_lock() synchronizes us to netlink_table_grab */
 	read_lock(&nl_table_lock);
 	atomic_inc(&nl_table_users);
+    current_table_users = atomic_read(&nl_table_users);
 	read_unlock(&nl_table_lock);
 }
 
 static inline void
 netlink_unlock_table(void)
 {
-	if (atomic_dec_and_test(&nl_table_users))
+	int current_table_users = -1;
+	if (atomic_dec_and_test(&nl_table_users)){    
+        current_table_users = atomic_read(&nl_table_users);
 		wake_up(&nl_table_wait);
+    }
 }
 
 static inline struct sock *netlink_lookup(struct net *net, int protocol,

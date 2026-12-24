@@ -140,7 +140,7 @@ extern void bdi_writeout_inc(struct backing_dev_info *bdi);
 /*
  * maximal error of a stat counter.
  */
-static inline unsigned long bdi_stat_error(struct backing_dev_info *bdi)
+static inline unsigned long bdi_stat_error(struct backing_dev_info *bdi __attribute__ ((unused)))
 {
 #ifdef CONFIG_SMP
 	return nr_cpu_ids * BDI_STAT_BATCH;

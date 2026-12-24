@@ -56,3 +56,4 @@ obj-$(CONFIG_PCI_SYSCALL) += syscall.o
 ifeq ($(CONFIG_PCI_DEBUG),y)
 EXTRA_CFLAGS += -DDEBUG
 endif
+include $(TOPDIR)//drivers/pci/Makefile.ifx

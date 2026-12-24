@@ -28,4 +28,6 @@
 #define IO_ADDRESS(x)		(((x) & 0x0fffffff) + 0xf0000000)
 #define __io_address(n)		__io(IO_ADDRESS(n))
 
+#define PCIMEM_BASE     0xe2000000  /*--- sinnloser zufallswert ---*/
+
 #endif

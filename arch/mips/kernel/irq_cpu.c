@@ -31,6 +31,7 @@
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 
+#include <irq.h>
 #include <asm/irq_cpu.h>
 #include <asm/mipsregs.h>
 #include <asm/mipsmtregs.h>
@@ -102,6 +103,8 @@ void __init mips_cpu_irq_init(void)
 	int irq_base = MIPS_CPU_IRQ_BASE;
 	int i;
 
+    printk("[%s] irq_base %d\n", __FUNCTION__, irq_base);
+
 	/* Mask interrupts. */
 	clear_c0_status(ST0_IM);
 	clear_c0_cause(CAUSEF_IP);
@@ -111,8 +114,11 @@ void __init mips_cpu_irq_init(void)
 	 * leave them uninitialized for other processors.
 	 */
 	if (cpu_has_mipsmt)
-		for (i = irq_base; i < irq_base + 2; i++)
-			set_irq_chip(i, &mips_mt_cpu_irq_controller);
+		for (i = irq_base; i < irq_base + 2; i++) {
+			/*--- set_irq_chip(i, &mips_mt_cpu_irq_controller); ---*/
+ 			set_irq_chip_and_handler(i, &mips_mt_cpu_irq_controller,
+ 						 handle_percpu_irq);
+        }
 
 	for (i = irq_base + 2; i < irq_base + 8; i++)
 		set_irq_chip_and_handler(i, &mips_cpu_irq_controller,

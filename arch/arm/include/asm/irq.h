@@ -8,7 +8,7 @@
 #endif
 
 #ifndef NR_IRQS
-#define NR_IRQS	128
+#define NR_IRQS	128u
 #endif
 
 /*

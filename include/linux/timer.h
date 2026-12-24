@@ -44,7 +44,7 @@ void init_timer_deferrable(struct timer_list *timer);
 extern void init_timer_on_stack(struct timer_list *timer);
 extern void destroy_timer_on_stack(struct timer_list *timer);
 #else
-static inline void destroy_timer_on_stack(struct timer_list *timer) { }
+static inline void destroy_timer_on_stack(struct timer_list *timer __attribute__ ((unused))) { }
 static inline void init_timer_on_stack(struct timer_list *timer)
 {
 	init_timer(timer);
@@ -137,11 +137,11 @@ static inline void init_timer_stats(void)
 {
 }
 
-static inline void timer_stats_timer_set_start_info(struct timer_list *timer)
+static inline void timer_stats_timer_set_start_info(struct timer_list *timer __attribute__ ((unused)))
 {
 }
 
-static inline void timer_stats_timer_clear_start_info(struct timer_list *timer)
+static inline void timer_stats_timer_clear_start_info(struct timer_list *timer __attribute__ ((unused)))
 {
 }
 #endif

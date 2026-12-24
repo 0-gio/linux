@@ -82,6 +82,8 @@ struct proc_dir_entry {
 	struct list_head pde_openers;	/* who did ->open, but not ->release */
 };
 
+extern struct proc_dir_entry proc_root;
+
 struct kcore_list {
 	struct kcore_list *next;
 	unsigned long addr;
@@ -261,7 +263,9 @@ static inline void dup_mm_exe_file(struct mm_struct *oldmm,
 #endif /* CONFIG_PROC_FS */
 
 #if !defined(CONFIG_PROC_KCORE)
-static inline void kclist_add(struct kcore_list *new, void *addr, size_t size)
+static inline void kclist_add(struct kcore_list *new __attribute__ ((unused)),
+                              void *addr __attribute__ ((unused)),
+                              size_t size __attribute__ ((unused)))
 {
 }
 #else

@@ -114,6 +114,28 @@ static inline unsigned long div_sc(unsigned long ticks, unsigned long nsec,
 	return (unsigned long) tmp;
 }
 
+/**
+ * clockevent_set_clock - calculates an appropriate shift
+ * and mult values for a clockevent given a
+ * known clock frequency
+ * @dev: Clockevent device to initialize
+ * @hz: Clockevent clock frequency in Hz
+ */
+static inline void clockevent_set_clock(struct clock_event_device *dev, u32 hz)
+{
+    u64 temp;
+    u32 shift;
+    for (shift = 32; shift > 0; shift--) {
+        temp = (u64) hz << shift;
+        do_div(temp, NSEC_PER_SEC);
+        if ((temp >> 32) == 0)
+            break;
+    }
+    dev->shift = shift;
+    dev->mult = (u32) temp;
+}
+
+
 /* Clock event layer functions */
 extern unsigned long clockevent_delta2ns(unsigned long latch,
 					 struct clock_event_device *evt);

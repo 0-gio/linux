@@ -221,7 +221,7 @@ extern struct neigh_parms	*neigh_parms_alloc(struct net_device *dev, struct neig
 extern void			neigh_parms_release(struct neigh_table *tbl, struct neigh_parms *parms);
 
 static inline
-struct net			*neigh_parms_net(const struct neigh_parms *parms)
+struct net			*neigh_parms_net(const struct neigh_parms *parms __attribute__ ((unused)))
 {
 #ifdef CONFIG_NET_NS
 	return parms->net;
@@ -247,6 +247,7 @@ struct net			*pneigh_net(const struct pneigh_entry *pneigh)
 #ifdef CONFIG_NET_NS
 	return pneigh->net;
 #else
+    pneigh = pneigh;
 	return &init_net;
 #endif
 }

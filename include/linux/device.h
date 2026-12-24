@@ -441,11 +441,12 @@ static inline void set_dev_node(struct device *dev, int node)
 	dev->numa_node = node;
 }
 #else
-static inline int dev_to_node(struct device *dev)
+static inline int dev_to_node(struct device *dev __attribute__ ((unused)))
 {
 	return -1;
 }
-static inline void set_dev_node(struct device *dev, int node)
+static inline void set_dev_node(struct device *dev __attribute__ ((unused)),
+                                int node __attribute__ ((unused)))
 {
 }
 #endif

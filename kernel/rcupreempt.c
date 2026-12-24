@@ -1108,6 +1108,7 @@ static void rcu_process_callbacks(struct softirq_action *unused)
 
 void call_rcu(struct rcu_head *head, void (*func)(struct rcu_head *rcu))
 {
+    printk("call_rcu executed by pid=%i\n", current->pid);
 	unsigned long flags;
 	struct rcu_data *rdp;
 

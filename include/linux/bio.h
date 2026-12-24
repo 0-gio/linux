@@ -455,7 +455,7 @@ static inline void bvec_kunmap_irq(char *buffer, unsigned long *flags)
 #endif
 
 static inline char *__bio_kmap_irq(struct bio *bio, unsigned short idx,
-				   unsigned long *flags)
+				   unsigned long *flags __attribute__ ((unused)))
 {
 	return bvec_kmap_irq(bio_iovec_idx(bio, idx), flags);
 }

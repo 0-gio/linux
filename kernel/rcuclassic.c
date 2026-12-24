@@ -259,7 +259,12 @@ static inline void check_cpu_stall(struct rcu_ctrlblk *rcp)
 void call_rcu(struct rcu_head *head,
 				void (*func)(struct rcu_head *rcu))
 {
-	unsigned long flags;
+    /*--- unsigned long adr = (unsigned long)func; ---*/
+    /*--- unsigned long content = *(unsigned long*)adr; ---*/
+	/*--- printk("call_rcu(classic), called by pid=%i, recall_func=0x%lx \n", current->pid, adr); ---*/
+    /*--- printk("content: %lx \n", content); ---*/
+
+    unsigned long flags;
 
 	head->func = func;
 	local_irq_save(flags);
@@ -319,6 +324,7 @@ EXPORT_SYMBOL_GPL(rcu_batches_completed_bh);
 /* Raises the softirq for processing rcu_callbacks. */
 static inline void raise_rcu_softirq(void)
 {
+    /*--- printk("[r]"); ---*/
 	raise_softirq(RCU_SOFTIRQ);
 }
 
@@ -331,6 +337,8 @@ static void rcu_do_batch(struct rcu_data *rdp)
 	unsigned long flags;
 	struct rcu_head *next, *list;
 	int count = 0;
+
+    /*--- printk("[db]"); ---*/
 
 	list = rdp->donelist;
 	while (list) {
@@ -386,6 +394,8 @@ static void rcu_start_batch(struct rcu_ctrlblk *rcp)
 		rcp->cur++;
 		record_gp_stall_check_time(rcp);
 
+
+        /*--- printk("[sb]"); ---*/
 		/*
 		 * Accessing nohz_cpu_mask before incrementing rcp->cur needs a
 		 * Barrier  Otherwise it can cause tickless idle CPUs to be
@@ -530,10 +540,13 @@ static void __rcu_process_callbacks(struct rcu_ctrlblk *rcp,
 	unsigned long flags;
 	long completed_snap;
 
+    /*--- printk("[s5]"); ---*/
 	if (rdp->nxtlist) {
 		local_irq_save(flags);
 		completed_snap = ACCESS_ONCE(rcp->completed);
 
+
+        /*--- printk("[s5a]"); ---*/
 		/*
 		 * move the other grace-period-completed entries to
 		 * [rdp->nxtlist, *rdp->nxttail[0]) temporarily
@@ -676,6 +689,7 @@ int rcu_needs_cpu(int cpu)
  */
 void rcu_check_callbacks(int cpu, int user)
 {
+    /*--- printk("[R1]"); ---*/
 	if (user ||
 	    (idle_cpu(cpu) && !in_softirq() &&
 				hardirq_count() <= (1 << HARDIRQ_SHIFT))) {
@@ -732,6 +746,7 @@ static void rcu_init_percpu_data(int cpu, struct rcu_ctrlblk *rcp,
 
 static void __cpuinit rcu_online_cpu(int cpu)
 {
+    /*--- printk(KERN_ERR "[%s] file=%s line=%d\n", __FUNCTION__, __FILE__, __LINE__); ---*/
 	struct rcu_data *rdp = &per_cpu(rcu_data, cpu);
 	struct rcu_data *bh_rdp = &per_cpu(rcu_bh_data, cpu);
 

@@ -96,7 +96,7 @@ struct termio {
  */
 #define user_termio_to_kernel_termios(termios, termio) \
 ({ \
-	unsigned short tmp; \
+	unsigned short tmp = 0; \
 	get_user(tmp, &(termio)->c_iflag); \
 	(termios)->c_iflag = (0xffff0000 & ((termios)->c_iflag)) | tmp; \
 	get_user(tmp, &(termio)->c_oflag); \

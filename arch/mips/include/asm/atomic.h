@@ -297,7 +297,7 @@ static __inline__ int atomic_sub_if_positive(int i, atomic_t * v)
 		raw_local_irq_save(flags);
 		result = v->counter;
 		result -= i;
-		if (result >= 0)
+		/*--- if (result >= 0) is always true !!!! ---*/
 			v->counter = result;
 		raw_local_irq_restore(flags);
 	}

@@ -148,6 +148,9 @@ struct ipv6_devconf {
 #endif
 	__s32		max_addresses;
 	__s32		accept_ra_defrtr;
+#ifdef CONFIG_IPV6_MULTIPLE_TABLES
+    __u32       ra_defrtr_table;
+#endif
 	__s32		accept_ra_pinfo;
 #ifdef CONFIG_IPV6_ROUTER_PREF
 	__s32		accept_ra_rtr_pref;
@@ -324,7 +327,12 @@ struct ipv6_pinfo {
 				dstopts:1,
 				odstopts:1,
                                 rxflow:1,
+#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
+				rxtclass:1,
+                ti_rxinfo:1;
+#else
 				rxtclass:1;
+#endif
 		} bits;
 		__u16		all;
 	} rxopt;

@@ -345,6 +345,7 @@ static int __init vfp_init(void)
 	vfpsid = fmrx(FPSID);
 	barrier();
 	vfp_vector = vfp_null_entry;
+	/*--- VFP_arch = 1; ---*/
 
 	printk(KERN_INFO "VFP support v0.3: ");
 	if (VFP_arch)

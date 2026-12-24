@@ -72,6 +72,11 @@
 #define in_softirq()		(softirq_count())
 #define in_interrupt()		(irq_count())
 
+/*--- static inline int in_interrupt(void){ ---*/
+    /*--- struct thread_info *t = (struct thread_info*)current_thread_info(); ---*/
+    /*--- return (t->preempt_count) & (HARDIRQ_MASK | SOFTIRQ_MASK); ---*/
+/*--- } ---*/
+
 #if defined(CONFIG_PREEMPT)
 # define PREEMPT_INATOMIC_BASE kernel_locked()
 # define PREEMPT_CHECK_OFFSET 1
@@ -113,7 +118,7 @@ extern void synchronize_irq(unsigned int irq);
 struct task_struct;
 
 #ifndef CONFIG_VIRT_CPU_ACCOUNTING
-static inline void account_system_vtime(struct task_struct *tsk)
+static inline void account_system_vtime(struct task_struct *tsk __attribute__ ((unused)))
 {
 }
 #endif

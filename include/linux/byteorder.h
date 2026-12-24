@@ -89,6 +89,8 @@ static inline void __le16_to_cpus(__u16 *p)
 {
 #ifdef __BIG_ENDIAN
 	__swab16s(p);
+#else
+    p = p;
 #endif
 }
 
@@ -96,6 +98,8 @@ static inline void __cpu_to_le16s(__u16 *p)
 {
 #ifdef __BIG_ENDIAN
 	__swab16s(p);
+#else
+    p = p;
 #endif
 }
 
@@ -110,6 +114,8 @@ static inline void __cpu_to_le32s(__u32 *p)
 {
 #ifdef __BIG_ENDIAN
 	__swab32s(p);
+#else
+    p = p;
 #endif
 }
 
@@ -117,6 +123,8 @@ static inline void __le64_to_cpus(__u64 *p)
 {
 #ifdef __BIG_ENDIAN
 	__swab64s(p);
+#else
+    p = p;
 #endif
 }
 
@@ -124,6 +132,8 @@ static inline void __cpu_to_le64s(__u64 *p)
 {
 #ifdef __BIG_ENDIAN
 	__swab64s(p);
+#else
+    p = p;
 #endif
 }
 
@@ -131,6 +141,8 @@ static inline void __be16_to_cpus(__u16 *p)
 {
 #ifdef __LITTLE_ENDIAN
 	__swab16s(p);
+#else
+    p = p;
 #endif
 }
 
@@ -138,6 +150,8 @@ static inline void __cpu_to_be16s(__u16 *p)
 {
 #ifdef __LITTLE_ENDIAN
 	__swab16s(p);
+#else
+    p = p;
 #endif
 }
 
@@ -145,6 +159,8 @@ static inline void __be32_to_cpus(__u32 *p)
 {
 #ifdef __LITTLE_ENDIAN
 	__swab32s(p);
+#else
+    p = p;
 #endif
 }
 
@@ -152,6 +168,8 @@ static inline void __cpu_to_be32s(__u32 *p)
 {
 #ifdef __LITTLE_ENDIAN
 	__swab32s(p);
+#else
+    p = p;
 #endif
 }
 
@@ -159,6 +177,8 @@ static inline void __be64_to_cpus(__u64 *p)
 {
 #ifdef __LITTLE_ENDIAN
 	__swab64s(p);
+#else
+    p = p;
 #endif
 }
 
@@ -166,6 +186,8 @@ static inline void __cpu_to_be64s(__u64 *p)
 {
 #ifdef __LITTLE_ENDIAN
 	__swab64s(p);
+#else
+    p = p;
 #endif
 }
 

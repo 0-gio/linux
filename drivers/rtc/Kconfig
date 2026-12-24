@@ -679,4 +679,11 @@ config RTC_DRV_STARFIRE
 	  If you say Y here you will get support for the RTC found on
 	  Starfire systems.
 
+config RTC_DRV_AVM_REF_CLOCK
+    tristate "RTC Driver for external Clock source (DECT)"
+    depends on RTC_CLASS || AVM_DECT || ISDN_CAPI
+    default n
+    help
+        Clock source for Calibrate RTC device driver
+
 endif # RTC_CLASS

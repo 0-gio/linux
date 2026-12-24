@@ -14,7 +14,7 @@
 static inline int user_termio_to_kernel_termios(struct ktermios *termios,
 						struct termio __user *termio)
 {
-	unsigned short tmp;
+	unsigned short tmp = 0;
 
 	if (get_user(tmp, &termio->c_iflag) < 0)
 		goto fault;

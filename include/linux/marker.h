@@ -85,8 +85,8 @@ extern void marker_update_probe_range(struct marker *begin,
 #else /* !CONFIG_MARKERS */
 #define __trace_mark(generic, name, call_private, format, args...) \
 		__mark_check_format(format, ## args)
-static inline void marker_update_probe_range(struct marker *begin,
-	struct marker *end)
+static inline void marker_update_probe_range(struct marker *begin __attribute__ ((unused)),
+                                             struct marker *end __attribute__ ((unused)))
 { }
 #endif /* CONFIG_MARKERS */
 
@@ -122,7 +122,7 @@ static inline void marker_update_probe_range(struct marker *begin,
 #define MARK_NOARGS " "
 
 /* To be used for string format validity checking with gcc */
-static inline void __printf(1, 2) ___mark_check_format(const char *fmt, ...)
+static inline void __printf(1, 2) ___mark_check_format(const char *fmt __attribute__ ((unused)), ...)
 {
 }
 
