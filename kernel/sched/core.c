@@ -88,6 +88,9 @@
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/sched.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+#include <linux/avm_profile.h>
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 void start_bandwidth_timer(struct hrtimer *period_timer, ktime_t period)
 {
@@ -1929,6 +1932,9 @@ static void finish_task_switch(struct rq *rq, struct task_struct *prev)
 	 * transition, resulting in a double drop.
 	 */
 	prev_state = prev->state;
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+	avm_simple_profiling_sched();
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 	vtime_task_switch(prev);
 	finish_arch_switch(prev);
 	perf_event_task_sched_in(prev, current);

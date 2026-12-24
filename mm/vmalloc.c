@@ -2676,6 +2676,7 @@ module_init(proc_vmalloc_init);
 
 void get_vmalloc_info(struct vmalloc_info *vmi)
 {
+	unsigned long flags __maybe_unused;
 	struct vmap_area *va;
 	unsigned long free_area_size;
 	unsigned long prev_end;
@@ -2685,6 +2686,9 @@ void get_vmalloc_info(struct vmalloc_info *vmi)
 
 	prev_end = VMALLOC_START;
 
+#if defined(CONFIG_AVM_ENHANCED)
+	local_irq_save(flags);
+#endif
 	rcu_read_lock();
 
 	if (list_empty(&vmap_area_list)) {
@@ -2720,6 +2724,73 @@ void get_vmalloc_info(struct vmalloc_info *vmi)
 
 out:
 	rcu_read_unlock();
-}
+#if defined(CONFIG_AVM_ENHANCED)
+	local_irq_restore(flags);
 #endif
+}
+#if defined(CONFIG_AVM_ENHANCED)
+/**
+ */
+unsigned int get_used_vmalloc_mem(void) {
+    struct vmalloc_info vmi;
+    get_vmalloc_info(&vmi);
+    return vmi.used;
+}
+/**
+ */
+static struct vmap_area *__is_addr_in_vmap_area(unsigned long addr) {
+	struct rb_node *n = vmap_area_root.rb_node;
 
+	while (n) {
+		struct vmap_area *va;
+		if(!virt_addr_valid(n)) {
+			return NULL;
+		}
+		va = rb_entry(n, struct vmap_area, rb_node);
+		if(!virt_addr_valid(va)) {
+			return NULL;
+		}
+		if((addr >= va->va_start) && (addr < va->va_end)) {
+			return va;
+		}
+		if (addr < va->va_start)
+			n = n->rb_left;
+		else if (addr > va->va_start)
+			n = n->rb_right;
+	}
+	return NULL;
+}
+/**
+ * get vmalloc-area-infos if addr in range 
+ * @return va_start (zero if not exist)
+ */
+unsigned long get_vmap_area(unsigned long addr, 
+							   unsigned long *caller,
+							   unsigned long *size, 
+							   unsigned long *vm_flags 
+							   ) {
+	unsigned long flags;
+	unsigned long _size = 0, _caller = 0, _va_start = 0, _vm_flags = 0;
+	struct vmap_area *va;
+
+	if(!spin_trylock_irqsave(&vmap_area_lock, flags)) {
+		return 0;
+	}
+	va = __is_addr_in_vmap_area(addr);
+	if(va && (va->flags & VM_VM_AREA)) {
+		if(virt_addr_valid(va->vm)) {
+			_caller	  = (unsigned long)va->vm->caller;
+			_vm_flags = va->vm->flags;
+		}
+		_va_start = va->va_start;
+		_size	  = va->va_end - va->va_start;
+	}
+	spin_unlock_irqrestore(&vmap_area_lock, flags);
+
+	if(caller)	   *caller  = _caller;
+	if(size)	   *size     = _size;
+	if(vm_flags)   *vm_flags = _vm_flags;
+	return _va_start;
+}
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+#endif/*--- #ifdef CONFIG_PROC_FS ---*/

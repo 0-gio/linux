@@ -56,6 +56,9 @@
 #include <asm/unwind.h>
 #include <asm/memblock.h>
 #include <asm/virt.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/mach_avm.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include "atags.h"
 
@@ -741,6 +744,17 @@ static void __init request_standard_resources(const struct machine_desc *mdesc)
 		if (kernel_data.start >= res->start &&
 		    kernel_data.end <= res->end)
 			request_resource(res, &kernel_data);
+#if defined(CONFIG_AVM_ENHANCED)
+            {
+            struct resource *pc55req;
+            pc55req = puma_alloc_c55_code(res->start, res->end);
+            if(pc55req) {
+                request_resource(res, pc55req);
+                /*--- reserved memory for all time: ---*/
+                reserve_bootmem(pc55req->start, pc55req->end - pc55req->start + 1, BOOTMEM_DEFAULT);
+            }
+            }
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	}
 
 	if (mdesc->video_start) {

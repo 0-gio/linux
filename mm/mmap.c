@@ -6,6 +6,11 @@
  * Address space accounting code	<alan@lxorguk.ukuu.org.uk>
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017 , Intel Corporation.
+ */
+
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/backing-dev.h>
@@ -1216,6 +1221,11 @@ unsigned long do_mmap_pgoff(struct file *file, unsigned long addr,
 {
 	struct mm_struct * mm = current->mm;
 	vm_flags_t vm_flags;
+
+#ifdef CONFIG_MLOCK_APPS
+	if (!(prot & PROT_WRITE) && capable(CAP_IPC_LOCK))
+		flags |= MAP_LOCKED;
+#endif
 
 	*populate = 0;
 
