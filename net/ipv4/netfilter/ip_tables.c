@@ -2053,6 +2053,15 @@ do_ipt_set_ctl(struct sock *sk, int cmd, void __user *user, unsigned int len)
 	case IPT_SO_SET_ADD_COUNTERS:
 		ret = do_add_counters(sock_net(sk), user, len, 0);
 		break;
+	/* add by wangwenhao for massurl 2011-10-25 */	
+	case IPT_SO_SET_ADD_URL:		
+		if (ipt_ctl_hook_url != NULL)		
+		{			
+			ret = ipt_ctl_hook_url(user, len);		
+			break;		
+		}		
+		/* fall through */
+	/* add end */
 
 	default:
 		duprintf("do_ipt_set_ctl:  unknown request %i\n", cmd);

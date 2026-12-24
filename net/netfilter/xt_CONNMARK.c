@@ -70,7 +70,25 @@ connmark_tg(struct sk_buff *skb, const struct xt_target_param *par)
 		break;
 	}
 
-	return XT_CONTINUE;
+	/* added by yangxv, 2021.3 */
+/*	return XT_CONTINUE; */
+	if (info->next == 1)
+	{
+		return NF_ACCEPT;
+	}
+	else if (info->next == 2)
+	{
+		return NF_DROP;
+	}
+	else if (info->next == 3)
+	{
+		return XT_RETURN;
+	}
+	else
+	{
+		return XT_CONTINUE;
+	}
+	/* end added */
 }
 
 static bool connmark_tg_check(const struct xt_tgchk_param *par)
