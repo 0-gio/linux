@@ -860,11 +860,11 @@ static inline int file_check_writeable(struct file *f)
 	return -EINVAL;
 }
 #else /* !CONFIG_DEBUG_WRITECOUNT */
-static inline void file_take_write(struct file *filp) {}
-static inline void file_release_write(struct file *filp) {}
-static inline void file_reset_write(struct file *filp) {}
-static inline void file_check_state(struct file *filp) {}
-static inline int file_check_writeable(struct file *filp)
+static inline void file_take_write(struct file *filp __maybe_unused) {}
+static inline void file_release_write(struct file *filp __maybe_unused) {}
+static inline void file_reset_write(struct file *filp __maybe_unused) {}
+static inline void file_check_state(struct file *filp __maybe_unused) {}
+static inline int file_check_writeable(struct file *filp __maybe_unused)
 {
 	return 0;
 }
@@ -2023,6 +2023,7 @@ extern struct file * dentry_open(const struct path *, int, const struct cred *);
 extern int filp_close(struct file *, fl_owner_t id);
 
 extern struct filename *getname(const char __user *);
+int check_acl(struct inode *, int);
 
 enum {
 	FILE_CREATED = 1,
@@ -2303,11 +2304,11 @@ static inline void i_readcount_inc(struct inode *inode)
 	atomic_inc(&inode->i_readcount);
 }
 #else
-static inline void i_readcount_dec(struct inode *inode)
+static inline void i_readcount_dec(struct inode *inode __maybe_unused)
 {
 	return;
 }
-static inline void i_readcount_inc(struct inode *inode)
+static inline void i_readcount_inc(struct inode *inode __maybe_unused)
 {
 	return;
 }
@@ -2357,7 +2358,7 @@ extern int insert_inode_locked(struct inode *);
 #ifdef CONFIG_DEBUG_LOCK_ALLOC
 extern void lockdep_annotate_inode_mutex_key(struct inode *inode);
 #else
-static inline void lockdep_annotate_inode_mutex_key(struct inode *inode) { };
+static inline void lockdep_annotate_inode_mutex_key(struct inode *inode __maybe_unused) { };
 #endif
 extern void unlock_new_inode(struct inode *);
 extern unsigned int get_next_ino(void);
@@ -2452,7 +2453,7 @@ extern ssize_t xip_file_write(struct file *filp, const char __user *buf,
 			      size_t len, loff_t *ppos);
 extern int xip_truncate_page(struct address_space *mapping, loff_t from);
 #else
-static inline int xip_truncate_page(struct address_space *mapping, loff_t from)
+static inline int xip_truncate_page(struct address_space *mapping __maybe_unused, loff_t from __maybe_unused)
 {
 	return 0;
 }
@@ -2596,6 +2597,7 @@ extern int inode_change_ok(const struct inode *, struct iattr *);
 extern int inode_newsize_ok(const struct inode *, loff_t offset);
 extern void setattr_copy(struct inode *inode, const struct iattr *attr);
 
+extern int update_time(struct inode *, struct timespec *, int);
 extern int file_update_time(struct file *file);
 
 extern int generic_show_options(struct seq_file *m, struct dentry *root);
@@ -2669,7 +2671,7 @@ static const struct file_operations __fops = {				\
 };
 
 static inline __printf(1, 2)
-void __simple_attr_check_format(const char *fmt, ...)
+void __simple_attr_check_format(const char *fmt __maybe_unused, ...)
 {
 	/* don't do anything, just let the compiler check the arguments; */
 }

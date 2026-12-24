@@ -232,8 +232,8 @@ extern void rcu_user_exit(void);
 #else
 static inline void rcu_user_enter(void) { }
 static inline void rcu_user_exit(void) { }
-static inline void rcu_user_hooks_switch(struct task_struct *prev,
-					 struct task_struct *next) { }
+static inline void rcu_user_hooks_switch(struct task_struct *prev __maybe_unused,
+					 struct task_struct *next __maybe_unused) { }
 #endif /* CONFIG_RCU_USER_QS */
 
 /**
@@ -288,11 +288,11 @@ void wait_rcu_gp(call_rcu_func_t crf);
 extern void init_rcu_head_on_stack(struct rcu_head *head);
 extern void destroy_rcu_head_on_stack(struct rcu_head *head);
 #else /* !CONFIG_DEBUG_OBJECTS_RCU_HEAD */
-static inline void init_rcu_head_on_stack(struct rcu_head *head)
+static inline void init_rcu_head_on_stack(struct rcu_head *head __maybe_unused)
 {
 }
 
-static inline void destroy_rcu_head_on_stack(struct rcu_head *head)
+static inline void destroy_rcu_head_on_stack(struct rcu_head *head __maybe_unused)
 {
 }
 #endif	/* #else !CONFIG_DEBUG_OBJECTS_RCU_HEAD */
@@ -1007,7 +1007,7 @@ static inline notrace void rcu_read_unlock_sched_notrace(void)
 #ifdef CONFIG_RCU_NOCB_CPU
 extern bool rcu_is_nocb_cpu(int cpu);
 #else
-static inline bool rcu_is_nocb_cpu(int cpu) { return false; }
+static inline bool rcu_is_nocb_cpu(int cpu __maybe_unused) { return false; }
 #endif /* #else #ifdef CONFIG_RCU_NOCB_CPU */
 
 

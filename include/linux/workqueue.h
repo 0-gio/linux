@@ -196,9 +196,9 @@ static inline unsigned int work_static(struct work_struct *work)
 	return *work_data_bits(work) & WORK_STRUCT_STATIC;
 }
 #else
-static inline void __init_work(struct work_struct *work, int onstack) { }
-static inline void destroy_work_on_stack(struct work_struct *work) { }
-static inline unsigned int work_static(struct work_struct *work) { return 0; }
+static inline void __init_work(struct work_struct *work __maybe_unused, int onstack __maybe_unused) { }
+static inline void destroy_work_on_stack(struct work_struct *work __maybe_unused) { }
+static inline unsigned int work_static(struct work_struct *work __maybe_unused) { return 0; }
 #endif
 
 /*
@@ -633,7 +633,7 @@ static inline bool __deprecated flush_delayed_work_sync(struct delayed_work *dwo
 }
 
 #ifndef CONFIG_SMP
-static inline long work_on_cpu(int cpu, long (*fn)(void *), void *arg)
+static inline long work_on_cpu(int cpu __maybe_unused, long (*fn)(void *), void *arg)
 {
 	return fn(arg);
 }

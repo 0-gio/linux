@@ -5,6 +5,11 @@
  */
 
 /*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
+/*
  * This function is used through-out the kernel (including mm and fs)
  * to indicate a major problem.
  */
@@ -23,6 +28,10 @@
 #include <linux/sysrq.h>
 #include <linux/init.h>
 #include <linux/nmi.h>
+
+#ifdef CONFIG_AVM_DEBUG
+#include <linux/console.h>
+#endif
 
 #define PANIC_TIMER_STEP 100
 #define PANIC_BLINK_SPD 18
@@ -66,11 +75,16 @@ void __weak panic_smp_self_stop(void)
  *
  *	This function never returns.
  */
+#ifdef CONFIG_FULL_PANIC
 void panic(const char *fmt, ...)
 {
-	static DEFINE_SPINLOCK(panic_lock);
 	static char buf[1024];
 	va_list args;
+#else
+void tiny_panic(int a, ...)
+{
+#endif
+	static DEFINE_SPINLOCK(panic_lock);
 	long i, i_next = 0;
 	int state = 0;
 
@@ -97,10 +111,16 @@ void panic(const char *fmt, ...)
 
 	console_verbose();
 	bust_spinlocks(1);
+
+#ifdef CONFIG_FULL_PANIC
 	va_start(args, fmt);
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	va_end(args);
 	printk(KERN_EMERG "Kernel panic - not syncing: %s\n",buf);
+#else
+	printk(KERN_EMERG "Kernel panic - not syncing\n");
+#endif
+
 #ifdef CONFIG_DEBUG_BUGVERBOSE
 	/*
 	 * Avoid nested stack-dumping if a panic occurs during oops processing
@@ -109,6 +129,7 @@ void panic(const char *fmt, ...)
 		dump_stack();
 #endif
 
+#ifndef CONFIG_AVM_DEBUG
 	/*
 	 * If we have crashed and we have a crash kernel loaded let it handle
 	 * everything else.
@@ -127,11 +148,48 @@ void panic(const char *fmt, ...)
 	 * Run any panic handlers, including those that might need to
 	 * add information to the kmsg dump output.
 	 */
+#ifdef CONFIG_FULL_PANIC
 	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
+#else
+	atomic_notifier_call_chain(&panic_notifier_list, 0, "");
+#endif
 
 	kmsg_dump(KMSG_DUMP_PANIC);
 
 	bust_spinlocks(0);
+
+#else 
+    /*--- der notifier will auch noch was dumpen! ---*/
+	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
+	kmsg_dump(KMSG_DUMP_PANIC);
+
+	/*
+	 * Note smp_send_stop is the usual smp shutdown function, which
+	 * unfortunately means it may not be hardened to work in a panic
+	 * situation.
+	 */
+	smp_send_stop();
+
+	/*
+	 * If we have crashed and we have a crash kernel loaded let it handle
+	 * everything else.
+	 * Do we want to call this before we try to display a message?
+	 */
+	crash_kexec(NULL);
+
+	bust_spinlocks(0);
+
+	/*
+	 * We may have ended up stopping the CPU holding the lock (in
+	 * smp_send_stop()) while still having some valuable data in the console
+	 * buffer.  Try to acquire the lock then release it regardless of the
+	 * result.  The release will also print the buffers out.  Locks debug
+	 * should be disabled to avoid reporting bad unlock balance when
+	 * panic() is not being callled from OOPS.
+	 */
+	debug_locks_off();
+	console_flush_on_panic();
+#endif /*--- #ifndef defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	if (!panic_blink)
 		panic_blink = no_blink;
@@ -187,8 +245,11 @@ void panic(const char *fmt, ...)
 	}
 }
 
+#ifdef CONFIG_FULL_PANIC
 EXPORT_SYMBOL(panic);
-
+#else
+EXPORT_SYMBOL(tiny_panic);
+#endif
 
 struct tnt {
 	u8	bit;

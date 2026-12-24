@@ -40,7 +40,7 @@ extern int pinctrl_bind_pins(struct device *dev);
 
 /* Stubs if we're not using pinctrl */
 
-static inline int pinctrl_bind_pins(struct device *dev)
+static inline int pinctrl_bind_pins(struct device *dev __maybe_unused)
 {
 	return 0;
 }

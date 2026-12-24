@@ -1,3 +1,8 @@
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #ifndef _LINUX_KERNEL_H
 #define _LINUX_KERNEL_H
 
@@ -163,8 +168,8 @@ extern int _cond_resched(void);
 # define might_sleep() \
 	do { __might_sleep(__FILE__, __LINE__, 0); might_resched(); } while (0)
 #else
-  static inline void __might_sleep(const char *file, int line,
-				   int preempt_offset) { }
+  static inline void __might_sleep(const char *file __maybe_unused, int line __maybe_unused,
+				   int preempt_offset __maybe_unused) { }
 # define might_sleep() do { might_resched(); } while (0)
 #endif
 
@@ -201,9 +206,15 @@ static inline void might_fault(void) { }
 
 extern struct atomic_notifier_head panic_notifier_list;
 extern long (*panic_blink)(int state);
+#ifdef CONFIG_FULL_PANIC
 __printf(1, 2)
 void panic(const char *fmt, ...)
 	__noreturn __cold;
+#else
+#define panic(fmt, ...) tiny_panic(0, ## __VA_ARGS__)
+void tiny_panic(int a, ...)
+	__noreturn;
+#endif
 extern void oops_enter(void);
 extern void oops_exit(void);
 void print_oops_end_marker(void);
@@ -504,7 +515,7 @@ extern void tracing_stop(void);
 extern void ftrace_off_permanent(void);
 
 static inline __printf(1, 2)
-void ____trace_printk_check_format(const char *fmt, ...)
+void ____trace_printk_check_format(const char *fmt __maybe_unused, ...)
 {
 }
 #define __trace_printk_check_format(fmt, args...)			\
@@ -640,7 +651,7 @@ extern void ftrace_dump(enum ftrace_dump_mode oops_dump_mode);
 static inline void tracing_start(void) { }
 static inline void tracing_stop(void) { }
 static inline void ftrace_off_permanent(void) { }
-static inline void trace_dump_stack(int skip) { }
+static inline void trace_dump_stack(int skip __maybe_unused) { }
 
 static inline void tracing_on(void) { }
 static inline void tracing_off(void) { }
@@ -649,16 +660,16 @@ static inline void tracing_snapshot(void) { }
 static inline void tracing_snapshot_alloc(void) { }
 
 static inline __printf(1, 2)
-int trace_printk(const char *fmt, ...)
+int trace_printk(const char *fmt __maybe_unused, ...)
 {
 	return 0;
 }
 static inline int
-ftrace_vprintk(const char *fmt, va_list ap)
+ftrace_vprintk(const char *fmt __maybe_unused, va_list ap __maybe_unused)
 {
 	return 0;
 }
-static inline void ftrace_dump(enum ftrace_dump_mode oops_dump_mode) { }
+static inline void ftrace_dump(enum ftrace_dump_mode oops_dump_mode __maybe_unused) { }
 #endif /* CONFIG_TRACING */
 
 /*

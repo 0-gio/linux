@@ -6,6 +6,10 @@
 #include <linux/kern_levels.h>
 #include <linux/linkage.h>
 
+#if defined(CONFIG_AVM_KERNEL)
+#include <linux/avm_printk.h>
+#endif
+
 extern const char linux_banner[];
 extern const char linux_proc_banner[];
 
@@ -92,7 +96,7 @@ struct va_format {
  * gcc's format and side-effect checking.
  */
 static inline __printf(1, 2)
-int no_printk(const char *fmt, ...)
+int no_printk(const char *fmt __maybe_unused, ...)
 {
 	return 0;
 }
@@ -103,7 +107,7 @@ void early_printk(const char *fmt, ...);
 void early_vprintk(const char *fmt, va_list ap);
 #else
 static inline __printf(1, 2) __cold
-void early_printk(const char *s, ...) { }
+void early_printk(const char *s __maybe_unused, ...) { }
 #endif
 
 #ifdef CONFIG_PRINTK
@@ -114,6 +118,14 @@ int vprintk_emit(int facility, int level,
 
 asmlinkage __printf(1, 0)
 int vprintk(const char *fmt, va_list args);
+
+#ifdef CONFIG_AVM_ENHANCED
+asmlinkage __printf(1, 2) __cold
+int printk_linux(const char *fmt, ...);
+
+extern void vprintk_restore(void); /* depreciated: use printk_avm_console_bend() instead */
+extern int printk_avm_console_bend(unsigned int activate);
+#endif
 
 asmlinkage __printf(5, 6) __cold
 asmlinkage int printk_emit(int facility, int level,
@@ -151,26 +163,39 @@ void dump_stack_print_info(const char *log_lvl);
 void show_regs_print_info(const char *log_lvl);
 #else
 static inline __printf(1, 0)
-int vprintk(const char *s, va_list args)
+int vprintk(const char *s __maybe_unused, va_list args __maybe_unused)
 {
 	return 0;
 }
 static inline __printf(1, 2) __cold
-int printk(const char *s, ...)
+int printk(const char *s __maybe_unused, ...)
 {
 	return 0;
 }
 static inline __printf(1, 2) __cold
-int printk_sched(const char *s, ...)
+int printk_deferred(const char *s __maybe_unused, ...)
 {
 	return 0;
 }
+
+#ifdef CONFIG_AVM_ENHANCED
+static inline __printf(1, 2) __cold
+int printk_linux(const char *fmt __maybe_unused, ...)
+{
+	return 0;
+}
+static inline int printk_avm_console_bend(unsigned int activate __maybe_unused) {
+	return 0;
+}
+#endif
+
 static inline int printk_ratelimit(void)
 {
 	return 0;
 }
-static inline bool printk_timed_ratelimit(unsigned long *caller_jiffies,
-					  unsigned int interval_msec)
+static inline bool printk_timed_ratelimit(
+			  unsigned long *caller_jiffies __maybe_unused,
+			  unsigned int interval_msec __maybe_unused)
 {
 	return false;
 }
@@ -183,19 +208,20 @@ static inline void log_buf_kexec_setup(void)
 {
 }
 
-static inline void setup_log_buf(int early)
+static inline void setup_log_buf(int early __maybe_unused)
 {
 }
 
-static inline void dump_stack_set_arch_desc(const char *fmt, ...)
+static inline void dump_stack_set_arch_desc(const char *fmt __maybe_unused,
+					    ...)
 {
 }
 
-static inline void dump_stack_print_info(const char *log_lvl)
+static inline void dump_stack_print_info(const char *log_lvl __maybe_unused)
 {
 }
 
-static inline void show_regs_print_info(const char *log_lvl)
+static inline void show_regs_print_info(const char *log_lvl __maybe_unused)
 {
 }
 #endif
@@ -373,13 +399,20 @@ extern void print_hex_dump_bytes(const char *prefix_str, int prefix_type,
 				 const void *buf, size_t len);
 #endif /* defined(CONFIG_DYNAMIC_DEBUG) */
 #else
-static inline void print_hex_dump(const char *level, const char *prefix_str,
-				  int prefix_type, int rowsize, int groupsize,
-				  const void *buf, size_t len, bool ascii)
+static inline void print_hex_dump(const char *level __maybe_unused,
+				  const char *prefix_str __maybe_unused,
+				  int prefix_type __maybe_unused,
+				  int rowsize __maybe_unused,
+				  int groupsize __maybe_unused,
+				  const void *buf __maybe_unused,
+				  size_t len __maybe_unused,
+				  bool ascii __maybe_unused)
 {
 }
-static inline void print_hex_dump_bytes(const char *prefix_str, int prefix_type,
-					const void *buf, size_t len)
+static inline void print_hex_dump_bytes(const char *prefix_str __maybe_unused,
+					int prefix_type __maybe_unused,
+					const void *buf __maybe_unused,
+					size_t len __maybe_unused)
 {
 }
 

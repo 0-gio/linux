@@ -172,26 +172,26 @@ static inline int __TestClearPage##uname(struct page *page)		\
 	__SETPAGEFLAG(uname, lname)  __CLEARPAGEFLAG(uname, lname)
 
 #define PAGEFLAG_FALSE(uname) 						\
-static inline int Page##uname(const struct page *page)			\
+static inline int Page##uname(const struct page *page __maybe_unused)			\
 			{ return 0; }
 
 #define TESTSCFLAG(uname, lname)					\
 	TESTSETFLAG(uname, lname) TESTCLEARFLAG(uname, lname)
 
 #define SETPAGEFLAG_NOOP(uname)						\
-static inline void SetPage##uname(struct page *page) {  }
+static inline void SetPage##uname(struct page *page __maybe_unused) {  }
 
 #define CLEARPAGEFLAG_NOOP(uname)					\
-static inline void ClearPage##uname(struct page *page) {  }
+static inline void ClearPage##uname(struct page *page __maybe_unused) {  }
 
 #define __CLEARPAGEFLAG_NOOP(uname)					\
-static inline void __ClearPage##uname(struct page *page) {  }
+static inline void __ClearPage##uname(struct page *page __maybe_unused) {  }
 
 #define TESTCLEARFLAG_FALSE(uname)					\
-static inline int TestClearPage##uname(struct page *page) { return 0; }
+static inline int TestClearPage##uname(struct page *page __maybe_unused) { return 0; }
 
 #define __TESTCLEARFLAG_FALSE(uname)					\
-static inline int __TestClearPage##uname(struct page *page) { return 0; }
+static inline int __TestClearPage##uname(struct page *page __maybe_unused) { return 0; }
 
 struct page;	/* forward declaration */
 
@@ -436,17 +436,17 @@ static inline int PageTransTail(struct page *page)
 
 #else
 
-static inline int PageTransHuge(struct page *page)
+static inline int PageTransHuge(struct page *page __maybe_unused)
 {
 	return 0;
 }
 
-static inline int PageTransCompound(struct page *page)
+static inline int PageTransCompound(struct page *page __maybe_unused)
 {
 	return 0;
 }
 
-static inline int PageTransTail(struct page *page)
+static inline int PageTransTail(struct page *page __maybe_unused)
 {
 	return 0;
 }

@@ -152,3 +152,8 @@ obj-$(CONFIG_VME_BUS)		+= vme/
 obj-$(CONFIG_IPACK_BUS)		+= ipack/
 obj-$(CONFIG_NTB)		+= ntb/
 obj-$(CONFIG_FMC)		+= fmc/
+obj-$(CONFIG_MRPC)		+= mrpc/
+
+# AVM extensions
+obj-$(CONFIG_AVM_PROM_ENVIRONMENT) += avm-prom/
+obj-$(CONFIG_AVM_HW_CONFIG)	+= avm-hw-config/
