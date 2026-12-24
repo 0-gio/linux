@@ -2915,7 +2915,29 @@ bad:
 }
 #else
 #define kfree_debugcheck(x) do { } while(0)
+
+#ifdef CONFIG_DEBUG_SLAB_DOUBLE_FREE
+static void *cache_free_debugcheck(struct kmem_cache *cachep, void *objp,
+				   void *caller)
+{
+	struct page *page;
+	unsigned int objnr;
+	struct slab *slabp;
+
+	BUG_ON(virt_to_cache(objp) != cachep);
+	page = virt_to_head_page(objp);
+	slabp = page_get_slab(page);
+
+	objnr = obj_to_index(cachep, slabp, objp);
+
+	if (slab_bufctl(slabp)[objnr] != BUFCTL_ACTIVE)
+		slab_error(cachep, "double free detected");
+	slab_bufctl(slabp)[objnr] = BUFCTL_FREE;
+	return objp;
+}
+#else
 #define cache_free_debugcheck(x,objp,z) (objp)
+#endif
 #define check_slabp(x,y) do { } while(0)
 #endif
 
@@ -3075,7 +3097,23 @@ static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
 	return objp;
 }
 #else
+#ifdef CONFIG_DEBUG_SLAB_DOUBLE_FREE
+static void *cache_alloc_debugcheck_after(struct kmem_cache *cachep,
+				gfp_t flags, void *objp, void *caller)
+{
+	struct slab *slabp;
+	unsigned objnr;
+
+	if (!objp)
+		return objp;
+	slabp = page_get_slab(virt_to_head_page(objp));
+	objnr = (unsigned)(objp - slabp->s_mem) / cachep->buffer_size;
+	slab_bufctl(slabp)[objnr] = BUFCTL_ACTIVE;
+	return objp;
+}
+#else
 #define cache_alloc_debugcheck_after(a,b,objp,d) (objp)
+#endif
 #endif
 
 static bool slab_should_failslab(struct kmem_cache *cachep, gfp_t flags)
@@ -4065,7 +4103,7 @@ static void cache_reap(struct work_struct *w)
 		if (l3->free_touched)
 			l3->free_touched = 0;
 		else {
-			int freed;
+			int freed __maybe_unused__;
 
 			freed = drain_freelist(searchp, l3, (l3->free_limit +
 				5 * searchp->num - 1) / (5 * searchp->num));
