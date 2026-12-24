@@ -1,4 +1,9 @@
 #
+# Includes Intel Corporation's changes/modifications dated: 2017.
+# Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+#
+
+#
 # Architectures that offer an FUNCTION_TRACER implementation should
 #  select HAVE_FUNCTION_TRACER:
 #
@@ -424,6 +429,7 @@ config UPROBE_EVENT
 	bool "Enable uprobes-based dynamic events"
 	depends on ARCH_SUPPORTS_UPROBES
 	depends on MMU
+	depends on PERF_EVENTS
 	select UPROBES
 	select PROBE_EVENTS
 	select TRACING
@@ -572,6 +578,14 @@ config RING_BUFFER_STARTUP_TEST
 	 other similar details.
 
 	 If unsure, say N
+
+config TRACE_FSNOTIFY_EVENTS
+	bool "Trace fsnotify events"
+	depends on FSNOTIFY
+	select GENERIC_TRACER
+	default n
+	help
+	  Enable tracing fsnotify events
 
 endif # FTRACE
 
