@@ -33,7 +33,7 @@
 #elif defined(CONFIG_SMP)
 #define LOG_BUF_LEN	(32768)
 #else	
-#define LOG_BUF_LEN	(16384)			/* This must be a power of two */
+#define LOG_BUF_LEN	(1024)			/* This must be a power of two */
 #endif
 
 #define LOG_BUF_MASK	(LOG_BUF_LEN-1)
@@ -95,7 +95,11 @@ static int console_may_schedule;
 /*
  *	Setup a list of consoles. Called from init/main.c
  */
+#if defined(CONFIG_MIPS_AVALANCHE_SOC)
+int __init console_setup(char *str)
+#else
 static int __init console_setup(char *str)
+#endif /* CONFIG_MIPS_AVALANCHE_SOC */
 {
 	struct console_cmdline *c;
 	char name[sizeof(c->name)];
@@ -400,7 +404,11 @@ static void emit_log_char(char c)
  * then changes console_loglevel may break. This is because console_loglevel
  * is inspected when the actual printing occurs.
  */
+#if defined(CONFIG_NO_PRINTK)
+asmlinkage int __printk(const char *fmt, ...)
+#else /*--- #if defined(CONFIG_NO_PRINTK) ---*/
 asmlinkage int printk(const char *fmt, ...)
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_NO_PRINTK) ---*/
 {
 	va_list args;
 	unsigned long flags;
@@ -469,7 +477,12 @@ asmlinkage int printk(const char *fmt, ...)
 out:
 	return printed_len;
 }
+
+#if defined(CONFIG_NO_PRINTK)
+EXPORT_SYMBOL(__printk);
+#else /*--- #if defined(CONFIG_NO_PRINTK) ---*/
 EXPORT_SYMBOL(printk);
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_NO_PRINTK) ---*/
 
 /**
  * acquire_console_sem - lock the console system for exclusive use.
@@ -591,16 +604,19 @@ void register_console(struct console * console)
 	 *	the command line.
 	 */
 	for(i = 0; i < MAX_CMDLINECONSOLES && console_cmdline[i].name[0]; i++) {
-		if (strcmp(console_cmdline[i].name, console->name) != 0)
+		if (strcmp(console_cmdline[i].name, console->name) != 0) {
 			continue;
+        }
 		if (console->index >= 0 &&
-		    console->index != console_cmdline[i].index)
+		    console->index != console_cmdline[i].index) {
 			continue;
+        }
 		if (console->index < 0)
 			console->index = console_cmdline[i].index;
 		if (console->setup &&
-		    console->setup(console, console_cmdline[i].options) != 0)
+		    console->setup(console, console_cmdline[i].options) != 0) {
 			break;
+        }
 		console->flags |= CON_ENABLED;
 		console->index = console_cmdline[i].index;
 		if (i == preferred_console)
@@ -608,8 +624,9 @@ void register_console(struct console * console)
 		break;
 	}
 
-	if (!(console->flags & CON_ENABLED))
+	if (!(console->flags & CON_ENABLED)) {
 		return;
+    }
 
 	/*
 	 *	Put this console in the list - keep the

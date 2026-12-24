@@ -43,7 +43,13 @@ dep_tristate 'Journalling Flash File System v2 (JFFS2) support' CONFIG_JFFS2_FS 
 if [ "$CONFIG_JFFS2_FS" = "y" -o "$CONFIG_JFFS2_FS" = "m" ] ; then
    int 'JFFS2 debugging verbosity (0 = quiet, 2 = noisy)' CONFIG_JFFS2_FS_DEBUG 0
 fi
+
 tristate 'Compressed ROM file system support' CONFIG_CRAMFS
+tristate 'Squashed file system support' CONFIG_SQUASHFS
+if [ "$CONFIG_SQUASHFS" = "y" -o "$CONFIG_SQUASHFS" = "m" ] ; then
+    hex 'SQUASHFS Max Block Size (default=0x10000, min 0x2000)' CONFIG_SQUASHFS_MAX_BLOCK_SIZE 0x10000
+fi
+
 bool 'Virtual memory file system support (former shm fs)' CONFIG_TMPFS
 tristate 'Simple RAM-based file system support' CONFIG_RAMFS
 
@@ -125,7 +131,7 @@ if [ "$CONFIG_NET" = "y" ]; then
    fi
    if [ "$CONFIG_IPX" != "n" -o "$CONFIG_INET" != "n" ]; then
       tristate 'NCP file system support (to mount NetWare volumes)' CONFIG_NCP_FS
-      source fs/ncpfs/Config.in
+      source ./fs/ncpfs/Config.in
    else
       # for fs/nls/Config.in
       define_bool CONFIG_NCPFS_NLS n
@@ -146,10 +152,10 @@ if [ "$CONFIG_ZISOFS" = "y" ]; then
 else
    define_tristate CONFIG_ZISOFS_FS n
 fi
-if [ "$CONFIG_CRAMFS" = "y" -o "$CONFIG_ZISOFS_FS" = "y" ]; then
+if [ "$CONFIG_CRAMFS" = "y" -o "$CONFIG_ZISOFS_FS" = "y" -o "$CONFIG_SQUASHFS" = "y" ]; then
    define_tristate CONFIG_ZLIB_FS_INFLATE y
 else
-  if [ "$CONFIG_CRAMFS" = "m" -o "$CONFIG_ZISOFS_FS" = "m" ]; then
+  if [ "$CONFIG_CRAMFS" = "m" -o "$CONFIG_ZISOFS_FS" = "m" -o "$CONFIG_SQUASHFS" = "m" ]; then
      define_tristate CONFIG_ZLIB_FS_INFLATE m
   else
      define_tristate CONFIG_ZLIB_FS_INFLATE n
@@ -158,7 +164,7 @@ fi
 
 mainmenu_option next_comment
 comment 'Partition Types'
-source fs/partitions/Config.in
+source ./fs/partitions/Config.in
 endmenu
-source fs/nls/Config.in
+source ./fs/nls/Config.in
 endmenu
