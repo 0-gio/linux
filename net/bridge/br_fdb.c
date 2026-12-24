@@ -37,6 +37,24 @@ static void fdb_notify(struct net_bridge *br,
 
 static u32 fdb_salt __read_mostly;
 
+ATOMIC_NOTIFIER_HEAD(br_fdb_notifier_list);
+
+void br_fdb_register_notify(struct notifier_block *nb)
+{
+	atomic_notifier_chain_register(&br_fdb_notifier_list, nb);
+}
+EXPORT_SYMBOL_GPL(br_fdb_register_notify);
+
+void br_fdb_unregister_notify(struct notifier_block *nb)
+{
+	atomic_notifier_chain_unregister(&br_fdb_notifier_list, nb);
+}
+EXPORT_SYMBOL_GPL(br_fdb_unregister_notify);
+
+/* Hook for external compat port check */
+br_ports_compatible_hook_t __rcu *br_ports_compatible_hook __read_mostly;
+EXPORT_SYMBOL_GPL(br_ports_compatible_hook);
+
 int __init br_fdb_init(void)
 {
 	br_fdb_cache = kmem_cache_create("bridge_fdb_cache",
@@ -54,7 +72,6 @@ void br_fdb_fini(void)
 {
 	kmem_cache_destroy(br_fdb_cache);
 }
-
 
 /* if topology_changing then use forward_delay (default 15 sec)
  * otherwise keep longer (default 5 minutes)
@@ -218,12 +235,27 @@ out:
 	spin_unlock_bh(&br->hash_lock);
 }
 
+ATOMIC_NOTIFIER_HEAD(br_fdb_update_notifier_list);
+
+void br_fdb_update_register_notify(struct notifier_block *nb)
+{
+	atomic_notifier_chain_register(&br_fdb_update_notifier_list, nb);
+}
+EXPORT_SYMBOL_GPL(br_fdb_update_register_notify);
+
+void br_fdb_update_unregister_notify(struct notifier_block *nb)
+{
+	atomic_notifier_chain_unregister(&br_fdb_update_notifier_list, nb);
+}
+EXPORT_SYMBOL_GPL(br_fdb_update_unregister_notify);
+
 void br_fdb_cleanup(unsigned long _data)
 {
 	struct net_bridge *br = (struct net_bridge *)_data;
 	unsigned long delay = hold_time(br);
 	unsigned long next_timer = jiffies + br->ageing_time;
 	int i;
+	u8 mac_addr[6];
 
 	spin_lock(&br->hash_lock);
 	for (i = 0; i < BR_HASH_SIZE; i++) {
@@ -235,9 +267,13 @@ void br_fdb_cleanup(unsigned long _data)
 			if (f->is_static)
 				continue;
 			this_timer = f->updated + delay;
-			if (time_before_eq(this_timer, jiffies))
+			if (time_before_eq(this_timer, jiffies)) {
+				ether_addr_copy(mac_addr, f->addr.addr);
 				fdb_delete(br, f);
-			else if (time_before(this_timer, next_timer))
+				atomic_notifier_call_chain(
+					&br_fdb_update_notifier_list, 0,
+					(void *)mac_addr);
+			} else if (time_before(this_timer, next_timer))
 				next_timer = this_timer;
 		}
 	}
@@ -313,6 +349,7 @@ struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 
 	return NULL;
 }
+EXPORT_SYMBOL_GPL(__br_fdb_get);
 
 #if IS_ENABLED(CONFIG_ATM_LANE)
 /* Interface used by ATM LANE hook to test
@@ -434,6 +471,9 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 		fdb->is_static = 0;
 		fdb->added_by_user = 0;
 		fdb->updated = fdb->used = jiffies;
+#ifdef CONFIG_BRIDGE_DELIVER_CONTROL
+		fdb->ip = 0;
+#endif	/* CONFIG_BRIDGE_DELIVER_CONTROL */
 		hlist_add_head_rcu(&fdb->hlist, head);
 	}
 	return fdb;
@@ -487,6 +527,8 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 {
 	struct hlist_head *head = &br->hash[br_mac_hash(addr, vid)];
 	struct net_bridge_fdb_entry *fdb;
+	bool fdb_modified = false;
+	bool fdb_compat = false;
 
 	/* some users want to always flood. */
 	if (hold_time(br) == 0)
@@ -500,17 +542,29 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 	fdb = fdb_find_rcu(head, addr, vid);
 	if (likely(fdb)) {
 		/* attempt to update an entry for a local interface */
-		if (unlikely(fdb->is_local)) {
+		if (unlikely(fdb->is_local)) {           
 			if (net_ratelimit())
 				br_warn(br, "received packet on %s with "
 					"own address as source address\n",
-					source->dev->name);
+					source->dev->name);            
 		} else {
-			/* fastpath: update of existing entry */
-			fdb->dst = source;
-			fdb->updated = jiffies;
-			if (unlikely(added_by_user))
-				fdb->added_by_user = 1;
+            /* fastpath: update of existing entry */
+            if (unlikely(source != fdb->dst)) {
+                br_ports_compatible_hook_t *ports_compatible_hook;
+                ports_compatible_hook = rcu_dereference(br_ports_compatible_hook);
+                if (ports_compatible_hook && ports_compatible_hook(source, fdb->dst))
+                    fdb_compat = true;
+                fdb->dst = source;
+                fdb_modified = true;
+                atomic_notifier_call_chain(
+                    &br_fdb_update_notifier_list,
+                    0, (void *)addr);
+            }
+            fdb->updated = jiffies;
+            if (unlikely(added_by_user))
+                fdb->added_by_user = 1;
+            if (unlikely(fdb_modified && !fdb_compat))
+                fdb_notify(br, fdb, RTM_NEWNEIGH);
 		}
 	} else {
 		spin_lock(&br->hash_lock);
@@ -528,6 +582,42 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		spin_unlock(&br->hash_lock);
 	}
 }
+
+/* Refresh FDB entries for bridge packets being forwarded by offload engines */
+void br_refresh_fdb_entry(struct net_device *dev, const char *addr)
+{
+	struct net_bridge_port *p = br_port_get_rcu(dev);
+
+	if (!p || p->state == BR_STATE_DISABLED)
+		return;
+
+	if (!is_valid_ether_addr(addr)) {
+		pr_info("bridge: Attempt to refresh with invalid ether address %pM\n", addr);
+		return;
+	}
+
+	rcu_read_lock();
+	br_fdb_update(p->br, p, addr, 0, true);
+	rcu_read_unlock();
+}
+EXPORT_SYMBOL_GPL(br_refresh_fdb_entry);
+
+/* Look up the MAC address in the device's bridge fdb table */
+bool br_fdb_has_entry(struct net_device *dev, const char *addr, __u16 vid)
+{
+	struct net_bridge_port *p = br_port_get_rcu(dev);
+	struct net_bridge_fdb_entry *fdb;
+
+	if (!p || p->state == BR_STATE_DISABLED)
+		return false;
+
+	rcu_read_lock();
+	fdb = fdb_find_rcu(&p->br->hash[br_mac_hash(addr, vid)], addr, vid);
+	rcu_read_unlock();
+
+	return (fdb != NULL);
+}
+EXPORT_SYMBOL_GPL(br_fdb_has_entry);
 
 static int fdb_to_nud(const struct net_bridge_fdb_entry *fdb)
 {
@@ -597,6 +687,31 @@ static void fdb_notify(struct net_bridge *br,
 	struct sk_buff *skb;
 	int err = -ENOBUFS;
 
+	if (type == RTM_UPDATENEIGH)
+	{
+		if (fdb->dst)
+			__br_notify(RTNLGRP_NEIGH, type, fdb);
+		return;
+            
+	}
+    
+	if (fdb->dst) {
+		int event;
+		struct br_fdb_event fdb_event;
+
+		if (type == RTM_NEWNEIGH)
+			event = BR_FDB_EVENT_ADD;
+		else
+			event = BR_FDB_EVENT_DEL;
+
+		fdb_event.dev = fdb->dst->dev;
+		ether_addr_copy(fdb_event.addr, fdb->addr.addr);
+		fdb_event.is_local = fdb->is_local;
+		atomic_notifier_call_chain(&br_fdb_notifier_list,
+					   event,
+					   (void *)&fdb_event);
+	}
+
 	skb = nlmsg_new(fdb_nlmsg_size(), GFP_ATOMIC);
 	if (skb == NULL)
 		goto errout;
@@ -608,6 +723,7 @@ static void fdb_notify(struct net_bridge *br,
 		kfree_skb(skb);
 		goto errout;
 	}
+	__br_notify(RTNLGRP_NEIGH, type, fdb);
 	rtnl_notify(skb, net, 0, RTNLGRP_NEIGH, NULL, GFP_ATOMIC);
 	return;
 errout:
@@ -876,3 +992,79 @@ int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],
 out:
 	return err;
 }
+
+#ifdef CONFIG_BRIDGE_DELIVER_CONTROL
+void br_fdb_update_ip(struct net_bridge *br, struct net_bridge_port *source,
+                   const unsigned char *addr, const unsigned int ip, u16 vid)
+{
+    struct hlist_head *head = &br->hash[br_mac_hash(addr, vid)];
+    struct net_bridge_fdb_entry *fdb;
+
+    /* some users want to always flood. */
+    if (hold_time(br) == 0) {
+        return;
+    }
+
+    /* ignore packets unless we are using this port */
+    if (!(source->state == BR_STATE_LEARNING ||
+        source->state == BR_STATE_FORWARDING)) {
+        return;
+    }
+
+    spin_lock(&br->hash_lock);
+    fdb = fdb_find(head, addr, vid);
+    if (likely(fdb)) {
+        fdb->ip = ip;
+    }
+    spin_unlock(&br->hash_lock);
+}
+
+
+#define BACKEND_CARRIER_TIMEOUT 500
+int br_fdb_check_ring_packet(struct sk_buff *skb, struct tp_db_fre_bridge_fdb_entry *p, u16 vid)
+{
+    struct net_bridge *br = p->br0_bri_dev;
+    unsigned char *saddr = eth_hdr(skb)->h_source;
+    // unsigned char *daddr = eth_hdr(skb)->h_dest;
+    struct hlist_head *head = &br->hash[br_mac_hash(saddr, vid)];
+    struct net_bridge_fdb_entry *sfdb = NULL;
+    unsigned long freshed  = 0;
+    // struct net_bridge_fdb_entry *dfdb;
+    int ret = 1;
+
+    /* some users want to always flood. */
+    if (hold_time(br) == 0) {
+        return 1;
+    }
+    
+    spin_lock_bh(&br->hash_lock);
+    sfdb = fdb_find(head, saddr, vid);
+    // dfdb = fdb_find(head,daddr);
+
+    if (likely(sfdb && sfdb->dst)) {
+        if (sfdb->is_local) {
+                //ring packet
+                p->is_same_front_dut = DUAL_REPEATER_HAS_SAME_FROMT_DUT;
+                ret = 0;
+            }
+        else if (sfdb->dst->dev->br_port_index <= MAX_BACK_DEV_BR_INDEX_VALUE) {
+            freshed = sfdb->updated + msecs_to_jiffies(BACKEND_CARRIER_TIMEOUT);
+            if (time_before(jiffies, freshed))
+            {
+                //ring packet
+                p->is_same_front_dut = DUAL_REPEATER_HAS_SAME_FROMT_DUT;
+                ret = 0;
+            }
+        }
+    }
+    else if (ether_addr_equal(br->dev->dev_addr, saddr))
+    {
+        p->is_same_front_dut = DUAL_REPEATER_HAS_SAME_FROMT_DUT;
+        ret = 0;        
+    }
+    spin_unlock_bh(&br->hash_lock);
+    return ret;
+}
+#endif
+
+

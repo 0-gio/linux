@@ -84,7 +84,17 @@
 #define IFF_LIVE_ADDR_CHANGE 0x100000	/* device supports hardware address
 					 * change when it's running */
 #define IFF_MACVLAN 0x200000		/* Macvlan device */
+#define IFF_NO_IP_ALIGN	0x200000	/* do not ip-align allocated rx pkts */
+#define IFF_TUN_TAP 0x10000000		/* virtual tunnel device */
 
+/* add by wanghao for WAN detection */
+#define IFF_WAN_DEV	0x400000
+#define IFF_WAN_BRIDGE_PORT 0x800000
+#define IFF_WAN_DHCP_DEV 0x1000000
+#define IFF_RCV_OUTSIDE_DHCP_PKG_DEV 0x2000000 /* device which receive the dhcp
+					    * offer or ack package form the
+					    * outside device */
+/* add end  */
 
 #define IF_GET_IFACE	0x0001		/* for querying only */
 #define IF_GET_PROTO	0x0002

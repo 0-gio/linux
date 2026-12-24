@@ -1550,8 +1550,11 @@ void mmc_power_up(struct mmc_host *host, u32 ocr)
 	host->ios.timing = MMC_TIMING_LEGACY;
 	mmc_set_ios(host);
 
+	/* Force to 1.8V by yangxv, 2017.6 */
 	/* Set signal voltage to 3.3V */
-	__mmc_set_signal_voltage(host, MMC_SIGNAL_VOLTAGE_330);
+	//__mmc_set_signal_voltage(host, MMC_SIGNAL_VOLTAGE_330);
+	__mmc_set_signal_voltage(host, MMC_SIGNAL_VOLTAGE_180);
+	/* end change by yangxv */
 
 	/*
 	 * This delay should be sufficient to allow the power supply

@@ -144,6 +144,7 @@ struct neigh_table nd_tbl = {
 	.gc_thresh2 =	 512,
 	.gc_thresh3 =	1024,
 };
+EXPORT_SYMBOL(nd_tbl);
 
 static void ndisc_fill_addr_option(struct sk_buff *skb, int type, void *data)
 {
@@ -582,6 +583,7 @@ void ndisc_send_ns(struct net_device *dev, struct neighbour *neigh,
 
 	ndisc_send_skb(skb, daddr, saddr);
 }
+EXPORT_SYMBOL(ndisc_send_ns);
 
 void ndisc_send_rs(struct net_device *dev, const struct in6_addr *saddr,
 		   const struct in6_addr *daddr)
@@ -1172,20 +1174,24 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 		rt = rt6_add_dflt_router(&ipv6_hdr(skb)->saddr, skb->dev, pref);
 		if (rt == NULL) {
 			ND_PRINTK(0, err,
-				  "RA: %s failed to add default route\n",
+				  "RA: %s failed to add default route, PPPoEv6 with IPv4 session in slaac ip config mode?\n",
 				  __func__);
-			return;
+			/* 
+			 * PPPoEv6 with IPv4 session in slaac ip config may get a NULL rt, need to let it run 
+			 * ahead to configure ip address in the function addrconf_prefix_rcv. 
+			 */
+			//return;
+		} else {
+			neigh = dst_neigh_lookup(&rt->dst, &ipv6_hdr(skb)->saddr);
+			if (neigh == NULL) {
+				ND_PRINTK(0, err,
+					  "RA: %s got default router without neighbour\n",
+					  __func__);
+				ip6_rt_put(rt);
+				return;
+			}
+			neigh->flags |= NTF_ROUTER;
 		}
-
-		neigh = dst_neigh_lookup(&rt->dst, &ipv6_hdr(skb)->saddr);
-		if (neigh == NULL) {
-			ND_PRINTK(0, err,
-				  "RA: %s got default router without neighbour\n",
-				  __func__);
-			ip6_rt_put(rt);
-			return;
-		}
-		neigh->flags |= NTF_ROUTER;
 	} else if (rt) {
 		rt->rt6i_flags = (rt->rt6i_flags & ~RTF_PREF_MASK) | RTF_PREF(pref);
 	}

@@ -18,6 +18,10 @@
 #include <net/netfilter/nf_nat_core.h>
 #include <net/netfilter/nf_nat_l3proto.h>
 
+/* add by wanghao */
+#include <linux/inetdevice.h>
+/* add end  */
+
 static const struct xt_table nf_nat_ipv4_table = {
 	.name		= "nat",
 	.valid_hooks	= (1 << NF_INET_PRE_ROUTING) |
@@ -90,6 +94,29 @@ nf_nat_ipv4_fn(const struct nf_hook_ops *ops,
 	/* Don't try to NAT if this packet is not conntracked */
 	if (nf_ct_is_untracked(ct))
 		return NF_ACCEPT;
+
+	/* add by wanghao, skip loopback when skb is sent from local */
+	struct in_device *in_dev = NULL;
+	__be32 mask = 0;
+	if (out != NULL)// && strncmp(out, "br-lan", strlen("br-lan")) == 0)
+	{
+		in_dev = in_dev_get(out);
+	}
+	
+	if (in_dev && in_dev->ifa_list)
+	{
+		mask = in_dev->ifa_list->ifa_mask;
+		in_dev_put(in_dev); 
+		
+		if ((ip_hdr(skb)->saddr & mask) == (ip_hdr(skb)->daddr & mask))
+		{   
+			if (!test_bit(IPS_DST_NAT_BIT, &ct->status) || !test_bit(IPS_DST_NAT_DONE_BIT, &ct->status))
+			{
+				return NF_ACCEPT;
+			}
+		}	
+	}
+	/* add end  */
 
 	nat = nfct_nat(ct);
 	if (!nat) {
