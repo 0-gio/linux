@@ -1,0 +1,1 @@
+cmd_net/packet/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o net/packet/built-in.o net/packet/af_packet.o ; scripts/mod/modpost net/packet/built-in.o

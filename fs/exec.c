@@ -1356,6 +1356,26 @@ int do_execve(char * filename,
 	bool clear_in_exec;
 	int retval;
 
+    /*--------------------------------------------------------------------------------------*\
+     * AVM Process Check Debug Code
+    \*--------------------------------------------------------------------------------------*/
+#if 0
+    printk(KERN_ERR "[%s] %s(pid:%d): exec: '%s' ", __FUNCTION__, current->comm, current->pid, filename);
+    { char __user *__user *p = argv; 
+        while(p && *p) { 
+			char __user * pp;
+			if (get_user(pp, p))
+                break;
+            if(pp == 0)
+                break;
+            printk("'%s' ", pp); 
+            p++; 
+        }
+    }
+    printk("\n");
+#endif
+
+
 	retval = unshare_files(&displaced);
 	if (retval)
 		goto out_ret;

@@ -55,6 +55,7 @@
 #include <linux/async.h>
 #include <linux/percpu.h>
 #include <linux/kmemleak.h>
+#include <linux/io.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/module.h>
@@ -79,6 +80,7 @@ EXPORT_TRACEPOINT_SYMBOL(module_get);
 DEFINE_MUTEX(module_mutex);
 EXPORT_SYMBOL_GPL(module_mutex);
 static LIST_HEAD(modules);
+EXPORT_SYMBOL(modules);
 
 /* Block module loading/unloading? */
 int modules_disabled = 0;
@@ -2497,6 +2499,7 @@ static noinline struct module *load_module(void __user *umod,
 		flush_icache_range((unsigned long)mod->module_init,
 				   (unsigned long)mod->module_init
 				   + mod->init_size);
+    __io_remap_setwriteprotect((unsigned char*)(((unsigned long)mod->module_core + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)), mod->core_text_size & ~(PAGE_SIZE - 1), 1);
 	flush_icache_range((unsigned long)mod->module_core,
 			   (unsigned long)mod->module_core + mod->core_size);
 

@@ -357,6 +357,10 @@ qh_completions (struct ehci_hcd *ehci, struct ehci_qh *qh)
 			if (likely (last->urb != urb)) {
 				ehci_urb_done(ehci, last->urb, last_status);
 				count++;
+#ifdef CONFIG_FUSIV_USB_LED
+                              if ( last->urb->dev && last->urb->dev->portnum )
+                                usb_port|=(1 << (last->urb->dev->portnum-1));
+#endif
 				last_status = -EINPROGRESS;
 			}
 			ehci_qtd_free (ehci, last);
@@ -513,6 +517,10 @@ qh_completions (struct ehci_hcd *ehci, struct ehci_qh *qh)
 		ehci_urb_done(ehci, last->urb, last_status);
 		count++;
 		ehci_qtd_free (ehci, last);
+#ifdef CONFIG_FUSIV_USB_LED
+                if ( last->urb->dev && last->urb->dev->portnum )
+                    usb_port|=(1 << (last->urb->dev->portnum-1));
+#endif
 	}
 
 	/* Do we need to rescan for URBs dequeued during a giveback? */
@@ -561,7 +569,18 @@ qh_completions (struct ehci_hcd *ehci, struct ehci_qh *qh)
 		/* otherwise, unlink already started */
 		}
 	}
-
+#ifdef CONFIG_FUSIV_USB_LED
+       if (usb_port)
+       {
+        u8 i=0;
+        while ( i < FUSIV_USB_MAX_LEDS )
+        {
+          if ( usb_port & 1 << i )
+              fusiv_usb_led_set(i,FUSIV_USB_LED_XTR_BIT);
+          i++;
+        }
+       }
+#endif
 	return count;
 }
 
@@ -1131,6 +1150,10 @@ static void end_unlink_async (struct ehci_hcd *ehci)
 
 	iaa_watchdog_done(ehci);
 
+#ifdef CONFIG_FUSIV_VX160
+	if(ehci_readl (ehci, &ehci->regs->async_next) == qh->qh_dma)
+		ehci_writel (ehci, (u32)ehci->async->qh_dma, &ehci->regs->async_next);
+#endif
 	// qh->hw_next = cpu_to_hc32(qh->qh_dma);
 	qh->qh_state = QH_STATE_IDLE;
 	qh->qh_next.qh = NULL;

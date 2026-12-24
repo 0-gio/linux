@@ -1,0 +1,93 @@
+##########################################################################################
+# 
+#	Makefile Ikanos
+#
+##########################################################################################
+export PATH 	:= $(AR7BIN_HOME)/$(KERNEL_LAYOUT)/bin:$(PATH)
+export ARCHITECTURE	:= mips
+
+export URLADER_LINKFILE     = ar7_link
+export URLADER_START_ADDR 	:= 0x94600700
+EEPROM_LOAD_ADDR	:= 0xA0000020
+ENDIAN				:= little
+
+SRC_ARCH_DIR   		:= src/$(TARGET_CPU)
+
+EXTRA_CFLAGS += -DCONFIG_MIPS_AR7 -DSTART_ADDR=$(URLADER_START_ADDR) #-DTEST_URLADER
+EXTRA_CFLAGS += -DLOAD_ADDR=$(EEPROM_LOAD_ADDR) -DLITTLE_ENDIAN -D__LITTLE_ENDIAN
+
+ifeq ($(EEPROM),1)
+EXTRA_CFLAGS += -DEEPROM
+endif
+ifeq ($(URLADER_DEBUG),1)
+DEBUG_FLAGS  += -G 0 
+endif
+
+DISASS_FLAGS += --disassembler-options=reg-names=mips32 --disassembler-options=cp0-names=mips32 
+GCC_FLAGS	 += -march=4kc -mtune=mips32 
+
+######## MIPS DEBUG #########
+ifneq ($(URLADER_DEBUG),1)
+GCC_FLAGS    += -Os
+endif
+	
+CFLAGS        = $(DEBUG_FLAGS) $(GCC_FLAGS) -Wall -Wno-trigraphs -mno-abicalls -fno-pic -nostdlib -fno-builtin -nostdinc
+AFLAGS        = $(GCC_FLAGS) -Wall -Wno-trigraphs -nostdinc -mno-abicalls -fno-pic -nostdlib -D__ASSEMBLY__
+OFORMAT       = --oformat elf32-tradlittlemips
+
+##########################################################################################
+#	Object-Dateien
+##########################################################################################
+AR7_S_OBJS    = \
+		  	$(URLADER_OBJ_DIR)/boot_ar7.o \
+		  	$(URLADER_OBJ_DIR)/init_ar7.o
+
+AR7_BASE_C_OBJS = \
+		  	$(URLADER_OBJ_DIR)/ar7.o \
+		  	$(URLADER_OBJ_DIR)/sio_ar7.o \
+		  	$(URLADER_OBJ_DIR)/exception_ar7.o
+
+ifeq ($(EEPROM),)
+MIPS_EXT_C_OBJS += $(URLADER_OBJ_DIR)/vlynq.o \
+		  		   $(URLADER_OBJ_DIR)/flash_fkt.o 
+ifneq ($(URLADER_DEBUG),)
+MIPS_EXT_C_OBJS += $(URLADER_OBJ_DIR)/urlader_config.o
+endif # ifneq ($(URLADER_DEBUG),)
+endif # ifeq ($(EEPROM),)
+ifeq ($(EEPROM), 1)
+MIPS_EXT_C_OBJS	+= $(URLADER_OBJ_DIR)/i2c.o \
+		  		   $(URLADER_OBJ_DIR)/flash_fkt.o \
+				   $(URLADER_OBJ_DIR)/urlader_config.o
+endif # ifeq ($(EEPROM), 1)
+
+MIPS_EXT_C_OBJS += $(URLADER_OBJ_DIR)/cpmac.o
+
+URLADER_OBJS  = $(AR7_S_OBJS) $(AR7_BASE_C_OBJS) $(MIPS_EXT_C_OBJS)
+
+##########################################################################################
+#	Object-Dateien zusammenkopieren
+##########################################################################################
+$(URLADER_PRODUCTION_BIN): $(URLADER).elf
+
+	$(ECHO) $(ECHO_BLAU) 
+	$(ECHO) "create $(URLADER_PRODUCTION_BIN)"
+
+	# die Routinen für das Flash extrahieren und den SDRAM
+	$(OBJCOPY) -O binary $(URLADER).elf --only-section .text_flash $(URLADER)_flash.bin
+	$(OBJCOPY) -O binary $(URLADER).elf --only-section .text_sdram $(URLADER)_ram.bin
+
+	# die Routinen für das Flash aus dem elf-File löschen - ist nur für Verwendung im gdb
+ifneq ($(URLADER_DEBUG),)		# nur bei URLADER_DEBUG
+	$(OBJCOPY) $(URLADER).elf --remove-section .text_flash $(URLADER)_small.elf
+	$(OBJCOPY) $(URLADER).elf --remove-section .startup_iram $(URLADER)_small.elf
+	# zum laden des elf-files *small.elf - nur RAM-Funktionen
+	$(ECHO) "copy $(URLADER)_small.elf $(URLADER_LINKFILE).elf"
+	$(CP) $(URLADER)_small.elf $(URLADER_LINKFILE).elf			
+endif	# ifneq ($(URLADER_DEBUG),)
+
+	# FLASH-URLADER wir müssen das Ende der Flashroutinen wissen und dann alles zusammenkopieren mit dd 
+	$(CP) $(URLADER)_flash.bin $(URLADER_PRODUCTION_BIN) ; \
+	$(CAT) $(URLADER)_ram.bin >> $(URLADER_PRODUCTION_BIN)
+
+	$(ECHO) "urlader Fertig!!!" $(ECHO_END)
+

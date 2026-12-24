@@ -1,0 +1,1 @@
+/home/mpommerenke/GU_RELEASE_Wasp/RELEASE_KERNEL_wasp_build/kernel/linux-2.6.32/drivers/isdn/avm_dect/common/include/linux_avm_dect_api.h

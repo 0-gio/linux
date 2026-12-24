@@ -1,0 +1,272 @@
+#===========================================================================
+# Etwas überarbeitete zzlinux.mak. Neues Feature (im wesentlichen):
+# Es geht: make -f yylinux.mak DEBUG=0
+# oder:    make -f yylinux.mak DEBUG=1
+# Der Rest wird in dem Makefile automatisch angepaßt. Generiert wird in
+# separaten Verzeichnissen, gelibt wie üblich.
+# make -f yylinux.mak clean löscht sowohl Release- und Debug-Binaries
+#===========================================================================
+
+#===========================================================================
+P               = /home/mipsel/compiler/bin/mipsel-glibc-linux-
+CC              = $Pgcc
+AR              = $Par
+OD		= $Pobjdump
+
+# KERNPATH      = /home/ar7/nsp/Micro/kernel/linux-2.4.17_mvl21
+KERNPATH        = /home/ar7/avm/20031006/kernel/linux-2.4.17_mvl21
+KERNFLAGS       = -Wstrict-prototypes -Wno-trigraphs -fomit-frame-pointer \
+		  -fno-strict-aliasing -fno-common -G 0 -mno-abicalls -fno-pic \
+		  -mlong-calls -pipe \
+		  -O3 -finline-functions -Winline -funroll-loops -march=4kc -Wa,--trap -Wall
+
+
+#===========================================================================
+#===========================================================================
+O		= Fax/
+V		= V42bis/
+D		= dtmf/
+M		= Modem/
+V34		= metav34/
+U		= Uti/
+
+#===========================================================================
+#===========================================================================
+MYINCL		= -Ih  -Ih/capi -Ih/wrap.msc
+MYDEFS		= -DDTS -DMTRACE_ACTIVE -DTARGET_32BIT -DMODEM -DRD_LINUX -DJBIG_T85 -DRD_FRITZ -DRD_64KB
+#GCCDEFS	= -O -fpic
+GCCDEFS		= $(KERNFLAGS)
+ALIB		= $(AR) rsc
+LINUXDIR	= lib/linux
+LINUXLIB	= $(LINUXDIR)/a1
+DEST		= ./
+
+#===========================================================================
+# Umgehen einiger Windows/Microsoft-spezifischer Verschmutzungen im Code :-)
+#===========================================================================
+MYDEFS		+= -D__stdcall= -D__fastcall=
+
+#---------------------------------------------------------------------------
+# RD_V34 = -DRD_V34
+#---------------------------------------------------------------------------
+DEBUG		= 0
+ifeq ($(DEBUG),0)
+#RELEASE
+OEXT		= o
+DBG		=
+else
+#DEBUG
+OEXT		= od
+DBG		= -DFDEBUG
+LIBEXT		= d
+endif
+
+LIBTYPE		= a
+V110LIB		= $(LINUXLIB)v110$(LIBEXT).$(LIBTYPE)
+FAXLIB		= $(LINUXLIB)fax3$(LIBEXT).$(LIBTYPE)
+MODEMLIB	= $(LINUXLIB)modem$(LIBEXT).$(LIBTYPE)
+V42LIB		= $(LINUXLIB)v42bis$(LIBEXT).$(LIBTYPE)
+DTMFLIB		= $(LINUXLIB)dtmf$(LIBEXT).$(LIBTYPE)
+UTILIB		= $(LINUXLIB)uti$(LIBEXT).$(LIBTYPE)
+V34LIB		= $(LINUXLIB)v34$(LIBEXT).$(LIBTYPE)
+
+DIRS		= V110/ $O $V $D $M $(V34) $U
+DBGDIRS		= $(foreach DIR,$(DIRS),$(DBGDIR)/$(DIR))
+RELDIRS		= $(foreach DIR,$(DIRS),$(RELDIR)/$(DIR))
+AKOLIBS		= $(V110LIB) $(FAXLIB) $(DTMFLIB) $(V42LIB) $(UTILIB) \
+		  $(V34LIB) $(MODEMLIB)
+ALLOBJS		= $(foreach DIR,$(DBGDIRS) $(RELDIRS),$(DIR)*.$(OEXT))
+
+#===========================================================================
+all :	$(DEST) $(AKOLIBS)
+
+#===========================================================================
+clean : ; rm -f $(LINUXLIB)*.a $(ALLOBJS)
+
+#====== DIRS ===========================================================
+$(DEST) : 
+	mkdir $(DEST)
+	mkdir $(DEST)/$O $(DEST)/$V $(DEST)/$D $(DEST)/$M
+	mkdir $(DEST)/$(V34) $(DEST)/V110 $(DEST)/$U
+	mkdir -p $(LINUXDIR)
+
+#====== FAX ============================================================
+FAXOBJ= $Ofaxmod.$(OEXT) $Osendfax.$(OEXT)  \
+	 $Orecfax.$(OEXT)   \
+	 $Oglobals.$(OEXT)  \
+	 $Otxfax.$(OEXT)    \
+	 $Orxfax.$(OEXT)    \
+	 $Otxsff.$(OEXT)    \
+	 $Otxtext.$(OEXT)   \
+	 $Osff.$(OEXT)      \
+	 $Ot30cmd.$(OEXT)   \
+	 $Ohufman.$(OEXT)   \
+	 $Occitt.$(OEXT)\
+	 $Ojbig_fax.$(OEXT) \
+	 $Ojbig_tab.$(OEXT)   \
+	 $Omodem.$(OEXT)    \
+	 $Otxhdlc.$(OEXT)   \
+	 $Orxhdlc.$(OEXT)   \
+	 $Otonal.$(OEXT)    \
+	 $Otx300.$(OEXT)    \
+	 $Orx300.$(OEXT)    \
+	 $Orx2400.$(OEXT)   \
+	 $Otx2400.$(OEXT)   \
+	 $Orx4800.$(OEXT)   \
+	 $Otx4800.$(OEXT)   \
+	 $Otxv29.$(OEXT)    \
+	 $Otx96tabs.$(OEXT) \
+	 $Omodhigh.$(OEXT)  \
+	 $Otx14400.$(OEXT)  \
+	 $Otx14tabs.$(OEXT) \
+	 $Opcxtab.$(OEXT)   \
+	 $Orxv29b.$(OEXT)   \
+	 $Orxv17.$(OEXT)  \
+	 $Ov17trell.$(OEXT) \
+	 $Ov17decod.$(OEXT) \
+	 $Oeqlz.$(OEXT)     \
+	 $Orxfilter.$(OEXT) \
+	 $Orx_tabs.$(OEXT)  \
+	 $Orxtonal.$(OEXT)  \
+	 $Opcm.$(OEXT)  \
+	 $Omodbase.$(OEXT)  \
+	 $Oirqneu.$(OEXT) \
+	 $Omodglobs.$(OEXT) \
+	 $Odataq.$(OEXT)    \
+	 $Omodemv34.$(OEXT)    \
+	 $Ostatglob.$(OEXT)	\
+	 $Ov64k.$(OEXT)
+FAXOBJ2	= $(foreach FILE,$(FAXOBJ),$(DEST)/$(FILE))
+
+$(FAXLIB): $(FAXOBJ2)
+	@echo libing $@
+	@$(ALIB) $@ $(FAXOBJ2)
+
+#====== V110 LIB ===========================================================
+V110	= V110/v110_neu.$(OEXT)
+V1102	= $(foreach FILE,$(V110),$(DEST)/$(FILE))
+
+$(V110LIB): $(V1102)
+	@echo libing $@
+	@$(ALIB) $@ $(V1102)
+
+#====== DTMF Lib ===========================================================
+DTMFOBJ = $Drxdtmf.$(OEXT)	\
+		  $Dtxdtmf.$(OEXT)	\
+		  $Ddtmf.$(OEXT)
+DTMFOBJ2 = $(foreach FILE,$(DTMFOBJ),$(DEST)/$(FILE))
+
+$(DTMFLIB): $(DTMFOBJ2)
+	@echo libing $@
+	@$(ALIB) $@ $(DTMFOBJ2)
+
+#====== V42bis Lib =========================================================
+V42OBJ= $Vv42lib.$(OEXT)	\
+		$Vv42enc.$(OEXT)	\
+		$Vv42dec.$(OEXT)
+V42OBJ2 = $(foreach FILE,$(V42OBJ),$(DEST)/$(FILE))
+
+$(V42LIB): $(V42OBJ2)
+	@echo libing $@
+	@$(ALIB) $@ $(V42OBJ2)
+
+#====== UTILIB =============================================================
+UTIOBJ=	$Udebug.$(OEXT)     \
+	 $Ucombclk.$(OEXT)  \
+	 $Ucomfilt.$(OEXT)  \
+	 $Ucomrxtab.$(OEXT) \
+	 $Ucomtrell.$(OEXT) \
+	 $Ucomutil.$(OEXT)  \
+	 $Uv8b1.$(OEXT)  \
+	 $Umuelaw.$(OEXT)  \
+	 $Urevbyte.$(OEXT)  \
+	 $Ulongpcm.$(OEXT)  \
+	 $Urevpcm.$(OEXT)  \
+	 $Uruhe.$(OEXT)  \
+	 $Usin1100.$(OEXT)  \
+	 $Usin1800.$(OEXT)  \
+	 $Usin2100.$(OEXT)  \
+	 $Usine1024.$(OEXT)
+UTIOBJ2 = $(foreach FILE,$(UTIOBJ),$(DEST)/$(FILE))
+
+$(UTILIB): $(UTIOBJ2)
+	@echo libing $@
+	@$(ALIB) $@ $(UTIOBJ2)
+
+#====== MODEM LIB ==========================================================
+MODOBJ= $Mmodem1.$(OEXT)		\
+		$Mtxv22bis.$(OEXT)    \
+		$Mrxv22bis.$(OEXT)    \
+		$Mv32trell.$(OEXT)    \
+		$Mtxv32.$(OEXT)       \
+		$Mtxiq.$(OEXT)        \
+		$Mv32decod.$(OEXT)    \
+		$Mv32rec.$(OEXT)      \
+		$Mechok.$(OEXT)       \
+		$Mbitsraus.$(OEXT)    \
+		$Mv23.$(OEXT)	\
+		$Mv32aaacc.$(OEXT)
+MODOBJ2 = $(foreach FILE,$(MODOBJ),$(DEST)/$(FILE))
+
+$(MODEMLIB): $(MODOBJ2)
+	@echo libing $@
+	@$(ALIB) $@ $(MODOBJ2)
+
+#====== MetaV34 LIB ==========================================================
+V34OBJ= 	$(V34)dftpc.$(OEXT)		\
+		$(V34)v34hd.$(OEXT)			\
+		$(V34)v8.$(OEXT)			\
+		$(V34)ec.$(OEXT)		\
+		$(V34)fft.$(OEXT)		\
+		$(V34)l_analys.$(OEXT)	\
+		$(V34)scram.$(OEXT)		\
+		$(V34)shellmap.$(OEXT)	\
+		$(V34)v34_base.$(OEXT)	\
+		$(V34)v34_dec.$(OEXT)	\
+		$(V34)v34_enc.$(OEXT)	\
+		$(V34)sine1024.$(OEXT)	\
+		$(V34)vxx_rx.$(OEXT)		\
+		$(V34)vxx_rxsc.$(OEXT)	\
+		$(V34)vxx_tx.$(OEXT)		\
+		$(V34)vxx_type.$(OEXT)	\
+		$(V34)cpu_spec.$(OEXT)	\
+		$(V34)v3490rx.$(OEXT)     \
+		$(V34)v3490tx.$(OEXT)     \
+		$(V34)v90dig.$(OEXT)     \
+		$(V34)hdlc_crc.$(OEXT)
+V34OBJ2 = $(foreach FILE,$(V34OBJ),$(DEST)/$(FILE))
+
+$(V34LIB): $(V34OBJ2)
+	@echo libing $@
+	@$(ALIB) $@ $(V34OBJ2)
+
+
+#============================================================================
+$(DEST)/V110/%.$(OEXT):	V110/%.c
+	@echo [GCC $<]
+	@$(CC) -c $(RD_V34) $(DBG) $(MYDEFS) $(GCCDEFS) $(MYINCL) $(GCCINCL) -o $@ $<
+
+$(DEST)/Fax/%.$(OEXT):	Fax/%.c
+	@echo [GCC $<]
+	@$(CC) -c $(RD_V34) $(DBG) $(MYDEFS) $(GCCDEFS) $(MYINCL) $(GCCINCL) -o $@ $<
+
+$(DEST)/dtmf/%.$(OEXT):	dtmf/%.c
+	@echo [GCC $<]
+	@$(CC) -c $(RD_V34) $(DBG) $(MYDEFS) $(GCCDEFS) $(MYINCL) $(GCCINCL) -o $@ $<
+
+$(DEST)/V42bis/%.$(OEXT):	V42bis/%.c
+	@echo [GCC $<]
+	@$(CC) -c $(RD_V34) $(DBG) $(MYDEFS) $(GCCDEFS) $(MYINCL) $(GCCINCL) -o $@ $<
+
+$(DEST)/Modem/%.$(OEXT):	Modem/%.c
+	@echo [GCC $<]
+	@$(CC) -c $(RD_V34) $(DBG) $(MYDEFS) $(GCCDEFS) $(MYINCL) $(GCCINCL) -o $@ $<
+
+$(DEST)/metav34/%.$(OEXT):	metav34/%.c
+	@echo [GCC $<]
+	@$(CC) -c $(RD_V34) $(DBG) $(MYDEFS) $(GCCDEFS) $(MYINCL) $(GCCINCL) -o $@ $<
+
+$(DEST)/Uti/%.$(OEXT):	Uti/%.c
+	@echo [GCC $<]
+	@$(CC) -c $(RD_V34) $(DBG) $(MYDEFS) $(GCCDEFS) $(MYINCL) $(GCCINCL) -o $@ $<
+

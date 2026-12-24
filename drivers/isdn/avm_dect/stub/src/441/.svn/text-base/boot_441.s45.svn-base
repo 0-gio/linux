@@ -1,0 +1,431 @@
+/****************************************************************************
+*  Program/file: boot_441.s45
+*
+*  Copyright (C) by AVM GmbH
+*  
+*  Remote                                  bootloader
+*
+*                                      <-- STX
+*  SOH        -->
+*  TOTAL_LEN(32Bit;big endian)  -->                                   
+*                                      <-- ACK/NACK(+Laenge;32Bit big endian)
+*  BLOCKADDR(32Bit;big endian)  -->
+*  BLOCKLEN(32Bit;big endian)   -->
+*  BLOCKDATA  -->
+*  ...
+*  BLOCKADDR  -->
+*  BLOCKLEN   -->
+*  BLOCKDATA  -->
+*  CS         -->                       
+*                                      <-- ACK/NACK(+errorcode)
+*
+*  register usage:
+*  ===============
+*  R13      Gesamtlaenge
+*  R12      Block-Dst-Addr (R8)
+*  R11      CS
+*  (R10/R9) Zähler für empf. Bytes
+*  (R8/R7)  Block-Laenge (R7)
+*  (R6/R5)  Block-Laenge-Zähler (R6)
+*  R3       Fehlerwert
+*                                       
+****************************************************************************/
+
+      .PUBLIC o
+
+            CASEON
+
+            PROGRAM     CSTARTUP
+
+;---------------------------------------------------------------;
+; Hier wird die Zieladresse gesetzt                             ;
+;---------------------------------------------------------------;
+START_ADR       SET 0x000008
+;START_ADR       SET 0x0F0000
+
+;---------------------------------------------------------------;
+; Error-Codes
+;---------------------------------------------------------------;
+
+ERROR_LEN_FAILURE   SET 3    ; Laenge ueber alles passt nicht zu Gesamt-Laenge
+ERROR_BLOCK_ADDR    SET 4    ; Fehler im Header -> Adr. 
+ERROR_BLOCK_LENGTH  SET 6    ; Fehler im Header -> Laenge. 
+ERROR_PROTOCOL      SET 7    ; Protokoll- Fehler
+ERROR_TOTAL_LEN_MAX SET 8    ; Gesamt-Laenge ungueltig
+
+;---------------------------------------------------------------;
+; BOOTSTART - Placed at boot address.
+;---------------------------------------------------------------;
+            RSEG        BOOTADDRESS
+
+;---------------------------------------------------------------;
+; Start										                    ;
+;---------------------------------------------------------------;
+startup:
+o: 
+            SPR     CFG,R0
+            ANDW     $0xFEFF,R0          ; Short Register Bit loeschen
+;            ORW     $0x0100,R0          ; Short Register Bit setzen
+            LPR     R0,CFG
+            SPR     PSR,R0
+            ANDW    $0xF5FF,R0          ; keine Ints
+            LPR     R0,PSR
+
+;---------------------------------------;
+            ; SC14441 CLK & UART Bitrate einstellen
+            LOADW   0xFF400E,R0         ; CLK_PER10_DIV_REG
+            ANDW    $0xFFF8,R0          ; alles ausser (u.a. UART) clk div
+            ORW     $1,R0               ; UART peripheral clk div: 1
+            STORW   R0,0xFF400E         ; und setzen
+
+            LOADW   0xFF4000,R0         ; AHB interface clk div setzen
+            ANDW    $0xFFF8,R0          ; alles ausser AHB (CR16C) clk div
+            ORW     $01,R0              ; clk div: 1 (to check: schnell genug?)
+            STORW   R0,0xFF4000         ; und setzen
+
+            LOADW   0xFF4000,R0         ; APB interface clk div setzen
+            ANDW    $0xFFE7,R0          ; alles ausser APB clk div
+            ORW     $8,R0               ; clk div: 1
+            STORW   R0,0xFF4000         ; und setzen
+
+            SBITW   $0,0xFF4838         ; UART Tx auf P[0] legen
+
+            LOADW   0xFF4836,R0         ; P[0] auf Output schalten
+            ORW     $3,R0
+            STORW   R0,0xFF4836         ; und setzen
+            
+            LOADW   0xFF4836,R0         ; P[1] auf Input (pull-up) schalten
+            ANDW    $0xFFF3,R0
+            ORW     $4,R0
+            STORW   R0,0xFF4836         ; und setzen
+            
+            LOADW   0xFF4900,R0         ; UART_CTRL_REG
+            ANDW    $0xFFE3,R0          ; 
+#ifdef SLOW_MODE
+            ORW     $0xC,R0             ; 0x10->230,04 / 0xC->115,2 / 0x8->57,6 / 0x4-> 19,2
+#else
+            ORW     $0x10,R0            ; 0x10->230,04 / 0xC->115,2 / 0x8->57,6 / 0x4-> 19,2
+#endif
+            STORW   R0,0xFF4900         ;
+            SBITW   $0,0xFF4900         ; UART Receiver einschalten
+            SBITW   $1,0xFF4900         ; UART Transmitter einschalten
+            SBITW   $7,0xFF4000         ; MCRAM1 enable
+
+;---------------------------------------; STX senden und auf SOH warten
+?Handler_State0:                        ; Handler fuer State0 
+            MOVB    $2,R2               ; STX senden
+            BAL     (RA),?WriteChar
+            BAL     (RA),?ReadChar
+?Label_FFF1FA:
+            CMPW    $0,R0               ; was empfangen?
+            BEQ     ?Handler_State0     ; nein, dann von vorne
+            CMPB    $2,R2               ; STX empfangen
+            BEQ     ?Label_FFF202       ; dann nochmal lesen (Echo)
+            CMPB    $1,R2               ; SOH empfangen?
+            BNE     ?Handler_State0     ; nein, dann weiter STX senden
+            BR      ?Handler_State1     ; ja, dann State 1 behandeln
+?Label_FFF202:
+            BAL     (RA),?ReadChar      ; empfangenes Zeichen nochmal lesen
+            BR      ?Label_FFF1FA       ; und erneut auf STX/SOH pruefen
+
+;---------------------------------------; Laenge einlesen
+?Handler_State1:                        ; Handler fuer State 1
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; Zeichen vorhanden?
+            BEQ     ?Handler_State0     ; nein, dann Zyklus von vorne
+            MOVB    R2,R13              ; High Byte Laenge in R13
+            LSHD    $8,(R13)            ; naechstes Byte vorbereiten
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; Zeichen vorhanden?
+            BEQ     ?Handler_State0     ; nein, dann Zyklus von vorne
+            ADDB    R2,R13              ;
+            LSHD    $8,(R13)            ; naechstes Byte vorbereiten
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; Zeichen vorhanden?
+            BEQ     ?Handler_State0     ; nein, dann Zyklus von vorne
+            ADDB    R2,R13              ;
+            LSHD    $8,(R13)            ; naechstes Byte vorbereiten
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; Zeichen vorhanden?
+            BEQ     ?Handler_State0     ; nein, dann Zyklus von vorne
+            ADDB    R2,R13              ; R13: Laenge
+
+            CMPD    $0,(R13)            ; ist Laenge gesetzt?
+            BNE     ?Label_FFF252       ; ja, dann ok und weiter
+            
+?Label_FFF248:
+            MOVB    $0x15,R2
+            BAL     (RA),?WriteChar     ; NACK senden
+            MOVD    (R13),(R12)
+            LSHD    $-24,(R12)
+            MOVB    R12,R2
+            BAL     (RA),?WriteChar     ; empfangene Länge - HighByte senden
+            MOVD    (R13),(R12)
+            LSHD    $-16,(R12)
+            MOVB    R12,R2
+            BAL     (RA),?WriteChar     ; empfangene Länge - 2ndHighByte senden
+            MOVW    R13,R12
+            LSHW    $-8,R12
+            MOVB    R12,R2
+            BAL     (RA),?WriteChar     ; empfangene Länge - 2ndLowByte senden
+            MOVB    R13,R2
+            BAL     (RA),?WriteChar     ; empfangene Länge - LowByte senden
+
+            BR      ?Handler_State0     ; Zyklus von vorne
+
+?Label_FFF252:
+            MOVB    $6,R2
+            BAL     (RA),?WriteChar     ; ACK senden
+            ; fall-through
+
+            MOVB    $0,R11              ; gobale Checksumme initialisieren
+            MOVD    $0,(R10,R9)         ; Zähler für Bytes
+
+;---------------------------------------; Block-Dest-Adresse einlesen
+?Handler_State_20:                      ; Handler fuer State 20 -> Block-Dest-Adresse einlesen
+            MOVD    $0,(R6,R5)          ; init Block-Laengenzähler
+
+            MOVB    $ERROR_BLOCK_ADDR,R3  ; Fehlercode initialisieren
+
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; Zeichen vorhanden?
+            BEQ     ?Handler_Error      ; nein, dann Zyklus von vorne
+            XORB    R2,R11              ; Checksumme durch XOR
+            MOVB    R2,R12              ; High Byte Block-Adresse
+            LSHD    $8,(R12)            ; Platz fuer naechstkleineres Byte
+            ADDD    $1,(R10,R9)         ; Zaehler fuer globale Laenge incr. 
+
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; Zeichen vorhanden?
+            BEQ     ?Handler_Error      ; nein, dann Zyklus von vorne
+            XORB    R2,R11              ; Checksumme durch XOR
+            ADDB    R2,R12              ; naechstes Byte Block-Adresse
+            LSHD    $8,(R12)            ; Platz fuer naechstkleineres Byte
+            ADDD    $1,(R10,R9)         ; Zaehler fuer globale Laenge incr. 
+
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; Zeichen vorhanden?
+            BEQ     ?Handler_Error      ; nein, dann Zyklus von vorne
+            XORB    R2,R11              ; Checksumme durch XOR
+            ADDB    R2,R12              ; naechstes Byte Block-Adresse
+            LSHD    $8,(R12)            ; Platz fuer naechstkleineres Byte
+            ADDD    $1,(R10,R9)         ; Zaehler fuer globale Laenge incr. 
+
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; Zeichen vorhanden?
+            BEQ     ?Handler_Error      ; nein, dann Zyklus von vorne
+            XORB    R2,R11              ; Checksumme durch XOR
+            ADDB    R2,R12              ; letztes Byte Block-Adresse
+            ADDD    $1,(R10,R9)         ; Zaehler fuer globale Laenge incr. 
+
+            ; fall through
+
+;---------------------------------------; Block-Laenge einlesen
+?Handler_State_21:                      ; Handler fuer State 20 -> Block-Laenge einlesen
+            MOVB    $ERROR_BLOCK_LENGTH,R3  ; Fehlercode initialisieren
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; Zeichen vorhanden?
+            BEQ     ?Handler_Error      ; nein, dann Zyklus von vorne
+            XORB    R2,R11              ; Checksumme durch XOR
+            MOVB    R2,R7               ; High Byte Block-Laenge
+            LSHD    $8,(R8,R7)          ; Platz fuer naechstes Byte
+            ADDD    $1,(R10,R9)         ; Zaehler fuer globale Laenge incr. 
+
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; Zeichen vorhanden?
+            BEQ     ?Handler_Error      ; nein, dann Zyklus von vorne
+            XORB    R2,R11              ; Checksumme durch XOR
+            ADDB    R2,R7               ; R7: Laenge
+            LSHD    $8,(R8,R7)          ; Platz fuer naechstes Byte
+            ADDD    $1,(R10,R9)         ; Zaehler fuer globale Laenge incr. 
+
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; Zeichen vorhanden?
+            BEQ     ?Handler_Error      ; nein, dann Zyklus von vorne
+            XORB    R2,R11              ; Checksumme durch XOR
+            ADDB    R2,R7               ; R7: Laenge
+            LSHD    $8,(R8,R7)          ; Platz fuer naechstes Byte
+            ADDD    $1,(R10,R9)         ; Zaehler fuer globale Laenge incr. 
+
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; Zeichen vorhanden?
+            BEQ     ?Handler_Error      ; nein, dann Zyklus von vorne
+            XORB    R2,R11              ; Checksumme durch XOR
+            ADDB    R2,R7               ; R7: Laenge
+            ADDD    $1,(R10,R9)         ; Zaehler fuer globale Laenge incr. 
+
+            CMPD    $0,(R8,R7)          ; ist Laenge == 0 ?  ( ist erlaubt )
+            BEQ     ?Handler_State_20   ; ja, dann nächster Block
+
+            ; block-header i.O. 
+
+            MOVB    $ERROR_PROTOCOL,R3  ; Fehlercode initialisieren
+
+;---------------------------------------; Block-Daten kopieren
+?Handler_State_22:                      ; Handler fuer State 2
+            BR      ?Label_Handler22_BlockLoop
+
+?Label_ReadBlockData:
+            BAL     (RA),?ReadChar
+            CMPW    $0,R0               ; was empfangen
+            BEQ     ?Handler_Error      ; nein, dann Zyklus von vorne
+            STORB   R2,0(R12)
+            XORB    R2,R11              ; Checksumme durch XOR
+            ADDD    $1,(R10,R9)         ; Zaehler fuer globale Laenge incr. 
+            ADDD    $1,(R6,R5)          ; block-laengen-zaehler incr.
+            ADDD    $1,(R12)
+?Label_Handler22_BlockLoop:
+            CMPD    (R6,R5),(R8,R7)     ;
+            BLO     ?Label_ReadBlockData
+                       
+            ; block fertig empfangen 
+            CMPD    (R10,R9),(R13)      ; alles komplett ?
+            BLO     ?Handler_State_20
+
+;---------------------------------------; alle Bloecke empfangen
+?Handler_State3:                        ; 
+            MOVB    R11,R2
+            BAL     (RA),?WriteChar     ; Checksumme schreiben
+            ; fall-through
+
+;---------------------------------------; Antwort auf CRC pruefen
+?Handler_State4:                        ; Handler fuer State 4
+            BAL     (RA),?ReadChar      ; Antwort einlesen
+            CMPW    $0,R0               ; Antwort da?
+            BEQ     ?Handler_State0     ; nein, Zyklus von vorne
+            CMPB    $6,R2               ; ACK empfangen?
+            BNE     ?Handler_State0     ; nein, Zyklus von vorne
+                                        ; ja, alles auf Default und prg starten
+
+            LOADW   0xFF4836,R0         ; P[0] auf Input (pull-up) schalten
+            ANDW    $0xFFFC,R0
+            ORW     $1,R0
+            STORW   R0,0xFF4836         ; und setzen
+            
+            LOADW   0xFF4836,R0         ; P[1] auf Input (pull-up) schalten
+            ANDW    $0xFFF3,R0
+            ORW     $4,R0
+            STORW   R0,0xFF4836         ; und setzen
+
+            CBITW   $0,0xFF4838         ; P0_OUT_DATA_REG an P0[0]
+            STORW   $0,0xFF4900         ; UART1_CTRL_REG auf Default
+
+            SPR     CFG,R0
+            ORW     $0x0100,R0          ; Short Register Bit setzen
+            LPR     R0,CFG
+
+            BR      START_ADR           ; Programm ab Zieladresse anspringen
+
+;---------------------------------------; Fehlerbehandlung, Fehlercode in R3
+?Handler_Error:                         ; 
+            MOVB    $0x15,R2
+            BAL     (RA),?WriteChar     ; NACK senden
+            MOVB    R3,R2
+            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            CMPB    $ERROR_PROTOCOL,R3
+;            BNE     ?Handler_State0
+
+;            MOVB    R5,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            LSHW     $-8,R5
+;            MOVB    R5,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            MOVB    R6,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            LSHW     $-8,R6
+;            MOVB    R6,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+
+;            MOVB    R7,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            LSHW     $-8,R7
+;            MOVB    R7,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            MOVB    R8,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            LSHW     $-8,R8
+;            MOVB    R8,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+
+;            MOVB    R9,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            LSHW     $-8,R9
+;            MOVB    R9,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            MOVB    R10,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            LSHW     $-8,R10
+;            MOVB    R10,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+
+;            MOVB    R13,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            LSHD    $-8,(R13)
+;            MOVB    R13,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            LSHD    $-8,(R13)
+;            MOVB    R13,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+;            LSHD    $-8,(R13)
+;            MOVB    R13,R2
+;            BAL     (RA),?WriteChar     ; Fehlercode senden
+
+            BR      ?Handler_State0     ; Zyklus von vorne
+
+;---------------------------------------;
+?ReadChar:                              ; eingelesenes Zeichen in R2
+
+; trigger watchdog
+            MOVW    $0x00ff,R0          ; WATCHDOG_REG; preset val 255
+            STORW   R0,0xFF4C00         ; WATCHDOG_REG; decr every 10ms
+
+; wait for data received announcement (for 50000 loops)
+            MOVW    $0xC350,R1          ; 50000 Schleifenlaeufe
+?ReadCharWait:
+            LOADB   0xFF4900,R0         ; UART1_CTRL_REG
+            TBIT    $6,R0               ; Zeichen empfangen?
+            BFS     ?ReadCharAvailable  ; ja, dann behandeln
+            ADDW    $-1,R1              ; Schleifenzaehler dekrementieren
+            CMPW    $0,R1
+            BNE     ?ReadCharWait       ; lopp if data not available
+
+; no data available; set negative result and return
+            MOVW    $0,R0               ; R0=0: kein Zeichen empfangen
+            JUMP    (RA)                ; Ruecksprung
+
+; clear data received announcement; read data and return
+?ReadCharAvailable:
+            STORW   $1,0xFF4906         ; UART_CLEAR_RX_INT_REG; clear rx int AFTER!!! Bit 6 in UART1_CTRL_REG has been detected
+            LOADW   0xFF4902,R2         ; UART_RX_TX_REG; UART_DATA einlesen
+            MOVW    $1,R0               ; R0=1: Zeichen empfangen
+            JUMP    (RA)                ; Ruecksprung
+
+
+;---------------------------------------;
+?WriteChar:                             ; Zeichen in R2
+
+; trigger watchdog
+            MOVW    $0x00ff,R0          ; WATCHDOG_REG; preset val 255
+            STORW   R0,0xFF4C00         ; WATCHDOG_REG; decr every 10ms
+
+; write data
+            STORW   R2,0xFF4902         ; UART_RX_TX_REG; UART_DATA schreiben
+
+; wait for data transmited announcement (for 50000 loops)
+            MOVW    $0xC350,R1          ; 50000 Schleifenlaeufe
+?WriteCharWait:
+            LOADB   0xFF4900,R0         ; UART_CTRL_REG
+            TBIT    $5,R0               ; Zeichen gesendet?
+            BFS     ?WriteCharDone      ; ja, dann raus
+            ADDW    $-1,R1              ; Schleifenzaehler dekrementieren
+            CMPW    $0,R1       
+            BNE     ?WriteCharWait      ; Loop
+
+; clear data transmited announcement and return
+?WriteCharDone:
+            STORW   $1,0xFF4904         ; UART_TX_INT_REG; clear tx int AFTER!!! Bit 5 in UART1_CTRL_REG has been detected
+            JUMP    (RA)                ; Ruecksprung
+
+
+;---------------------------------------;
+            END

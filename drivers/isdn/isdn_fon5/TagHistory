@@ -1,0 +1,1835 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://embeddedvm/home/SVN/drivers/Isdn/tags/1.116.1.190-r2824-pcmrouter_modell-CFxx_fix
+| Erzeugt mit SVN-Tagger Version 3.73.
++----------------------------------------------------------------------+
+- Bugfix: Abfrage von Rufumleitungen/CCxx fÃ¼rt nixcht mehr zum Boxreboot
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.189-r2816-pcmrouter_modell-VIT11_International
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+- Australien mit Belcore FSK, benoetigt auch angepasste Basis_tools wegen Landeseinstellung
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.188-r2811-pcmrouter_modell-PRELABOR_7112
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+um 7112/7170 Prelabor-Branch auf aktuellen isdn/pcmrouter-Stand zu ziehen:
+    Abgleich mit pcmlink: - add: sniffer 
+                                 slotidx_posnegquit, slotidx_neqquit
+                                 ced: add: ANSam bei voip durch CED ersetzen, AM und Phase reversal Detektion 
+                                      fix: ced nur zuruecknehmen, wenn bereits detektiert 
+                                           virtuelle Ced-Signalisation fuer Senke (falls Fax rangeht) 
+                                           keine Fillbytes fuer Fax 
+                             fix: reduziertes Trigger der capi-oslib
+
+      capicodec-Treiber: >=  tags/1.1.1.0.3.50-r302-pcmrouter_codecs-PRELABOR_7112/
+      und echo_lib:      >= tags/2.10-r60-trunk-PRELABOR_7112/
+      kernel wegen separater echo_lib:  tags/1.111-r3954-trunk-ECHO_LIB_SUBPROJECT_INITIAL                                       
+      Generierungsumgebung:  tags/1.16.1.299.1.14-r2577-Stable_preGenConfig-KERNEL_ECHO_LIB_SUPPORT/
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.187-r2797-pcmrouter_modell-SUPPORT_TG_SUEDAFRIKA
+| Erzeugt mit SVN-Tagger Version 3.66.
++----------------------------------------------------------------------+
+all: Country-Code fÃ¼r Suedafrika hinzu (spezielle Tongeneratoren fuer Alert, Dialtone, Special-Dialtone)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.186-r2790-pcmrouter_modell-Mitschneiden
+| Erzeugt mit SVN-Tagger Version 3.58.
++----------------------------------------------------------------------+
+- Enhancement: Support fÃ¼r Mitschneiden auf TAM
+- Enhancement: Griechische TÃ¶ne und neuer COUNTRY_CODE 15 
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.185-r2783-pcmrouter_modell-EC_IF_AND_ISDN_IF
+| Erzeugt mit SVN-Tagger Version 3.65.
++----------------------------------------------------------------------+
+
+Interface zum C55/ISDN-Treiber: _chan_configmessage_dsptomips  wird zu _chan_configmsg_dsptomips, 
+             c55-fw/VPE-Fw:    svn >= 389
+             pcmlink-Treiber:  svn >= 1330
+
+Lantiq: Pot-EC laeuft jetzt in der VPE-Fw
+        Mit dem aktuellen Stand, ist es aber auch moeglich die Ec's im PCMRouter zu verwenden:PCMA-Quant-Flag wird 
+        fuer Slic und Pots hineingepatcht. Dies ist unabaengig von Lantiq sondern durch Erkennung der Direktanbindung des
+        DECT-PCM-Busses
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.184-r2778-pcmrouter_modell-REDUCE_SCHEDULE_TRIGGER
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+    - Optimierung: scheduler_trigger nur mit E1-Data-Ind (vorher wurde mit jedem Irq alle 8 msec getriggert)
+    - Enhancement: Special-Dialtone fuer Mazedonien
+    - Enhancement: MCID an voipd weiter reichen
+    - Enhancement: Hanset Positiver/Negativer Quittungston
+    - Debug: DTMF_IND per echo isdn_mipsdtmf 2 \>/dev/debug anzeigen
+    - Debug: nur Testmode:fuer Latenzmessung CAPIOSLIB_CHECK_LATENCY
+voiponly: 
+    - Fix: VoipOnly: Activity auf Slic1 aus (sonst schaltet sich Voip-Timer bei Inaktivitaet nicht aus)
+
+ar7/ohio: Abgleich isdn-Treiber mit pcmlink: -r1308
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.183-r2752-pcmrouter_modell-IMS_Support_3PTY
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- SLOT_CED_NO_ANSam eingefuehrt, benoetigt neue Fkt. PCMRoute_SetSlotFeatureParam vom pcmlink-Treiber
+- UntesrtÃ¼tzung fÃ¼r CF-Akt/deakt-Notify bei SIP zur Steueruung des WÃ¤hltones
+- 3PTY Support fÃ¼r Voip im Netz
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.182-r2746-pcmrouter_modell-ECHO_LIB_SUBPROJECT_ISDN_FON4
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Ohio (isdn_fon4):    Echo-Lib als Subproject
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.181-r2742-pcmrouter_modell-OHIO_AR7_FIX_CALLTHROUGH_AND_CED_AND_NEWEC
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+Ohio/Ar7: Abgleich mit pcmrouter 1.1.1.168-r1262-pcm_link_ur8-FIX_RMMOD_PCMLINK_VOIPONLY_AND_CALLTHROUGH 
+          d.h. :
+         - neuer EC
+         - Fix: keine CED-Erkennung im Kernel-EC (AnnexA)
+         - Fix: Callthrough: VOIP -> POTS: Queue stoppen falls zu generierter DTMF's in DTMF-Gen-Phase
+                ABER: DTMF-Gen wirkt nur blockierend, wenn Senke verschaltet (sonst Gefahr einer Dauerblockade)
+
+Ur8/Ikanos: Enh: Beim Bitfilechange nach Pots TE-Dkanal KOMPLETT deaktivieren (inkl. TE-SLots beenden): beim Wechsel zurueck zum TE-Bitfile wird TE-Dkanal dadurch sauber reinitialisiert (Probleme bei 7340 in Produktion)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.180-r2738-pcmrouter_modell-FAX_Kills_TAM_Fix
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- Bugfix: CAPI_Codec auch fÃ¼r Loop-Channel(VOIPx_) zurÃ¼cksetzen -> Nach internem FAX iper VOIP geht auch der TAM und die Durchwahl wieder per VOIP
+- Abgleich mit pcmrouter Tag 1.1.1.163-r1233-pcm_link_ur8-FIX_DTMF_DECODER_QS2 fÃ¼r OHIO
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.179-r2734-pcmrouter_modell-DECTFILTER_QS2
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+nur UR8: - Dectfiler fuer ISDN-Slots raus
+         - falls Dectfilter aktiv: kein HwCross Dect<-> beliebigen HwSlot
+           Somit wirkt der Dectfilter auch in Kombination TE/NT/Slics (anstelle nur VOIP)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.178-r2727-pcmrouter_modell-Kein_EC_fuer_CAPI_ISDN_Bittransp
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- Bugfix: kein Ec nutzen falls BCHAN_Hw mit PCM
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.177-r2724-pcmrouter_modell-CAPICODEC_UNTEN_POSTPROCESSING_AND_TRANSP
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+alle:     - Schnittstellenaenderung! Neuer CAPICODEC-Treiber und PCMLINK-Treiber notwendig
+
+            capicodec: TAG: 1.1.1.0.3.34-r229-pcmrouter_codecs-CAPICODEC_UNTEN_POSTPROCESSING_AND_TRANSP
+            pcmlink:   TAG: 1.1.1.148-r1104-pcm_link_ur8-CAPICODEC_UNTEN_POSTPROCESSING_AND_TRANSP
+
+aber Ohio:  kein neuer ubik2-Treiber (pcmlink-Part im isdn-Treiber)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.176-r2720-pcmrouter_modell-FIX_PROGRESS_TONES_WITH_PROGRESSTONE_PROTOFLAG
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+    Fix: wegen altbekannten Nebenlaeufigkeitseffekt voipd <-> SetTimeSlot: 
+         Remappe der Dialtoene jetzt auch durch Abfrage des NEUEN ProgressProtos
+         Dieser Fehler ist erst durch Umstellungen fuer 1.116.1.175-r2717-pcmrouter_modell-CODEC_IN_PCMROUTER_QS1 hineingekommen!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.175-r2717-pcmrouter_modell-CODEC_IN_PCMROUTER_QS1
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+all: Fix: mit jedem CapiRegister/Release module_get/module_put, damit isdn-Treiber nicht bei registrierten Applikationen entladbar
+
+Fuer Plattformen: die fon4/fon5/fon6 wegen Codec-im-Pcmrouter: 
+    ProgressProto eingefuehrt: die Packet-Daten werden falls CodecHandle gesetzt trotz MOH-Einspeisung weiterhin 
+    an den Router weitergegeben (Decoderzweig -theroetisch auch bei den anderen Transp/Lin-Daten, nur da holt der Router die Daten nicht ab)
+    HOLD_LIN/HOLD_LIN16 entfernt, da Protokoll ja nicht mehr modifziert.
+    in diesem Zusammenhang:
+    Fix: Early-B3 erstmal BLK_Activate mit eingestellten BLK-Protokoll anschliessend ProgressProtokoll
+    Fix: falls voipd schon E1 geschlossen aber dann noch EarlyB3 folgt: E1_Blk mit Early nochmal umsetzen (sonst HDLC-StÃ¶rgerÃ¤usche)
+
+    Angetestet auch mit 7170 (mit Codec-oben): keine auffÃ¤lligen NebenlÃ¤ufigkeiten
+
+    fon5: folgender pcmlink-Treiber-Tag notwendig: 1.1.1.146-r1089-pcm_link_ur8-CODEC_IN_PCMROUTER_QS1
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.174-r2708-pcmrouter_modell-ISDN_HD_Besetztton
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+- UnterdrÃ¼ckung lauter Besetztton  bei ISDN-HD-Calls, wenn Box stark belastet
+- Spezialbehandlung gegen "000" durch alte Rufnummernverbiegungsregeln und fehlerhafter Signalisierung von Extern
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.173-r2703-pcmrouter_modell-FIX_CODEC_UNTEN_SUPPORT_SIGNALISATION_TONES
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+all: wichtiger Fix: fuer "Codecs unten": Umschaltung der Signalisierungstoene in Ebene1 auch bei BLK_PROTO_TRANSP_PACKET
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.172-r2700-pcmrouter_modell-ISDN_TE_G722_DECTFILTER_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.57.
++----------------------------------------------------------------------+
+alle mit DECT: Dectfilter auch fuer ISDN-TE bei G722-Verbindung
+               nur sinnvoll verwendbar ubik2-tag:  TAG: 1.1.1.140-r1069-pcm_link_ur8-ISDN_TE_G722_DECTFILTER_SUPPORT
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.171-r2697-pcmrouter_modell-DECTFILTER_FEATURE
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+all:  DECT-Filter-Flag
+      BChan-HDLC Daten nur wenn Active (keine initialen Schrottdaten mehr)
+      Fuer Testzwecke: Rx/Tx-Loop-Channel eingebaut
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.170-r2686-pcmrouter_modell-FIX_BE_HOST_SIGNALIZE_TONE_CONVERTING_QS1
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+        Fix: BE-Boxen: auch MOH im ISDN-Treiber bereits linear (Nachtrag zu vorhergehenden Tag
+Produktionsunterstuetzung:
+        echo isdn_hostec <val> >/dev/debug um EC's auszuschalten
+        
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.169-r2681-pcmrouter_modell-FIX_BE_HOST_SIGNALIZE_TONE_CONVERTING
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Ikanos, Ar9, Puma:
+    Fix (BE-Host): Signalisierungstoene (BLK_PROTO_DIAL_TONE ...) wurden in E1 noch nicht nach LE konvertiert
+    -> "schrottige Signalisierungstoene" u.a. bei SIP-Telefonen und Durchwahl 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.168-r2678-pcmrouter_modell-CALLBACKS_WITH_SLOTIDX_FIX_DIALTONE_FALLBACK
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+All: Callbackschnittstelle um SlotIdx erweitert
+      wegen Uneindeutigkeit des Refchans im ISDN-Treiber fuer Dialtoene 
+      -> Fix Dialtonewechsel mit rxfree -> korrekte Ermittlung der Senke fuer Fallback der Specialdialtones
+      zum Standard-Dialtone (aufgefallen bei InMemoria - Italien)
+
+Ohio-AnnexA: verbesserte DTMF-Erkennung, Ec mit AWK, 
+Ohio: pcmrouter mit GetTimeslot verbessert bei pending timeslot-setting (schon laenger in UR8-Plattform)
+
+Ur8/Ikanos/Puma: Achtung! Nur mit pcmlink-Treiber ab 1.1.1.1.125 einsetzen!
+Ohio:            Achtung! Nur mit ubik2-Treiber ab 1.46 einsetzen!  
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.167-r2673-pcmrouter_modell-VOIP_NS_Signalisieren
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+- Enhancement: aufbauende/annehmende Nebenstelle an Voipd durchreichen, benÃ¶tigt Fon_Tools 1.270
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.166-r2670-pcmrouter_modell-HD_Early_Media_Fix
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+- Enhancement: HD-Calls bei SIP-Early-Media nur wenn wirklich bei Connect HD
+    (benÃ¶tigt auch Networking 1.504 oder hÃ¶her, sonst gar kein HD mehr)
+- Intern: Dtmfs anzeigen mit isdn_mipsdtmf 2
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.165-r2666-pcmrouter_modell-W504_Quittungston
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+- Enhancement:  PosQuitToneTIME 700ms Positive Quittung, compliant to T-Com PM 171
+- Fix Ec(Ohio/Ar7): NLP-Shift-Inkrement trotz anliegenden Dialtone (Effekt alle 5 x 16  msec fuer 16 msec NLP=1)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.164-r2662-pcmrouter_modell-PUMA_FIX_H_FILE_AVMPOWER
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Puma/Ar9: Fix: fehlendes include falls avm_power aktiviert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.163-r2658-pcmrouter_modell-PUMA_KONFLIKTE_CHAR_GLEICH_UNSIGNED_CHAR
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Puma: Fix: Konflikte durch Typ char == unsigned char behoben, Blockebene/Analog-Part Warning-free mit -Wall/-Wextra
+      -> Konflikte fuehrten dazu, das Klingeln der Analog-Telefone nicht ging ... und andere merkwuerdige Effekte
+
+All: -Wall -Wextra-Option: somit wurden erst obiges Problem entdeckt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.162-r2649-pcmrouter_modell-ISDN_FON4_UEBERSETZBAR
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Ar7/Ohio: Synchronisationsproblem im Echopart (unresolved Symbol ec_dbg)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.161-r2646-pcmrouter_modell-7390_BIGENDIAN_FIX_SNOOP_MODE
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+7390(/Puma): Fix: BigEndian-Problem beim Mithoeren (cast einer int-Variable bei PCMRoute_GetTimeSlot)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.160-r2643-pcmrouter_modell-DTMF_7_ORCHID_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+Ohio/Ar7 AnnexA: verbesserte DTMF-Erkennung: '7' (Orchid-Telefon)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.159-r2640-pcmrouter_modell-TCom_Anklopfen
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+- Anpassung an T-Standart-Anklopfton 200/200/200/5000
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.158-r2636-pcmrouter_modell-SIP_Registrarbis_zu_23_Ziffern
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+- Bugfix: nummern nicht mehr unÃ¶tig verkÃ¼rzen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.157-r2632-pcmrouter_modell-AUTO_CHANGE_BITFILE
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+nur Ur8: Bitfile-Change-Modus integriert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.156-r2629-pcmrouter_modell-CLIPBOOST_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.53.
++----------------------------------------------------------------------+
+Ur8/Ohio: per patchvalue=1 (Uebergabeparameter isdn-Treiber) kann eine Clipboost fuer Slic-Onhook angeschaltet werden
+        
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.155-r2625-pcmrouter_modell-CAPI_LINSAMPLE_LE_Konform
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+alle BE-CPU's: Endian capi-konform (Proto 10 & 11 erwartet LE)
+            Hat keinen EinfluÃŸ auf LE-CPU's (Ur8/Ohio/Ar7)
+
+                Achtung! Es wird ein dazu entsprechender Netztwerk-Tag benÃ¶tigt (voipd)!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.154-r2622-pcmrouter_modell-Namibia_25Hz
+| Erzeugt mit SVN-Tagger Version 3.54.
++----------------------------------------------------------------------+
+- Namibia: interne Klingelfrequenz mit 25HZ
+- Intern:  Zielverzeichniss ggf. selber erzeugen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.153-r2618-pcmrouter_modell-Fix_D3Network_Facility_Reject
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.152-r2615-pcmrouter_modell-COUNTRY_MAZEDIONIEN_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.53.
++----------------------------------------------------------------------+
+    Mazedonien-Support (Country, Dialtone)
+    Puma uebersetzungsfaehig
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.151-r2610-pcmrouter_modell-FIX_D3_CAPIPARAM_NULLPOINTER
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+all:    Fix: D3-Handler State 11 mit NULL gesetzten D3_CAPIParam fÃ¼hrte zum Absturz
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.150-r2606-pcmrouter_modell-POTS_LINESTATE_W504
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+    POTS-Linestate im Offhook-Fall als Manu-Req (hardwareseitig nur vom Integration unterstuetzt)
+    ist Vorgabe der Telekom fuer W504
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.149-r2603-pcmrouter_modell-BE_MOH_Fix
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+- Bugfix: MOH abspielen auch BigEndien-fÃ¤hig
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.148-r2600-pcmrouter_modell-MWI_DIAL_Tonefix_Italien
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+- Bugfix: Special Dialtone wenn MWI fÃ¼r Landeseinstellung Italien funktioniert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.147-r2596-pcmrouter_modell-VerbindungsSnoop
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+- rx/TX-Snoop implementiert fÃ¼r MithÃ¶ren vom TAM/Mitschneiden auf TAM
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.146-r2593-pcmrouter_modell-DSP_EC_V1_71
+| Erzeugt mit SVN-Tagger Version 3.50.
++----------------------------------------------------------------------+
+Ar7/Ohio (in erster Linie AnnexA):
+    EC: 1.71 fix: ECVARS kein Ueberschreiben der Koeffizienten bei reset=0
+Alle:    
+    Fix (cap_d): Speicher erst nach Benutzung freigeben
+                 Klocworks compliant
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.145-r2585-pcmrouter_modell-ECT_for_SIP_Client
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+- ECT fÃ¼r Telefone am Sipregistrar ermÃ¶glichen (Voipd-Support fehlt noch)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.144-r2582-pcmrouter_modell-SIP_Registrar_Fix_QS2
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.143-r2579-pcmrouter_modell-SIP_Registrar_Fix_QS1
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+- Bugfix: SIP-Registrar kann auch *xy# Codes wÃ¤hlen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.142-r2576-pcmrouter_modell-SIP_Registrar_Fix
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+- Bugfix: ReleaseCauses richtig an SIP weiter reichen
+- Bugfix: SIP-Proxy geht jetzt wieder und erstmalig kÃ¶nnen auch mehr als 4 verschieden SIP-Proxy-Nummern gerufen werden.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.141-r2573-pcmrouter_modell-CLEARCHANNEL_MODE
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+all:    Fix: HDLC-Encoder: "HDLC-Ruhe-Frame" im BKanal 0x7E statt 0xFF
+        Fix: BlockSize fuer CodecProtos aus E1 verwenden + Limitierung E1RxBufsize 512 fuer (Fax-)DATA_IND's aufheben
+        Enhancement: Clearchannelmode (aktivierbar B1: BitTransp, B2: Transp, B3: Modem(7))
+                     SIP-Controller auf D3-Ebene unrestricted data routen
+                     Voipd muÃŸ dazu CIP-Value 12 nutzen bzw. Bit 12 in der listen-Maske setzen
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.140-r2563-pcmrouter_modell-FIX_VOIP_TO_POTS_CALLTRHOUGH_QS1
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Fix: Ohio-Plattform wieder uebersetzbar
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.139-r2560-pcmrouter_modell-FIX_VOIP_TO_POTS_CALLTRHOUGH
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+all: DMTF-Generierung: Fix: RxOff beachten, wenn ignore_rxoff = 0,  
+     Sonderfall: ignore_rxoff = 1 im POTS-Fall: 
+     notwendig fuer Durchwahl von VOIP nach POTS (da 2 Generierquellen: Stack und Telefoniepart)
+
+Ur8: Benoetigt pcmlink-Treiber 1.1.1.99
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.138-r2557-pcmrouter_modell-AUSTRIA_TONE_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ur8: Changes: - fuer DECT-Bit-Pattern-Test ueber Standleitung: initial kein Wideband(G722  Decoder an)
+ 
+All: Enhancement: verschieden Busy-TÃ¶ne bei SIP, z.Z. nur bei Ã–stereicheinstellung aktiv
+     Enhancement: Falls kein HwCross von dem FPGA angeboten wird (Ctrl-Register!), so wird dieser nicht verwendet. 
+                  Ec wird fuer HwCross-faehige und nun oben geroutete Slots angeschaltet
+
+Achtung! Benoetigt unbedingt ubik2-tag ab:
+ TAG: svn://EmbeddedVM/home/SVN/drivers/ubik2/tags/1.1.1.96-r756-pcm_link_ur8-MAX_SLOTENTRIES_55
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.137-r2548-pcmrouter_modell-HD_KONFERENZ_G722_FIX
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+nur Ohio: pcmrouter wegen HD-Konferenz synchronisiert, 
+          Tag aber in erster Linie wegen Codec-Schnittstelle:
+          capi_codec-Treiber ab Tag: 1.1.1.0.3.27-r178-pcmrouter_codecs-SCHNITTSTELLENAENDERUNG_ZUM_PCMLINK
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.136-r2545-pcmrouter_modell-IA322_RNGCNT_QS2_7212SUPPORT__HDHOLDTONE
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+W722: Changes: verbessertes Handling RNG-Counter (Vermeidung von sensitiven Klingeln auf POTS)
+7212: Changes: Support nur eines Slics im Hardwarecheck, korrekte Codebus-Ausgaben
+
+all: Fix: Holdtone-Handling auch fuer HD
+     Todo:momentan noch Workaround in Telefon fuer HD-Konferenz
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.135-r2538-pcmrouter_modell-RNGCNT_SUPPORT_FIN_SUPPORT_POTSRNGFIX
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+all: Fix: Pots-RingCounter-Fix (zu fruehe Erkennung durch u.U. Doppelinkrement moeglich)
+     Changes: IA322: falls vom Bitfile unterstuetzt: Verwendung des RING-Cnt-Values aus IA-Register anstelle RING-Flag
+              (Erkennungsfenster von 22 Hz - 60 Hz), fuer Namibia (16,67 Hz) weiterhin RING-Flag
+     Changes: Support von Laendereinstellung Finnland (anderer Besetztone)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.134-r2535-pcmrouter_modell-MINI_DYN_HWCHAN_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ohio:    Fix:     ced-detection auch ohne EC-Handle und PLC-Handle (Problem wenn Ec-DSP laeuft)
+Ur8/Ohio Changes: max. 3 Minis im PCM-Router einbindbar
+         Changes: Dialtone-Suport Tschechien
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.133-r2526-pcmrouter_modell-IA322_POTS_NO_HW_CROSS
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ur8/Ohio(7173)  IA3222-POTS: hwcross komplett zu jeden anderen Hw-Channel aus (d.h. EC an)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.132-r2521-pcmrouter_modell-NT_7390_BE_FIX
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+7390: Fix: D2 TEI Vergabe, falscher Typ dereferenziert (Bigendian-Problematik)
+all:  Fix: FPGA_Open: Abtesten auf ungueltigen BChan (isdn-Treiber-Absturz bei nicht unterstuetzten Standleitungskanal)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.131-r2517-pcmrouter_modell-BKanalbelegungsfix
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+- Bugfix: belegte B-KanÃ¤le richtig nach aben reichen (7270 TL3483)
+- Bugfix: DTMF-Erkennung um 8 msec verlaengern immer >=20ms (Reduzierung von sporadischen Erkennungen)
+  Intern: Ohio:MIPS-Echo-Canceler mit Dialtone-Detektor: NLP aus, 
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.130-r2513-pcmrouter_modell-NO_CLAIRE_REGISTER_USAGE_FOR_FUSIV
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Fix: W722V: da ISDN-Bitfile falsche Defaultwerte fuer Claire liefert wurde dummerweise OFFHOOK erkannt 
+     -> Quickhack fuer FUSIV-Platform (Claire-Register nicht auswerten)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.129-r2510-pcmrouter_modell-IA_DIRTY_FLASHTONE_SUPRESS
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+W722/W503: (alle Anlagen mit IA3222 v2): Integration-Stoersignal beim Flash unterdruecken
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.128-r2507-pcmrouter_modell-VOIP_CHANNEL_5
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+UR8:  -Support von 5 VOIP-Channels
+alle: -T30Ext-Support 
+
+Achtung! Benoetigt unbedingt FonCtrl-Tag 1.147-r1221-trunk-Umts_Fix_5xVoip (aufwÃ¤rts) !
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.127-r2493-pcmrouter_modell-NO_DSP_EC_FOR_POTS
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ur8:  EC fuer POTS nur auf MIPS, da der C55-DSP momentan nicht in der Lage ist wenig gedaempfte Echos vernuenftig zu canceln (Overflow-Problem)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.126-r2490-pcmrouter_modell-FIX_INCREASE_EC_COUNT
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Ur8:    max. 7 EC an (4 x DSP, 3 x MIPS)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.125-r2487-pcmrouter_modell-Sip_Debugaus
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+- Debugausgaben wieder aus
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.124-r2484-pcmrouter_modell-Voip_Fallback_CallingPN_Fix
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+- Bugfix: CallingPartyNumber des Voipd wegen Fallback wurde nicht korrekt weiter gereicht
+- Bugfix: HwCross aufheben fuer DECT nach POTS-Verbindungen (EC an) (benÃ¶tigt auch avvm_dect-Treiber 1.101)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.123-r2480-pcmrouter_modell-CPN_fuer_VOIP_VOIP_Fallback
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+- Calling Party Number bei Voip->Voip Fallback durchreichen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.122-r2476-pcmrouter_modell-FIX_FAX_NCPI_UNINITIALIZED
+| Erzeugt mit SVN-Tagger Version 3.49.
++----------------------------------------------------------------------+
+Gu_All: Fix uninitialisierter ncpi im Faxfall  - konnte zum Boxabturz fuehren !!!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.121-r2473-pcmrouter_modell-CR10059083_Fix
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.120-r2470-pcmrouter_modell-FIX_BE_RINGVOLT_ENABLE
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+GU_all: Ikanos: RING_VOLT-Enable durch fehlerhafte Struktur im BE-Format falsch gesetzt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.119-r2464-pcmrouter_modell-BE_LE_MERGE
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+GU_all: Interne Klingelpause wieder auf 3,7-4s
+        Fix: (zur Zeit nur Ikanos) kommt auch mit jiffies jenseits von 10 msec klar (mit jitter) 
+             (Fehler-Effekt: Klingelperiode falsch) 
+        Merge: BE und LE (branch: pcmrouter_modell_be_ikanos obsolet)
+        
+    ACHTUNG! Auch bei UR8 die Capi-Oslib mit Tags auf dem branch: branches/be_ikanos verwenden !
+    (aktuell:  tags/4.23.1-r138-be_ikanos-W722V_initial)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.118-r2449-pcmrouter_modell-FAX_ERRORCODE_FOR_APPLICATION
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+GU_RELASE: Fax-Fehlerwert nach an  Faxapplikation
+
+GU_TCOM:   Fix: fuer IA-Erkennung wieder komplett IA-Register auf Zustand testen (W503)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.117-r2433-pcmrouter_modell-Namibia_Bahnstrom_Support
+| Erzeugt mit SVN-Tagger Version 3.47.
++----------------------------------------------------------------------+
+- UnterstÃ¼tzung fÃ¼r Namibia (#99*11*) mit 16,67HZ Klingelerkennung und klingeln an den NS
+    FÃ¼r Intanational Versionen wird dann auch BASIS-Tag 1.113 benÃ¶tigt
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.116-r2421-pcmrouter_modell-FIX_EC_RX_OFF_WITHOUT_TX_ANNEX_A
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+Ohio: International(nur Annex A Mips-EC): Fix: EchoRx nicht ohne EchoTx loslaufen lassen (fiel bei Durchwahl VOIP ->  TE [nur Rx] auf)
+                                          Ist initiales Problem (wenn Koeffizienten des EC's noch nicht gesetzt)
+                                          fuehrte dazu, dass der VOIP-Teilnehmer, nicht die Amtssignale auf TE hoerte (wurden zu 0 gefiltert!)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.115-r2417-pcmrouter_modell-CED_JUSTIERUNG_WAKEUP_WITH_BUSY
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+GU_all: Ohio: DTMF: DC-Anteil rausfiltern mit 170 Hz Butterworth 1. Ordnung 
+              DTMF-CED-Detection mit CED-Algo (nur bis -28 dB, +- 2,1 % Frequenzabweichung) 
+              CED-Erkennung weiterhin schon nach 1500 msec
+    UR8+Ohio: bei DECT-Verbindungen keinen HwCross (entfernt unschoenes Klacksen beim DTMF-Send, da da Hw-Cross aufgehoben werden muss)
+              Wakeuptone mit Busytone unterlegt (wegen AB's->Disconnect), in Laendern mit anderen Besetztton (GB, HUN): nur landestypischer Besetzton
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.114-r2412-pcmrouter_modell-CCBS_VOIP_ABSTURZ_FIX_QS2
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+    CCBS Fix: es wurden zuviele CCBS Nachrichten gefiltert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.113-r2409-pcmrouter_modell-CCBS_VOIP_ABSTURZ_FIX
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+    Fix: Absturz bei SIP CCBS Tracenachrichten
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.112-r2406-pcmrouter_modell-FIX_16KHZ_LEICHE_SLICS
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+GU_all: nur UR8: sehr wichtiger Fix: 16-KHz Faehigkeit Slics als Leiche raus !
+                 Dies fÃ¼hrt bei Verbindungen vom SLIC zu Ãœberschreibern in anderen Slots (TE-B1/SLIC2) 
+        OHIO/Ur8: Faxsend mit Komplettabbau erst nach Abbau vom Codectreiber, linux_capi_codec.h im ur8-Fall im ubik2-Verzeichniss, Codecschnittstelle geaendert
+        ProfiVOIP: Ã¼bersetzbar
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.111-r2400-pcmrouter_modell-WECKER_SUPPORT
+| Erzeugt mit SVN-Tagger Version 3.45.
++----------------------------------------------------------------------+
+GU_all: - Weckersupport
+        - beim MultiSlot (Dialtone etc.) bleibt der EC an, sonst durch Echo Probleme bei 
+          der DTMF-Erkennung "oben" bei Anlagenkopplung
+        - Flusskontrolle per Returnwert von Codeclib (fuer Faxsend)
+        - Notifikation fuer DECT-ControlChannel + Ctrl-ManuInd an telefon-Applikation
+        erstmal nur Ohio: Mini "unten" Support integriert (Anpassungen in telefon-Applikation/rfcntl fehlen noch)
+
+Achtung! Diese Version benoetigt jeweils Tag fÃ¼r 
+
+ohio/ar7 ab Tag: "DYNHWCHAN_SUPPORT"
+ur8 ab Tag: "G722_ITU_KORREKTUR"
+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.110-r2386-pcmrouter_modell-NO_FAXPLC_GAP_QS2
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+GU_all: Ohio: Fix: PLC: Umsetzung von RxCodecParam auch im Fax-Fall -> eigentliche Problem warum F!Fax nicht mehr ging
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.109-r2383-pcmrouter_modell-NO_FAXPLC_GAP
+| Erzeugt mit SVN-Tagger Version 3.40.
++----------------------------------------------------------------------+
+ GU_all: Ohio: Fax-PLC-Mode (10msec-GAP) deaktiviert, da nicht zuverlaessig (Faxabbrueche)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.108-r2380-pcmrouter_modell-FIX_PLC_INVALID_SLOT
+| Erzeugt mit SVN-Tagger Version 3.41.
++----------------------------------------------------------------------+
+GU_all: Ohio + Ur8:Fix: PLC falscher Slot fuer BCHAN_VOIPx (durch Einbau von sff-to-fax reingekommen) 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.107-r2377-pcmrouter_modell-FIX_DUPLEX_DISCONNECT
+| Erzeugt mit SVN-Tagger Version 3.40.
++----------------------------------------------------------------------+
+GU_all: Ohio: Fix: DisconnectDuplex nur die relevanten Slots aufloesen - aufgefallen bei F!Mini (auf Standleitung - 2 Quellen!) und MOH
+              Changes: Tiefpassfilter jetzt ein Butterworth-Filters 4-ter Ordnung (CutOff: 3,5 KHz - 24 dB/Oktave)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.106-r2373-pcmrouter_modell-Early_B3_SIP_Proxy_Progresstoene
+| Erzeugt mit SVN-Tagger Version 3.40.
++----------------------------------------------------------------------+
+Enhancement: Tonegeneratoren tabellenorientiert, UK-TÃ¶ne dazu
+Enhancement: EarlyB3 ausgehend auch bei SIP mÃ¶glich (fÃ¼r SIP-Proxy)
+             Cause vom Telefon -> voipd weiter reichen (fÃ¼r SIP-Proxy)
+             Cause aus Info_Req per Info_Ind (ggf. mit Konvertierung) weiter reichen (fÃ¼r SIP-Proxy)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.105-r2367-pcmrouter_modell-VOIPONLY_OFF_IF_NO_ACTIVITY
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+GU_all: 3270: VoipOnly: bei Nichtaktivitaet (kein Bkanal offen) 8msec-Timer ausschalten -> um WLAN-Performance zu verbessern "No-Cache-Destroy"
+              benoetigt Tag gleichen Namens vom pcmlink-Treiber (ubik2)               
+              benoetigt mindestens Kernel-Tag: tags/1.1.1.0.2.0.2.96-r1683-2.6.19.2-ISDN_KERNEL_MENUE_NO_STACK_DTMF/
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.104-r2360-pcmrouter_modell-DTMFSCAN_IN_PCMROUTER_AND_RELAXED_CED
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+GU_all: Ohio:    DTMF-Scan im PCM-Router statt Ebene1: nur so funktionieren DTMF-Filter + Generation bei der Verwendung der Capicodecs 
+                 CED-Signallaenge auf 1500 msec aufgeweicht   
+
+        Achtung! Erfordert unbedingt Kernel-Treiber ab Tag -ISDN_KERNEL_MENUE_NO_STACK_DTMF
+        Achtung! In allen Spezialkernelversionen (W503 ...) ist per Kernelmenue ebenfalls DTMF in der Ebene1 auszuschalten!
+        Momentan nur fuer Standardkernel 8mb_26, 8mb_nfs_26 und 8mb_ur8 umgesetzt!
+        
+        Ohio: zusaetzlich ist noch eine neue DSP-Firmware tag: _RELEAXED_CED (EC-Version 1.68) notwendig da hier der EC im
+              DSP laeuft  
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.103-r2349-pcmrouter_modell-VOR_DTMF_SCAN
+| Erzeugt mit SVN-Tagger Version 3.40.
++----------------------------------------------------------------------+
+Enhancement: CCBS for SIP
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.102-r2339-pcmrouter_modell-CPN_Fix_fuer_FAXintern
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+Bugfix: fehlerhafte "00" vor der Calling-Party-Number bei Weiterleitung von Faxen an das interne Fax
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.101-r2335-pcmrouter_modell-Dauertonfix
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+Bugfix: Dauertonproblem bei bei ausgehenden Voip-Calls von ISDN-Telefonen Alertton local generiert werden muss
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.100-r2330-pcmrouter_modell-CAPICODEC_EXPORT_CODECTYPE
+| Erzeugt mit SVN-Tagger Version 3.39.
++----------------------------------------------------------------------+
+ GU_all: Fix: Blockebene delic: Blocksize beim BLK_Activate uebernehmen (wird fuer Capicodec benoetigt) 
+              -> sonst funktionieren die Capicodecs nicht !!!
+         Fix: SIP CCBS Korrekturen
+         Fix: PLCI PrÃ¼fung eingebaut
+         Changes: ENhancement: Ungarn V23_CLIP_ETS_612b
+         Changes: Special-Dialtone bei anstehenden SIP-MWI fÃ¼r 3s bei Landeseinstellung Italien
+         Changes: Schnittstelle (fuer Debugzwecke) erweitert, ermoeglicht Anzeige des Codecnamen mittels isdn_list
+         Setzt CapiCodec-Treiber gleichen Tagnamens vorraus!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.99-r2317-pcmrouter_modell-HUNGARY_SUPPORT_AND_CONFORM_TONE_IN_PCMROUTER
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+all: - Umstellung von MOH,Alert,Busy-Tone der a/b's auf PCM-Router-Tongenerierung
+     - Busy-Tone, Alert-Tone angepasst für Ungarn
+     - Anklopfton für Ungarn agepasst
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.98-r2311-pcmrouter_modell-Proceeding_Connect_Fix
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+Hänger gefixt wenn auf Call Proceeding direkt ein Connect folgte. Betrifft alle Anlagen mit internem S0 Anschluß
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.97-r2308-pcmrouter_modell-IA322_OPTIMIZE_RING_DETECTION
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+all: IA322-Loesung (W503, 7113): Auswertung von LP-Change -> POLREV
+                                 (Geisterklingeln unterdruecken)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.96-r2305-pcmrouter_modell-FIX_FAXWEICHE_SPECKONFORM_FIX_CAPICODEC_STARTCTRLPACKET
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+all: Fix: Faxweiche  FAX-CNG Ton/Pause hat +-15% (Vodafone Info-Fax und andere nutzen das auch aus)
+     Fix: fuer CapiCodecs: verzoegertes Senden, da Anschalten Codecs im PCMRouter evtl. spaeter als Ctrl-Paketeingang
+     Changes/Fix: PLC an bei CapiCodecs
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.95-r2300-pcmrouter_modell-RESET_FALLBACK
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELASE: Fallback-Indexlen mit jedem Neuaufsetzen reseten, da evtl. vorhergehende Fallback durch ein Close vorher abgebrochen wurde.
+           Eine neues Antriggern der Fallbackmodes würde sonst "mittendrin" beginnen.
+           Aufgefallen bei der Profi-VOIP aber latent in allen Versionen (Ohio, UR8).
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.94-r2297-pcmrouter_modell-RESTORE_VOIP_CONNECTION
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: betrifft prinzipiell OHIO + UR8
+            Fix: Nebenlaeufigkeit nach SetTimslot -> VOIP_Close(Wideband) -> VOIP_Open(Narrowband): Verbindnung nur noch hablbduplex
+            Trat auf, wenn VOIP-Aktionen stark verzoegert
+            Dazu neue Fkt. PCMRoute_RestoreDuplexTimeSlot: alte Verbindung per Quellsuche restaurieren
+            UR8: benoetigt neuen pcmlink-Treiber gleichen Tagnamens
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.93-r2293-pcmrouter_modell-T_COM_1TR110_ED2007_Rufpause_QS1
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+Übersetzbar
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.92-r2290-pcmrouter_modell-T_COM_1TR110_ED2007_Rufpause
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+T-Blödsinn: Ruf-Pause mit ca. 4,8s nach 1TR110 Edition 2007, da die 4s Rufpauseoption entfernt wurde!
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.91-r2286-pcmrouter_modell-EQUALIZE_FOR_INTERN
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: RefreshTimeslot mit Equalizeraenderung (wegen Aufhebung setzen von HwCross bei intern)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.90-r2283-pcmrouter_modell-FIX_SIPLOOP_RESTORE_PROTOTONE_QS2
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+all:  Fix: Nebenlaeufigkeit SIPLoop-Proto ERST mit VOIPx-Close (statt VOIPx_-Close) loeschen !
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.89-r2278-pcmrouter_modell-FIX_SIPLOOP_RESTORE_PROTOTONE
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+all: Fix: Verschaltung von SIP-Loop (BCHAN_VOIPx_) muss evtl. Alert-Tone etc. (-> Protocol des BCHAN_VOIPx) erhalten
+     -> trat bei Mini auf.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.88-r2274-pcmrouter_modell-W503_RINGVOLTBOOST_NACHTRAG
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: W503: RingVoltEn ausgeweitet (im State RING und CLIP)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.87-r2268-pcmrouter_modell-RINGVOLT_EN_SUPPORT_W503
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: Slic1RingvoltEn fuer W503 integriert
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.86-r2265-pcmrouter_modell-IMPORTANT_FIX_PLCOVERFLOW_BY_NB_TO_WB_SWITCH
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: Ohio:       Fix: relevant fuer Wideband-Verwendung (Mini) -> PLC konnte beim Switch von NB nach WB auf unegalen Adressbereich zugreifen
+            Ur8 + Ohio: Changes: beim Wideband-Wechsel FPGA-Switch mittels PCMRoute_RefreshTimeslot triggern
+                        Fix: G722-Wideband unabhaengig von Wideband/Narroband der Quelle machen
+                
+Bzgl. Ur8: setzt pcmlink-Treiber-Tag gleichen Namens voraus!
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.85-r2258-pcmrouter_modell-CONFERENCE_OFF_FIX
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: Fix: wegen Nebenlaeufigkeit Konferenz schon mit FPGA_Close aufloesen 
+            Optimierung: kein EC ab BLK_PROTO_DIALTONE
+            Neu: Equalizer-Manu-Schnittstelle
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.84-r2254-pcmrouter_modell-FMini_Makeln_Vermitteln_Fixi_QS1
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+- Bugfix(nur für vorherigen Tag): TAM bedienung vom a/b-Telefon geht wieder
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.83-r2249-pcmrouter_modell-FMini_Makeln_Vermitteln_Fix
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+- Bugfix: Halten/Makeln/Vermitteln mit F!Mini von/zu analogen Nebenstellen gefixed
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.82-r2243-pcmrouter_modell-POTS_FAX_Erkennung
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+FAX-Erkennung für POTS (vorbereitung für passive FAX-Weiche, nur aktiv mit Auswertung in der Telefon-Apll)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.81-r2240-pcmrouter_modell-HWCROSS_DEPENDS_ON_WIDEBAND
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+Ur8: Wideband-Handling: HwCross aufheben, wenn LIN <-> G722/I722 oder G722 <-> I722
+                        (I722 steht hier fuer G722 ueber ISDN -> anderes Format auf dem PCM-Bus!)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.80-r2233-pcmrouter_modell-ENTWICKLUNGS_TAG_FUER_BTHUB_NUR_1_SLIC
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+Achtung: Nur in der Entwicklungsphase für BT-Hub/Speedport503 verwenden.
+         Der ISDN-Treiber auf U8-Basis setzt momentan 2 Sclics voraus und erzeugt panic, wenn er diese nicht findet
+         Dieser Tag hebelt diesen Mechanismus aus und setzt nur noch einen Slic voraus (BT-Hub)
+         Falls ein Produkt mit nur einem Slic vorgesehen wird, bitte ich um Rücksprache.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.79-r2230-pcmrouter_modell-VOIPFAX_FIX
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+all:        Fix:     Fax over VOIP geht (wieder)
+            Changes: Autodetect IA3222: Voraussetzung, dass isdn-Treiber mit Speedport 503-Anlage zusammenarbeitet
+Profi-VOIP: Fix:     Delic-Workaround
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.78-r2221-pcmrouter_modell-FIX_PLCBUF_OVERFLOW_BY_HD
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: Ohio: Fix: PLC-Bufferoverflow bei HD
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.77-r2218-pcmrouter_modell-Latest_Fixes
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+- Fix: S0-D-Kanal-Routing nur aktivieren wenn einmal initial die Ebene1 aktiviert werden konte
+- Fix: DTMF's für DECT mit korrektem Timing/Tönen
+- Fix: initiales S0-NT-TEI-Remove jetzt hoffentlich bis in alle Evigkeit
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.76-r2213-pcmrouter_modell-FIX_EVER_DOPEN
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: 7170+Ur8: - Bugfix: initiales D-Kanal-Paket nicht verlieren (DKanal immer offen lassen, egal wie Zustand der S0-Machine)
+                        DTMF-NT-Toene mit Einschraenkung auch in Gegenrichtung
+                      - Addon: Anklopftoene ('P'(ieps), 'Q'(uietsch), 'S'(umme)) fuer DECT und Co
+                        Achtung! In diesem Zusammenhang wurde die DTMF-Generierung von der Tabellenversion auf
+                        Generierung umgestellt (spart ca. 30 KByte RAM und Flash)  - ABER: die Qualitaet der (neuen) DTMF-Toene
+                        muss nochmal in der Hardware (Joachim R.) gecheckt werden !!!
+         nur Ur8:       VoipOnly-vorbereitet
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.75-r2205-pcmrouter_modell-HoldAndConnect_3PTY_Fix
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+- Bugfix 3-erKonferenende jetzt auch bei DECT/S0-NT korrekt
+- S0-TE aktzeptiert jetzt auch B-Kanalwechsel im Connect_Ack (Elmeg-Problem)
+- Klockworks happy
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.74-r2193-pcmrouter_modell-FIX_V23_NOT_INTERRUPTABLE
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: all: Fix: V23-Send-Unterbrechung verhindern 
+                 -> beim SCHNELLEN Vermitteln (verursacht SetTimeslot im State CLIP), wurde der CLIP-Algo unterbrochen, 
+                 somit kein V23-Stop an den AB-Part -> kein weiteres Klingeln
+
+                 Changes: haessliche RING-Einstreuung zur Gegenstelle unterdruecken (TxOff im State TGLOOP + RING)
+
+                 Fix: in dem Zusammenhang: HwCross ebenfalls nicht, wenn bei Quelle oder Senke TxOff gesetzt 
+
+                 Optimierung:  hwrcv_on, hwsend_on im PCMRouter
+
+                 Changes: Wideband-Flag im ab-Part per Manufacturer setzbar 
+                          Default bei DECT und 16 KHz-Verbindung aber weiterhin (erstmal) G722
+
+                 Fix: 7270: beim slic_reset: NO_SLIC: entsprechenden Registerparts wieder auf Default 
+                 (sonst schlaegt evtl. workaround_reg(ShadowVal != ReadVal) zu, da unbekannte Bits (hier: von SLIC3) gesetzt wurden)
+
+                 Fix(Bernd): ID_CHECK_RESPONSE mit mehreren TEIs
+
+Achtung! Fuer UR8(7270/W920) wird zusaetzlich der gleichnamige Tag des pcmlink-Treibers benoetigt
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.73-r2173-pcmrouter_modell-BLK_FIX_NO_HDLC_RESET
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: all: Fix: kein hdlc_reset (angestossen durch BLK_Flush(BChan, TRUE)) nach einem Open
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.72-r2170-pcmrouter_modell-E1_FIX_S0STATE_F5_DEADLOCK
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: all: Fix: korrektes Mapping BCHAN_D nach BCHAN_D_ 
+                 Fix: D-Close nach D-PendingOpen muss IMMER zu SBC-DR_REQ fuehren
+                 Fehlerbild: - kein E1-TE-Aufbau durch Telefon (Controller 2)  
+                             - kein SBC-DR_REQ, wenn E1 nicht komplett aktiviert weden konnte (blieb im S0-State F5 haengen)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.71-r2167-pcmrouter_modell-CONFIG_FORCE_POTS_EC
+| Erzeugt mit SVN-Tagger Version 3.31.
++----------------------------------------------------------------------+
+GU_RELEASE: all: Force-POTS-EC nach TE/NT (ueber HwCross-Off) abhaengig von Werkseinstellungen Telefon
+            Fix capi_codecs (wurden nur halbherzig angeschaltet)
+            7170: Fast-PLC: ca. 10 x schneller, ca. 1/4 des Speicherverbrauchs u.a. durch Poolnutzung (dafür max. 4 16 Bit PLCs (=8 normale PLCs'))
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.70-r2161-pcmrouter_modell-FIX_SUPPRESS_CLIPECHO
+| Erzeugt mit SVN-Tagger Version 3.26.
++----------------------------------------------------------------------+
+GU_RELEASE: Fix: CLIP-Echo zum Ziel verhindern (aufgefallen beim Vermitteln ohne Makeln)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.69-r2156-pcmrouter_modell-DTMFSEND_IM_RCVONLY_FALL
+| Erzeugt mit SVN-Tagger Version 3.26.
++----------------------------------------------------------------------+
+GU_RELEASE: all: Fix: Sonderfall DTMF-Send: es muss der DTMFSEND-Zustand der user_settimeslot-Callback 
+                 mitgeteilt werden, da auch im rcvonly-Fall (sink_idx == rx1_idx) 
+                 DTMF-Senden moeglich sein muss (aufgefallen bei LMR mit POTS-Zielrufnummer)
+           7270: zusaetzlich pcmlink-Treiber mit gleichen Tag-Namen verwenden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.68-r2152-pcmrouter_modell-DECT_EC_ON_QS2
+| Erzeugt mit SVN-Tagger Version 3.26.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: Nachtrag: nun wirklich DECT-EC an (vorhergehender Tag: relevante Datei nicht eingescheckt grrr...)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.67-r2149-pcmrouter_modell-DECT_EC_ON
+| Erzeugt mit SVN-Tagger Version 3.24.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270:       Changes: DECT unterstuetzt EC
+            7270/7170:  Fix: Rueckfrage bei POTs vor Alert/Connect durch 1s Auflegen beenden
+            Profi-VOIP: komplett umgestellt auf PCMRouter -> capicodec- und faxd-faehig (fax: Funktion verifiziert)
+                        Tag sollte allerdings (noch) nicht fuer offizielle Freigaben verwendet werden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.66-r2132-pcmrouter_modell-PROFI_VOIP_FESTNETZ_FAX
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: Profi-VOIP Festnetz Fax geht 
+            SIP-Loop geht und ging nur halpbduplex (deshalb auch kein VOIP-Fax)  -> Umstellung auf PCM-Router sinnvoll
+            letzter Tag mit altem Modell
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.65-r2121-pcmrouter_modell-POTS_EC_V1_67
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: Betrifft PCMRouter (beim UR8 im pcmlink-Treiber, OHIO im ISDN-Treiber):
+                Fix: PCMRouter_DisconnectDuplex eingefuehrt (wegen Standleitung-Bug: DECT wurde nicht korrekt abgebaut)  
+                Changes: MIPS-EC: EC-v1.67 POTS Retrain immer an
+                Changes: PCMRouter-Änderungen komplett mit pcmlink abgeglichen
+                Changes: G722 fuer ISDN vorgesehen (Samplematrix
+                Changes: CodecParam-Charakteristik fuer Blockebene
+            Betrifft ISDN-Part (UR8 + OHIO):
+                Fix: Ausnahmebehandlung EC fuer POTS beim FPGA_Open() den EC nicht an/aus schalten: macht allein die POTS-Statemachine
+                (Das An/Aus der EC's im FPGA_Open ist ansonsten notwendig wegen HDLC)
+                Fix: Anklopffehler bei Abweisen (Slics) behoben (halbherzige Rückverschaltung)
+                Fix: kompletter Slic-Abbau nach CLIP-OFFHOOK
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.64-r2108-pcmrouter_modell-INTERFACE_CHANGE__PCMROUTER
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: Ohio: Schnittstelle leicht geaendert (short len). Beim ubik2-Treiber gleichen Tag verwenden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.63-r2098-pcmrouter_modell-ubik2_firmware_fon2
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+e UBIK2 Firmware wird ab diesem Moment durch den isdn_fon2 Treiber geliefert.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.62-r2095-pcmrouter_modell-POTS_EC_ON_WITH_POTS_CONNECT
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: all: Changes: SlotParam SLOT_NO_EC seperat setzbar, POTS-EC erst mit CONNECT an
+                 Changes: user_set_timeslot bekommt Codecparam uebergeben (Fkt GetCodecParam raus), EC-Param setzen in eigenen Fkt.
+                 Fuer die 7270 ist der gleichnamige Tag vom pcmlink notwendig !  
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.61-r2086-pcmrouter_modell-FAX_STATION_ID
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: 7170: FaxT30: StationId etc. an capicodec
+                  CapiCodec-DisconnectInd an Stack angebunden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.60-r2079-pcmrouter_modell-SLOTFAILURE_HANDLING
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: wegen SlotFailure-Handling: kein initiales Read von REG_OUT -> Slics initial enablen
+                  SlicEnable auch im DIR-Register
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.59-r2075-pcmrouter_modell-HOLD_INTERN_EXTERN_FIX_UND_ANKLOPF_REFIX
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU:RELEASE: all: Fix: FON1 <-> EXT,  FON1-Hold, FON1 auflegen (FON2 noch nicht abgehoben): fehlende Verschaltung EXT/FON2
+                 Grund: Beachtung von CLIP, RING zusätzlich neben POWERUP notwendig (in SetTimeslots und Slic_SetLineState)
+                 -> FON2 war nur RING nicht PowerUp ...
+                 Refix: Silence-Verschaltung in SetTimeSlotes wieder raus: wenn NT/TE-Kanal wird Bus totgemacht! - Anklopfen geht trotzdem
+                 nur Fon1: hat im NDEBUG-Fall kein CA_PRINTF (laesst sich wieder uebersetzen)
+                 todo: (bei Sven) FON1 <-> FON2, Anklopfen EXT -> annehmen FON1 aber dann: FON2 ohne HOLD-Tone!
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.58-r2072-pcmrouter_modell-FIX_BABYFON
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+
+GU_RELEASE: alle VAG3: Fix: LMR geht nach Umbau asynchronen lmr-set (wieder)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.57-r2068-pcmrouter_modell-SLIC_TEST_7270
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: nur 7270: SLIC-Test wiederholend - panic nach dritten mal
+                      G722 wenn Hw-Kanal G722-faehig und Blockebene mit 16 KHz aufbaut (ungetestet) 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.56-r2058-pcmrouter_modell-MINI_TAM_Fix
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+- Für Mini<->TAM bei 7270 und 7170 zwingend notwendig
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.55-r2054-pcmrouter_modell-IMPORTANT_FIX_POTS_NO_HWCROSS_AFTER_DTMFSEND
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: Wichtig fuer alle Boxen!
+            Fix: nach DTMF-Generierung wurde da RxOff NUR der Senke beachtet wurde HwCross gesetzt (POTS geht nicht)
+            Fix: interner Ruf wird durch Anklopfrueckweisung von SLIC, zerstoert
+            todo: ein 2. Anklopfer geht nicht (sollte sich Sven nochmal anschauen)
+            Fix: Anklopfpieps auf 80 msec
+            Changes: G722 ungetestet drin (komplett auskommentiert), 
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.54-r2049-pcmrouter_modell-FIX_HDLC_EC_OFF
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: alle Anlagen: Fix: HDLC: EC aus (leider durch Codecerweiterung reingekommen)
+            Changes: Anzeige der verwendeten DSP-Ec's mit isdn_list
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.53-r2044-pcmrouter_modell-FIX_PCMROUTER_QUEUSIZE_OVERFLOW
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: all: Fix: bei nicht vorhandenen MOH - Verwendung der AB-intern-Signalisierung
+            alle FON4/FON3: PCMRouter-Queuesize auf 255 wegen evtl. Queue-Overflowproblem (Gleichzug mit UR8 - hier aber nie beobachtet)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.52-r2039-pcmrouter_modell-FIX_7270_NOEMIF_POTS_RING_DETECTION
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: Claire-POTS_RING-Behandlung mit groszuegigeren Zeitfenster (wie 7113-No-EMIF-Loesung)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.51-r2036-pcmrouter_modell-FIX_CALLTHROUGH_VOIP_TO_TE
+| Erzeugt mit SVN-Tagger Version 3.17.
++----------------------------------------------------------------------+
+GU_RELEASE: Fix: bei u.a. bei Durchwahl (VOIP->TE) aufgefallen: wenn Senke Blockchannel dann keine DSP-Open fuer HwSourcen
+            - erklärt auch andere nicht so einfach nachvollziehbare Fehler 
+            Fix: tone_idx nur auf Source1
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.50-r2033-pcmrouter_modell-7113_Ringfix
+| Erzeugt mit SVN-Tagger Version 3.15.
++----------------------------------------------------------------------+
+- Für 7113 notwendig um klingeln an allen Anschlüßen sauber zu erkennen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.49-r2029-pcmrouter_modell-HANSENET_CHARGE_OK
+| Erzeugt mit SVN-Tagger Version 3.14.
++----------------------------------------------------------------------+
+GU_RELEASE: speziell 5130: Gebührenzähler funktioniert
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.48-r2022-pcmrouter_modell-CNIP_HANSNET_ECPOTS_DECTUR8
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+GU_all: Changes: - CNIP für Analog dazu
+                 - Transparent */# durchreichen wegen Hansenet
+                 - AlertTone_Index-Reset
+                 - POTS-Optimierung qs2
+                 - MIPS-EC: Retrain-Logic
+                 - nur UR8: NT-Ton-Generatoren auch für DECT-Slots bei VAG3+x
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.47-r2014-pcmrouter_modell-Fix_Rueckruf_bei_Besetzt_Ton
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+GU_all: Fix: external Ton weiter an wenn SetTimeslot Rxoff (Rueckruf-bei Besetzt-Ton (nach '5') fehlte sonst)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.46-r2010-pcmrouter_modell-POTS_EC_V1_66_Nachoptimierung
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+GU_RELEASE/GU_LABOR_MINI:  EC: NLP Verbesserungen für POTS Leitungen (bei Verwendung MIPS-EC)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.45-r2007-pcmrouter_modell-POTS_EC_V1_66_AnnexA
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+GU_RELEASE: 7270: POTS-EC verbessert - SLOT_POTS eingefuehrt (vom ISDN-Treiber benoetigt)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.44-r2000-pcmrouter_modell-Fix_Conference_off_but_hold_Connection
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.43-r1996-pcmrouter_modell-Supoer_POTS_Fix
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+ Allerschönster neuster PCM-Router mit jede Menge POTS-Fixes für alle GU's und Boxen ausser 5010 
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.42-r1993-pcmrouter_modell-FIX_CLIPTrace_POTS_Makeln_Voip_Connect
+| Erzeugt mit SVN-Tagger Version 3.09.
++----------------------------------------------------------------------+
+- Bugfixes: (PCM_Routerbasierend):
+    - CLIP-Trace geht wieder 
+    - Halten/Makeln/Rückfrage/3-PTY über POTS geht wieder
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.41-r1988-pcmrouter_modell-Fix_HoldRetrieve_and_slicbusy
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_LABOR_MINI/GU_LABOR_PHONE/GU_RELEASE(nur 7113): 
+    Fix: fehlendes Besetztzeichen an Nebenstellen wenn Gegenseite auflegt
+    Fix: bei Hold-Retrieve Verbindung nicht komplett abbauen (nur Holdtone verbannen)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.40-r1984-pcmrouter_modell-CAPICODEC_Felxible_Integration
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_LABOR_MINI: (transparente) TestCodec fuer den Typ capi_codec_flexible funktioniert
+                Logik bei Fax gedreht (transparentes Verhalten Annex B und Annex A (DTMF und EC werden auch lokal durchlaufen)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.39-r1977-pcmrouter_modell-delic-tasklet-no-sleep
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+GU_PROFIVOIP FIX: blk_sleep im tasklet verursacht Absturz -> busy waiting
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.38-r1972-pcmrouter_modell-CapiCodec_Interface2
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_RELEASE: Codec-Schnittstelle nochmal verbessert
+            Achtung! Nur zusammen ab gleichlautenden Tag von pcmlink-Treiber (Ur8) und capi_codec-Treiber verwenden
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.37-r1966-pcmrouter_modell-Support_Codec_Fax
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_RELEASE: Support der dynamisch ladbaren Codec Fax im PCM-Router
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.36-r1948-pcmrouter_modell-Restart_Fix
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_All mit ausnahme GU_Release 8mb_26 isdn_fon4 und 4mB_ar7_26 isdn_fon3:
+    S0-NT-Fix für Sending_Complete im Setup(DeTeWe Kurzwahlen) und Restart_Ack mit Indicator (Alcatel-TK-Analagen)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.35-r1945-pcmrouter_modell-Ur8_Slic1_Slic2_powerdownsupport
+| Erzeugt mit SVN-Tagger Version 2.69.
++----------------------------------------------------------------------+
+GU_RELEASE: UR8: Powerdownsupport fuer SLIC1/SLIC2 (ueber PCM-Register) Usage: siehe BasisWiki
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.34-r1940-pcmrouter_modell-Support_5012
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+GU_RELEASE: 5012: funktioniert mit PCM-Router, DSP-Fw Tag: 1.76-r350-trunkFix_EC_5012 verwenden
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.33-r1933-pcmrouter_modell-CCBS_S0_NT_Fix
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+GU_ALL bis auf GU_Release_fon4 und GU_Release_4mB_ar7_fon3:
+ CCBS/CCNR funktional am internen S0 geht wieder
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.32-r1928-pcmrouter_modell-7113_8mB_mitSupplServ
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+7113 bei 8mB_26 wieder mit CFx/CD/MCID/CCNR/CCBS
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.31-r1923-pcmrouter_modell-7270_Knarrfix
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.30-r1911-pcmrouter_modell-Tei_Check_Fix
+| Erzeugt mit SVN-Tagger Version 2.67.
++----------------------------------------------------------------------+
+GU_Fone/GU_Mini und 7113/7270:
+    Fix für Problem: Einkommende Rufe werden sporadisch am Endgerät nicht oder nur einmal signalsiert 
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.29-r1904-pcmrouter_modell-DTMF_Stotterfix_PCMRouter
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_Phone/GU_Mini 8mb_26 (isdn_fon4)
+GU_Release z.Z. nur 7113 4mB_26 (isdn_fon3) und 7270 UR8 (isdn_fon5)
+    DTMF-Stottern bei Mini und Outbandsignalisierten DTMF's von Voip-Calls
+    PLC auch für POTS und ISDN Verbindungen von F!Mini
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.28-r1896-pcmrouter_modell-S0_NT_Anruflistenfix
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_Mini/GU_Phone: Bugfix für "ISDN-Telefone zeigen keine verpassten Voipanrufe mehr an"
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.27-r1878-pcmrouter_modell-EarlyB3Disc_Fix
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+ GU_Phone/Gu_Mini/7113: lästige 5-10s beim Beenden verhindern
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.26-r1871-pcmrouter_modell-7113-Treiber_als_Fon3_
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_Release 7113 ISDN-Treiber wird als isdn_fon3 übersetzt
+    -> Addfile anpassen, URL richtig setzen, neuen Kernel-Tag nehmen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.25-r1868-pcmrouter_modell-7113-Treiber_als_Fon3
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.24-r1866-pcmrouter_modell-7113_7270_Fix_HwCrossOffset_Korrektur_nach_SLIC2
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_RELEASE/ Version_7280_GU_RELEASE_7113: 
+            UR8/7113 -> HwCrossLoopOffset noch falsch fuer Werte ueber SLIC2 (es gibt kein SLIC3 mehr 1 Wert weniger!)
+                        Early-B3-Disconnect Behandlung voipd
+           nur 7113: -> Anpassungen der IA3222-Werte auf Default
+
+    
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.23-r1854-pcmrouter_modell-DialTone_KurzwahlFix
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_MINI, GU_LABOR_PHONE: Fix: Proto mit BLK_Deactivate zuruecksetzen 
+                               (Effekt: Kurzwahl mit falscher Nummer: Dialtone zu hoeren da SetTimeslot mit vorhergehenden Protokoll)
+                               Changes: nur UR8: Alte DECT-Loesung eliminiert
+                               Changes: Stack-Abgleich SipD3
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.22-r1844-pcmrouter_modell-DTMF_Gen_State_locked
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_MINI/GU_LABOR_PHONE: Changes: waehrend DTMF-Gen-State sind SetTimeslots tabu
+                                       (Nebenlaeufigkeit POTS <-> leased Line geloest)   
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.21-r1841-pcmrouter_modell-Mini_TE_POTS_geht
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_MINI: Fix: Verschaltung Mini <-> TE ok (Standleitungfeature fuer Hw-BChannels)
+               bei POTS noch Nebenlaeufigkeit
+               NT-Dialtoene kann aber nicht gehen (muss zwischen Mini <-> Telefon geloest werden)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.20-r1836-pcmrouter_modell-Fix_EnableSlic1Mask
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE/ GU_LABOR_MINI: Achtung! durch NO-EMIF-Umstellung ist ein Register-Set-Fehler hineingekommen
+                               Effekt: zu leises Klingeln am SLIC1 (fehlender Boost)  
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.19-r1833-pcmrouter_modell-SIP_Loop_Nebenflaeufigkeitsfix
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_all:  Fix: SIP-Loop Nebenlaeufigkeit (Close nach SIP-Loop-Open) aufgeloest
+       
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.18-r1830-pcmrouter_modell-7113_PCMRouterModell
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+Version_7280_GU_RELEASE_7113-experimental: 7113: uebersetzbar ohne DECT
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.17-r1812-pcmrouter_modell-MINI_Integration
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_MINI/GU_LABOR_PHONE:   Fix: HDLC-Aufbau geht (kein Crash mehr)
+                                Changes: Mini-Integration (Differenzierung 16KHz-Blk und Slic-Support (Global-Options im GET_PROFILE))
+                                Achtung! Fuer 16 KHz-Verbindung ist ein 16 KHz-voipd notwendig!
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.16-r1807-pcmrouter_modell-Fix_Dialtone_Callthrough
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: Fix:    bei Durchwahl: kein "Blindwaehlen" mehr (fehlender Dialtone) 
+                Fix:    POTS-Dialtone durchrouten (dazu Changes: HwCrossloop-Aufloesung bei DTMF-GEN im PCMRouter) 
+                Fix:    ExternalTone schaltet aus bzw an wenn nicht geroutet - dabei CodecToneidx ausklammern
+                Fix: NT: Faci falsch hochgereicht
+                Changes:Treiber ist NO-EMIF-faehig (7113 - ungetestet) - hat keinen Einfluss auf EMIF-Version!
+
+Achtung! Treiber arbeitet nur zusammen mit Ubik2-Treiber Tag: 
+                tags/1.27-r107-trunk-NoEmif-Erweiterung/
+                
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.15-r1791-pcmrouter_modell-POTS_Anklopfen
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: Anklopfen, 3er-Konferenz ueber POTS geht
+                MIPS-EC Version 1.65 
+                Fix wegen offener Channel nach Verbindungabbau durch Nebenlaeufigkeit: 
+                1.) beim SetTimeSlot: fuer SLICs wenn nicht im POWERUP off statt vorher ignore,
+                2.) NT-Bx Timeslots aus mit NT-D Close (SetExternalTone setzt nur auf Silence!)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.14-r1787-pcmrouter_modell-Fix_HDLC_Unlimited
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: Fix: HDLC-Datenlaenge nicht auf 64 Byte beschraenken (Fehlbedienung Software-HDLC-Coder)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.13-r1784-pcmrouter_modell-ec_dtd_activated
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE:  Echocanceler auch auf MIPS mit DoubleTalk Detektion
+                 desweiteren: Stack etc. erweitert fuer UR8 (fon5) (kein Einflusz auf OHIO-Version!)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.12-r1772-pcmrouter_modell-Final_Pcmrouter_Callthrough
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: - Changes: MIPS-EC fuer Annex A: max. 3 (dynamische Erkennung)
+                - Changes: MIPS-DTMF-Scanner für ANNEX A   (dynamische Erkennung) 
+                - Changes: ein MIPS-EC zusätzlich (max. 4) wenn DSP-Fw 3 EC's enthält - beschränkt aber Verb. auf 8 Khz
+                - Changes: Callthrough
+                - Changes: PLC wird im PCM-Router gemacht: auf 16 KHz erweitert, optimiert: 1 memcpy weniger
+                - Changes: Konferenz-Erkennung im Router
+                - Changes: DownSampler mit vorgeschaltetem einfachen TP CutOff: 3,4 KHz
+                - Fix: Quell-Scanner/Filter auch wenn nicht als Quelle verschaltet
+                - Fix: TxOff, HwCross
+                - Fix: Alert-Tone bei NT auch wenn External-Tone verdrängen will (BChan-Proto auswerten)
+                - Fix: DownSampling über Buffer-Range
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.11-r1744-pcmrouter_modell-NachMergemitTrunk
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+- intern Gebrauch
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.10-r1719-pcmrouter_modell-FAXoverPOTS
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: Fix: BChans mit Hw-Channel bei FPGA_Close komplett schliessen (nicht nur Blockebene)
+                Fix: POTS-Nachtrag FRITZ-Fax over POTS geht
+                Es fehlt eigentlich nur noch Durchwahl ...
+                Desweiteren gibt es noch Probleme mit MOH (trotz korrekter Verschaltung nicht immer hoerbar)
+                
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.9-r1714-pcmrouter_modell-Fix_POTS_AB_und_Support_HDLC
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: Effekt gefixt: bei POTS konnte es passieren, dass der Ansagetext nicht abgespielt wurde,
+                Schuld war eine Nebenlaeufigkeit: wenn OFF_HOOK_REQ erst nach FPGA_Open() so wurde Kanal auf
+                sich selbst geschaltet -> Lösung keine Verschaltung im OFF_HOOK_REQ notwendig
+                Changes: HDLC-Support    
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.8-r1709-pcmrouter_modell-Fix_HwCross_CodecsOn_Clipoffhook
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: nur Durchwahl geht nicht
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.7-r1704-pcmrouter_modell-Fix_HwCross_to_Conference
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: folgender Effekt gefixt: AB1 -> AB2 Makeln AB1 -> NT-B1 - Konferenz AB1 hört nichts
+                (andere Reihenfolge bzw. AB3 statt NT-B1 ging)
+                Changes: SetTimeslots nach SLIC-Powerdown ignorieren
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.6-r1700-pcmrouter_modell-Fix_PCMRouter
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: behebt Fehler: Anruf an VOIP-Provider, der RTP-Daten erzeugt (Freizeichen), Anrufer empfing aber nur Ruhe
+                Problem: zu "früher" Ruhebuffer im PCM-Router (bei VOIP-Quelle == VOIP-Senke)
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.5-r1696-pcmrouter_modell-LMR_und_FallbackBusy
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: Changes: Wechsle von Fallback-Busy -> Busy geht 
+                Changes: Babyphone geht (LMR)
+                Fix: Tone-Mixed ist linear
+                Es fehlt noch: Durchwahl, CLIP beim Anklopfen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.4-r1693-pcmrouter_modell-AB_LeasedLine
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.3-r1689-pcmrouter_modell-SIP-Loop
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: Fix: Controller 2 richtig mappen, SIP-Loop 
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.2-r1682-pcmrouter_modell-Standleitung
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+    GU_LABOR_PHONE: Changes: Standleitung funktioniert
+                    Fix: Lin -> PCM - fehlendes RevByte 
+                    Fix: fehlerhaftes Routing NT1/NT2 
+                    Fix:  MOH-Slot ist PCM
+                    16 KHz-Absturz weiterhin unklar
+                     
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116.1.1-r1675-pcmrouter_modell-16KHz_fuer_mos_messung
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_LABOR_PHONE: erste Tag fuer 16 KHz-Version (primaer fuer MOS-Messung) 
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.116-r1633-trunk-Profivoip
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+- Bugfix: RESSTART bei P2P-Verbindung zu ISDN-Endgeräten
+- Bugfix: DDI-Nummer bei Voip-Out richtig setzen
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.115-r1625-trunk-DECT_ONOFF
+| Erzeugt mit SVN-Tagger Version 2.24.
++----------------------------------------------------------------------+
+- DECT an/aus Steuerung möglich
+- Bugfix S0-NT-B-Kanal-Resourceverwaltung
+- Besetzttonerkennung für Östereich/Spanien
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.114-r1608-trunk-S0-NT-CWFix
+| Erzeugt mit SVN-Tagger Version 2.24.
++----------------------------------------------------------------------+
+Anklopfende Verbindungen am internen S0 funktionieren wieder
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/Isdn/tags/1.113-r1603-trunk-EBENE1_FIXES
+| Erzeugt mit SVN-Tagger Version 2.24.
++----------------------------------------------------------------------+
+- PROFIVOIP:
+    Bugfixes wegen hängender Ebene1 beim Umschalten PassThru<->Normalmode
+- ALLE: 
+    CCBS/CCNR Unterstützung 1. Schritt
+- VAG3:
+    Bugfix gegen verlorenes erstes D3-Paket bei Ebene1 Aufbau durch Endgerät
+- TAM-Boxen:
+    Unterstützung für PC-Remote-Abfrage/Steuerung
+- ECO:
+    Unterstützung für neue Zustandsmeldungen des internen S0

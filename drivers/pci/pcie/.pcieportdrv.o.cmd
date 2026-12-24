@@ -1,0 +1,1 @@
+cmd_drivers/pci/pcie/pcieportdrv.o := /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/pci/pcie/pcieportdrv.o drivers/pci/pcie/portdrv_core.o drivers/pci/pcie/portdrv_pci.o drivers/pci/pcie/portdrv_bus.o ; scripts/mod/modpost drivers/pci/pcie/pcieportdrv.o

@@ -1,0 +1,141 @@
+/************************************************************************
+ *      XLINK template command file for the IAR CR16C C/EC++ Compiler
+ *
+ *      This is an EXAMPLE of a XLINK command file for the
+ *      CR16C processor series.
+ *
+ *      Usage:  xlink  your_file(s)  -f lnk45  cl45xxx
+ *
+ *      $Revision: 1.2 $
+ *
+ *      $Id: LED.xcl 1.2 2004/04/08 10:45:22Z Mikael Patch $
+ ************************************************************************/
+
+-D__ROM__=1500
+-D__RAM__=8000
+
+
+/************************************************************************/
+/*      In this file it is assumed that the system has the following    */
+/*      memory layout:                                                  */
+/*                                                                      */
+/*          0000-   1FFFF     ROM                                       */
+/*         20000-   3FFFF     RAM                                       */
+/*      FFFF8000-FFFFEFFF     RAM                                       */
+/*      FFFFF000-FFFFFFFF     I/O REGISTERS                             */
+/*                                                                      */
+/*      The following segments are defined in this link file:           */
+/*                                                                      */
+/*      INTVEC   -- Interrupt vector.  Should be placed on address 0.   */
+/*      TRAPVEC  -- Trap vector.                                        */
+/*      CLTVEC   -- Callt vector.                                       */
+/*      CSTART   -- The startup code.  (Must be placed in the first 2MB)*/
+/*      RCODE    -- Library code. (ditto)                               */
+/*      ICODE    -- Interrupt code. (ditto)                             */
+/*      CLTCODE  -- Code of __callt functions (placed after CLTVEC).    */
+/*      CODE     -- Program code.                                       */
+/*      DIFUNCT  -- Dynamic initialization vector used by C++.          */
+/*      CSTACK   -- The stack used by C/C++ programs.                   */
+/*      HEAP     -- The heap used by malloc and free.                   */
+/*      SADDR7_x -- Used by __saddr data (128 byte offset).             */
+/*      SADDR8_x -- Used by __saddr data (256 byte offset).             */
+/*      NEAR_x   -- Used by __near data (must be +- 32KB from 0).       */
+/*      BREL_x   -- Used by __brel data.                                */
+/*      HUGE_x   -- Used by __huge data.                                */
+/*                                                                      */
+/*      Where _x could be one of:                                       */
+/*                                                                      */
+/*      _BASE   -- An empty placeholder segment that should be placed   */
+/*                 in front of the other segments (SADDR and BREL).     */
+/*      _Z      -- Zero initialized data.                               */
+/*      _I      -- Intialized data.                                     */
+/*      _ID     -- The original content of _I (copied to _I by cstart). */
+/*                 Normal limitations does not apply to this segment    */
+/*                 since it is not accessed by the program.             */
+/*      _N      -- Uninitialized data.                                  */
+/*      _C      -- Constants.                                           */
+/*                                                                      */
+/*      NOTE:   Be sure to use end values for the defined addresses.    */
+/************************************************************************/
+
+
+/************************************************************************/
+/*      Define CPU                                                      */
+/************************************************************************/
+
+-ccr16c
+
+
+/************************************************************************/
+/*      Allocate the read only segments that are mapped to ROM          */
+/************************************************************************/
+
+/* CO-processors */
+-Z(CODE)SEQUENCER_RAM_START,DIP_CODE=FFD000-FFD1FF
+-Z(CODE)DIP_CODE_BANK_1=FFD200-FFD3FF
+-Z(CODE)DIP_CODE_BANK1=FFD200-FFD3FF
+-Z(CODE)DSPCODE=8500
+
+/* CR16C */
+-Z(CODE)CSTART,DIFUNCT=__ROM__
+-Z(CODE)RCODE,CODE=__RAM__
+
+-Z(CONST)DATA16_C,INTVEC,ZINIT,IDINIT
+
+/************************************************************************/
+/* Data relative from zero with 16 bit offset.                          */
+/************************************************************************/
+
+-Z(DATA)DATA16_Z,DATA16_I,DATA16_N=__RAM__
+
+
+/************************************************************************/
+/*      The BREL segments that are accessed by the program (i.e. all    */
+/*      except BREL_ID) must be placed within the 64KB following        */
+/*      the empty placeholder segment BREL_BASE.                        */
+/*                                                                      */
+/*      Here we utilize backward placement (note the "#"-mark)          */
+/*      to place the segment BREL_C at the end of the ROM area          */
+/*      to make sure that it is as close to the beginning of the RAM    */
+/*      area as possible.                                               */
+/************************************************************************/
+
+-Z(CONST)INDEX16_C,INDEX20_BASE#
+
+
+/************************************************************************/
+/* 16-bit access from GP.                                               */
+/************************************************************************/
+
+-Z(DATA)INDEX16_I,INDEX16_Z,INDEX16_N=__RAM__
+-Z(DATA)INDEX20_I,INDEX20_Z,INDEX20_N,INDEX_BASE
+
+
+/************************************************************************/
+/*                                                                      */
+/************************************************************************/
+
+-Z(DATA)DATA20_I,DATA20_Z,DATA20_N=__RAM__
+
+
+/************************************************************************/
+/*                                                                      */
+/************************************************************************/
+
+-Z(DATA)DATA24_I,DATA24_Z,DATA24_N=__RAM__
+
+
+-Z(CONST)DATA24_C,DATA20_C=__ROM__
+-Z(CONST)DATA16_ID,DATA20_ID,DATA24_ID,INDEX16_ID,INDEX20_ID
+
+/************************************************************************/
+/* The stack and the heap.                                              */
+/************************************************************************/
+
+-Z(DATA)CSTACK+_CSTACK_SIZE,ISTACK+_ISTACK_SIZE=__RAM__
+-Z(DATA)DATA16_HEAP+_HEAP16_SIZE=C000-FFFF
+-Z(DATA)DATA24_HEAP+_HEAP24_SIZE=200000-3FFFFF
+
+/************************************************************************/
+/*      End of File                                                     */
+/************************************************************************/

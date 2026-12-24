@@ -1,0 +1,17 @@
+IAR Embedded Workbench IDE 3
+Updated: 13/Feb/2002 
+Archived: $Revision: 1.1 $
+
+This file implements "DLL/COM redirection" as specified in
+"Implementing Side-by-Side Component Sharing in Applications (Expanded)"
+David D'Souza, BJ Whalen, and Peter Wilson
+Microsoft Corporation, November 1999
+
+This file shall be located in the same directory as the main executable
+for the IAR Embedded Workbench IDE, the file IarIdePm.exe. It will, under
+Windows 2000 and Windows 98 Second Edition, make Windows load DLL:s from
+this directory, in preference to the Windows system directory.
+
+The name of this file must be "IarIdePm.exe.local".
+
+Copyright 2002-2003 IAR Systems. All rights reserved.

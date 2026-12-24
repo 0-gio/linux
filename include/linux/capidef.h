@@ -1,0 +1,1 @@
+/home/mpommerenke/GU_RELEASE_Wasp/RELEASE_KERNEL_wasp_build/kernel/linux-2.6.32/drivers/isdn/isdn_fon5/isdn_ab/src/capidef.h

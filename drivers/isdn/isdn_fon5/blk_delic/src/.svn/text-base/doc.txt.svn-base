@@ -1,0 +1,263 @@
+**********************************************
+*
+* BLOCK-Ebene für ProfiVOIP mit DELIC
+* 
+* ********************************************
+
+HWRevision: 5188 = 104, 5144 = 103
+
+
+0. CHECKPOINTS
+==============
+
+1251    vor Umbau BCHAN -> chan, 
+
+1. Erstellen der DELIC-FW
+=========================
+
+Die eigentliche Firware wird unter Windows erstellt. Ergebnis ist eine Datei, die Abschnitte für Code und Daten als hex enthält. 
+Diese Datei delic_firmware.hex ist in svn im blk_delic eingecheckt. 
+
+Aus dieser Datei wird unter LINUX durch das bash script 
+    ./build_delic_firmware 
+ein C-include-File 
+    file delic_firmware.h 
+erstellt, welches die entsprechenden Hex-Werte als C-struct enthält. Diese Werte werden dann beim Laden des Treibers in den DELIC geladen
+
+Windows: 
+~~~~+~~
+
+> cd D:\Projekte\ProfiVOIP\Delic_Configurator 4.3\
+
+    - Projekt zum Erstellen der DELIC-FW wird mit MKS verwaltet: "\\AVM-FS01M\Entwicklung\BASIS\Generierung\Firmware\DELIC\sandbox.pj"
+    - Firmware (delic_firmware.hex) wird im ISDN-Treiber (blk_delic/src) verwaltet
+        
+    - Firmware-Konfig. erfolgt textuell in Include\delicvar.cfg -> hier werden FW-Parameter festgelegt (z.B. Anzahl der Queue- Elemente in der Mailbox),
+        diese Datei wird in einige *.asm includiert und steuert die Allokation von Datenstrukturen 
+    - Festlegen des Versionstr der FW-Datei in version.cfg
+    - Festlegen des Namens der FW-Datei in der Batch- Datei prep.bat, die auch den Übersetzungsvorgang startet
+    
+> prep.bat 
+
+    - starten des Übersetzungsvorgangs, Ergebnis ist 
+        <name>.hex  -> wird in prep.bat als delic_firmware.hex auf EmbeddedVM kopiert
+        release.lin -> map-file, hier kann man die Speichernutzung einsehen
+    - delicvar.cfg  -> wird in prep.bat auf EmbeddedVM kopiert, dort unter SVN verwaltet
+
+LINUX:
+~~~~~~
+
+[broesicke@EmbeddedVM ~/src/fbox/fon6/blk_delic/src] ./build_dsp_firmware    
+    
+    - aus delic_firmware.hex wird delic_firmeare.h erstellt
+    
+2. Datei-Struktur der DELIC-Block-Ebene (in blk_delic) 
+======================================================
+* alle Dateien sind Bestandteil des svn Projekts
+
+blk_priv.h              globale Einstellungen für die gesamte BLK-Ebene
+
+blk_init.c
+blk_act.c
+blk_link.c
+blk_msg.c
+blk_pcm.c
+blk_pcm.h
+blk_rx.c
+blk_tx.c
+
+blk_gen.c               Abstraktion der BLK-channel von den darunter liegenden physikalischen VIP/HDLC/VOIP-channel
+blk_gen.h
+
+Dateien für die Ansteuerung des DELIC
+-------------------------------------
+
+delic.c                 hardwarenahe Ansteuerung des DELIC/VIP, Laden der FW, interrupt handling, Initialisierung, DELIC COMMAND/INDICATION mech.
+delic.h
+delic_debug.c
+delic_debug.h
+delic_hdlc.c            Ansteuerung der DELIC-HDLC-Funktionen, D-Channel
+delic_hdlc.h
+delic_queue.c           für die S0-Statemachine werden Queues verwendet, Serialisierung von Ereignissen ..
+delic_queue.h
+delic_vip.c             IOM-2000, Steuerung der VIP-channel (S0), Behandlung der S0-Statemachines, 
+delic_vip.h
+
+Dateien für die Erstellung der DELIC-FW
+----------------------------------------
+ 
+delicvar.cfg            Assembler Include, die einzige Datei, in der die DELIC-Firmware konfiguriert wird (durch Festlegen von .EQUm), nur unter WINDOWS benötigt
+build_dsp_firmware      bash script  für die Erstellung von delic_firmware.h aus delic_firmware.hex
+delic_firmware.hex      DELIC-FW im Hex-format, Ergebnis des FW-Erstellungs-Prozesses mit OAK-Assembler/Linker unter Windows
+delic_firmware.h        DELIC-FW as C-struct in include-file, Ergebnis der Übersetzung von delic_firmware.hex durch das Script ./build_dsp_firmware unter LINUX
+
+3. Software-Struktur
+====================
+
+/*-------------------------------------------------------------------------------------*\
+ * setup of all BLK controllers
+ * 
+ * ************************************************************************************
+ * Datei 
+ * 
+ * blk_gen.c    * blk_ctrlr_t g_blk_ctrlr[N_BLK_CTRLR]  // controller pro S0 bzw. VOIP, unterteilt in D/B1/B2 channel 
+ *              *   |
+ *              *   +---blk_chn_t chns[0]                // IOM 2000, array of channels per controller: D,B1,B2
+ *              *   |     |
+ *              *   |     +-----D
+ * delic_vip.c  *   |     |     +-- vchn_ctrl_t          // VIP channel control struct, enthält S0 state machine, Aktivierung und Deaktivierung der phys. S0
+ * delic_hdlc.c *   |     |     +-- hchn_ctrl_t          // HDLC channel control struct, Ansteuerung des phys. HDLC-channels im DELIC  
+ *              *   |     |
+ *              *   |     +-----B1
+ *              *   |     |     +-- vchn_ctrl_t          // für B-channel nicht zugewiesen
+ *              *   |     |     +-- hchn_ctrl_t          // für B-channel nicht zugewiesen
+ *              *   |     |
+ *              *   |     +-----B2
+ *              *   |           +-- vchn_ctrl_t          // für B-channel nicht zugewiesen
+ *              *   |           +-- hchn_ctrl_t          // für B-channel nicht zugewiesen
+ *              *   |  
+ *              *   +---blk_chn_t chns[1]
+ *              *   |     |
+ *              *   |     +-----B1
+ *              *              +-- vchn_ctrl_t
+ *              *              +-- hchn
+ *              *
+\*-------------------------------------------------------------------------------------*/
+
+
+4. Channel-Struktur der B-Channel  
+=================================
+
+    4*2 TE
+    4*2 NT 
+    8*  VOIP
+   ---------
+   24   insgesamt
+
+   ** 8-Port ** (5188)
+   ===================
+
+   +-------------------------------------------------------------------------------------------
+   |                    TE0..TE3     NT0..NT3     VOIP0..VOIP7    virt. VOIP0..7      D-channel
+   | 
+   +-------------------------------------------------------------------------------------------
+   |  E1 (BChans)
+   |                    0..7         8..15         16..23         24..31   
+   +
+   |  
+   |  D-Channel         0x80..0x83   0x84..0x87    0x88               
+   +--------------------------------------------------------------------------------------------
+   |  BLK               0..7        8..15          16 .. 23           -               24..31
+   |  (wie aus dem Stack 
+   +----------------------------------------------------------
+   |  channel VIP 0       
+   |                    
+   |                    4..7        0..3          
+   +----------------------------------------------------------
+   |  PCM DELIC - McBsp
+   | 
+   |                    0..7        8..15         16..23
+   +----------------------------------------------------------
+   |  UL_CHAN
+   | 
+   |  0..3              4..                 
+   +----------------------------------------------------------
+   
+
+   ** 4-Port ** (5144)
+   ===================
+
+   -BChan-Zuordnung bleibt bestehen. Es werden nur die ungerade VIP-Channel verwendet
+
+   +-------------------------------------------------------------------------------------------
+   |                    TE0..TE1     NT0..NT1     VOIP0..VOIP7    virt. VOIP0..7      D-channel
+   | 
+   +-------------------------------------------------------------------------------------------
+   |  E1 (BChans)
+   |                    0..3         8..11         16..23          24..31   
+   +
+   |  
+   |  D-Channel         0x80..0x81   0x84..0x85    0x88
+   +--------------------------------------------------------------------------------------------
+   |  BLK               0..7        8..15          16 .. 23           -               24..31
+   |  (wie aus dem Stack 
+   +----------------------------------------------------------
+   |  channel VIP 0       
+   |                    
+   |                    5/7        1/3
+   +----------------------------------------------------------
+   |  PCM DELIC - McBsp
+   | 
+   |                    0..3        8..11         16..23
+   +----------------------------------------------------------
+   |  UL_CHAN
+   | 
+   |  0..3              4..                 
+   +----------------------------------------------------------
+
+
+   Orientierung der S0-Buchsen (Sicht auf Buchsen-Eingänge)
+   ========================================================
+
+   Rückseite
+                                           NTs            TEs
+    ---------------------------------------------------------------
+                                    |   2   |  1   |   2   |   1   |
+                                     -------------------------------
+                                    |   4   |  3   |   4   |   3   |    5188 only 
+                                    --------------------------------
+
+    Mapping der Buchsen auf die VIP-Channel ....
+    ============================================
+
+                                    
+                 NT            TE
+            1  2  3  4    1  2  3  4
+    VCHN    0  1  2  3    4  5  6  7            8-Port-Anlage ( 5188 )
+    VCHN    1  3          5  7                  4-Port-Anlage ( 5144 )  // alle anderen sind unbenutzt
+
+X31 im D-Kanal
+==============
+- _USE_X31_D_
+- empfangene X.31-Pakete (gekennzeichnet durch SAPI 16) werden direkt zum zugeordneten Co-Controller geroutet (NT0->TE0, TE0->NT0, ... )
+TEST-Szenario: 
+    - Testrechner mit FritzCard, CT2000 an NT-Port der ProfiVoIP anschließen, 
+    - korrespondierenden TE der Profi-VoIP mit 7170 NT verbinden, 7170 muss modifizierte Testsoftware enthalten, die X31-SABME beantwortet mit X31 UA
+      dazu #if defined(_ECHO_X31_) setzen, in d1_intf.c 
+    - dann mit Knochen ISDN-Layer2 tracen am NT der ProfiVoIP -> dort muss SABME (TE->NT) und UA (NT->TE) mit SAPI=16 zu sehen sein ....
+  
+  CT2000: Konfiguration aus Datei: CT2000.INI.X31 (muss umbenannt werden in CT2000.INI)
+    1. CT2000 starten 
+    2. STRG-F1 D-Kanal aufbauen
+    3. ALT-F1  B-Kanal aufbauen -> hier ist X31 konfig. -> X31-Aufbau im D-Kanal wird gestartet (Senden von SABME mit SAPI 16)
+            die jetzt gesendeten Frames müssen so auch aus der ProfiVoIP am korrespondierenden TE rauskommen 
+    ...
+    4. ALT-F9  B-Kanal abbauen 
+    4. STRG-F9 D-Kanal abbauen 
+
+Passthrough-Mode
+================
+- _USE_ISDN_PASS_THROUGH_
+- D/B1/B2 werden im DELIC direkt zum zugeordneten Co-Controller geroutet (NT0->TE0, TE0->NT0, ... )
+
+2DO Hardware:
+=============
+- IOM-2 als Monitor für IOM-2000 nutzen
+
+2DO Software:
+=============
++ == erledigt
+
+- Erstellen von delic_firmware.h via Makefile
++ _USE_X31_D_: bessere Verwaltung der verwendeten Speicherblöcke  
+    * Blöcke verschiedener Größe für die Queue bereitstellen ? 
+    * einen großen Block dyn. verwalten  ?
+    * ein Array von Blöcken für alle Instanzen ?   // so ist es getan worden!
+     
+- Crash beim Entladen des Treibers 
++ nur für den D-Kanal einen VIP-channel  // erledigt
+- Lasttests auf allen Kanälen
++ Implementierung von BLK_HardwareLoopback
++ Testloops
++ 5144: PowerDown für nicht benutzte channel im VIP
+

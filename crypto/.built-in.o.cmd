@@ -1,0 +1,1 @@
+cmd_crypto/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o crypto/built-in.o crypto/crypto.o crypto/crypto_algapi.o crypto/pcompress.o crypto/aes_generic.o crypto/zlib.o ; scripts/mod/modpost crypto/built-in.o

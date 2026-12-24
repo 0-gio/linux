@@ -1,0 +1,91 @@
+include ../../FBox.mak
+
+lib:			isdn_ab.a
+
+L_TARGET		:= isdn_ab.a
+
+# HONK?		$(ISDN_AB_OBJDIR)/bt_tcs.o
+#		$(ISDN_AB_OBJDIR)/ssi_io.o
+
+ISDN_BUILD_ROOT := $(TOPDIR)/drivers/isdn/isdn_$(CONFIG_FBOX)
+STACK			:= stack
+STACK_ROOT		:= $(ISDN_BUILD_ROOT)/$(STACK)
+ifeq ($(CONFIG_FBOX),fon)
+BLK				:= blk_ipac
+endif
+ifeq ($(CONFIG_FBOX),fon3)
+BLK				:= blk_fpga
+endif
+ifeq ($(CONFIG_FBOX),fon4)
+BLK				:= blk_fpgaisdn
+endif
+ifeq ($(CONFIG_FBOX),fon5)
+BLK				:= blk_ipac
+endif
+BLK_ROOT		:= $(ISDN_BUILD_ROOT)/$(BLK)
+E1_ROOT         := $(ISDN_BUILD_ROOT)/ebene1
+OS_ROOT	        := $(ISDN_BUILD_ROOT)/os
+
+EXTRA_CFLAGS	:= -I $(STACK_ROOT)/src/utils -I $(STACK_ROOT)/src -I $(BLK_ROOT)/src \
+                   -I $(E1_ROOT)/src -I $(OS_ROOT)/src \
+			       -DDEBUG_LEVEL=$(CONFIG_FBOX_DEBUG) \
+			       -DCONFIG_VCTRLS_NUMBER=$(CONFIG_FBOX_VCTRLS_NUMBER) \
+                   -DCONFIG_FBOX_UBIK2=$(CONFIG_FBOX_UBIK2) \
+				   -DD1
+# -DDBG_FORCE    um debug- Ausgaben auch im Release Treiber zu erzwingen
+# -save-temps    ANHÄNGEN AN EXTRA_CFLAGS, falls asm-Listing gewünscht.
+
+obj-y			:= ab_linux.o analogab.o v23pcm.o clip_rx.o
+
+ifeq ($(CONFIG_FBOX_UBIK2),4)
+obj-y			+= peb3265.o
+endif
+ifeq ($(CONFIG_FBOX_UBIK2),3)
+EXTRA_CFLAGS    += -D_FPGA_ -I $(E1_ROOT)
+EXTRA_CFLAGS    += -DCA_PRINTF=ubik2_DebugPrintf 
+obj-y			+= ab_fpga.o isdn_link.o
+EXTRA_CFLAGS	+= -DECHO_CANCEL=3
+obj-y			+= echok.o intecho.o fft.o
+#ifeq ($(CONFIG_FBOX_DEBUG),y)
+obj-y			+= ab_debug.o 
+#endif
+endif
+ifeq ($(CONFIG_FBOX_UBIK2),2)
+EXTRA_CFLAGS    += -D_FPGA_ -I $(E1_ROOT)
+EXTRA_CFLAGS    += -DCA_PRINTF=ubik2_DebugPrintf 
+obj-y			+= ab_fpga.o isdn_link.o
+EXTRA_CFLAGS	+= -DECHO_CANCEL=2
+obj-y			+= echok.o intecho.o fft.o
+ifeq ($(CONFIG_FBOX_DEBUG),y)
+obj-y			+= ab_debug.o 
+endif
+endif
+ifeq ($(CONFIG_FBOX_UBIK2),1)
+EXTRA_CFLAGS    += -DCA_PRINTF=ubik2_DebugPrintf 
+endif
+ifeq ($(CONFIG_FBOX_UBIK2),0)
+obj-y			+= peb3265.o
+endif
+
+ifneq ($(CONFIG_FBOX_DEBUG),y)
+EXTRA_CFLAGS	+= -DNDEBUG
+else
+EXTRA_CFLAGS	+= -DDEBUG
+endif
+ifeq ($(CONFIG_FBOX_FAX),y)
+EXTRA_CFLAGS	+= -DFAX
+endif
+ifeq ($(CONFIG_FBOX_MODEM),y)
+EXTRA_CFLAGS	+= -DMODEM
+endif
+ifeq ($(CONFIG_FBOX_DTMF),y)
+EXTRA_CFLAGS	+= -DDTMF
+endif
+ifeq ($(CONFIG_FBOX_FRITZX),y)
+EXTRA_CFLAGS	+= -DFRITZX
+endif
+EXTRA_CFLAGS	+= -DC_PASSIV
+
+
+
+include $(TOPDIR)/Rules.make

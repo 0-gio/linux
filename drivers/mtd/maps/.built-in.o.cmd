@@ -1,0 +1,1 @@
+cmd_drivers/mtd/maps/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/mtd/maps/built-in.o drivers/mtd/maps/plat-ram.o ; scripts/mod/modpost drivers/mtd/maps/built-in.o

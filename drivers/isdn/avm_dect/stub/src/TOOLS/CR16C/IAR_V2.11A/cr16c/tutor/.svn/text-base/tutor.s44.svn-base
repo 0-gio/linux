@@ -1,0 +1,30 @@
+/**************************************************
+ *
+ * DIP TUTORIAL
+ *
+ * Copyright 2001-2006 IAR Systems. All rights reserved.
+ *
+ * $Revision: 1.4 $
+ *
+ **************************************************/
+        RSEG    DIP_CODE
+
+#include "macros.s44"
+
+        WT      0x04
+        JMP     init
+        power_pins_high
+        JMP     mute
+        BR      QUIT
+
+mute    A_RCV36
+        RTN
+
+init    A_NORM
+        RTN
+
+        A_NORM
+        RTN
+
+QUIT    WNT     0x01
+        END

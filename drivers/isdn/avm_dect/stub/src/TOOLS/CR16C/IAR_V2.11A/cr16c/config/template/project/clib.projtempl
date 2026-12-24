@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+
+<templategroup>
+  <description>
+Project that builds a CLib runtime library.
+This library is IAR Systems traditional C library.
+It does not support C++ and it does not fully follow
+the C standard. See the compiler manual for more information.
+</description>
+  <displayname>CLib</displayname>
+</templategroup>

@@ -1,0 +1,2 @@
+drivers/net/nlaudio/nlaudio.ko
+drivers/net/nlaudio/old_drain.o drivers/net/nlaudio/old_idrain.o drivers/net/nlaudio/old_input.o drivers/net/nlaudio/old_l2.o drivers/net/nlaudio/old_l3.o drivers/net/nlaudio/old_l4.o drivers/net/nlaudio/old_l7.o drivers/net/nlaudio/old_main.o drivers/net/nlaudio/old_output.o drivers/net/nlaudio/old_params.o drivers/net/nlaudio/old_queue.o drivers/net/nlaudio/old_session.o drivers/net/nlaudio/old_tools.o drivers/net/nlaudio/old_kmemory.o

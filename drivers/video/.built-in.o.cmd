@@ -1,0 +1,1 @@
+cmd_drivers/video/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/video/built-in.o drivers/video/fb_notify.o drivers/video/backlight/built-in.o drivers/video/display/built-in.o ; scripts/mod/modpost drivers/video/built-in.o

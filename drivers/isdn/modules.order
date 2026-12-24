@@ -1,0 +1,3 @@
+kernel/drivers/isdn/isdn_fon5/zzz/isdn_fbox_fon5.ko
+kernel/drivers/isdn/capi_codec/capi_codec.ko
+kernel/drivers/isdn/avm_dect/avm_dect.ko

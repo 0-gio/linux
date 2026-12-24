@@ -1,0 +1,342 @@
+/////////////////////////////////////////////////////////////////////
+// Copyright 2000-2001 IAR Systems.  All rights reserved.
+// $Id: intmath8.s45 1.9 2001/11/13 10:21:13Z IASL Patch $
+
+/*!
+ * \file
+ * \brief Math routines for 8 bit integers.
+ */
+
+#include "macros.m45"
+#include "cfi.m45"
+
+            XCFI_NAMES  libNames
+            XCFI_COMMON libCommon, libNames
+
+
+//
+// Macro: Division8
+//
+// Input:  Counter register
+//         Dividend register
+//         Divisor register
+//
+// Output: Remainder and Quote combinded into the Divisor(?) register.
+//
+
+Division8   MACRO       Counter, Dividend, Divisor
+            LOCAL       D8_1, D8_2
+
+            MOVW        $1, Counter          // Loop bit is set
+
+            LSHW        $8, Divisor
+
+            MOVZB       Dividend, Dividend
+            ADDW        Dividend, Dividend   // Rem:Quote = (Rem:Quote << 1)
+D8_1:                                       
+            SUBW        Divisor, Dividend    // Remainder = Remainder - Divisor
+            BCC         D8_2                 // If carry was not set
+            ADDW        Divisor, Dividend    //  restore the remainder
+D8_2:                                       
+            ADDCW       Dividend, Dividend   // Rem:Quote = (Rem:Quote << 1)+C
+
+            ADDB        Counter, Counter     // Left shift loop bit
+            BCC         D8_1                 // Ready when shifted 8 times
+
+            ENDM
+
+
+#define SCR0 LA2
+#define SCR1 LA3
+#define SCR2 LA4
+
+/*************************************************************************
+ *
+ * ?Div8u
+ *
+ * Unsigned short division, 8/8 -> 8
+ *
+ * Input:
+ *   LA0       Dividend
+ *   LA1       Divisor
+ *
+ * Output:
+ *   LA0       Quote, trunc(dividend / divisor)
+ *
+ * Destroys:
+ *   LA0, LA1
+ *
+ * Representation:
+ *   LA0       Quote
+ *   LA0       Dividend (and quote during division alg.)
+ *   LA1       Divisor
+ *   SCR0       Loop counter
+ */
+
+            MODULE      ?Div8u
+            PUBLIC      ?Div8u
+
+            RSEG        CODE:CODE:NOROOT(1)
+
+            _CFI        Block ?Div8u using libCommon
+            _CFI        Function ?Div8u
+
+?Div8u:
+            _CFI        LA0 Undefined
+            _CFI        LA1 Undefined
+
+            BEQ0B       LA1, done       // Check division by zero.
+
+            CMPB        LA0, LA1        // Is Dividend > Divisor (unsigned)?
+            BHI         start           // yes, perform division
+            SHS         LA0             // No, quote = 0 or 1.
+
+done:
+            JUMP        (XRA)
+
+start:
+            PUSH        $1, SCR0
+
+            _CFI        SCR0 FRAME(CFA_SP, -2)
+            _CFI        CFA_SP SP+2
+
+            Division8   SCR0, LA0, LA1
+            XORB        $-1, LA0
+            POPRET      $1, SCR0
+
+            _CFI        EndBlock ?Div8u
+
+            ENDMOD
+
+
+/*************************************************************************
+ *
+ * ?Div8s
+ *
+ * Signed short division, 8/8 -> 8
+ *
+ * Input:
+ *   LA0       Dividend
+ *   LA1       Divisor
+ *
+ * Output:
+ *   LA0       Quote, trunc(dividend / divisor)
+ *
+ * Destroys:
+ *   LA0, LA1
+ *
+ * Representation:
+ *   LA0       Quote
+ *   LA0       Dividend (and quote during division alg.)
+ *   LA1       Divisor
+ *   SCR0      Loop counter
+ *   SCR1      Neg_quote flag
+ */
+
+            MODULE      ?Div8s
+            PUBLIC      ?Div8s
+
+            RSEG        CODE:CODE:NOROOT(1) 
+
+            _CFI        Block ?Div8s using libCommon
+            _CFI        Function ?Div8s
+?Div8s:
+            _CFI        LA0 Undefined
+            _CFI        LA1 Undefined
+
+            BNE0B       LA1, cont       // Check division by zero.
+            JUMP        (XRA)
+
+cont:       PUSH        $2, SCR0
+
+            _CFI        SCR0 FRAME(CFA_SP, -4)
+            _CFI        SCR1 FRAME(CFA_SP, -2)
+            _CFI        CFA_SP SP+4
+
+            MOVB        $0, SCR1        // Clear neg_quote flag
+
+            CMPB        $0, LA0         // Is dividend >= 0
+            BLE         L1              // YES, branch
+            XORB        $-1, LA0        // NO, dividend = -dividend
+            ADDB        $1, LA0
+            ORB         $-1, SCR1       // Set neg_quote flag
+
+L1:
+            CMPB        $0, LA1         // Is divisor > 0
+            BLE         L2              // YES, branch
+            XORB        $-1, LA1        // NO, divisor = -divisor
+            ADDB        $1, LA1
+            XORB        $-1, SCR1       // Invert neq_quote flag
+
+L2:
+            CMPB        LA0, LA1        // Is Dividend > Divisor (unsigned)
+            BHI         start           //  yes, perform division
+            MOVB        $0, LA0         // Clear quote
+            BLO         done            //  no, Dividend > Divisor, quote = 0
+            MOVB        $1, LA0         // Set quote = 1
+            BR          condnegate      //  no, Dividend = Divisor => 1 or -1
+
+start:
+            Division8   SCR0, LA0, LA1
+            XORB        $-1, LA0        // Complement quote
+
+condnegate:
+            XORB        SCR1, LA0       // Conditionally negate quote
+            SUBB        SCR1, LA0
+done:
+            POPRET      $2, SCR0
+
+            _CFI        EndBlock ?Div8s
+
+            ENDMOD
+
+
+/*************************************************************************
+ *
+ * ?US_MOD_L02
+ *
+ *  Unsigned short modulo operation, 8%8 -> 8
+ *
+ * Input:
+ *   LA0       Dividend
+ *   LA1       Divisor
+ *
+ * Output:
+ *   LA0       Remainder, dividend % divisor
+ *
+ * Destroys:
+ *   LA0, LA1
+ *
+ * Representation:
+ *   LA0       Dividend (and quote)
+ *   LA1       Divisor
+ *   SCR0      Loop counter
+ */
+
+            MODULE      ?Mod8u
+            PUBLIC      ?Mod8u
+            RSEG        CODE:CODE:NOROOT(1)
+
+            _CFI        Block ?Mod8u using libCommon
+            _CFI        Function ?Mod8u
+?Mod8u:
+            _CFI        LA0 Undefined
+            _CFI        LA1 Undefined
+
+            // n % 1 == 0.
+            // n % 0 == 0  (by our convention).
+
+            CMPB        $1, LA1
+            BHS         zero
+
+            CMPB        LA0, LA1        // Is Dividend > Divisor (unsigned)
+            BHI         L1              //  yes, perform division
+            BLO         same            //  no, Dividend < Divisor, early exit
+
+zero:       MOVB        $0, LA0         //  no, Dividend = Divisor, rem = 0
+same:       JUMP        (XRA)
+
+L1:
+            PUSH        $1, SCR0
+
+            _CFI        SCR0 FRAME(CFA_SP, -2)
+            _CFI        CFA_SP SP+2
+
+            Division8   SCR0, LA0, LA1
+            LSHW        $-9, LA0       // Adjust remainder
+
+            POPRET      $1, SCR0
+
+            _CFI        EndBlock ?Mod8u
+
+            ENDMOD
+
+
+/*************************************************************************
+ *
+ * ?Mod8s
+ *
+ * Signed short modulo operation, 8%8 -> 8
+ *
+ * Input:
+ *   LA0       Dividend
+ *   LA1       Divisor
+ *
+ * Output:
+ *   LA0       Remainder, dividend % divisor
+ *
+ * Destroys:
+ *   LA0, LA1
+ *
+ * Representation:
+ *   LA0       Dividend (and quote)
+ *   LA1       Divisor
+ *   SCR0      Loop counter
+ *   SCR1      Neg_remainder flag
+ */
+
+            MODULE      ?Mod8s
+            PUBLIC      ?Mod8s
+            RSEG        CODE:CODE:NOROOT(1)
+
+            _CFI        Block ?Mod8s using libCommon
+            _CFI        Function ?Mod8s
+?Mod8s:
+            _CFI        LA0 Undefined
+            _CFI        LA1 Undefined
+
+            _CFI        rememberstate
+
+            // n % 1 == 0.
+            // n % 0 == 0  (by our convention).
+
+            CMPB        $1, LA1
+            BHS         zero
+
+            PUSH        $2, SCR0
+
+            _CFI        SCR0 FRAME(CFA_SP, -4)
+            _CFI        SCR1 FRAME(CFA_SP, -2)
+            _CFI        CFA_SP SP+4
+
+            MOVB        $0, SCR1        // Clear neg_remainder flag
+
+            CMPB        $0, LA0         // Is dividend >= 0
+            BLE         L1              // YES, branch
+            XORB        $-1, LA0        // NO, dividend = -dividend
+            ADDB        $1, LA0
+            ORB         $-1, SCR1       // Set neg_remainder flag
+
+L1:
+            CMPB        $0, LA1         // Is divisor > 0
+            BLE         L2              // YES, branch
+            XORB        $-1, LA1        // NO, divisor = -divisor
+            ADDB        $1, LA1
+
+L2:
+            CMPB        LA0, LA1        // Is Dividend > Divisor (unsigned)
+            BHI         start           //  yes, perform division
+            BLO         condnegate      //  Dividend < Divisor, rem = dividend
+            MOVB        $0, LA0         //  Dividend = Divisor, rem = 0
+            BR          done 
+start:
+            Division8  SCR0, LA0, LA1
+            LSHW        $-9, LA0
+
+condnegate:
+            XORB        SCR1, LA0       // Conditionally negate remainder
+            SUBB        SCR1, LA0
+done:
+            POPRET      $2, SCR0
+
+zero:
+            _CFI        restorestate
+
+            MOVB        $0, LA0
+            JUMP        (XRA)
+
+            _CFI        EndBlock ?Mod8s
+
+            ENDMOD
+
+            END

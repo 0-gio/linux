@@ -1,0 +1,12 @@
+#!/bin/bash
+
+ln -vfs `pwd`/isdn_ab/src/linux_capi_codec.h ../../../include/linux/capi_codec.h 
+
+if [ -n "$FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD" ] ; then
+    if [ ! -d $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux ] ; then
+        mkdir -p $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux 
+    fi
+    cp -vf `pwd`/isdn_ab/src/linux_capi_codec.h $FRITZ_BOX_BUILD_DIR/$KERNEL_BUILD/filesystem/include/linux/capi_codec.h 
+fi
+exec `dirname $0`/init_isdn $*
+exit 0

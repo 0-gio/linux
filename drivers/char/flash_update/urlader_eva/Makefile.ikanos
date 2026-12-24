@@ -1,0 +1,112 @@
+##########################################################################################
+# 
+#	Makefile Ikanos
+#
+##########################################################################################
+
+export PATH 	:= $(AR7BIN_HOME)/$(KERNEL_LAYOUT)/bin:$(PATH)
+export ARCHITECTURE	:= mips
+
+export URLADER_LINKFILE   	 = ikanos_link
+export URLADER_START_ADDR 	:= 0x81000000
+SPI_LOAD_ADDR		:= 0xA0000000
+ENDIAN				:= big
+
+SRC_ARCH_DIR   		:= src/$(TARGET_CPU)
+
+EXTRA_CFLAGS += -DCONFIG_MIPS_IKANOS -DSTART_ADDR=$(URLADER_START_ADDR) -DDUMP_FLASH #-DTEST_URLADER 
+EXTRA_CFLAGS += -DLOAD_ADDR=$(SPI_LOAD_ADDR) -DBIG_ENDIAN -D__BIG_ENDIAN -DENDIAN_SHIFT=24 -DSUPPORT_BINAER
+EXTRA_CFLAGS += -DUSE_ZLIB
+
+ifeq ($(URLADER_DEBUG),1)
+DEBUG_FLAGS  += -G 0  -O1
+endif
+
+LDLIB		:= -L zlib-1.2.2 -lz
+CC_INCLUDE  := $(shell find $${CROSS_COMPILE%*/bin*}/ -type d -name include -exec echo -I{} \;) 
+CC_INCLUDE  += $(shell find ../archiv/tmp-*uclibc -type d -name include -exec echo -I../{} \;) 
+
+DISASS_FLAGS += --disassembler-options=reg-names=mips32 --disassembler-options=cp0-names=mips32 
+GCC_FLAGS	 += -march=4kc 
+
+GCC_FLAGS	 += -Os
+######## MIPS Spezial Code #########
+CFLAGS       += -mips16 
+OFORMAT       = 
+
+CFLAGS       += $(DEBUG_FLAGS) $(GCC_FLAGS) -Wall -Wno-trigraphs -mno-abicalls -fno-pic -nostdlib -fno-builtin -nostdinc
+AFLAGS        = $(GCC_FLAGS) -Wall -Wno-trigraphs -nostdinc -mno-abicalls -fno-pic -nostdlib -D__ASSEMBLY__
+
+
+##########################################################################################
+#	Object-Dateien
+##########################################################################################
+IKANOS_S_OBJS     = \
+		  			$(URLADER_OBJ_DIR)/init_ikanos.o \
+		  			$(URLADER_OBJ_DIR)/init_ikanos_cache.o
+
+IKANOS_BASE_C_OBJS = \
+		  			$(URLADER_OBJ_DIR)/ikanos.o \
+		  			$(URLADER_OBJ_DIR)/ikanos_pll.o \
+		  			$(URLADER_OBJ_DIR)/sio_ar7.o \
+		  			$(URLADER_OBJ_DIR)/exception_mips.o 
+
+MIPS_EXT_C_OBJS += $(URLADER_OBJ_DIR)/voxemac.o \
+				   $(URLADER_OBJ_DIR)/voxemac_simple_eth.o \
+				   $(URLADER_OBJ_DIR)/voxemac_seth.o \
+		  		   $(URLADER_OBJ_DIR)/flash_fkt.o 
+
+URLADER_OBJS  = $(IKANOS_S_OBJS) $(IKANOS_BASE_C_OBJS) $(MIPS_EXT_C_OBJS)
+
+##########################################################################################
+#	Object-Dateien zusammenkopieren
+##########################################################################################
+$(URLADER_PRODUCTION_BIN): libz $(URLADER).elf
+
+	$(ECHO) $(ECHO_BLAU) "create $(URLADER_PRODUCTION_BIN)"
+
+	# die Routinen für das Flash extrahieren und den SDRAM
+	$(OBJCOPY) -O binary $(URLADER).elf --only-section .text_flash $(URLADER_PRODUCTION_BIN)
+	$(OBJCOPY) -O binary $(URLADER).elf --only-section .text_sdram $(URLADER)_ram.bin
+
+	# URLADER im Flash - wir müssen an das Ende der Flashroutinen den Rest kopieren
+	$(CAT) $(URLADER)_ram.bin >> $(URLADER_PRODUCTION_BIN)
+
+	$(ECHO) $(ECHO_END)
+
+##########################################################################################
+#	das Update_image erzeugen
+#	wir haben ein neues elf-File erzeugt - mit default_urlader_config
+#	nun noch einmal die Funktionen zusammenkopieren
+##########################################################################################
+$(URLADER_IMAGE):
+
+	$(ECHO) $(ECHO_ROT) "create $(URLADER_IMAGE)" $(ECHO_END)
+	# die Routinen für das Flash extrahieren und den SDRAM
+	$(OBJCOPY) -O binary $(URLADER)_config.elf --only-section .text_flash $(URLADER_IMAGE)
+	$(OBJCOPY) -O binary $(URLADER)_config.elf --only-section .text_sdram $(URLADER)_ram.bin
+
+	$(CAT) $(URLADER)_ram.bin >> $(URLADER_IMAGE)
+
+	# die Routinen für das Flash aus dem elf-File löschen - ist nur für Verwendung im gdb
+ifneq ($(URLADER_DEBUG),)		# nur bei URLADER_DEBUG
+	$(OBJCOPY) $(URLADER)_config.elf --remove-section .text_flash $(URLADER)_small.elf
+	$(OBJCOPY) $(URLADER)_config.elf --remove-section .startup_iram $(URLADER)_small.elf
+	# zum laden des elf-files *small.elf - nur RAM-Funktionen
+	$(ECHO) "copy $(URLADER)_small.elf $(URLADER_LINKFILE).elf"
+	$(CP) $(URLADER)_small.elf $(URLADER_LINKFILE).elf			
+endif	# ifneq ($(URLADER_DEBUG),)
+
+
+##########################################################################################
+#
+##########################################################################################
+libz:
+	$(ECHO) $(ECHO_ROT) "zlib" $(ECHO_END)
+	compiler_include=
+	make -C zlib-1.2.2 CFLAGS="$(CFLAGS) $(CC_INCLUDE) -I../include -I../include/ikanos"
+	cp zlib-1.2.2/libz.a libz.a
+	cp zlib-1.2.2/zlib.h include/zlib.h
+	cp zlib-1.2.2/zconf.h include/zconf.h
+
+

@@ -1,0 +1,113 @@
+10
+
+dir
+5074
+svn://embeddedvm/home/SVN/ar7/kernel-2.6/branches/kernel-2.6.32/kernel/linux-2.6.32/drivers/isdn
+svn://embeddedvm/home/SVN/ar7/kernel-2.6
+
+
+
+2011-07-20T07:23:51.146480Z
+5032
+tklaassen
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+3b6c1873-b600-0410-9f03-974c5df25730
+
+Kconfig
+file
+
+
+
+
+2011-07-28T07:25:38.189880Z
+15215b819fb5f4e6cdf5c439abc34ab3
+2011-07-20T07:23:51.146480Z
+5032
+tklaassen
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+3491
+
+gigaset
+dir
+
+hysdn
+dir
+
+isdnloop
+dir
+
+i4l
+dir
+
+hardware
+dir
+
+divert
+dir
+
+pcbit
+dir
+
+sc
+dir
+
+icn
+dir
+
+act2000
+dir
+
+mISDN
+dir
+
+hisax
+dir
+
+capi
+dir
+
+Makefile
+file
+
+
+
+
+2011-01-24T12:16:17.000000Z
+27ab1050b1f256c91ed5565281ab6fa1
+2010-06-15T12:45:44.209827Z
+3621
+mpommerenke
+
