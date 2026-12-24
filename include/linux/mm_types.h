@@ -368,10 +368,14 @@ struct core_state {
 	struct completion startup;
 };
 
+#define AVM_ENH_SWAP_STATS 1
+
 enum {
 	MM_FILEPAGES,
 	MM_ANONPAGES,
 	MM_SWAPENTS,
+	MM_SWAPOUTS,
+	MM_SWAPINS,
 	NR_MM_COUNTERS
 };
 

@@ -60,8 +60,21 @@
 #include <asm/unwind.h>
 #include <asm/memblock.h>
 #include <asm/virt.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/mach_avm.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include "atags.h"
+
+#ifdef CONFIG_AVM_ENHANCED
+#include <linux/avm_kernel_config.h>
+#endif
+
+#include <linux/cpufreq.h>
+
+#ifdef CONFIG_AVM_ENHANCED
+#include <linux/avm_kernel_config.h>
+#endif
 
 
 #if defined(CONFIG_FPE_NWFPE) || defined(CONFIG_FPE_FASTFPE)
@@ -966,6 +979,9 @@ void __init setup_arch(char **cmdline_p)
 #endif
 	setup_dma_zone(mdesc);
 	sanity_check_meminfo();
+#ifdef CONFIG_AVM_ENHANCED
+	init_avm_kernel_config();
+#endif
 	arm_memblock_init(mdesc);
 
 	paging_init(mdesc);
@@ -1079,6 +1095,7 @@ static const char *hwcap2_str[] = {
 static int c_show(struct seq_file *m, void *v)
 {
 	int i, j;
+	int tmp;
 	u32 cpuid;
 
 	for_each_online_cpu(i) {
@@ -1091,6 +1108,8 @@ static int c_show(struct seq_file *m, void *v)
 		cpuid = is_smp() ? per_cpu(cpu_data, i).cpuid : read_cpuid_id();
 		seq_printf(m, "model name\t: %s rev %d (%s)\n",
 			   cpu_name, cpuid & 15, elf_platform);
+		tmp = cpufreq_quick_get(i);
+		seq_printf(m, "cpu MHz\t: %u.%03u\n", tmp / 1000, tmp % 1000);
 
 #if defined(CONFIG_SMP)
 		seq_printf(m, "BogoMIPS\t: %lu.%02lu\n",
