@@ -60,8 +60,21 @@
 #include <asm/unwind.h>
 #include <asm/memblock.h>
 #include <asm/virt.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/mach_avm.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #include "atags.h"
+
+#ifdef CONFIG_AVM_ENHANCED
+#include <linux/avm_kernel_config.h>
+#endif
+
+#include <linux/cpufreq.h>
+
+#ifdef CONFIG_AVM_ENHANCED
+#include <linux/avm_kernel_config.h>
+#endif
 
 
 #if defined(CONFIG_FPE_NWFPE) || defined(CONFIG_FPE_FASTFPE)
@@ -791,6 +804,9 @@ static void __init request_standard_resources(const struct machine_desc *mdesc)
 		if (kernel_data.start >= res->start &&
 		    kernel_data.end <= res->end)
 			request_resource(res, &kernel_data);
+#if defined(CONFIG_AVM_BOOTMEM)
+		module_alloc_bootmem_init(res, __phys_to_virt(SZ_8M));
+#endif/*--- #if defined(CONFIG_AVM_BOOTMEM) ---*/
 	}
 
 	if (mdesc->video_start) {
@@ -974,6 +990,9 @@ void __init setup_arch(char **cmdline_p)
 	if (mdesc->restart)
 		arm_pm_restart = mdesc->restart;
 
+#ifdef CONFIG_AVM_ENHANCED
+    init_avm_kernel_config();
+#endif
 	unflatten_device_tree();
 
 	arm_dt_init_cpu_maps();
@@ -1079,6 +1098,7 @@ static const char *hwcap2_str[] = {
 static int c_show(struct seq_file *m, void *v)
 {
 	int i, j;
+	int tmp;
 	u32 cpuid;
 
 	for_each_online_cpu(i) {
@@ -1091,6 +1111,8 @@ static int c_show(struct seq_file *m, void *v)
 		cpuid = is_smp() ? per_cpu(cpu_data, i).cpuid : read_cpuid_id();
 		seq_printf(m, "model name\t: %s rev %d (%s)\n",
 			   cpu_name, cpuid & 15, elf_platform);
+		tmp = cpufreq_quick_get(i);
+		seq_printf(m, "cpu MHz\t: %u.%03u\n", tmp / 1000, tmp % 1000);
 
 #if defined(CONFIG_SMP)
 		seq_printf(m, "BogoMIPS\t: %lu.%02lu\n",

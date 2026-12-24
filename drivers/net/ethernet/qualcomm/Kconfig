@@ -15,6 +15,12 @@ config NET_VENDOR_QUALCOMM
 
 if NET_VENDOR_QUALCOMM
 
+config AVM_NET_EDMA
+     bool "AVM enhancements for Qualcomm ESS edma"
+     default y
+     ---help---
+       Support up to 5 netdevs setup via device tree, switch settings etc.
+
 config QCA7000
 	tristate "Qualcomm Atheros QCA7000 support"
 	depends on SPI_MASTER && OF

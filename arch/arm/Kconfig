@@ -323,7 +323,7 @@ config ARCH_MULTIPLATFORM
 	select ARCH_WANT_OPTIONAL_GPIOLIB
 	select ARM_HAS_SG_CHAIN
 	select ARM_PATCH_PHYS_VIRT
-	select AUTO_ZRELADDR
+	select AUTO_ZRELADDR if !ARCH_QCOM
 	select CLKSRC_OF
 	select COMMON_CLK
 	select GENERIC_CLOCKEVENTS
@@ -1815,6 +1815,35 @@ config XEN
 	select SWIOTLB_XEN
 	help
 	  Say Y if you want to run Linux in a Virtual Machine on Xen on ARM.
+
+config AVM_FASTIRQ
+	bool "embedded fastirq support"
+	default n
+	help
+	  This options enables embedded support of fastirq in linux with some restrictions 
+
+config AVM_FASTIRQ_ARCH_ARM_COMMON
+	bool "fastirq not arm machine dependent"
+	depends on AVM_FASTIRQ
+	default n
+	help
+	   This option chooses the more generic arm architecture implementation instead
+	   of a certain arm plattform implementation
+
+config AVM_FASTIRQ_DEBUG
+	bool "protection checking"
+	depends on AVM_FASTIRQ
+	default n
+	help
+	   Some protection checks by fastirq-usage versus linux-os
+
+config AVM_FASTIRQ_TZ
+	bool "AVM fast interrupt with trust zone support"
+	depends on AVM_FASTIRQ && ARCH_IPQ40XX
+	default n
+	help
+	  This option enables fast interrupt support via trust zone for cortex boards.
+
 
 endmenu
 
