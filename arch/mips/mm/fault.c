@@ -27,6 +27,23 @@
 #include <asm/ptrace.h>
 #include <asm/highmem.h>		/* For VMALLOC_END */
 
+#ifdef CONFIG_PAX_PAGEEXEC
+void pax_report_insns(void *pc)
+{
+	unsigned long i;
+
+	printk(KERN_ERR "PAX: bytes at PC: ");
+	for (i = 0; i < 5; i++) {
+		unsigned int c;
+		if (get_user(c, (unsigned int*)pc+i))
+			printk("???????? ");
+		else
+			printk("%08x ", c);
+	}
+	printk("\n");
+}
+#endif
+
 /*
  * This routine handles page faults.  It determines the address,
  * and the problem, and then passes it off to one of the appropriate
@@ -58,9 +75,9 @@ asmlinkage void do_page_fault(struct pt_regs *regs, unsigned long write,
 	 * only copy the information from the master page table,
 	 * nothing more.
 	 */
-	if (unlikely(address >= VMALLOC_START && address <= VMALLOC_END))
+	if (unlikely(address >= VMALLOC_START && address <= VMALLOC_END)) {
 		goto vmalloc_fault;
-
+    }
 	/*
 	 * If we're in an interrupt or have no user
 	 * context, we must not take the fault..
@@ -152,7 +169,7 @@ no_context:
 		current->thread.cp0_baduaddr = address;
 		return;
 	}
-
+write_protect_die:
 	/*
 	 * Oops. The kernel tried to access some bad page. We'll have to
 	 * terminate things with extreme prejudice.
@@ -245,6 +262,10 @@ vmalloc_fault:
 		pte_k = pte_offset_kernel(pmd_k, address);
 		if (!pte_present(*pte_k))
 			goto no_context;
+        if(write && !pte_write(*pte_k)) {
+            printk("----- WRITE-PROTECT -----\n");
+            goto write_protect_die;
+        }
 		return;
 	}
 }

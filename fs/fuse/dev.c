@@ -19,7 +19,7 @@
 
 MODULE_ALIAS_MISCDEV(FUSE_MINOR);
 
-static kmem_cache_t *fuse_req_cachep;
+static struct kmem_cache *fuse_req_cachep;
 
 static struct fuse_conn *fuse_get_conn(struct file *file)
 {
@@ -41,7 +41,7 @@ static void fuse_request_init(struct fuse_req *req)
 
 struct fuse_req *fuse_request_alloc(void)
 {
-	struct fuse_req *req = kmem_cache_alloc(fuse_req_cachep, SLAB_KERNEL);
+	struct fuse_req *req = kmem_cache_alloc(fuse_req_cachep, GFP_KERNEL);
 	if (req)
 		fuse_request_init(req);
 	return req;
@@ -482,6 +482,9 @@ static int fuse_copy_fill(struct fuse_copy_state *cs)
 {
 	unsigned long offset;
 	int err;
+#ifdef DCACHE_BUG
+	struct vm_area_struct *vma;
+#endif
 
 	unlock_request(cs->fc, cs->req);
 	fuse_copy_finish(cs);
@@ -493,14 +496,24 @@ static int fuse_copy_fill(struct fuse_copy_state *cs)
 		cs->nr_segs --;
 	}
 	down_read(&current->mm->mmap_sem);
+
+
+#ifndef DCACHE_BUG
 	err = get_user_pages(current, current->mm, cs->addr, 1, cs->write, 0,
-			     &cs->pg, NULL);
+		&cs->pg, NULL);
+#else
+	err = get_user_pages(current, current->mm, cs->addr, 1, cs->write, 0,
+		&cs->pg, &vma);
+#endif
 	up_read(&current->mm->mmap_sem);
 	if (err < 0)
 		return err;
 	BUG_ON(err != 1);
 	offset = cs->addr % PAGE_SIZE;
 	cs->mapaddr = kmap_atomic(cs->pg, KM_USER0);
+#ifdef DCACHE_BUG
+	flush_cache_page(vma, cs->addr, page_to_pfn(cs->pg));
+#endif
 	cs->buf = cs->mapaddr + offset;
 	cs->len = min(PAGE_SIZE - offset, cs->seglen);
 	cs->seglen -= cs->len;
@@ -513,6 +526,7 @@ static int fuse_copy_fill(struct fuse_copy_state *cs)
 static int fuse_copy_do(struct fuse_copy_state *cs, void **val, unsigned *size)
 {
 	unsigned ncpy = min(*size, cs->len);
+
 	if (val) {
 		if (cs->write)
 			memcpy(cs->buf, *val, ncpy);
@@ -538,6 +552,7 @@ static int fuse_copy_page(struct fuse_copy_state *cs, struct page *page,
 		memset(mapaddr, 0, PAGE_SIZE);
 		kunmap_atomic(mapaddr, KM_USER1);
 	}
+
 	while (count) {
 		int err;
 		if (!cs->len && (err = fuse_copy_fill(cs)))
@@ -552,6 +567,7 @@ static int fuse_copy_page(struct fuse_copy_state *cs, struct page *page,
 	}
 	if (page && !cs->write)
 		flush_dcache_page(page);
+
 	return 0;
 }
 
@@ -574,6 +590,7 @@ static int fuse_copy_pages(struct fuse_copy_state *cs, unsigned nbytes,
 		count = min(nbytes, (unsigned) PAGE_SIZE);
 		offset = 0;
 	}
+
 	return 0;
 }
 
@@ -755,6 +772,7 @@ static ssize_t fuse_dev_read(struct kiocb *iocb, const struct iovec *iov,
 			queue_interrupt(fc, req);
 		spin_unlock(&fc->lock);
 	}
+
 	return reqsize;
 
  err_unlock:
@@ -815,29 +833,36 @@ static ssize_t fuse_dev_write(struct kiocb *iocb, const struct iovec *iov,
 	struct fuse_out_header oh;
 	struct fuse_copy_state cs;
 	struct fuse_conn *fc = fuse_get_conn(iocb->ki_filp);
-	if (!fc)
+
+	if (!fc) {
 		return -EPERM;
+}
 
 	fuse_copy_init(&cs, fc, 0, NULL, iov, nr_segs);
-	if (nbytes < sizeof(struct fuse_out_header))
+	if (nbytes < sizeof(struct fuse_out_header)) {
 		return -EINVAL;
+	}
 
 	err = fuse_copy_one(&cs, &oh, sizeof(oh));
-	if (err)
+	if (err) {
 		goto err_finish;
+	}
 	err = -EINVAL;
 	if (!oh.unique || oh.error <= -1000 || oh.error > 0 ||
-	    oh.len != nbytes)
+	    oh.len != nbytes) {
 		goto err_finish;
+	}
 
 	spin_lock(&fc->lock);
 	err = -ENOENT;
-	if (!fc->connected)
+	if (!fc->connected) {
 		goto err_unlock;
+	}
 
 	req = request_find(fc, oh.unique);
-	if (!req)
+	if (!req) {
 		goto err_unlock;
+	}
 
 	if (req->aborted) {
 		spin_unlock(&fc->lock);
@@ -849,8 +874,9 @@ static ssize_t fuse_dev_write(struct kiocb *iocb, const struct iovec *iov,
 	/* Is it an interrupt reply? */
 	if (req->intr_unique == oh.unique) {
 		err = -EINVAL;
-		if (nbytes != sizeof(struct fuse_out_header))
+		if (nbytes != sizeof(struct fuse_out_header)) {
 			goto err_unlock;
+		}
 
 		if (oh.error == -ENOSYS)
 			fc->no_interrupt = 1;

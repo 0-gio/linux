@@ -278,7 +278,7 @@ static inline void time_interpolator_reset(void)
 {
 }
 
-static inline void time_interpolator_update(long delta_nsec)
+static inline void time_interpolator_update(long delta_nsec __attribute__((unused)))
 {
 }
 

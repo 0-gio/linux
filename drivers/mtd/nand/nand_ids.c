@@ -30,7 +30,7 @@ struct nand_flash_dev nand_flash_ids[] = {
 	{"NAND 1MiB 3,3V 8-bit",	0xe8, 256, 1, 0x1000, 0},
 	{"NAND 1MiB 3,3V 8-bit",	0xec, 256, 1, 0x1000, 0},
 	{"NAND 2MiB 3,3V 8-bit",	0xea, 256, 2, 0x1000, 0},
-	{"NAND 4MiB 3,3V 8-bit",	0xd5, 512, 4, 0x2000, 0},
+	/*--- {"NAND 4MiB 3,3V 8-bit",	0xd5, 512, 4, 0x2000, 0}, ---*/
 	{"NAND 4MiB 3,3V 8-bit",	0xe3, 512, 4, 0x2000, 0},
 	{"NAND 4MiB 3,3V 8-bit",	0xe5, 512, 4, 0x2000, 0},
 	{"NAND 8MiB 3,3V 8-bit",	0xd6, 512, 8, 0x2000, 0},
@@ -108,6 +108,10 @@ struct nand_flash_dev nand_flash_ids[] = {
 	{"NAND 2GiB 1,8V 16-bit",	0xB5, 0, 2048, 0, LP_OPTIONS16},
 	{"NAND 2GiB 3,3V 16-bit",	0xC5, 0, 2048, 0, LP_OPTIONS16},
 
+	/* 32 Gigabit */
+	/*--- {"NAND 8GiB 3,3V 8-bit",	0xD7, 0, 4096, 0, LP_OPTIONS}, ---*/  /*--- 2 Chips ---*/
+	{"NAND 8GiB 3,3V 8-bit",	0xD7, 0, 2048, 0, LP_OPTIONS},  /*--- 2 Chips ---*/
+
 	/*
 	 * Renesas AND 1 Gigabit. Those chips do not support extended id and
 	 * have a strange page/block layout !  The chosen minimum erasesize is
@@ -126,10 +130,23 @@ struct nand_flash_dev nand_flash_ids[] = {
 	{NULL,}
 };
 
+struct nand_flash_dev nand_flash_spansion_ids[] = {
+
+	{"NAND 64MiB 3,3V 8-bit",	0x76, 512, 64, 0x80000, 0},
+	{"NAND 64MiB 3,3V 16-bit",	0x56, 512, 64, 0x80000, NAND_BUSWIDTH_16},
+	{"NAND 32MiB 3,3V 8-bit",	0x75, 512, 32, 0x80000, 0},
+	{"NAND 32MiB 3,3V 16-bit",	0x55, 512, 32, 0x80000, NAND_BUSWIDTH_16},
+	{"NAND 16MiB 3,3V 8-bit",	0x73, 512, 16, 0x80000, 0},
+	{"NAND 16MiB 3,3V 16-bit",	0x53, 512, 16, 0x80000, NAND_BUSWIDTH_16},
+
+	{NULL,}
+};
+
 /*
 *	Manufacturer ID list
 */
 struct nand_manufacturers nand_manuf_ids[] = {
+	{NAND_MFR_SPANSION, "Spansion"},
 	{NAND_MFR_TOSHIBA, "Toshiba"},
 	{NAND_MFR_SAMSUNG, "Samsung"},
 	{NAND_MFR_FUJITSU, "Fujitsu"},
@@ -137,11 +154,13 @@ struct nand_manufacturers nand_manuf_ids[] = {
 	{NAND_MFR_RENESAS, "Renesas"},
 	{NAND_MFR_STMICRO, "ST Micro"},
 	{NAND_MFR_HYNIX, "Hynix"},
+	{NAND_MFR_MICRON, "Micron"},
 	{0x0, "Unknown"}
 };
 
 EXPORT_SYMBOL(nand_manuf_ids);
 EXPORT_SYMBOL(nand_flash_ids);
+EXPORT_SYMBOL(nand_flash_spansion_ids);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Thomas Gleixner <tglx@linutronix.de>");

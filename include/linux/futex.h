@@ -103,10 +103,10 @@ handle_futex_death(u32 __user *uaddr, struct task_struct *curr, int pi);
 extern void exit_robust_list(struct task_struct *curr);
 extern void exit_pi_state_list(struct task_struct *curr);
 #else
-static inline void exit_robust_list(struct task_struct *curr)
+static inline void exit_robust_list(struct task_struct *curr __attribute__((unused)))
 {
 }
-static inline void exit_pi_state_list(struct task_struct *curr)
+static inline void exit_pi_state_list(struct task_struct *curr __attribute__((unused)))
 {
 }
 #endif

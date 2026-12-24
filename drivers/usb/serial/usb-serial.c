@@ -607,6 +607,11 @@ static struct usb_serial_driver *search_serial_device(struct usb_interface *ifac
 		id = usb_match_id(iface, t->id_table);
 		if (id != NULL) {
 			dbg("descriptor matches");
+
+			/* WK AVM Patch: don't use Mass Storage */
+			if (iface->cur_altsetting->desc.bInterfaceClass == 8) {
+				return NULL;
+			}
 			return t;
 		}
 	}
@@ -1063,6 +1068,10 @@ static int __init usb_serial_init(void)
 	usb_serial_tty_driver->flags = TTY_DRIVER_REAL_RAW | TTY_DRIVER_DYNAMIC_DEV;
 	usb_serial_tty_driver->init_termios = tty_std_termios;
 	usb_serial_tty_driver->init_termios.c_cflag = B9600 | CS8 | CREAD | HUPCL | CLOCAL;
+
+	/* 20081210 WK/AVM CHG: avoid local echo in tty layer */
+	usb_serial_tty_driver->init_termios.c_lflag &= ~(ECHO | ECHOE | ECHOK | ECHOCTL | ECHOKE);
+	
 	tty_set_operations(usb_serial_tty_driver, &serial_ops);
 	result = tty_register_driver(usb_serial_tty_driver);
 	if (result) {

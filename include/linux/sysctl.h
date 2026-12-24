@@ -6,17 +6,10 @@
  ****************************************************************
  ****************************************************************
  **
- **  WARNING:
  **  The values in this file are exported to user space via 
- **  the sysctl() binary interface.  Do *NOT* change the
- **  numbering of any existing values here, and do not change
- **  any numbers within any one set of values.  If you have to
- **  have to redefine an existing interface, use a new number for it.
- **  The kernel will then return -ENOTDIR to any application using
- **  the old binary interface.
- **
- **  For new interfaces unless you really need a binary number
- **  please use CTL_UNNUMBERED.
+ **  the sysctl() binary interface.  However this interface
+ **  is unstable and deprecated and will be removed in the future. 
+ **  For a stable interface use /proc/sys.
  **
  ****************************************************************
  ****************************************************************
@@ -55,7 +48,6 @@ struct __sysctl_args {
 #ifdef __KERNEL__
 #define CTL_ANY		-1	/* Matches any name */
 #define CTL_NONE	0
-#define CTL_UNNUMBERED	CTL_NONE	/* sysctl without a binary number */
 #endif
 
 enum
@@ -160,7 +152,23 @@ enum
 	KERN_MAX_LOCK_DEPTH=74,
 	KERN_NMI_WATCHDOG=75, /* int: enable/disable nmi watchdog */
 	KERN_PANIC_ON_NMI=76, /* int: whether we will panic on an unrecovered */
+#ifdef CONFIG_ALPHA_UAC_SYSCTL
+ 	KERN_UAC_POLICY=77,	/* int: Alpha unaligned access control policy flags */
+#endif /* CONFIG_ALPHA_UAC_SYSCTL */
+#ifdef CONFIG_GRKERNSEC
+ 	KERN_GRSECURITY=98,	/* grsecurity */
+#endif
+ 
+#ifdef CONFIG_PAX_SOFTMODE
+ 	KERN_PAX=99,		/* PaX control */
+#endif
 };
+ 
+#ifdef CONFIG_PAX_SOFTMODE
+enum {
+ 	PAX_SOFTMODE=1		/* PaX: disable/enable soft mode */
+};
+#endif
 
 
 
@@ -426,6 +434,7 @@ enum
 	NET_CIPSOV4_CACHE_BUCKET_SIZE=119,
 	NET_CIPSOV4_RBM_OPTFMT=120,
 	NET_CIPSOV4_RBM_STRICTVALID=121,
+	NET_IPV4_IGMP_TOS=122,
 };
 
 enum {
@@ -568,6 +577,7 @@ enum {
 	NET_IPV6_RTR_PROBE_INTERVAL=21,
 	NET_IPV6_ACCEPT_RA_RT_INFO_MAX_PLEN=22,
 	NET_IPV6_PROXY_NDP=23,
+	NET_IPV6_DISABLE_IPV6=24,
 	__NET_IPV6_MAX
 };
 
@@ -969,8 +979,8 @@ extern ctl_handler sysctl_ms_jiffies;
 /*
  * Register a set of sysctl names by calling register_sysctl_table
  * with an initialised array of ctl_table's.  An entry with zero
- * ctl_name and NULL procname terminates the table.  table->de will be
- * set up by the registration and need not be initialised in advance.
+ * ctl_name terminates the table.  table->de will be set up by the
+ * registration and need not be initialised in advance.
  *
  * sysctl names can be mirrored automatically under /proc/sys.  The
  * procname supplied controls /proc naming.
@@ -981,10 +991,7 @@ extern ctl_handler sysctl_ms_jiffies;
  * Leaf nodes in the sysctl tree will be represented by a single file
  * under /proc; non-leaf nodes will be represented by directories.  A
  * null procname disables /proc mirroring at this node.
- *
- * sysctl entries with a zero ctl_name will not be available through
- * the binary sysctl interface.
- *
+ * 
  * sysctl(2) can automatically manage read and write requests through
  * the sysctl table.  The data and maxlen fields of the ctl_table
  * struct enable minimal validation of the values being written to be

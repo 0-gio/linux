@@ -62,22 +62,22 @@ struct pt_regs;
 
 #else
 
-static inline int task_handoff_register(struct notifier_block * n)
+static inline int task_handoff_register(struct notifier_block * n __attribute__((unused)))
 {
 	return -ENOSYS;
 }
 
-static inline int task_handoff_unregister(struct notifier_block * n)
+static inline int task_handoff_unregister(struct notifier_block * n __attribute__((unused)))
 {
 	return -ENOSYS;
 }
 
-static inline int profile_event_register(enum profile_type t, struct notifier_block * n)
+static inline int profile_event_register(enum profile_type t __attribute__((unused)), struct notifier_block * n __attribute__((unused)))
 {
 	return -ENOSYS;
 }
 
-static inline int profile_event_unregister(enum profile_type t, struct notifier_block * n)
+static inline int profile_event_unregister(enum profile_type t __attribute__((unused)), struct notifier_block * n __attribute__((unused)))
 {
 	return -ENOSYS;
 }
@@ -86,12 +86,12 @@ static inline int profile_event_unregister(enum profile_type t, struct notifier_
 #define profile_handoff_task(a) (0)
 #define profile_munmap(a) do { } while (0)
 
-static inline int register_timer_hook(int (*hook)(struct pt_regs *))
+static inline int register_timer_hook(int (*hook)(struct pt_regs *) __attribute__((unused)))
 {
 	return -ENOSYS;
 }
 
-static inline void unregister_timer_hook(int (*hook)(struct pt_regs *))
+static inline void unregister_timer_hook(int (*hook)(struct pt_regs *) __attribute__((unused)))
 {
 	return;
 }

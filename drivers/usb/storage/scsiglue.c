@@ -150,6 +150,10 @@ static int slave_configure(struct scsi_device *sdev)
 		 * 192 bytes (that's what Windows uses). */
 		sdev->use_192_bytes_for_3f = 1;
 
+		/* AVM/WK 20091026 
+		 * Allow spindown disks to restart automatically */
+		sdev->allow_restart = 1;
+
 		/* Some devices don't like MODE SENSE with page=0x3f,
 		 * which is the command used for checking if a device
 		 * is write-protected.  Now that we tell the sd driver
@@ -385,6 +389,16 @@ US_DO_ALL_FLAGS
 
 		*(pos++) = '\n';
 	}
+    
+    /*
+     * WK 20070710: Patch from AVM Kernel 2.6.13
+     * Help the hotplug machinery to work properly... =OS= 20051201
+     */
+    if (us->pusb_dev != NULL) {
+        SPRINTF("         Path: %03d/%03d\n", us->pusb_dev->bus->busnum, us->pusb_dev->devnum);
+    } else {
+        SPRINTF("         Path: -\n");
+    }
 
 	/*
 	 * Calculate start of next buffer, and return value.

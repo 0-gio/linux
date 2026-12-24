@@ -137,21 +137,21 @@ static inline void arch_refresh_nodedata(int nid, pg_data_t *pgdat)
 /*
  * Stub functions for when hotplug is off
  */
-static inline void pgdat_resize_lock(struct pglist_data *p, unsigned long *f) {}
-static inline void pgdat_resize_unlock(struct pglist_data *p, unsigned long *f) {}
-static inline void pgdat_resize_init(struct pglist_data *pgdat) {}
+static inline void pgdat_resize_lock(struct pglist_data *p __attribute__((unused)), unsigned long *f __attribute__((unused))) {}
+static inline void pgdat_resize_unlock(struct pglist_data *p __attribute__((unused)), unsigned long *f __attribute__((unused))) {}
+static inline void pgdat_resize_init(struct pglist_data *pgdat __attribute__((unused))) {}
 
-static inline unsigned zone_span_seqbegin(struct zone *zone)
+static inline unsigned zone_span_seqbegin(struct zone *zone __attribute__((unused)))
 {
 	return 0;
 }
-static inline int zone_span_seqretry(struct zone *zone, unsigned iv)
+static inline int zone_span_seqretry(struct zone *zone __attribute__((unused)), unsigned iv __attribute__((unused)))
 {
 	return 0;
 }
-static inline void zone_span_writelock(struct zone *zone) {}
-static inline void zone_span_writeunlock(struct zone *zone) {}
-static inline void zone_seqlock_init(struct zone *zone) {}
+static inline void zone_span_writelock(struct zone *zone __attribute__((unused))) {}
+static inline void zone_span_writeunlock(struct zone *zone __attribute__((unused))) {}
+static inline void zone_seqlock_init(struct zone *zone __attribute__((unused))) {}
 
 static inline int mhp_notimplemented(const char *func)
 {
@@ -161,8 +161,8 @@ static inline int mhp_notimplemented(const char *func)
 }
 
 #endif /* ! CONFIG_MEMORY_HOTPLUG */
-static inline int __remove_pages(struct zone *zone, unsigned long start_pfn,
-	unsigned long nr_pages)
+static inline int __remove_pages(struct zone *zone __attribute__((unused)), unsigned long start_pfn __attribute__((unused)),
+	unsigned long nr_pages __attribute__((unused)))
 {
 	printk(KERN_WARNING "%s() called, not yet supported\n", __FUNCTION__);
 	dump_stack();

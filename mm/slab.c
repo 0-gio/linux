@@ -652,14 +652,33 @@ struct cache_names {
 static struct cache_names __initdata cache_names[] = {
 #define CACHE(x) { .name = "size-" #x, .name_dma = "size-" #x "(DMA)" },
 #include <linux/kmalloc_sizes.h>
-	{NULL,}
+	{NULL, NULL}
 #undef CACHE
 };
 
-static struct arraycache_init initarray_cache __initdata =
-    { {0, BOOT_CPUCACHE_ENTRIES, 1, 0} };
-static struct arraycache_init initarray_generic =
-    { {0, BOOT_CPUCACHE_ENTRIES, 1, 0} };
+static struct arraycache_init initarray_cache __initdata = { 
+    {
+        .avail = 0, 
+        .limit = BOOT_CPUCACHE_ENTRIES, 
+        .batchcount = 1, 
+        .touched = 0
+    }, 
+    {
+       0
+    } 
+};
+
+static struct arraycache_init initarray_generic = {
+    {
+        .avail = 0, 
+        .limit = BOOT_CPUCACHE_ENTRIES, 
+        .batchcount = 1, 
+        .touched = 0
+    }, 
+    {
+       0
+    } 
+};
 
 /* internal cache of cache description objs */
 static struct kmem_cache cache_cache = {
@@ -861,9 +880,11 @@ static void cache_estimate(unsigned long gfporder, size_t buffer_size,
 static void __slab_error(const char *function, struct kmem_cache *cachep,
 			char *msg)
 {
+    restore_printk();
 	printk(KERN_ERR "slab error in %s(): cache `%s': %s\n",
 	       function, cachep->name, msg);
 	dump_stack();
+    BUG();
 }
 
 #ifdef CONFIG_NUMA
@@ -883,7 +904,7 @@ static void init_reap_node(int cpu)
 	if (node == MAX_NUMNODES)
 		node = first_node(node_online_map);
 
-	per_cpu(reap_node, cpu) = node;
+	__get_cpu_var(reap_node) = node;
 }
 
 static void next_reap_node(void)
@@ -1661,6 +1682,11 @@ static void store_stackinfo(struct kmem_cache *cachep, unsigned long *addr,
 
 		while (!kstack_end(sptr)) {
 			svalue = *sptr++;
+
+#ifdef CONFIG_PAX_KERNEXEC
+			svalue += __KERNEL_TEXT_OFFSET;
+#endif
+
 			if (kernel_text_address(svalue)) {
 				*addr++ = svalue;
 				size -= sizeof(unsigned long);
@@ -1764,6 +1790,7 @@ static void check_poison_obj(struct kmem_cache *cachep, void *objp)
 			/* Mismatch ! */
 			/* Print header */
 			if (lines == 0) {
+                restore_printk();
 				printk(KERN_ERR
 					"Slab corruption: start=%p, len=%d\n",
 					realobj, size);
@@ -2092,6 +2119,7 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 	 */
 	if (!name || in_interrupt() || (size < BYTES_PER_WORD) ||
 	    (size > (1 << MAX_OBJ_ORDER) * PAGE_SIZE) || (dtor && !ctor)) {
+        restore_printk();
 		printk(KERN_ERR "%s: Early error in slab %s\n", __FUNCTION__,
 				name);
 		BUG();
@@ -2116,7 +2144,7 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 		 * area of the module.  Print a warning.
 		 */
 		set_fs(KERNEL_DS);
-		res = __get_user(tmp, pc->name);
+		res = __get_user(tmp, (char __user *)pc->name);
 		set_fs(old_fs);
 		if (res) {
 			printk("SLAB: cache with size %d has lost its name\n",
@@ -2125,6 +2153,7 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 		}
 
 		if (!strcmp(pc->name, name)) {
+            restore_printk();
 			printk("kmem_cache_create: duplicate cache %s\n", name);
 			dump_stack();
 			goto oops;
@@ -2194,21 +2223,21 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 	 * overridden by architecture or caller mandated alignment if either
 	 * is greater than BYTES_PER_WORD.
 	 */
-	if (flags & SLAB_RED_ZONE || flags & SLAB_STORE_USER)
+	if (flags & (SLAB_RED_ZONE|SLAB_STORE_USER))
 		ralign = BYTES_PER_WORD;
 
-	/* 2) arch mandated alignment: disables debug if necessary */
+	/* 2) arch mandated alignment */
 	if (ralign < ARCH_SLAB_MINALIGN) {
 		ralign = ARCH_SLAB_MINALIGN;
-		if (ralign > BYTES_PER_WORD)
-			flags &= ~(SLAB_RED_ZONE | SLAB_STORE_USER);
 	}
-	/* 3) caller mandated alignment: disables debug if necessary */
+	/* 3) caller mandated alignment */
 	if (ralign < align) {
 		ralign = align;
-		if (ralign > BYTES_PER_WORD)
-			flags &= ~(SLAB_RED_ZONE | SLAB_STORE_USER);
 	}
+	/* disable debug if necessary */
+	if (ralign > BYTES_PER_WORD)
+		flags &= ~SLAB_RED_ZONE;
+
 	/*
 	 * 4) Store it.
 	 */
@@ -2263,6 +2292,7 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 	left_over = calculate_slab_order(cachep, size, align, flags);
 
 	if (!cachep->num) {
+        restore_printk();
 		printk("kmem_cache_create: couldn't create cache %s.\n", name);
 		kmem_cache_free(&cache_cache, cachep);
 		cachep = NULL;
@@ -2651,6 +2681,7 @@ static void slab_put_obj(struct kmem_cache *cachep, struct slab *slabp,
 	WARN_ON(slabp->nodeid != nodeid);
 
 	if (slab_bufctl(slabp)[objnr] + 1 <= SLAB_LIMIT + 1) {
+        restore_printk();
 		printk(KERN_ERR "slab: double free detected in cache "
 				"'%s', objp %p\n", cachep->name, objp);
 		BUG();
@@ -2790,12 +2821,14 @@ static void kfree_debugcheck(const void *objp)
 	struct page *page;
 
 	if (!virt_addr_valid(objp)) {
+        restore_printk();
 		printk(KERN_ERR "kfree_debugcheck: out of range ptr %lxh.\n",
 		       (unsigned long)objp);
 		BUG();
 	}
 	page = virt_to_page(objp);
 	if (!PageSlab(page)) {
+        restore_printk();
 		printk(KERN_ERR "kfree_debugcheck: bad ptr %lxh.\n",
 		       (unsigned long)objp);
 		BUG();
@@ -2897,6 +2930,7 @@ static void check_slabp(struct kmem_cache *cachep, struct slab *slabp)
 	}
 	if (entries != cachep->num - slabp->inuse) {
 bad:
+        restore_printk();
 		printk(KERN_ERR "slab: Internal list corruption detected in "
 				"cache '%s'(%d), slabp %p(%d). Hexdump:\n",
 			cachep->name, cachep->num, slabp, slabp->inuse);
@@ -4187,8 +4221,6 @@ static int leaks_show(struct seq_file *m, void *p)
 	int i;
 
 	if (!(cachep->flags & SLAB_STORE_USER))
-		return 0;
-	if (!(cachep->flags & SLAB_RED_ZONE))
 		return 0;
 
 	/* OK, we can do it */

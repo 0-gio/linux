@@ -218,9 +218,13 @@ struct zone {
 	 * under - it drives the swappiness decision: whether to unmap mapped
 	 * pages.
 	 *
-	 * Access to both this field is quite racy even on uniprocessor.  But
+	 * temp_priority is used to remember the scanning priority at which
+	 * this zone was successfully refilled to free_pages == pages_high.
+	 *
+	 * Access to both these fields is quite racy even on uniprocessor.  But
 	 * it is expected to average out OK.
 	 */
+	int temp_priority;
 	int prev_priority;
 
 
@@ -382,7 +386,7 @@ extern int init_currently_empty_zone(struct zone *zone, unsigned long start_pfn,
 #ifdef CONFIG_HAVE_MEMORY_PRESENT
 void memory_present(int nid, unsigned long start, unsigned long end);
 #else
-static inline void memory_present(int nid, unsigned long start, unsigned long end) {}
+static inline void memory_present(int nid __attribute__((unused)), unsigned long start __attribute__((unused)), unsigned long end __attribute__((unused))) {}
 #endif
 
 #ifdef CONFIG_NEED_NODE_MEMMAP_SIZE
@@ -399,7 +403,7 @@ static inline int populated_zone(struct zone *zone)
 	return (!!zone->present_pages);
 }
 
-static inline int is_highmem_idx(enum zone_type idx)
+static inline int is_highmem_idx(enum zone_type idx __attribute__((unused)))
 {
 #ifdef CONFIG_HIGHMEM
 	return (idx == ZONE_HIGHMEM);
@@ -419,7 +423,7 @@ static inline int is_normal_idx(enum zone_type idx)
  *              to ZONE_{DMA/NORMAL/HIGHMEM/etc} in general code to a minimum.
  * @zone - pointer to struct zone variable
  */
-static inline int is_highmem(struct zone *zone)
+static inline int is_highmem(struct zone *zone __attribute__((unused)))
 {
 #ifdef CONFIG_HIGHMEM
 	return zone == zone->zone_pgdat->node_zones + ZONE_HIGHMEM;
@@ -433,7 +437,7 @@ static inline int is_normal(struct zone *zone)
 	return zone == zone->zone_pgdat->node_zones + ZONE_NORMAL;
 }
 
-static inline int is_dma32(struct zone *zone)
+static inline int is_dma32(struct zone *zone __attribute__((unused)))
 {
 #ifdef CONFIG_ZONE_DMA32
 	return zone == zone->zone_pgdat->node_zones + ZONE_DMA32;
@@ -643,6 +647,15 @@ static inline struct mem_section *__pfn_to_section(unsigned long pfn)
 
 static inline int pfn_valid(unsigned long pfn)
 {
+#if defined(CONFIG_MIPS)
+#if defined(CONFIG_MIPS_UR8)
+    unsigned int ram_start = CONFIG_MIPS_UR8_PHY_MEMSTART;
+#endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
+    /*--- Speicher Spar Hack Anfang ---*/
+    if(pfn < (ram_start >> PAGE_SHIFT))
+        return 0;
+    /*--- Speicher Spar Hack Ende ---*/
+#endif /*--- #if defined(CONFIG_MIPS) ---*/
 	if (pfn_to_section_nr(pfn) >= NR_MEM_SECTIONS)
 		return 0;
 	return valid_section(__nr_to_section(pfn_to_section_nr(pfn)));
@@ -675,6 +688,20 @@ void sparse_init(void);
 #else
 #define early_pfn_in_nid(pfn, nid)	(1)
 #endif
+
+#if defined(CONFIG_MIPS) && defined(CONFIG_MIPS_UR8)
+/*--- Speicher Spar Hack Anfang ---*/
+static inline int _early_pfn_valid(unsigned long pfn) {
+    unsigned int ram_start = CONFIG_MIPS_UR8_PHY_MEMSTART;
+    /*--- Speicher Spar Hack ---*/
+    if(pfn < (ram_start >> PAGE_SHIFT))
+        return 0;
+    return 1;
+}
+
+#define early_pfn_valid(pfn)    _early_pfn_valid(pfn)
+/*--- Speicher Spar Hack Ende ---*/
+#endif /*--- #if defined(CONFIG_MIPS) && defined(CONFIG_MIPS_UR8) ---*/
 
 #ifndef early_pfn_valid
 #define early_pfn_valid(pfn)	(1)

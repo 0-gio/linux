@@ -86,7 +86,7 @@ static int choose_configuration(struct usb_device *udev)
 			insufficient_power++;
 			continue;
 		}
-
+		
 		/* If the first config's first interface is COMM/2/0xff
 		 * (MSFT RNDIS), rule it out unless Linux has host-side
 		 * RNDIS support. */

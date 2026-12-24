@@ -200,7 +200,7 @@ static inline void set_native_irq_info(int irq, cpumask_t mask)
 	irq_desc[irq].affinity = mask;
 }
 #else
-static inline void set_native_irq_info(int irq, cpumask_t mask)
+static inline void set_native_irq_info(int irq __attribute__((unused)), cpumask_t mask __attribute__((unused)))
 {
 }
 #endif
@@ -243,7 +243,7 @@ static inline void set_pending_irq(unsigned int irq, cpumask_t mask)
 #ifdef CONFIG_IRQBALANCE
 extern void set_balance_irq_affinity(unsigned int irq, cpumask_t mask);
 #else
-static inline void set_balance_irq_affinity(unsigned int irq, cpumask_t mask)
+static inline void set_balance_irq_affinity(unsigned int irq __attribute__((unused)), cpumask_t mask __attribute__((unused)))
 {
 }
 #endif
@@ -251,7 +251,7 @@ static inline void set_balance_irq_affinity(unsigned int irq, cpumask_t mask)
 #ifdef CONFIG_AUTO_IRQ_AFFINITY
 extern int select_smp_affinity(unsigned int irq);
 #else
-static inline int select_smp_affinity(unsigned int irq)
+static inline int select_smp_affinity(unsigned int irq __attribute__((unused)))
 {
 	return 1;
 }

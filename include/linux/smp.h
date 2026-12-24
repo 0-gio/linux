@@ -96,7 +96,7 @@ static inline int up_smp_call_function(void)
 		local_irq_enable();		\
 		0;				\
 	})
-static inline void smp_send_reschedule(int cpu) { }
+static inline void smp_send_reschedule(int cpu __attribute__((unused))) { }
 #define num_booting_cpus()			1
 #define smp_prepare_boot_cpu()			do {} while (0)
 

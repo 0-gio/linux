@@ -44,7 +44,7 @@ static inline void prefetch(const void *x) {;}
 #endif
 
 #ifndef ARCH_HAS_PREFETCHW
-static inline void prefetchw(const void *x) {;}
+static inline void prefetchw(const void *x __attribute__((unused))) {;}
 #endif
 
 #ifndef ARCH_HAS_SPINLOCK_PREFETCH

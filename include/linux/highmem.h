@@ -7,13 +7,13 @@
 #include <asm/cacheflush.h>
 
 #ifndef ARCH_HAS_FLUSH_ANON_PAGE
-static inline void flush_anon_page(struct page *page, unsigned long vmaddr)
+static inline void flush_anon_page(struct page *page __attribute__((unused)), unsigned long vmaddr __attribute__((unused)))
 {
 }
 #endif
 
 #ifndef ARCH_HAS_FLUSH_KERNEL_DCACHE_PAGE
-static inline void flush_kernel_dcache_page(struct page *page)
+static inline void flush_kernel_dcache_page(struct page *page __attribute__((unused)))
 {
 }
 #endif
@@ -61,7 +61,7 @@ static inline void clear_user_highpage(struct page *page, unsigned long vaddr)
 
 #ifndef __HAVE_ARCH_ALLOC_ZEROED_USER_HIGHPAGE
 static inline struct page *
-alloc_zeroed_user_highpage(struct vm_area_struct *vma, unsigned long vaddr)
+alloc_zeroed_user_highpage(struct vm_area_struct *vma __attribute__((unused)), unsigned long vaddr)
 {
 	struct page *page = alloc_page_vma(GFP_HIGHUSER, vma, vaddr);
 
@@ -74,9 +74,9 @@ alloc_zeroed_user_highpage(struct vm_area_struct *vma, unsigned long vaddr)
 
 static inline void clear_highpage(struct page *page)
 {
-	void *kaddr = kmap_atomic(page, KM_USER0);
+	void *kaddr = kmap_atomic(page, KM_CLEARPAGE);
 	clear_page(kaddr);
-	kunmap_atomic(kaddr, KM_USER0);
+	kunmap_atomic(kaddr, KM_CLEARPAGE);
 }
 
 /*
