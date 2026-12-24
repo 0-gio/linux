@@ -595,6 +595,19 @@ static struct usb_serial * create_serial (struct usb_device *dev,
 	return serial;
 }
 
+#pragma pack(1)
+/* SCSI command block wrapper for GSM-Switch*/
+struct USB_SCSI_wrapper {
+	__le32	Signature;		/* contains 'USBC' */
+	__u32	Tag;			/* unique per command id */
+	__le32	DataTransferLength;	/* size of data */
+	__u8	Flags;			/* direction in bit 0 */
+	__u8	Lun;			/* LUN normally 0 */
+	__u8	Length;			/* of of the CDB */
+	__u8	CDB[16];		/* max command */
+};
+#pragma pack()
+
 static struct usb_serial_driver *search_serial_device(struct usb_interface *iface)
 {
 	struct list_head *p;
@@ -607,6 +620,113 @@ static struct usb_serial_driver *search_serial_device(struct usb_interface *ifac
 		id = usb_match_id(iface, t->id_table);
 		if (id != NULL) {
 			dbg("descriptor matches");
+
+			/* WK AVM Patch: don't use Mass Storage */
+			if (iface->cur_altsetting->desc.bInterfaceClass == 8) {
+				struct usb_device *dev = interface_to_usbdev (iface);
+				#define OPTION_VENDOR_ID                0x0AF0
+				#define OPTION_I210_VENDOR_ID		0x1E0E
+				#define HUAWEI_VENDOR_ID                0x12D1
+				#define NOVATELWIRELESS_VENDOR_ID       0x1410
+				#define SIERRAWIRELESS_VENDOR_ID        0x1199
+				#define FOUR_G_SYSTEMS_VENDOR_ID  	0x16d8
+				#define FOUR_G_SYSTEMS_2ND_VENDOR_ID  	0x1c9e
+				#define ZTE_VENDOR_ID			0x19d2
+
+				if (iface->cur_altsetting->desc.bInterfaceNumber == 0) {
+					struct USB_SCSI_wrapper usbsw;
+					int actual_length = 0;
+
+					usbsw.Signature = cpu_to_le32(0x43425355); //'USBC'
+					usbsw.Tag = 0;
+					usbsw.DataTransferLength = 0;
+					usbsw.Flags = 0;
+					usbsw.Lun = 0;
+					usbsw.Length = 0;
+					memset(usbsw.CDB, 0, sizeof(usbsw.CDB));
+
+					if (id->idVendor == HUAWEI_VENDOR_ID) {
+						if (id->idProduct == 0x1446) {
+							unsigned char cmdblk[6] = {0x11, 0x06, 0, 0, 0, 0 };
+							usbsw.Length = sizeof(cmdblk);
+							memcpy(usbsw.CDB, cmdblk, usbsw.Length);
+							info("sending switch command to huawei cd-rom");
+						} else {
+							info("sending switch command to huawei cd-rom");
+							usb_control_msg(dev, usb_sndctrlpipe(dev, 0),
+									USB_REQ_SET_FEATURE,USB_TYPE_STANDARD |USB_RECIP_DEVICE,0x0001,0,NULL,0,USB_CTRL_SET_TIMEOUT);
+							info("sending switch command done");
+						}
+					}
+					if (id->idVendor == SIERRAWIRELESS_VENDOR_ID) {
+						info("sending switch command to SIERRA cd-rom");
+						usb_control_msg(dev, usb_sndctrlpipe(dev, 0),
+								0x0B,USB_TYPE_VENDOR,0x0001,0x0000,NULL,0,USB_CTRL_SET_TIMEOUT);
+						info("sending switch command done");
+					}
+					if (id->idVendor == FOUR_G_SYSTEMS_VENDOR_ID) {
+						unsigned char cmdblk[9] = "\xffRDEVCHG1";
+						usbsw.Length = sizeof(cmdblk);
+						memcpy(usbsw.CDB, cmdblk, usbsw.Length);
+						info("sending switch command to 4G cd-rom");
+					}
+					if (id->idVendor == FOUR_G_SYSTEMS_2ND_VENDOR_ID) {
+						unsigned char cmdblk[6] = {0x06, 0xf5, 0x04, 0x02, 0x52, 0x70};
+						usbsw.Length = sizeof(cmdblk);
+						usbsw.Flags = 0x80;
+						memcpy(usbsw.CDB, cmdblk, usbsw.Length);
+						info("sending switch command to 2nd 4G cd-rom");
+					}
+					if (id->idVendor == OPTION_VENDOR_ID) {
+						unsigned char cmdblk [6] = {1, 0, 0, 0, 0, 0};
+						usbsw.Length = sizeof(cmdblk);
+						usbsw.Tag = cpu_to_le32(0x12345678);
+						usbsw.DataTransferLength = cpu_to_le32(1);
+						usbsw.Flags = 0x80;
+						memcpy(usbsw.CDB, cmdblk, usbsw.Length);
+						info("sending switch command to OPTION cd-rom");
+					}
+					if (id->idVendor == OPTION_I210_VENDOR_ID) {
+						unsigned char cmdblk [6] = {0xbd, 0, 0, 0, 0x02, 0};
+						usbsw.Length = sizeof(cmdblk);
+						memcpy(usbsw.CDB, cmdblk, usbsw.Length);
+						info("sending switch command to OPTION QUALCOMM cd-rom");
+					}
+					if (id->idVendor == NOVATELWIRELESS_VENDOR_ID) {
+						unsigned char cmdblk [6] = {0x1B, 0, 0, 0, 0x02, 0};
+						usbsw.Length = sizeof(cmdblk);
+						memcpy(usbsw.CDB, cmdblk, usbsw.Length);
+						info("sending switch command to NOVATEL cd-rom");
+					}
+					if (id->idVendor == ZTE_VENDOR_ID) {
+						unsigned char cmdblk [6] = {0x1B, 0, 0, 0, 0x02, 0};
+						usbsw.Length = sizeof(cmdblk);
+						memcpy(usbsw.CDB, cmdblk, usbsw.Length);
+						info("sending switch command to ZTE cd-rom");
+					}
+					if (usbsw.Length) {
+						unsigned int pipe = 0;
+						int i;
+						
+						for (i = 0; i < iface->cur_altsetting->desc.bNumEndpoints; i++) {
+							struct usb_endpoint_descriptor *ep;
+							
+							ep = &iface->cur_altsetting->endpoint[i].desc;
+							if (((ep->bEndpointAddress & USB_DIR_IN) == 0) &&
+								((ep->bmAttributes & USB_ENDPOINT_XFERTYPE_MASK) == USB_ENDPOINT_XFER_BULK)) {
+									pipe = usb_sndbulkpipe(dev, ep->bEndpointAddress & USB_ENDPOINT_NUMBER_MASK);
+									break;
+							}
+						}
+						if (pipe) {
+							int res = usb_bulk_msg(dev, pipe, &usbsw, sizeof (usbsw), &actual_length, 1000);
+							info("sending switch command done res=%d",res);
+						}
+					}
+				}
+
+				return NULL;
+			}
 			return t;
 		}
 	}
@@ -1063,6 +1183,10 @@ static int __init usb_serial_init(void)
 	usb_serial_tty_driver->flags = TTY_DRIVER_REAL_RAW | TTY_DRIVER_DYNAMIC_DEV;
 	usb_serial_tty_driver->init_termios = tty_std_termios;
 	usb_serial_tty_driver->init_termios.c_cflag = B9600 | CS8 | CREAD | HUPCL | CLOCAL;
+
+	/* 20081210 WK/AVM CHG: avoid local echo in tty layer */
+	usb_serial_tty_driver->init_termios.c_lflag &= ~(ECHO | ECHOE | ECHOK | ECHOCTL | ECHOKE);
+	
 	tty_set_operations(usb_serial_tty_driver, &serial_ops);
 	result = tty_register_driver(usb_serial_tty_driver);
 	if (result) {
