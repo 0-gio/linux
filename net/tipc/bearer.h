@@ -57,6 +57,7 @@
  */
 #define TIPC_MEDIA_TYPE_ETH	1
 #define TIPC_MEDIA_TYPE_IB	2
+#define TIPC_MEDIA_TYPE_DECO	5
 
 /**
  * struct tipc_media_addr - destination address used by TIPC bearers
@@ -172,6 +173,10 @@ extern struct tipc_media eth_media_info;
 
 #ifdef CONFIG_TIPC_MEDIA_IB
 extern struct tipc_media ib_media_info;
+#endif
+
+#ifdef CONFIG_TIPC_MEDIA_DECO
+extern struct tipc_media deco_media_info;
 #endif
 
 int tipc_media_set_priority(const char *name, u32 new_value);

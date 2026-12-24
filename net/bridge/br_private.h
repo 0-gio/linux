@@ -19,6 +19,11 @@
 #include <linux/u64_stats_sync.h>
 #include <net/route.h>
 #include <linux/if_vlan.h>
+#include <linux/export.h>
+
+#ifdef CONFIG_BRIDGE_DELIVER_CONTROL
+#include "br_deliver.h"
+#endif
 
 #define BR_HASH_BITS 8
 #define BR_HASH_SIZE (1 << BR_HASH_BITS)
@@ -106,6 +111,9 @@ struct net_bridge_fdb_entry
 	unsigned char			is_static;
 	unsigned char			added_by_user;
 	__u16				vlan_id;
+#ifdef CONFIG_BRIDGE_DELIVER_CONTROL
+    unsigned int            ip;
+#endif
 };
 
 struct net_bridge_port_group {
@@ -167,13 +175,6 @@ struct net_bridge_port
 	struct rcu_head			rcu;
 
 	unsigned long 			flags;
-#define BR_HAIRPIN_MODE		0x00000001
-#define BR_BPDU_GUARD           0x00000002
-#define BR_ROOT_BLOCK		0x00000004
-#define BR_MULTICAST_FAST_LEAVE	0x00000008
-#define BR_ADMIN_COST		0x00000010
-#define BR_LEARNING		0x00000020
-#define BR_FLOOD		0x00000040
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	struct bridge_mcast_query	ip4_query;
@@ -284,6 +285,19 @@ struct net_bridge
 	struct bridge_mcast_query	ip6_query;
 #endif /* IS_ENABLED(CONFIG_IPV6) */
 #endif
+#ifdef CONFIG_BRIDGE_DELIVER_CONTROL
+    struct  tp_db_fre_bridge_fdb_entry free_bridage_fdb;
+    char    bridge_name_matrix[BRIDGE_DELIVER_DEV_NUM][BRIDGE_DELIVER_SUBDEV_NUM][BRIDGE_DELIVER_DEV_NAME_LEN];    
+    char    bridge_group_matrix[BRIDGE_GROUP_MAX_TYPE][BRIDGE_GROUP_DEV_NUM][BRIDGE_DELIVER_DEV_NAME_LEN];
+    u32     bridge_hyfi_extend_enable;    
+    u32     bridge_deliver_enable;
+    u32     bridge_deliver_link_state;
+    u32     bridge_deliver_eth_to_2g_enable;
+    u32     bridge_deliver_wireless_repeater_3addrees;
+    u32     bridge_deliver_has_same_front_dut;
+    u32     bridge_deliver_dbg;
+    u32     bridge_deliver_psr_alias_rule;
+#endif
 
 	struct timer_list		hello_timer;
 	struct timer_list		tcn_timer;
@@ -302,6 +316,7 @@ struct br_input_skb_cb {
 	int igmp;
 	int mrouters_only;
 #endif
+	bool proxyarp_replied;
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
 	bool vlan_filtered;
 #endif
@@ -398,6 +413,12 @@ int br_fdb_add(struct ndmsg *nlh, struct nlattr *tb[], struct net_device *dev,
 	       const unsigned char *addr, u16 nlh_flags);
 int br_fdb_dump(struct sk_buff *skb, struct netlink_callback *cb,
 		struct net_device *dev, int idx);
+#ifdef CONFIG_BRIDGE_DELIVER_CONTROL
+void br_fdb_update_ip(struct net_bridge *br, struct net_bridge_port *source,
+                   const unsigned char *addr, const unsigned int ip, u16 vid);
+int br_fdb_check_ring_packet(struct sk_buff *skb,
+                        struct tp_db_fre_bridge_fdb_entry *p, u16 vid);
+#endif	/* CONFIG_BRIDGE_DELIVER_CONTROL */
 
 /* br_forward.c */
 void br_deliver(const struct net_bridge_port *to, struct sk_buff *skb);
@@ -420,6 +441,7 @@ netdev_features_t br_features_recompute(struct net_bridge *br,
 					netdev_features_t features);
 
 /* br_input.c */
+int br_pass_frame_up(struct sk_buff *skb);
 int br_handle_frame_finish(struct sk_buff *skb);
 rx_handler_result_t br_handle_frame(struct sk_buff **pskb);
 
@@ -726,14 +748,34 @@ static inline u16 br_get_pvid(const struct net_port_vlans *v)
 
 /* br_netfilter.c */
 #ifdef CONFIG_BRIDGE_NETFILTER
+extern int brnf_call_ebtables;
 int br_netfilter_init(void);
 void br_netfilter_fini(void);
 void br_netfilter_rtable_init(struct net_bridge *);
+bool br_netfilter_run_hooks(void);
 #else
 #define br_netfilter_init()	(0)
 #define br_netfilter_fini()	do { } while (0)
 #define br_netfilter_rtable_init(x)
+#define br_netfilter_run_hooks()	false
 #endif
+
+#ifdef CONFIG_BRIDGE_DELIVER_CONTROL 
+void br_bridge_deliver_init(struct net_bridge *);
+#else
+#define br_bridge_deliver_init(x)
+#endif
+
+static inline int
+BR_HOOK(uint8_t pf, unsigned int hook, struct sk_buff *skb,
+	struct net_device *in, struct net_device *out,
+	int (*okfn)(struct sk_buff *))
+{
+	if (!br_netfilter_run_hooks())
+		return okfn(skb);
+
+	return NF_HOOK(pf, hook, skb, in, out, okfn);
+}
 
 /* br_stp.c */
 void br_log_state(const struct net_bridge_port *p);
@@ -802,5 +844,16 @@ static inline int br_sysfs_renameif(struct net_bridge_port *p) { return 0; }
 static inline int br_sysfs_addbr(struct net_device *dev) { return 0; }
 static inline void br_sysfs_delbr(struct net_device *dev) { return; }
 #endif /* CONFIG_SYSFS */
+
+#define __br_get(__hook, __default, __args ...) \
+		(__hook ? (__hook(__args)) : (__default))
+
+static inline void __br_notify(int group, int type, const void *data)
+{
+	br_notify_hook_t *notify_hook = rcu_dereference(br_notify_hook);
+
+	if (notify_hook)
+		notify_hook(group, type, data);
+}
 
 #endif

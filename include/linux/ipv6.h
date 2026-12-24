@@ -50,6 +50,16 @@ struct ipv6_devconf {
 	__s32		force_tllao;
 	__s32           ndisc_notify;
 	__s32		suppress_frag_ndisc;
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+       __s32           ndisc_mbit;
+       __s32           ndisc_obit;
+#endif
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+	u8		default_gateway[64];
+#endif
+#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
+       __s32		sendrs;
+#endif	
 	void		*sysctl;
 };
 

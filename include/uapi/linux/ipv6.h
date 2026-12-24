@@ -5,6 +5,18 @@
 #include <linux/in6.h>
 #include <asm/byteorder.h>
 
+#ifndef IPV6_EXPORT_NDISC_MOBIT
+#define IPV6_EXPORT_NDISC_MOBIT
+#endif
+
+#ifndef IPV6_EXPORT_DEFAULT_GATEWAY
+#define IPV6_EXPORT_DEFAULT_GATEWAY
+#endif
+
+#ifndef IPV6_EXPORT_ADDRCONF_SEND_RS
+#define IPV6_EXPORT_ADDRCONF_SEND_RS
+#endif
+
 /* The latest drafts declared increase in minimal mtu up to 1280. */
 
 #define IPV6_MIN_MTU	1280
@@ -163,6 +175,10 @@ enum {
 	DEVCONF_MLDV1_UNSOLICITED_REPORT_INTERVAL,
 	DEVCONF_MLDV2_UNSOLICITED_REPORT_INTERVAL,
 	DEVCONF_SUPPRESS_FRAG_NDISC,
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+    DEVCONF_NDISC_MBIT,
+    DEVCONF_NDISC_OBIT,
+#endif
 	DEVCONF_MAX
 };
 

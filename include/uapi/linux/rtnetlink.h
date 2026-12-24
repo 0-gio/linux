@@ -53,6 +53,11 @@ enum {
 #define RTM_DELNEIGH	RTM_DELNEIGH
 	RTM_GETNEIGH,
 #define RTM_GETNEIGH	RTM_GETNEIGH
+    RTM_UPDATENEIGH,
+#define RTM_UPDATENEIGH RTM_UPDATENEIGH 
+    RTM_NEIGHLOOP	= 35,
+#define RTM_NEIGHLOOP RTM_NEIGHLOOP 
+
 
 	RTM_NEWRULE	= 32,
 #define RTM_NEWRULE	RTM_NEWRULE
@@ -203,8 +208,11 @@ enum {
 	RTN_THROW,		/* Not in this table		*/
 	RTN_NAT,		/* Translate this address	*/
 	RTN_XRESOLVE,		/* Use external resolver	*/
+	RTN_POLICY_FAILED,	/* Failed ingress/egress policy */
 	__RTN_MAX
 };
+
+#define RTN_FAILED_POLICY RTN_POLICY_FAILED
 
 #define RTN_MAX (__RTN_MAX - 1)
 

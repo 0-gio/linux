@@ -199,6 +199,16 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
 	.suppress_frag_ndisc	= 1,
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+    .ndisc_mbit = -1,
+    .ndisc_obit = -1,
+#endif
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+	.default_gateway = "",
+#endif
+#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
+    .sendrs =  1,
+#endif	
 };
 
 static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
@@ -235,6 +245,16 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
 	.suppress_frag_ndisc	= 1,
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+    .ndisc_mbit = -1,
+    .ndisc_obit = -1,
+#endif
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+	.default_gateway = "",
+#endif
+#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
+    .sendrs =  1,
+#endif		
 };
 
 /* Check if a valid qdisc is available */
@@ -1311,7 +1331,7 @@ out:
 	return ret;
 }
 
-int ipv6_dev_get_saddr(struct net *net, const struct net_device *dst_dev,
+static int __ipv6_dev_get_saddr(struct net *net, const struct net_device *dst_dev,
 		       const struct in6_addr *daddr, unsigned int prefs,
 		       struct in6_addr *saddr)
 {
@@ -1436,7 +1456,6 @@ try_nextdev:
 	in6_ifa_put(hiscore->ifa);
 	return 0;
 }
-EXPORT_SYMBOL(ipv6_dev_get_saddr);
 
 int __ipv6_get_lladdr(struct inet6_dev *idev, struct in6_addr *addr,
 		      u32 banned_flags)
@@ -1601,6 +1620,32 @@ struct inet6_ifaddr *ipv6_get_ifaddr(struct net *net, const struct in6_addr *add
 
 	return result;
 }
+
+/*
+ * ipv6_dev_find()
+ *	Find (and hold) net device that has the given address.  Or NULL on failure.
+ */
+struct net_device *ipv6_dev_find(struct net *net, struct in6_addr *addr, int strict)
+{
+	struct inet6_ifaddr *ifp;
+	struct net_device *dev;
+
+	ifp = ipv6_get_ifaddr(net, addr, NULL, strict);
+	if (!ifp) {
+		return NULL;
+	}
+	if (!ifp->idev) {
+		in6_ifa_put(ifp);
+		return NULL;
+	}
+	dev = ifp->idev->dev;
+	if (dev) {
+		dev_hold(dev);
+	}
+	in6_ifa_put(ifp);
+	return dev;
+}
+EXPORT_SYMBOL(ipv6_dev_find);
 
 /* Gets referenced address, destroys ifaddr */
 
@@ -4321,6 +4366,10 @@ static inline void ipv6_store_devconf(struct ipv6_devconf *cnf,
 	array[DEVCONF_FORCE_TLLAO] = cnf->force_tllao;
 	array[DEVCONF_NDISC_NOTIFY] = cnf->ndisc_notify;
 	array[DEVCONF_SUPPRESS_FRAG_NDISC] = cnf->suppress_frag_ndisc;
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+    array[DEVCONF_NDISC_MBIT] = cnf->ndisc_mbit;
+    array[DEVCONF_NDISC_OBIT] = cnf->ndisc_obit;
+#endif
 }
 
 static inline size_t inet6_ifla6_size(void)
@@ -4917,6 +4966,40 @@ int addrconf_sysctl_proxy_ndp(struct ctl_table *ctl, int write,
 	return ret;
 }
 
+static int addrconf_sendrs(struct ctl_table *ctl, int write,
+			    void __user *buffer, size_t *lenp, loff_t *ppos)
+{
+	int *valp = ctl->data;
+	int ret = 0;
+
+	struct net *net = NULL;
+	struct inet6_ifaddr *ifp = NULL;
+	struct inet6_dev *i6dev = NULL;
+	ret = proc_dointvec(ctl, write, buffer, lenp, ppos);
+
+	if (write)
+	{
+		net = (struct net *)ctl->extra2;
+		i6dev = (struct inet6_dev *)ctl->extra1;
+		if (valp == &net->ipv6.devconf_dflt->sendrs)
+			return 0;
+
+		read_lock(&i6dev->lock);
+		list_for_each_entry(ifp, &i6dev->addr_list, if_list) 
+		{
+			if (ipv6_accept_ra(ifp->idev) && 0 == ifp->idev->cnf.disable_ipv6)
+			{
+				if (ipv6_addr_type(&ifp->addr) & IPV6_ADDR_LINKLOCAL)
+				{
+					ndisc_send_rs(i6dev->dev,&ifp->addr, &in6addr_linklocal_allrouters);
+				}
+			}
+		}
+		read_unlock(&i6dev->lock);
+		return 0;
+	}
+	return ret;
+}
 
 static struct addrconf_sysctl_table
 {
@@ -5167,6 +5250,40 @@ static struct addrconf_sysctl_table
 			.mode		= 0644,
 			.proc_handler	= proc_dointvec
 		},
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+               {
+                       .procname   =   "ndisc_mbit",
+                       .data           =       &ipv6_devconf.ndisc_mbit,
+                       .maxlen         =       sizeof(int),
+                       .mode           =       0644,
+                       .proc_handler   = proc_dointvec
+               },
+               {
+                       .procname   =   "ndisc_obit",
+                       .data           =       &ipv6_devconf.ndisc_obit,
+                       .maxlen         =       sizeof(int),
+                       .mode           =       0644,
+                       .proc_handler   = proc_dointvec
+               },
+#endif
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+		{
+			.procname	= "default_gateway",
+			.data		= &ipv6_devconf.default_gateway,
+			.maxlen		= 64,
+			.mode		= 0444,
+			.proc_handler 	= proc_dostring,
+		},
+#endif
+#ifdef IPV6_EXPORT_ADDRCONF_SEND_RS
+        {
+			.procname       = "sendrs",
+			.data           = &ipv6_devconf.sendrs,
+			.maxlen         = sizeof(int),
+			.mode           = 0644,
+			.proc_handler   = addrconf_sendrs,
+		},
+#endif		
 		{
 			/* sentinel */
 		}
@@ -5380,6 +5497,9 @@ int __init addrconf_init(void)
 
 	ipv6_addr_label_rtnl_register();
 
+	BUG_ON(ipv6_dev_get_saddr_hook != NULL);
+	rcu_assign_pointer(ipv6_dev_get_saddr_hook, __ipv6_dev_get_saddr);
+
 	return 0;
 errout:
 	rtnl_af_unregister(&inet6_ops);
@@ -5398,6 +5518,9 @@ void addrconf_cleanup(void)
 {
 	struct net_device *dev;
 	int i;
+
+	rcu_assign_pointer(ipv6_dev_get_saddr_hook, NULL);
+	synchronize_rcu();
 
 	unregister_netdevice_notifier(&ipv6_dev_notf);
 	unregister_pernet_subsys(&addrconf_ops);

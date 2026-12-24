@@ -2336,7 +2336,7 @@ static void link_set_supervision_props(struct tipc_link *l_ptr, u32 tolerance)
 
 	l_ptr->tolerance = tolerance;
 	l_ptr->continuity_interval =
-		((tolerance / 4) > 500) ? 500 : tolerance / 4;
+		((tolerance / 4) > 5000) ? 5000 : tolerance / 4;
 	l_ptr->abort_limit = tolerance / (l_ptr->continuity_interval / 4);
 }
 

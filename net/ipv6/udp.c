@@ -856,7 +856,39 @@ int __udp6_lib_rcv(struct sk_buff *skb, struct udp_table *udptable,
 	if (ipv6_addr_is_multicast(daddr))
 		return __udp6_lib_mcast_deliver(net, skb,
 				saddr, daddr, udptable);
+	/*wanDetect dhcpv6 advertisement*/
+#define GET_DEV_BY_NAME(Dev, NAME) \
+	do{\
+		Dev = dev_get_by_name(&init_net, NAME);\
+		if (NULL == Dev)\
+		{\
+			printk("%s %d dev name = %s is not exist.\n", __FUNCTION__, __LINE__, NAME);\
+		}\
+		else \
+		{\
+		    dev_put(Dev);\
+        }\
+	}while(0)
 
+	if (skb->data[0] == 0x02 && skb->data[1] == 0x23 && skb->data[8] == 0x02) /*sport =547 dhcpv6 advertisement*/
+	{
+		struct net_device *wan_dev = NULL;
+		if (skb->dev->priv_flags & IFF_INDICATE_DEV0)
+		{
+			printk("##########[%s %d] eth0 recv sport =547 DHCPv6 advertisement\n", __func__, __LINE__);
+			GET_DEV_BY_NAME(wan_dev, "eth0");
+		}
+		else if (skb->dev->priv_flags & IFF_INDICATE_DEV1)
+		{
+			printk("##########[%s %d] eth1 recv sport =547 DHCPv6 advertisement\n", __func__, __LINE__);
+			GET_DEV_BY_NAME(wan_dev, "eth1");
+		}
+		if (wan_dev != NULL && !(wan_dev->priv_flags & IFF_EBRIDGE))
+		{
+			wan_dev->priv_flags |= IFF_WANV6_DEV;
+			dev_put(wan_dev);
+		}
+	}
 	/* Unicast */
 
 	/*
