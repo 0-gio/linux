@@ -1,0 +1,16 @@
+&pon_eth {
+	status = "okay";
+	intel,max_ctps = <128>;
+};
+
+&pon_ptp0 {
+	status = "okay";
+};
+
+&pon_ptp1 {
+	status = "okay";
+};
+
+&wan_xpcs_phy {
+	status = "disabled"; // conflict with ponmbox1
+};
