@@ -24,6 +24,10 @@
 #include <linux/tick.h>
 #include <trace/events/power.h>
 
+#if defined(CONFIG_AVM_POWER)
+#include <avm/power/power.h>
+#endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+
 #include "cpuidle.h"
 
 DEFINE_PER_CPU(struct cpuidle_device *, cpuidle_devices);
@@ -227,9 +231,16 @@ int cpuidle_enter_state(struct cpuidle_device *dev, struct cpuidle_driver *drv,
 	trace_cpu_idle_rcuidle(index, dev->cpu);
 	time_start = ns_to_ktime(local_clock());
 
-	stop_critical_timings();
+#if defined(CONFIG_AVM_POWER)
+	avm_cpu_wait_start();
+#endif  /*--- #if defined(CONFIG_AVM_POWER)  ---*/
+
 	entered_state = target_state->enter(dev, drv, index);
 	start_critical_timings();
+
+#if defined(CONFIG_AVM_POWER)
+	avm_cpu_wait_end();
+#endif  /*--- #if defined(CONFIG_AVM_POWER)  ---*/
 
 	sched_clock_idle_wakeup_event();
 	time_end = ns_to_ktime(local_clock());
@@ -248,7 +259,12 @@ int cpuidle_enter_state(struct cpuidle_device *dev, struct cpuidle_driver *drv,
 	if (!cpuidle_state_is_coupled(drv, index))
 		local_irq_enable();
 
+#if defined(CONFIG_AVM_POWER)
+	avm_cpu_wait_info();
+#endif  /*--- #if defined(CONFIG_AVM_POWER)  ---*/
+
 	diff = ktime_us_delta(time_end, time_start);
+
 	if (diff > INT_MAX)
 		diff = INT_MAX;
 

@@ -28,6 +28,20 @@ fi
 # ignore userspace tools
 ignore="$ignore ( -path ${tree}tools ) -prune -o"
 
+# get all AVM subprojects, with an optional path suffix
+avm_subprojects_path()
+{
+	local suffix="$1"
+	local path
+
+	for subproject in ${AVM_SUBPROJECTS_PATHS}; do
+		path="${tree}${subproject}/${suffix}"
+		if [ -e "${path}" ]; then
+			echo "${path}"
+		fi
+	done
+}
+
 # gtags(1) refuses to index any file outside of its current working dir.
 # If gtags indexing is requested and the build output directory is not
 # the kernel source tree, index all files in absolute-path form.
@@ -66,8 +80,8 @@ find_arch_include_sources()
 # find sources in include/
 find_include_sources()
 {
-	find ${tree}include $ignore -name config -prune -o -name "$1" \
-		-not -type l -print;
+	find ${tree}include $(avm_subprojects_path include) $ignore \
+		-name config -prune -o -name "$1" -not -type l -print;
 }
 
 # find sources in rest of tree

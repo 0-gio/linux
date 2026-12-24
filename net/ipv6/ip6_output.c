@@ -59,6 +59,8 @@
 #include <net/l3mdev.h>
 #include <net/lwtunnel.h>
 
+#include <avm/pa/avm_pa.h>
+
 static int ip6_finish_output2(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
 	struct dst_entry *dst = skb_dst(skb);
@@ -417,6 +419,9 @@ static inline int ip6_forward_finish(struct net *net, struct sock *sk,
 	__IP6_ADD_STATS(net, ip6_dst_idev(dst), IPSTATS_MIB_OUTOCTETS, skb->len);
 
 	skb->tstamp = 0;
+
+	avm_pa_mark_routed(skb);
+
 	return dst_output(net, sk, skb);
 }
 
@@ -446,6 +451,9 @@ int ip6_forward(struct sk_buff *skb)
 	struct inet6_skb_parm *opt = IP6CB(skb);
 	struct net *net = dev_net(dst->dev);
 	u32 mtu;
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	int needfrag = 0;
+#endif
 
 	if (net->ipv6.devconf_all->forwarding == 0)
 		goto error;
@@ -498,6 +506,16 @@ int ip6_forward(struct sk_buff *skb)
 		kfree_skb(skb);
 		return -ETIMEDOUT;
 	}
+
+// AVM/MSH: allow forwarding of ULA traffic from/to routing interface, i.e. VPN
+#ifndef CONFIG_AVM_ENHANCED
+#if defined(CONFIG_BCM_KF_IPV6)
+	/* No traffic with ULA address should be forwarded at WAN intf */
+	if ( isULA(&hdr->daddr) || isULA(&hdr->saddr) )
+		if (is_netdev_wan(skb->dev) || is_netdev_wan(dst->dev))
+			goto drop;
+#endif
+#endif
 
 	/* XXX: idev->cnf.proxy_ndp? */
 	if (net->ipv6.devconf_all->proxy_ndp &&
@@ -552,7 +570,19 @@ int ip6_forward(struct sk_buff *skb)
 
 		/* This check is security critical. */
 		if (addrtype == IPV6_ADDR_ANY ||
+#if defined(CONFIG_BCM_KF_IPV6)
+			/* 
+			 * RFC 5156: IPv4 mapped addr and IPv4-compatible addr
+			 * should not appear on the Internet. In addition,
+			 * 2001:db8::/32 and 2001:10::/28 should not appear either.
+			 */
+			(addrtype & (IPV6_ADDR_MULTICAST | IPV6_ADDR_LOOPBACK | 
+				IPV6_ADDR_COMPATv4 | IPV6_ADDR_MAPPED | 
+				IPV6_ADDR_SITELOCAL)) ||
+			isSpecialAddr(&hdr->saddr))
+#else
 		    addrtype & (IPV6_ADDR_MULTICAST | IPV6_ADDR_LOOPBACK))
+#endif
 			goto error;
 		if (addrtype & IPV6_ADDR_LINKLOCAL) {
 			icmpv6_send(skb, ICMPV6_DEST_UNREACH,
@@ -566,6 +596,16 @@ int ip6_forward(struct sk_buff *skb)
 		mtu = IPV6_MIN_MTU;
 
 	if (ip6_pkt_too_big(skb, mtu)) {
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		/*
+		 * MAP_FORWARD_MODE2 is used to fragment translated IPv6 packet
+		 * for MAP-T feature
+		 */
+		if (skbuff_bcm_ext_map_get(skb, map_forward) == MAP_FORWARD_MODE2)
+			needfrag = 1;
+		else
+		{
+#endif
 		/* Again, force OUTPUT device used as source address */
 		skb->dev = dst->dev;
 		icmpv6_send(skb, ICMPV6_PKT_TOOBIG, 0, mtu);
@@ -574,6 +614,9 @@ int ip6_forward(struct sk_buff *skb)
 				IPSTATS_MIB_FRAGFAILS);
 		kfree_skb(skb);
 		return -EMSGSIZE;
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+		}
+#endif
 	}
 
 	if (skb_cow(skb, dst->dev->hard_header_len)) {
@@ -587,6 +630,15 @@ int ip6_forward(struct sk_buff *skb)
 	/* Mangling hops number delayed to point after skb COW */
 
 	hdr->hop_limit--;
+
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	if (needfrag)
+	{
+		skb->ignore_df = 1;
+		IP6CB(skb)->frag_max_size = 0;
+		return ip6_fragment(net, skb->sk, skb, ip6_forward_finish);
+	}
+#endif
 
 	return NF_HOOK(NFPROTO_IPV6, NF_INET_FORWARD,
 		       net, NULL, skb, skb->dev, dst->dev,
@@ -613,6 +665,9 @@ static void ip6_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 
 #ifdef CONFIG_NET_SCHED
 	to->tc_index = from->tc_index;
+#endif
+#ifdef CONFIG_AVM_PA
+	memcpy(AVM_PKT_INFO(to), AVM_PKT_INFO(from), sizeof(*AVM_PKT_INFO(to)));
 #endif
 	nf_copy(to, from);
 	skb_copy_secmark(to, from);
@@ -666,6 +721,11 @@ int ip6_fragment(struct net *net, struct sock *sk, struct sk_buff *skb,
 		goto fail_toobig;
 	mtu -= hlen + sizeof(struct frag_hdr);
 
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	if (skbuff_bcm_ext_map_get(skb, map_id))
+		frag_id = skbuff_bcm_ext_map_get(skb, map_id);
+	else
+#endif
 	frag_id = ipv6_select_ident(net, &ipv6_hdr(skb)->daddr,
 				    &ipv6_hdr(skb)->saddr);
 
@@ -913,6 +973,9 @@ fail:
 	kfree_skb(skb);
 	return err;
 }
+#if defined(CONFIG_BCM_KF_IPV6)
+EXPORT_SYMBOL_GPL(ip6_fragment);
+#endif
 
 static inline int ip6_rt_check(const struct rt6key *rt_key,
 			       const struct in6_addr *fl_addr,

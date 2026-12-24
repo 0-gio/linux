@@ -320,7 +320,6 @@ static struct sk_buff *dsmark_dequeue(struct Qdisc *sch)
 				__func__, ntohs(skb_protocol(skb, true)));
 		break;
 	}
-
 	return skb;
 }
 

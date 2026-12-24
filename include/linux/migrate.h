@@ -51,7 +51,11 @@ static inline struct page *new_page_nodemask(struct page *page,
 		gfp_mask |= __GFP_HIGHMEM;
 
 	new_page = __alloc_pages_nodemask(gfp_mask, order,
-				preferred_nid, nodemask);
+				preferred_nid, nodemask
+#if defined(CONFIG_AVM_PAGE_TRACE)
+			        , _RET_IP_
+#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
+				);
 
 	if (new_page && PageTransHuge(new_page))
 		prep_transhuge_page(new_page);

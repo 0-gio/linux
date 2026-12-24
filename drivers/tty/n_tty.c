@@ -2313,6 +2313,15 @@ static ssize_t n_tty_write(struct tty_struct *tty, struct file *file,
 
 	down_read(&tty->termios_rwsem);
 
+#if defined(CONFIG_AVM_ENHANCED)
+	if (tty->driver->ops->avm_console_enabled) {
+		if (!tty->driver->ops->avm_console_enabled(tty)) {
+			b += nr;
+			goto skip_out;
+		}
+	}
+#endif
+
 	/* Write out any echoed characters that are still pending */
 	process_echoes(tty);
 
@@ -2377,6 +2386,9 @@ static ssize_t n_tty_write(struct tty_struct *tty, struct file *file,
 	}
 break_out:
 	remove_wait_queue(&tty->write_wait, &wait);
+#if defined(CONFIG_AVM_ENHANCED)
+skip_out:
+#endif
 	if (nr && tty->fasync)
 		set_bit(TTY_DO_WRITE_WAKEUP, &tty->flags);
 	up_read(&tty->termios_rwsem);

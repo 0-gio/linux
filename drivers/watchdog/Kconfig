@@ -222,6 +222,16 @@ config XILINX_WATCHDOG
 	  To compile this driver as a module, choose M here: the
 	  module will be called of_xilinx_wdt.
 
+config BCM96XXX_WDT
+	tristate "Broadcom BCM96xxx SOCs hardware watchdog"
+	depends on BCM_KF_WDT
+	help
+	  Watchdog driver for the built in watchdog hardware in Broadcom
+	  BCM96xxx based SoCs.
+
+	  To compile this driver as a loadable module, choose M here.
+	  The module will be called bcm96xxx_wdt.
+
 config ZIIRAVE_WATCHDOG
 	tristate "Zodiac RAVE Watchdog Timer"
 	depends on I2C
@@ -1607,6 +1617,20 @@ config BCM7038_WDT
 	 later SoCs used in set-top boxes.  BCM7038 was made public
 	 during the 2004 CES, and since then, many Broadcom chips use this
 	 watchdog block, including some cable modem chips.
+
+config BCM3390_WDT
+	tristate "BCM3390 Watchdog"
+	select WATCHDOG_CORE
+	depends on BCM_KF_WDT
+	help
+	 Watchdog driver for the built-in hardware in Broadcom 3390 SoC.
+
+config BCM3390_WDT_NMI
+	bool "BCM3390 Watchdog NMI Support"
+	depends on BCM3390_WDT
+	help
+	  Adds support for using the NMI output of the watchdog to trigger
+	  capturing debug information.
 
 config IMGPDC_WDT
 	tristate "Imagination Technologies PDC Watchdog Timer"

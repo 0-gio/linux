@@ -33,6 +33,10 @@
 #include <net/netfilter/nf_conntrack_tuple.h>
 #include <net/netfilter/nf_conntrack_zones.h>
 
+#if defined(CONFIG_BCM_KF_NETFILTER)
+#include <linux/bcm_nf_expect.h>
+#endif
+
 unsigned int nf_ct_expect_hsize __read_mostly;
 EXPORT_SYMBOL_GPL(nf_ct_expect_hsize);
 
@@ -60,6 +64,9 @@ void nf_ct_unlink_expect_report(struct nf_conntrack_expect *exp,
 	hlist_del_rcu(&exp->lnode);
 	master_help->expecting[exp->class]--;
 
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	bcm_nf_ct_expect_event(IPEXP_DESTROY, exp);
+#endif
 	nf_ct_expect_event_report(IPEXP_DESTROY, exp, portid, report);
 	nf_ct_expect_put(exp);
 
@@ -468,6 +475,9 @@ int nf_ct_expect_related_report(struct nf_conntrack_expect *expect,
 	nf_ct_expect_insert(expect);
 
 	spin_unlock_bh(&nf_conntrack_expect_lock);
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	bcm_nf_ct_expect_event(IPEXP_NEW, expect);
+#endif
 	nf_ct_expect_event_report(IPEXP_NEW, expect, portid, report);
 	return 0;
 out:

@@ -85,6 +85,13 @@ enum {
 
 	NETIF_F_GRO_HW_BIT,		/* Hardware Generic receive offload */
 	NETIF_F_HW_TLS_RECORD_BIT,	/* Offload TLS record */
+#if defined(CONFIG_BCM_KF_MACSEC_BACKPORT)		
+	NETIF_F_HW_MACSEC_BIT,		/* Offload MACsec operations */		
+#endif		
+
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	NETIF_F_EXTSTATS_BIT,		/* Support extended statistics */
+#endif
 
 	/*
 	 * Add your fresh new feature above and remember to update
@@ -155,6 +162,13 @@ enum {
 #define NETIF_F_GSO_UDP_L4	__NETIF_F(GSO_UDP_L4)
 #define NETIF_F_HW_TLS_TX	__NETIF_F(HW_TLS_TX)
 #define NETIF_F_HW_TLS_RX	__NETIF_F(HW_TLS_RX)
+#if defined(CONFIG_BCM_KF_MACSEC_BACKPORT)
+#define NETIF_F_HW_MACSEC	__NETIF_F(HW_MACSEC)
+#endif
+
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+#define NETIF_F_EXTSTATS	__NETIF_F(EXTSTATS)
+#endif
 
 /* Finds the next feature with the highest number of the range of start-1 till 0.
  */

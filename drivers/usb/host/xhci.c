@@ -29,6 +29,13 @@
 
 #define	PORT_WAKE_BITS	(PORT_WKOC_E | PORT_WKDISC_E | PORT_WKCONN_E)
 
+#if defined(CONFIG_AVM_KERNEL)
+/* 20160219 AVM/VGJ USB3 ports switchable */
+int usb3port_config; //default 0 == USB2 only
+module_param(usb3port_config, int, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(usb3port_config, "Bitmask of allowed USB3 ports");
+#endif
+
 /* Some 0.95 hardware can't handle the chain bit on a Link TRB being cleared */
 static int link_quirk;
 module_param(link_quirk, int, S_IRUGO | S_IWUSR);
@@ -544,6 +551,14 @@ static void compliance_mode_recovery_timer_init(struct xhci_hcd *xhci)
 static bool xhci_compliance_mode_recovery_timer_quirk_check(void)
 {
 	const char *dmi_product_name, *dmi_sys_vendor;
+
+#if defined(CONFIG_BCM_KF_USB_HOSTS) && defined(CONFIG_BCM_XHCI_COMP_QUIRK)
+	/* some bad USB3.0 devices are driving USB3.0 ports into compliance mode
+	* and making the port unusable(till a reboot), this work around helps to
+	* avoid reboot by doing a warm reset.
+	*/
+        return true;
+#endif
 
 	dmi_product_name = dmi_get_system_info(DMI_PRODUCT_NAME);
 	dmi_sys_vendor = dmi_get_system_info(DMI_SYS_VENDOR);

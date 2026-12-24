@@ -168,7 +168,14 @@ static inline bool kallsyms_show_value(const struct cred *cred)
 
 static inline void print_ip_sym(unsigned long ip)
 {
+#if defined(CONFIG_BCM_KF_EXTRA_DEBUG)
+	if (( is_kernel_text(ip) || is_kernel_inittext(ip)) || (ip >= MODULES_VADDR && ip < MODULES_END))
+		printk("[<%p>] %pS\n", (void *) ip, (void *) ip);
+	else
+		printk("[<%p>] (suspected corrupt symbol)\n", (void *) ip);
+#else
 	printk("[<%px>] %pS\n", (void *) ip, (void *) ip);
+#endif
 }
 
 #endif /*_LINUX_KALLSYMS_H*/

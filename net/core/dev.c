@@ -101,6 +101,7 @@
 #include <net/sock.h>
 #include <net/busy_poll.h>
 #include <linux/rtnetlink.h>
+#include <avm/pa/avm_pa.h>
 #include <linux/stat.h>
 #include <net/dst.h>
 #include <net/dst_metadata.h>
@@ -165,6 +166,11 @@ static int netif_rx_internal(struct sk_buff *skb);
 static int call_netdevice_notifiers_info(unsigned long val,
 					 struct netdev_notifier_info *info);
 static struct napi_struct *napi_by_id(unsigned int napi_id);
+
+#if 1 /* AVM */
+static int (*avm_recvhook)(struct sk_buff *skb);
+static int (*avm_early_recvhook)(struct sk_buff *skb);
+#endif
 
 /*
  * The @dev_base_head list is protected by @dev_base_lock and the rtnl
@@ -366,6 +372,20 @@ static inline void netdev_set_addr_lockdep_class(struct net_device *dev)
  *
  *******************************************************************************/
 
+
+#if 1 /* AVM */
+void set_avm_recvhook(int (*recvhook)(struct sk_buff *skb))
+{
+	avm_recvhook = recvhook;
+}
+EXPORT_SYMBOL(set_avm_recvhook);
+
+void set_avm_early_recvhook(int (*recvhook)(struct sk_buff *skb))
+{
+	avm_early_recvhook = recvhook;
+}
+EXPORT_SYMBOL(set_avm_early_recvhook);
+#endif
 
 /*
  *	Add a protocol ID to the list. Now that the input handler is
@@ -3166,6 +3186,10 @@ static netdev_features_t harmonize_features(struct sk_buff *skb,
 	type = skb_network_protocol(skb, &tmp);
 	features = net_mpls_features(skb, features, type);
 
+#if defined(CONFIG_BCM_KF_PPP_TUNNEL_GSO)
+    type = bcm_sw_gso_skb_network_protocol(skb, tmp, type);
+#endif
+
 	if (skb->ip_summed != CHECKSUM_NONE &&
 	    !can_checksum_protocol(features, type)) {
 		features &= ~(NETIF_F_CSUM_MASK | NETIF_F_GSO_MASK);
@@ -3259,6 +3283,11 @@ static int xmit_one(struct sk_buff *skb, struct net_device *dev,
 {
 	unsigned int len;
 	int rc;
+
+	/* At this point all offload features are handled and the skb is
+	 * optimized for the driver.
+	 */
+	avm_pa_dev_snoop_transmit(AVM_PA_DEVINFO(dev), skb);
 
 	if (!list_empty(&ptype_all) || !list_empty(&dev->ptype_all))
 		dev_queue_xmit_nit(skb, dev);
@@ -3503,6 +3532,7 @@ static inline int __dev_xmit_skb(struct sk_buff *skb, struct Qdisc *q,
 		qdisc_run_end(q);
 		rc = NET_XMIT_SUCCESS;
 	} else {
+		avm_pa_mark_shaped(skb);
 		rc = q->enqueue(skb, q, &to_free) & NET_XMIT_MASK;
 		if (qdisc_run_begin(q)) {
 			if (unlikely(contended)) {
@@ -4482,6 +4512,10 @@ static int netif_rx_internal(struct sk_buff *skb)
 
 	net_timestamp_check(READ_ONCE(netdev_tstamp_prequeue), skb);
 
+#if defined(CONFIG_BCM_KF_SKB_EXT)
+	if(bcm_skbuff_handle_netif_rx_internal(skb, &ret))
+		return ret;
+#endif	
 	trace_netif_rx(skb);
 
 #ifdef CONFIG_RPS
@@ -4802,6 +4836,10 @@ static int __netif_receive_skb_core(struct sk_buff **pskb, bool pfmemalloc,
 
 	net_timestamp_check(!READ_ONCE(netdev_tstamp_prequeue), skb);
 
+#if defined(CONFIG_BCM_KF_SKB_EXT)
+	if(bcm_skbuff_handle_netif_receive_skb_core(skb, &ret))
+		return ret;
+#endif	
 	trace_netif_receive_skb(skb);
 
 	orig_dev = skb->dev;
@@ -4814,6 +4852,12 @@ static int __netif_receive_skb_core(struct sk_buff **pskb, bool pfmemalloc,
 	pt_prev = NULL;
 
 another_round:
+
+#if IS_ENABLED(CONFIG_AVM_NET_SKB_INPUT_DEV)
+	if (!skb->input_dev)
+		skb->input_dev = skb->dev;
+#endif
+
 	skb->skb_iif = skb->dev->ifindex;
 
 	__this_cpu_inc(softnet_data.processed);
@@ -4873,6 +4917,26 @@ skip_classify:
 	if (pfmemalloc && !skb_pfmemalloc_protocol(skb))
 		goto drop;
 
+#ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
+	skb_track_funccall(skb, avm_pa_dev_receive);
+#endif
+
+	if (avm_pa_dev_receive(AVM_PA_DEVINFO(skb->dev), skb) == 0) {
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
+
+#if 1 /* AVM */
+	/* do not consume Wi-Fi BCM events (0x886c) */
+	if (avm_early_recvhook && skb->protocol != htons(0x886c) && (*avm_early_recvhook)(skb)) {
+		/*
+		 * paket consumed by hook
+		 */
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
+#endif
+
 	if (skb_vlan_tag_present(skb)) {
 		if (pt_prev) {
 			ret = deliver_skb(skb, pt_prev, orig_dev);
@@ -4916,6 +4980,16 @@ skip_classify:
 	}
 
 	type = skb->protocol;
+
+#if 1 /* AVM */
+	if (skb && avm_recvhook && (*avm_recvhook)(skb)) {
+		/*
+		 * paket consumed by hook
+		 */
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
+#endif
 
 	/* deliver only exact match when indicated */
 	if (likely(!deliver_exact)) {
@@ -6497,6 +6571,28 @@ struct net_device *netdev_master_upper_dev_get(struct net_device *dev)
 }
 EXPORT_SYMBOL(netdev_master_upper_dev_get);
 
+#if defined(CONFIG_BCM_KF_NETDEV_EXT)
+/**
+ * netdev_master_upper_dev_get_nolock - Get master upper device without holding rtnl_lock
+ * @dev: device
+ *
+ * Find a master upper device and return pointer to it or NULL in case
+ * it's not there. It may return old value, when master is being updated
+ */
+struct net_device *bcm_netdev_master_upper_dev_get_nolock(struct net_device *dev)
+{
+	struct netdev_adjacent *upper;
+	if (list_empty(&dev->adj_list.upper))
+		return NULL;
+	upper = list_first_entry(&dev->adj_list.upper,
+				 struct netdev_adjacent, list);
+	if (likely(upper->master))
+		return upper->dev;
+	return NULL;
+}
+EXPORT_SYMBOL(bcm_netdev_master_upper_dev_get_nolock);
+#endif /* CONFIG_BCM_KF_NETDEV_EXT */
+
 /**
  * netdev_has_any_lower_dev - Check if device is linked to some device
  * @dev: device
@@ -7669,7 +7765,11 @@ int __dev_change_flags(struct net_device *dev, unsigned int flags)
 
 	dev->flags = (flags & (IFF_DEBUG | IFF_NOTRAILERS | IFF_NOARP |
 			       IFF_DYNAMIC | IFF_MULTICAST | IFF_PORTSEL |
+#if !defined(CONFIG_BCM_KF_MPTCP) || !defined(CONFIG_BCM_MPTCP)
 			       IFF_AUTOMEDIA)) |
+#else
+			       IFF_AUTOMEDIA | IFF_NOMULTIPATH | IFF_MPBACKUP)) |
+#endif
 		     (dev->flags & (IFF_UP | IFF_VOLATILE | IFF_PROMISC |
 				    IFF_ALLMULTI));
 
@@ -9003,6 +9103,7 @@ void netdev_run_todo(void)
 		dev->reg_state = NETREG_UNREGISTERED;
 
 		netdev_wait_allrefs(dev);
+		avm_pa_dev_unregister_sync(AVM_PA_DEVINFO(dev));
 
 		/* paranoia */
 		BUG_ON(netdev_refcnt_read(dev));
@@ -9082,6 +9183,10 @@ struct rtnl_link_stats64 *dev_get_stats(struct net_device *dev,
 	storage->rx_dropped += (unsigned long)atomic_long_read(&dev->rx_dropped);
 	storage->tx_dropped += (unsigned long)atomic_long_read(&dev->tx_dropped);
 	storage->rx_nohandler += (unsigned long)atomic_long_read(&dev->rx_nohandler);
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_add_dev_accelerated_stats(dev, storage);
+#endif
 	return storage;
 }
 EXPORT_SYMBOL(dev_get_stats);
@@ -9200,6 +9305,7 @@ struct net_device *alloc_netdev_mqs(int sizeof_priv, const char *name,
 	hash_init(dev->qdisc_hash);
 #endif
 	dev->priv_flags = IFF_XMIT_DST_RELEASE | IFF_XMIT_DST_RELEASE_PERM;
+	avm_pa_dev_init(AVM_PA_DEVINFO(dev));
 	setup(dev);
 
 	if (!dev->tx_queue_len) {

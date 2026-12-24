@@ -26,6 +26,10 @@
 #include <linux/interrupt.h>
 #include <linux/idr.h>
 
+#ifdef CONFIG_AVM_NET_TRACE
+#include "avmusbtrace.h"
+#endif
+
 #define MAX_TOPO_LEVEL		6
 
 /* This file contains declarations of usbcore internals that are mostly
@@ -217,6 +221,10 @@ struct usb_hcd {
 	 * input size of periodic table to an interrupt scheduler.
 	 * (ohci 32, uhci 1024, ehci 256/512/1024).
 	 */
+
+#ifdef AVM_USB_TRACE
+	struct avm_net_trace_device *avm_ntd;
+#endif
 
 	/* The HC driver's private data is stored at the end of
 	 * this structure.

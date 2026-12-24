@@ -89,8 +89,25 @@ TEXT_OFFSET := $(shell awk "BEGIN {srand(); printf \"0x%06x\n\", \
 		 int(2 * 1024 * 1024 / (2 ^ $(CONFIG_ARM64_PAGE_SHIFT)) * \
 		 rand()) * (2 ^ $(CONFIG_ARM64_PAGE_SHIFT))}")
 else
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+# always use LINUX_START_ADDR defined in bcm_mem_reserve.h
+ifeq ($(CONFIG_SMC_BASED),y)
+ifeq ($(CONFIG_OPTEE),y)
+TEXT_OFFSET := 0x04F00000
+else
+TEXT_OFFSET := 0x04000000
+endif
+else
+ifeq ($(CONFIG_OPTEE),y)
+TEXT_OFFSET := 0x01000000
+else
+TEXT_OFFSET := 0x00200000
+endif
+endif
+else
 TEXT_OFFSET := 0x00080000
 endif
+endif # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 
 # KASAN_SHADOW_OFFSET = VA_START + (1 << (VA_BITS - KASAN_SHADOW_SCALE_SHIFT))
 #				 - (1 << (64 - KASAN_SHADOW_SCALE_SHIFT))

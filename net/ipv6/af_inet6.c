@@ -114,8 +114,12 @@ void inet6_sock_destruct(struct sock *sk)
 }
 EXPORT_SYMBOL_GPL(inet6_sock_destruct);
 
+#if !defined(CONFIG_BCM_KF_MPTCP) || !defined(CONFIG_BCM_MPTCP)
 static int inet6_create(struct net *net, struct socket *sock, int protocol,
 			int kern)
+#else
+int inet6_create(struct net *net, struct socket *sock, int protocol, int kern)
+#endif
 {
 	struct inet_sock *inet;
 	struct ipv6_pinfo *np;
@@ -1084,6 +1088,7 @@ static int __init inet6_init(void)
 	if (err)
 		goto sysctl_fail;
 #endif
+	ip6_input_init();
 
 	/* ensure that ipv6 stubs are visible only after ipv6 is ready */
 	wmb();

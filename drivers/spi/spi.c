@@ -2138,6 +2138,22 @@ static int of_spi_register_master(struct spi_controller *ctlr)
 
 static int spi_controller_check_ops(struct spi_controller *ctlr)
 {
+#if defined(CONFIG_BCM_KF_SPI)
+	/*
+	 * The controller may implement only the high-level SPI-memory like
+	 * operations if it does not support regular SPI transfers, and this is
+	 * valid use case.
+	 * If ->mem_ops or ->mem_ops->exec_op is NULL(this is the case for 63XX_HSSPI
+	 * where we don't have exec_op and use default spi transfer function), we 
+	 * request that at least one of the ->transfer_xxx() method be implemented.
+	 */
+	if (!ctlr->mem_ops || (ctlr->mem_ops && !ctlr->mem_ops->exec_op)) {
+		if (!ctlr->transfer && !ctlr->transfer_one &&
+		   !ctlr->transfer_one_message) {
+			return -EINVAL;
+		}
+	}
+#else
 	/*
 	 * The controller may implement only the high-level SPI-memory like
 	 * operations if it does not support regular SPI transfers, and this is
@@ -2152,7 +2168,7 @@ static int spi_controller_check_ops(struct spi_controller *ctlr)
 		   !ctlr->transfer_one_message) {
 		return -EINVAL;
 	}
-
+#endif
 	return 0;
 }
 
@@ -3071,6 +3087,29 @@ static int __spi_async(struct spi_device *spi, struct spi_message *message)
  * Return: zero on success, else a negative error code.
  */
 int spi_async(struct spi_device *spi, struct spi_message *message)
+#if defined(CONFIG_BCM_KF_SPI) && !defined(CONFIG_SPI_BCM63XX_HSSPI) \
+	&& !defined(CONFIG_SPI_BCMBCA_HSSPI)
+{
+	struct spi_controller *ctlr = spi->controller;
+	int ret;
+	unsigned long flags;
+
+	ret = __spi_validate(spi, message);
+	if (ret != 0)
+		return ret;
+
+	/* holding the spinlock and disabling irqs for the duration of the transfer is problematic
+	 the controller driver manages the locking so call __spi_async without the lock */
+	spin_lock_irqsave(&ctlr->bus_lock_spinlock, flags);
+	if (ctlr->bus_lock_flag){
+		spin_unlock_irqrestore(&ctlr->bus_lock_spinlock, flags);
+		return -EBUSY;
+	}
+	spin_unlock_irqrestore(&ctlr->bus_lock_spinlock, flags);
+
+	return __spi_async(spi, message);
+}
+#else
 {
 	struct spi_controller *ctlr = spi->controller;
 	int ret;
@@ -3091,6 +3130,7 @@ int spi_async(struct spi_device *spi, struct spi_message *message)
 
 	return ret;
 }
+#endif
 EXPORT_SYMBOL_GPL(spi_async);
 
 /**

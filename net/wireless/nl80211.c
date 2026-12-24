@@ -859,6 +859,9 @@ struct key_parse {
 	int idx;
 	int type;
 	bool def, defmgmt;
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+	bool defbeacon;
+#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
 	bool def_uni, def_multi;
 };
 
@@ -873,13 +876,21 @@ static int nl80211_parse_key_new(struct genl_info *info, struct nlattr *key,
 
 	k->def = !!tb[NL80211_KEY_DEFAULT];
 	k->defmgmt = !!tb[NL80211_KEY_DEFAULT_MGMT];
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+	k->defbeacon = !!tb[NL80211_KEY_DEFAULT_BEACON];
+#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
 
 	if (k->def) {
 		k->def_uni = true;
 		k->def_multi = true;
 	}
+#ifndef CONFIG_BCM_KF_MISC_BACKPORTS
 	if (k->defmgmt)
 		k->def_multi = true;
+#else
+	if (k->defmgmt || k->defbeacon)
+		k->def_multi = true;
+#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
 
 	if (tb[NL80211_KEY_IDX])
 		k->idx = nla_get_u8(tb[NL80211_KEY_IDX]);
@@ -990,6 +1001,7 @@ static int nl80211_parse_key(struct genl_info *info, struct key_parse *k)
 	if (err)
 		return err;
 
+#ifndef CONFIG_BCM_KF_MISC_BACKPORTS
 	if (k->def && k->defmgmt) {
 		GENL_SET_ERR_MSG(info, "key with def && defmgmt is invalid");
 		return -EINVAL;
@@ -1001,6 +1013,21 @@ static int nl80211_parse_key(struct genl_info *info, struct key_parse *k)
 			return -EINVAL;
 		}
 	}
+#else
+	if ((k->def ? 1 : 0) + (k->defmgmt ? 1 : 0) +
+		(k->defbeacon ? 1 : 0) > 1) {
+		GENL_SET_ERR_MSG(info,
+				 "key with multiple default flags is invalid");
+		return -EINVAL;
+	}
+
+	if (k->defmgmt || k->defbeacon) {
+		if (k->def_uni || !k->def_multi) {
+			GENL_SET_ERR_MSG(info, "defmgmt key must be mcast");
+			return -EINVAL;
+		}
+	}
+#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
 
 	if (k->idx != -1) {
 		if (k->defmgmt) {
@@ -1009,14 +1036,28 @@ static int nl80211_parse_key(struct genl_info *info, struct key_parse *k)
 						 "defmgmt key idx not 4 or 5");
 				return -EINVAL;
 			}
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS 
+		} else if (k->defbeacon) {
+			if (k->idx < 6 || k->idx > 7) {
+				GENL_SET_ERR_MSG(info,
+						 "defmgmt key idx not 6 or 7");
+				return -EINVAL;
+			}
+#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
 		} else if (k->def) {
 			if (k->idx < 0 || k->idx > 3) {
 				GENL_SET_ERR_MSG(info, "def key idx not 0-3");
 				return -EINVAL;
 			}
 		} else {
+#ifndef CONFIG_BCM_KF_WL_HOSTAPD
 			if (k->idx < 0 || k->idx > 5) {
 				GENL_SET_ERR_MSG(info, "key idx not 0-5");
+#else
+			/* Bypassing key_idx check to support MLO security */
+			if (k->idx < 0) {
+				GENL_SET_ERR_MSG(info, "key idx is less than 0");
+#endif /* CONFIG_BCM_KF_WL_HOSTAPD */
 				return -EINVAL;
 			}
 		}
@@ -1367,6 +1408,9 @@ static int nl80211_send_coalesce(struct sk_buff *msg,
 
 static int
 nl80211_send_iftype_data(struct sk_buff *msg,
+#ifdef CONFIG_BCM_KF_NL80211_HE_6G_CAP_SUPPORT
+			 const struct ieee80211_supported_band *sband,
+#endif /* CONFIG_BCM_KF_NL80211_HE_6G_CAP_SUPPORT */
 			 const struct ieee80211_sband_iftype_data *iftdata)
 {
 	const struct ieee80211_sta_he_cap *he_cap = &iftdata->he_cap;
@@ -1389,6 +1433,14 @@ nl80211_send_iftype_data(struct sk_buff *msg,
 			    sizeof(he_cap->ppe_thres), he_cap->ppe_thres))
 			return -ENOBUFS;
 	}
+
+#ifdef CONFIG_BCM_KF_NL80211_HE_6G_CAP_SUPPORT
+	if (sband->band == NL80211_BAND_6GHZ &&
+	    nla_put(msg, NL80211_BAND_IFTYPE_ATTR_HE_6GHZ_CAPA,
+		    sizeof(iftdata->he_6ghz_capa),
+		    &iftdata->he_6ghz_capa))
+		return -ENOBUFS;
+#endif /* CONFIG_BCM_KF_NL80211_HE_6G_CAP_SUPPORT */
 
 	return 0;
 }
@@ -1437,7 +1489,11 @@ static int nl80211_send_band_rateinfo(struct sk_buff *msg,
 			if (!iftdata)
 				return -ENOBUFS;
 
+#ifdef CONFIG_BCM_KF_NL80211_HE_6G_CAP_SUPPORT
+			err = nl80211_send_iftype_data(msg, sband,
+#else
 			err = nl80211_send_iftype_data(msg,
+#endif /* CONFIG_BCM_KF_NL80211_HE_6G_CAP_SUPPORT */
 						       &sband->iftype_data[i]);
 			if (err)
 				return err;
@@ -3510,7 +3566,11 @@ static int nl80211_set_key(struct sk_buff *skb, struct genl_info *info)
 		return -EINVAL;
 
 	/* only support setting default key */
+#ifndef CONFIG_BCM_KF_MISC_BACKPORTS
 	if (!key.def && !key.defmgmt)
+#else
+	if (!key.def && !key.defmgmt && !key.defbeacon)
+#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
 		return -EINVAL;
 
 	wdev_lock(dev->ieee80211_ptr);
@@ -16150,6 +16210,10 @@ int cfg80211_external_auth_request(struct net_device *dev,
 	    nla_put_u32(msg, NL80211_ATTR_EXTERNAL_AUTH_ACTION,
 			params->action) ||
 	    nla_put(msg, NL80211_ATTR_BSSID, ETH_ALEN, params->bssid) ||
+#ifdef CONFIG_BCM_KF_NL80211_EXTAUTH_MLD_ADDR
+            (!is_zero_ether_addr(params->mld_addr) &&
+             nla_put(msg, NL80211_ATTR_MLD_ADDR, ETH_ALEN, params->mld_addr)) ||
+#endif /* CONFIG_BCM_KF_NL80211_EXTAUTH_MLD_ADDR */
 	    nla_put(msg, NL80211_ATTR_SSID, params->ssid.ssid_len,
 		    params->ssid.ssid))
 		goto nla_put_failure;

@@ -16,7 +16,15 @@
 #include <asm/fpstate.h>
 #include <asm/page.h>
 
+#ifndef CONFIG_THREAD_SIZE_ORDER
+#if defined(CONFIG_BCM_KF_ARM32_16K_STACK)
+#define THREAD_SIZE_ORDER	2
+#else
 #define THREAD_SIZE_ORDER	1
+#endif
+#else
+#define THREAD_SIZE_ORDER	CONFIG_THREAD_SIZE_ORDER
+#endif
 #define THREAD_SIZE		(PAGE_SIZE << THREAD_SIZE_ORDER)
 #define THREAD_START_SP		(THREAD_SIZE - 8)
 

@@ -45,6 +45,14 @@
 #include <asm/byteorder.h>	/* cpu_to_le16 */
 
 #include <linux/string_helpers.h>
+
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/mach_avm.h>
+#include <asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED)  ---*/
+
+#include <avm/enh/module_mem.h>
+
 #include "kstrtox.h"
 
 static unsigned long long simple_strntoull(const char *startp, size_t max_chars,
@@ -719,12 +727,23 @@ char *symbol_string(char *buf, char *end, void *ptr,
 	if (*fmt == 'B')
 		sprint_backtrace(sym, value);
 	else if (*fmt != 'f' && *fmt != 's')
+#if defined(CONFIG_AVM_ENHANCED)
+		print_memory_classifier(sym, sizeof(sym), value, 1);
+#else
 		sprint_symbol(sym, value);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	else
-		sprint_symbol_no_offset(sym, value);
+		kallsyms_lookup(value, NULL, NULL, NULL, sym);
 
 	return string(buf, end, sym, spec);
 #else
+#if defined(CONFIG_AVM_BOOTMEM)
+    if(!IS_ERR(module_alloc_find_module_name)) {
+        char sym[KSYM_SYMBOL_LEN];
+        module_alloc_find_module_name(sym, sym + sizeof(sym), value);
+        return string(buf, end, sym, spec);
+    }
+#endif/*--- #if defined(CONFIG_AVM_BOOTMEM)  ---*/
 	return special_hex_number(buf, end, value, sizeof(void *));
 #endif
 }
@@ -2000,8 +2019,13 @@ char *pointer(const char *fmt, char *buf, char *end, void *ptr,
 		return pointer_string(buf, end, ptr, spec);
 	}
 
-	/* default is to _not_ leak addresses, hash before printing */
-	return ptr_to_id(buf, end, ptr, spec);
+	if (IS_ENABLED(CONFIG_AVM_ENHANCED)) {
+		/* print pointer values unmodified for crv and debugging */
+		return pointer_string(buf, end, ptr, spec);
+	} else {
+		/* default is to _not_ leak addresses, hash before printing */
+		return ptr_to_id(buf, end, ptr, spec);
+	}
 }
 
 /*

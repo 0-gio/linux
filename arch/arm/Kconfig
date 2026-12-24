@@ -54,6 +54,8 @@ config ARM
 	select HAVE_ARCH_BITREVERSE if (CPU_32v7M || CPU_32v7) && !CPU_32v6
 	select HAVE_ARCH_JUMP_LABEL if !XIP_KERNEL && !CPU_ENDIAN_BE32 && MMU
 	select HAVE_ARCH_KGDB if !CPU_ENDIAN_BE32 && MMU
+	select HAVE_ARCH_KASAN if MMU && BCM_KF_ARM_KASAN
+	select ARCH_HAS_UBSAN_SANITIZE_ALL if BCM_KF_ARM_UBSAN
 	select HAVE_ARCH_MMAP_RND_BITS if MMU
 	select HAVE_ARCH_SECCOMP_FILTER if (AEABI && !OABI_COMPAT)
 	select HAVE_ARCH_THREAD_STRUCT_WHITELIST
@@ -643,6 +645,34 @@ config ARCH_OMAP1
 	  Support for older TI OMAP1 (omap7xx, omap15xx or omap16xx)
 
 endchoice
+
+if BCM_KF_ARM_BCM963XX
+
+config CPU_LITTLE_ENDIAN
+	bool "Build little-endian kernel"
+
+config CPU_BIG_ENDIAN
+	bool "Build big-endian kernel"
+
+config BUZZZ
+	bool "Broadcom BUZZZ Tool Framework"
+	default n
+	help
+	  Enable kernel tools framework: event/performance/function call tracing
+
+config BUZZZ_FUNC
+	bool "Broadcom BUZZZ Func Tool"
+	default n
+	help
+	  Enable Function tracing tool
+
+config BUZZZ_KEVT
+	bool "Broadcom BUZZZ Kernel Event Tracing Tool"
+	default n
+	help
+	  Enable Kernel Event Tracing tool
+endif
+
 
 menu "Multiple platform selection"
 	depends on ARCH_MULTIPLATFORM
@@ -1432,6 +1462,17 @@ choice
 		bool "1G/3G user/kernel split"
 endchoice
 
+if BCM_KF_ARM_KASAN
+config KASAN_SHADOW_OFFSET
+	hex
+	depends on KASAN
+	default 0x1f000000 if PAGE_OFFSET=0x40000000
+	default 0x5f000000 if PAGE_OFFSET=0x80000000
+	default 0x9f000000 if PAGE_OFFSET=0xC0000000
+	default 0x8f000000 if PAGE_OFFSET=0xB0000000
+	default 0xffffffff
+endif
+
 config PAGE_OFFSET
 	hex
 	default PHYS_OFFSET if !MMU
@@ -1817,6 +1858,37 @@ config XEN
 	select PARAVIRT
 	help
 	  Say Y if you want to run Linux in a Virtual Machine on Xen on ARM.
+
+if AVM_RTE
+config AVM_FASTIRQ
+	def_bool y
+
+config AVM_FASTIRQ_ARCH_ARM_COMMON
+	bool "fastirq not arm machine dependent"
+	default n
+	help
+	   This option chooses the more generic arm architecture implementation instead
+	   of a certain arm plattform implementation
+
+config AVM_FASTIRQ_DEBUG
+	bool "protection checking"
+	default n
+	help
+	   Some protection checks by fastirq-usage versus linux-os
+
+config AVM_FASTIRQ_TZ
+	bool "trustzone"
+	default n
+	help
+	   Trustzone support
+
+config AVM_FASTIRQ_OPTEE
+	bool "trustzone optee"
+	depends on AVM_FASTIRQ_TZ
+	default n
+	help
+	   Trustzone OPTEE support
+endif
 
 endmenu
 

@@ -58,6 +58,10 @@
 #include <net/erspan.h>
 #include <net/dst_metadata.h>
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#include <linux/blog.h>
+#endif
+
 
 static bool log_ecn_error = true;
 module_param(log_ecn_error, bool, 0644);
@@ -117,9 +121,15 @@ static u32 HASH_ADDR(const struct in6_addr *addr)
 
 /* Given src, dst and key, find appropriate for input tunnel. */
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+struct ip6_tnl *ip6gre_tunnel_lookup(struct net_device *dev,
+		const struct in6_addr *remote, const struct in6_addr *local,
+		__be32 key, __be16 gre_proto)
+#else
 static struct ip6_tnl *ip6gre_tunnel_lookup(struct net_device *dev,
 		const struct in6_addr *remote, const struct in6_addr *local,
 		__be32 key, __be16 gre_proto)
+#endif
 {
 	struct net *net = dev_net(dev);
 	int link = dev->ifindex;
@@ -250,6 +260,9 @@ static struct ip6_tnl *ip6gre_tunnel_lookup(struct net_device *dev,
 
 	return NULL;
 }
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+EXPORT_SYMBOL(ip6gre_tunnel_lookup);
+#endif
 
 static struct ip6_tnl __rcu **__ip6gre_bucket(struct ip6gre_net *ign,
 		const struct __ip6_tnl_parm *p)
@@ -773,9 +786,13 @@ static netdev_tx_t __gre6_xmit(struct sk_buff *skb,
 		gre_build_header(skb, tun_hlen,
 				 flags, protocol,
 				 tunnel_id_to_key32(tun_info->key.tun_id),
+#if (defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG))
+				 (flags & TUNNEL_SEQ) && !blog_gre_tunnel_accelerated() ?
+				 	htonl(atomic_fetch_inc(&tunnel->o_seqno)): 0);
+#else
 				 (flags & TUNNEL_SEQ) ? htonl(atomic_fetch_inc(&tunnel->o_seqno))
-						      : 0);
-
+					 				  : 0);
+#endif
 	} else {
 		if (skb_cow_head(skb, dev->needed_headroom ?: tunnel->hlen))
 			return -ENOMEM;
@@ -788,6 +805,15 @@ static netdev_tx_t __gre6_xmit(struct sk_buff *skb,
 						      : 0);
 	}
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_link2(IF_DEVICE, blog_ptr(skb), (void*)dev, DIR_TX, skb->len, tunnel->tun_hlen);
+	blog_link(GRE_TUNL, blog_ptr(skb), (void*)tunnel, DIR_TX, 0);
+	blog_link(TOS_MODE, blog_ptr(skb), tunnel, DIR_TX,
+		(tunnel->parms.flags & IP6_TNL_F_USE_ORIG_TCLASS) ?
+			BLOG_TOS_INHERIT : BLOG_TOS_FIXED);
+
+	skb->bcm_ext.tunl = tunnel;
+#endif
 	return ip6_tnl_xmit(skb, dev, dsfield, fl6, encap_limit, pmtu,
 			    NEXTHDR_GRE);
 }

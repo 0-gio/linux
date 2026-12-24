@@ -36,6 +36,8 @@
 #define SLAB_CACHE_DMA32	((slab_flags_t __force)0x00008000U)
 /* DEBUG: Store the last owner for bug hunting */
 #define SLAB_STORE_USER		((slab_flags_t __force)0x00010000U)
+/* AVM: need for slab_allocator usage */
+#define SLAB_STORE_USER_LITE	((slab_flags_t __force)0x00020000UL)
 /* Panic if kmem_cache_create() fails */
 #define SLAB_PANIC		((slab_flags_t __force)0x00040000U)
 /*
@@ -729,6 +731,13 @@ int slab_dead_cpu(unsigned int cpu);
 #else
 #define slab_prepare_cpu	NULL
 #define slab_dead_cpu		NULL
+#endif
+
+#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
+void kmem_cache_list_all_objects(struct kmem_cache *s, void *ref,
+				 int (*object_pointer)(void *ref, void *p));
+
+unsigned int kmem_cache_active_objects(struct kmem_cache *s);
 #endif
 
 #endif	/* _LINUX_SLAB_H */

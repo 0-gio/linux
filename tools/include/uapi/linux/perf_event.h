@@ -17,6 +17,11 @@
 
 #include <linux/types.h>
 #include <linux/ioctl.h>
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS 
+#if !defined(__GLIBC__)
+#include <linux/stddef.h>
+#endif
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
 #include <asm/byteorder.h>
 
 /*

@@ -565,7 +565,11 @@ static struct page *rb_alloc_aux_page(int node, int order)
 		 * set its first page's private to this order;
 		 * !PagePrivate(page) means it's just a normal page.
 		 */
-		split_page(page, order);
+		split_page(page, order
+#if defined(CONFIG_AVM_PAGE_TRACE)
+			   , _RET_IP_
+#endif
+				);
 		SetPagePrivate(page);
 		set_page_private(page, order);
 	}

@@ -506,4 +506,8 @@ int if6_proc_init(void);
 void if6_proc_exit(void);
 #endif
 
+#if defined(CONFIG_BCM_KF_IPV6)
+#include <net/bcm_addrconf.h>
+#endif
+
 #endif

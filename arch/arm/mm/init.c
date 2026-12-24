@@ -296,7 +296,10 @@ void __init arm_memblock_init(const struct machine_desc *mdesc)
 	if (mdesc->reserve)
 		mdesc->reserve();
 
+	avm_mtdram_mem_reserve();
+
 	early_init_fdt_reserve_self();
+
 	early_init_fdt_scan_reserved_mem();
 
 	/* reserve memory for DMA contiguous allocations */
@@ -773,8 +776,12 @@ void set_kernel_text_ro(void)
 static inline void fix_kernmem_perms(void) { }
 #endif /* CONFIG_STRICT_KERNEL_RWX */
 
-void free_initmem(void)
+void __init avm_mtd_cleanup(void) __weak;
+void __init avm_mtd_cleanup(void) {}
+
+void __ref free_initmem(void)
 {
+	avm_mtd_cleanup();
 	fix_kernmem_perms();
 
 	poison_init_mem(__init_begin, __init_end - __init_begin);

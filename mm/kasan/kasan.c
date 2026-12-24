@@ -655,6 +655,15 @@ static void register_global(struct kasan_global *global)
 {
 	size_t aligned_size = round_up(global->size, KASAN_SHADOW_SCALE_SIZE);
 
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+	/*
+	 * Currently we do not allocate shadow for vmalloc area
+	 * Skip globals that in modules in vmalloc area.
+	 */
+	if ((unsigned long)global->beg >= VMALLOC_START
+		&& (unsigned long)global->beg < VMALLOC_END)
+		return;
+#endif
 	kasan_unpoison_shadow(global->beg, global->size);
 
 	kasan_poison_shadow(global->beg + aligned_size,

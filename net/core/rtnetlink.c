@@ -58,8 +58,11 @@
 #include <net/fib_rules.h>
 #include <net/rtnetlink.h>
 #include <net/net_namespace.h>
+#if defined(CONFIG_BCM_KF_NETFILTER)
+#include <net/bcm_rtnetlink.h>
+#endif
 
-#define RTNL_MAX_TYPE		48
+#define RTNL_MAX_TYPE		49
 #define RTNL_SLAVE_MAX_TYPE	36
 
 struct rtnl_link {
@@ -1027,6 +1030,9 @@ static noinline size_t if_nlmsg_size(const struct net_device *dev,
 	       + nla_total_size(4)  /* IFLA_CARRIER_DOWN_COUNT */
 	       + nla_total_size(4)  /* IFLA_MIN_MTU */
 	       + nla_total_size(4)  /* IFLA_MAX_MTU */
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	       + rtnl_bcm_ext_size(dev) /* IFLA_BCM_EXT */
+#endif
 	       + 0;
 }
 
@@ -1698,6 +1704,11 @@ static int rtnl_fill_ifinfo(struct sk_buff *skb,
 	if (rtnl_fill_link_af(skb, dev, ext_filter_mask))
 		goto nla_put_failure_rcu;
 	rcu_read_unlock();
+
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	if (rtnl_fill_bcm_ext(skb, dev))
+		goto nla_put_failure;
+#endif
 
 	nlmsg_end(skb, nlh);
 	return 0;

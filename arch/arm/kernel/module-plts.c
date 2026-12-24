@@ -15,6 +15,8 @@
 #include <asm/cache.h>
 #include <asm/opcodes.h>
 
+#include <avm/enh/module_mem.h>
+
 #ifdef CONFIG_THUMB2_KERNEL
 #define PLT_ENT_LDR		__opcode_to_mem_thumb32(0xf8dff000 | \
 							(PLT_ENT_STRIDE - 4))
@@ -264,6 +266,11 @@ int module_frob_arch_sections(Elf_Ehdr *ehdr, Elf_Shdr *sechdrs,
 		else
 			init_plts += count_plts(syms, dstsec->sh_addr, rels,
 						numrels, s->sh_info);
+	}
+
+	if (avm_module_is_allowed(mod->name)) {
+		pr_err("[%s] no plts needed for module %s\n", __func__, mod->name);
+		core_plts = 0;
 	}
 
 	mod->arch.core.plt->sh_type = SHT_NOBITS;

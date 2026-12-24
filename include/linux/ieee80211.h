@@ -2869,6 +2869,10 @@ enum ieee80211_sa_query_action {
 #define WLAN_AKM_SUITE_FILS_SHA384		SUITE(0x000FAC, 15)
 #define WLAN_AKM_SUITE_FT_FILS_SHA256		SUITE(0x000FAC, 16)
 #define WLAN_AKM_SUITE_FT_FILS_SHA384		SUITE(0x000FAC, 17)
+#if defined(CONFIG_BCM_KF_WL_HOSTAPD)
+#define WLAN_AKM_SUITE_SAE_EXT                  SUITE(0x000FAC, 24)
+#define WLAN_AKM_SUITE_FT_OVER_SAE_EXT          SUITE(0x000FAC, 25)
+#endif
 
 #define WLAN_MAX_KEY_LEN		32
 
@@ -2922,6 +2926,26 @@ struct ieee80211_tspec_ie {
 	__le16 sba;
 	__le16 medium_time;
 } __packed;
+
+#ifdef CONFIG_BCM_KF_NL80211_HE_6G_CAP_SUPPORT
+struct ieee80211_he_6ghz_capa {
+	/* uses IEEE80211_HE_6GHZ_CAP_* below */
+	__le16 capa;
+} __packed;
+
+/* HE 6 GHz band capabilities */
+/* uses enum ieee80211_min_mpdu_spacing values */
+#define IEEE80211_HE_6GHZ_CAP_MIN_MPDU_START	0x0007
+/* uses enum ieee80211_vht_max_ampdu_length_exp values */
+#define IEEE80211_HE_6GHZ_CAP_MAX_AMPDU_LEN_EXP	0x0038
+/* uses IEEE80211_VHT_CAP_MAX_MPDU_LENGTH_* values */
+#define IEEE80211_HE_6GHZ_CAP_MAX_MPDU_LEN	0x00c0
+/* WLAN_HT_CAP_SM_PS_* values */
+#define IEEE80211_HE_6GHZ_CAP_SM_PS		0x0600
+#define IEEE80211_HE_6GHZ_CAP_RD_RESPONDER	0x0800
+#define IEEE80211_HE_6GHZ_CAP_RX_ANTPAT_CONS	0x1000
+#define IEEE80211_HE_6GHZ_CAP_TX_ANTPAT_CONS	0x2000
+#endif /* CONFIG_BCM_KF_NL80211_HE_6G_CAP_SUPPORT */
 
 /**
  * ieee80211_get_qos_ctl - get pointer to qos control bytes

@@ -29,6 +29,18 @@ void *module_alloc(unsigned long size);
 /* Free memory returned from module_alloc. */
 void module_memfree(void *module_region);
 
+#ifdef CONFIG_BCM_KF_MISC_BACKPORTS
+/* Determines if the section name is an init section (that is only used during
+ * module loading).
+ */
+bool module_init_section(const char *name);
+
+/* Determines if the section name is an exit section (that is only used during
+ * module unloading)
+ */
+bool module_exit_section(const char *name);
+#endif /* #ifdef CONFIG_BCM_KF_MISC_BACKPORTS */
+
 /*
  * Apply the given relocation to the (simplified) ELF.  Return -error
  * or 0.

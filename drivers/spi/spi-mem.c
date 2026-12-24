@@ -128,7 +128,11 @@ static int spi_check_buswidth_req(struct spi_mem *mem, u8 buswidth, bool tx)
 	return -ENOTSUPP;
 }
 
+#if defined(CONFIG_BCM_KF_MISC_BACKPORTS)
+bool spi_mem_default_supports_op(struct spi_mem *mem,
+#else
 static bool spi_mem_default_supports_op(struct spi_mem *mem,
+#endif
 					const struct spi_mem_op *op)
 {
 	if (spi_check_buswidth_req(mem, op->cmd.buswidth, true))
@@ -241,7 +245,11 @@ int spi_mem_exec_op(struct spi_mem *mem, const struct spi_mem_op *op)
 	if (!spi_mem_internal_supports_op(mem, op))
 		return -ENOTSUPP;
 
+#if defined(CONFIG_BCM_KF_SPI)
+	if (ctlr->mem_ops && ctlr->mem_ops->exec_op) {
+#else
 	if (ctlr->mem_ops) {
+#endif
 		/*
 		 * Flush the message queue before executing our SPI memory
 		 * operation to prevent preemption of regular SPI transfers.

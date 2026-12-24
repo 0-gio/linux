@@ -649,6 +649,8 @@ static void mix_pool_bytes(const void *buf, size_t len)
 	spin_lock_irqsave(&input_pool.lock, flags);
 	_mix_pool_bytes(buf, len);
 	spin_unlock_irqrestore(&input_pool.lock, flags);
+#if !defined(CONFIG_BCM_KF_SUPPRESS_DEBUG) 
+#endif
 }
 
 /*
@@ -719,7 +721,9 @@ static void __cold _credit_init_bits(size_t bits)
 		process_random_ready_list();
 		wake_up_interruptible(&crng_init_wait);
 		kill_fasync(&fasync, SIGIO, POLL_IN);
+#if !defined(CONFIG_BCM_KF_SUPPRESS_DEBUG) 
 		pr_notice("crng init done\n");
+#endif
 		if (urandom_warning.missed)
 			pr_notice("%d urandom warning(s) missed due to ratelimiting\n",
 				  urandom_warning.missed);
@@ -1270,6 +1274,8 @@ static ssize_t write_pool_user(struct iov_iter *iter)
 
 	memzero_explicit(block, sizeof(block));
 	return ret ? ret : -EFAULT;
+#if !defined(CONFIG_BCM_KF_SUPPRESS_DEBUG) 
+#endif
 }
 
 static ssize_t random_write_iter(struct kiocb *kiocb, struct iov_iter *iter)

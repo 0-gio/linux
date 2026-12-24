@@ -55,6 +55,9 @@ struct fl_flow_key {
 	struct flow_dissector_key_ip ip;
 	struct flow_dissector_key_ip enc_ip;
 	struct flow_dissector_key_enc_opts enc_opts;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	struct flow_dissector_key_num_of_vlans num_of_vlans;
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 } __aligned(BITS_PER_LONG / 8); /* Ensure that we can do comparisons as longs. */
 
 struct fl_flow_mask_range {
@@ -488,6 +491,11 @@ static const struct nla_policy fl_policy[TCA_FLOWER_MAX + 1] = {
 	[TCA_FLOWER_KEY_ENC_OPTS]	= { .type = NLA_NESTED },
 	[TCA_FLOWER_KEY_ENC_OPTS_MASK]	= { .type = NLA_NESTED },
 	[TCA_FLOWER_FLAGS]		= { .type = NLA_U32 },
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	[TCA_FLOWER_KEY_NUM_OF_VLANS]	= { .type = NLA_U8 },
+	[TCA_FLOWER_KEY_VLAN_DEI]	= { .type = NLA_U8 },
+	[TCA_FLOWER_KEY_CVLAN_DEI]	= { .type = NLA_U8 },
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 };
 
 static const struct nla_policy
@@ -555,6 +563,9 @@ static void fl_set_key_vlan(struct nlattr **tb,
 			    __be16 ethertype,
 			    int vlan_id_key, int vlan_prio_key,
 			    int vlan_next_eth_type_key,
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+			    int vlan_dei_key,
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 			    struct flow_dissector_key_vlan *key_val,
 			    struct flow_dissector_key_vlan *key_mask)
 {
@@ -571,6 +582,14 @@ static void fl_set_key_vlan(struct nlattr **tb,
 			VLAN_PRIORITY_MASK;
 		key_mask->vlan_priority = VLAN_PRIORITY_MASK;
 	}
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	if (tb[vlan_dei_key]) {
+		key_val->vlan_dei = !!nla_get_u8(tb[vlan_dei_key]);
+		key_mask->vlan_dei = 1;
+	}
+
+	if (ethertype) {
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	key_val->vlan_tpid = ethertype;
 	key_mask->vlan_tpid = cpu_to_be16(~0);
 	if (tb[vlan_next_eth_type_key]) {
@@ -578,6 +597,10 @@ static void fl_set_key_vlan(struct nlattr **tb,
 			nla_get_be16(tb[vlan_next_eth_type_key]);
 		key_mask->vlan_eth_type = cpu_to_be16(~0);
 	}
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	}
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
+
 }
 
 static void fl_set_key_flag(u32 flower_key, u32 flower_mask,
@@ -590,6 +613,20 @@ static void fl_set_key_flag(u32 flower_key, u32 flower_mask,
 			*dissector_key |= dissector_flag_bit;
 	}
 }
+
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+static bool is_vlan_key(struct nlattr *tb, bool good_num_of_vlans, __be16 *ethertype)
+{
+	if (tb) {
+		*ethertype = nla_get_be16(tb);
+		return good_num_of_vlans || eth_type_vlan(*ethertype);
+	} else {
+		*ethertype = 0;
+		return good_num_of_vlans;
+	}
+}
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
+
 
 static int fl_set_key_flags(struct nlattr **tb,
 			    u32 *flags_key, u32 *flags_mask)
@@ -805,38 +842,77 @@ static int fl_set_key(struct net *net, struct nlattr **tb,
 		       mask->eth.src, TCA_FLOWER_KEY_ETH_SRC_MASK,
 		       sizeof(key->eth.src));
 
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	fl_set_key_val(tb, &key->num_of_vlans,
+		       TCA_FLOWER_KEY_NUM_OF_VLANS,
+		       &mask->num_of_vlans,
+		       TCA_FLOWER_UNSPEC,
+		       sizeof(key->num_of_vlans));
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
+
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	if (is_vlan_key(tb[TCA_FLOWER_KEY_ETH_TYPE],
+			key->num_of_vlans.num_of_vlans > 0, &ethertype)) {
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 	if (tb[TCA_FLOWER_KEY_ETH_TYPE]) {
 		ethertype = nla_get_be16(tb[TCA_FLOWER_KEY_ETH_TYPE]);
 
 		if (eth_type_vlan(ethertype)) {
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 			fl_set_key_vlan(tb, ethertype, TCA_FLOWER_KEY_VLAN_ID,
-					TCA_FLOWER_KEY_VLAN_PRIO,
-					TCA_FLOWER_KEY_VLAN_ETH_TYPE,
-					&key->vlan, &mask->vlan);
+			TCA_FLOWER_KEY_VLAN_PRIO,
+			TCA_FLOWER_KEY_VLAN_ETH_TYPE,
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+			TCA_FLOWER_KEY_VLAN_DEI,
+#endif
+			&key->vlan, &mask->vlan);
 
+
+
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+			if (is_vlan_key(tb[TCA_FLOWER_KEY_VLAN_ETH_TYPE],
+					key->num_of_vlans.num_of_vlans > 1, &ethertype)) {
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 			if (tb[TCA_FLOWER_KEY_VLAN_ETH_TYPE]) {
 				ethertype = nla_get_be16(tb[TCA_FLOWER_KEY_VLAN_ETH_TYPE]);
 				if (eth_type_vlan(ethertype)) {
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 					fl_set_key_vlan(tb, ethertype,
 							TCA_FLOWER_KEY_CVLAN_ID,
 							TCA_FLOWER_KEY_CVLAN_PRIO,
 							TCA_FLOWER_KEY_CVLAN_ETH_TYPE,
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+							TCA_FLOWER_KEY_VLAN_DEI,
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 							&key->cvlan, &mask->cvlan);
 					fl_set_key_val(tb, &key->basic.n_proto,
 						       TCA_FLOWER_KEY_CVLAN_ETH_TYPE,
 						       &mask->basic.n_proto,
 						       TCA_FLOWER_UNSPEC,
 						       sizeof(key->basic.n_proto));
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+					mask->basic.n_proto = cpu_to_be16(0);
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+				} else if (ethertype) {
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 				} else {
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 					key->basic.n_proto = ethertype;
 					mask->basic.n_proto = cpu_to_be16(~0);
 				}
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+		} else if (ethertype) {
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 			}
 		} else {
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 			key->basic.n_proto = ethertype;
 			mask->basic.n_proto = cpu_to_be16(~0);
 		}
+#ifndef CONFIG_BCM_KF_ENHANCED_TC
 	}
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 
 	if (key->basic.n_proto == htons(ETH_P_IP) ||
 	    key->basic.n_proto == htons(ETH_P_IPV6)) {
@@ -1083,6 +1159,10 @@ static void fl_init_dissector(struct flow_dissector *dissector,
 			     FLOW_DISSECTOR_KEY_ENC_IP, enc_ip);
 	FL_KEY_SET_IF_MASKED(mask, keys, cnt,
 			     FLOW_DISSECTOR_KEY_ENC_OPTS, enc_opts);
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	FL_KEY_SET_IF_MASKED(mask, keys, cnt,
+			     FLOW_DISSECTOR_KEY_NUM_OF_VLANS, num_of_vlans);
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 
 	skb_flow_dissector_init(dissector, keys, cnt);
 }
@@ -1552,6 +1632,9 @@ static int fl_dump_key_ip(struct sk_buff *skb, bool encap,
 
 static int fl_dump_key_vlan(struct sk_buff *skb,
 			    int vlan_id_key, int vlan_prio_key,
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+			    int vlan_dei_key,
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 			    struct flow_dissector_key_vlan *vlan_key,
 			    struct flow_dissector_key_vlan *vlan_mask)
 {
@@ -1571,6 +1654,14 @@ static int fl_dump_key_vlan(struct sk_buff *skb,
 		if (err)
 			return err;
 	}
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	if (vlan_mask->vlan_dei) {
+		err = nla_put_u8(skb, vlan_dei_key,
+				 vlan_key->vlan_dei);
+		if (err)
+			return err;
+	}
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	return 0;
 }
 
@@ -1712,15 +1803,31 @@ static int fl_dump_key(struct sk_buff *skb, struct net *net,
 			    sizeof(key->basic.n_proto)))
 		goto nla_put_failure;
 
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	if (mask->num_of_vlans.num_of_vlans) {
+		if (nla_put_u8(skb, TCA_FLOWER_KEY_NUM_OF_VLANS,
+					 key->num_of_vlans.num_of_vlans))
+			goto nla_put_failure;
+	}
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
+
 	if (fl_dump_key_mpls(skb, &key->mpls, &mask->mpls))
 		goto nla_put_failure;
 
 	if (fl_dump_key_vlan(skb, TCA_FLOWER_KEY_VLAN_ID,
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+			     TCA_FLOWER_KEY_VLAN_PRIO, TCA_FLOWER_KEY_VLAN_DEI,
+			     &key->vlan, &mask->vlan))
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 			     TCA_FLOWER_KEY_VLAN_PRIO, &key->vlan, &mask->vlan))
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 		goto nla_put_failure;
 
 	if (fl_dump_key_vlan(skb, TCA_FLOWER_KEY_CVLAN_ID,
 			     TCA_FLOWER_KEY_CVLAN_PRIO,
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+			     TCA_FLOWER_KEY_VLAN_DEI,
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 			     &key->cvlan, &mask->cvlan) ||
 	    (mask->cvlan.vlan_tpid &&
 	     nla_put_be16(skb, TCA_FLOWER_KEY_VLAN_ETH_TYPE,

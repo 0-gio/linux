@@ -33,6 +33,10 @@
 
 #include <net/sock.h>
 
+#if defined(CONFIG_BCM_KF_SPU) && (defined (CONFIG_BCM_LOG) && defined(CONFIG_BCM_SPU_HW_OFFLOAD))
+#include <linux/bcm_log.h>
+#endif
+
 #define _X2KEY(x) ((x) == XFRM_INF ? 0 : (x))
 #define _KEY2X(x) ((x) == 0 ? XFRM_INF : (x))
 
@@ -378,6 +382,9 @@ static const u8 sadb_ext_min_len[] = {
 	[SADB_X_EXT_SEC_CTX]		= (u8) sizeof(struct sadb_x_sec_ctx),
 	[SADB_X_EXT_KMADDRESS]		= (u8) sizeof(struct sadb_x_kmaddress),
 	[SADB_X_EXT_FILTER]		= (u8) sizeof(struct sadb_x_filter),
+#if defined(CONFIG_BCM_KF_PFKEY_EXT)
+	[SADB_X_EXT_SA_REPLAY]		= (u8) sizeof(struct sadb_x_sa_replay),
+#endif
 };
 
 /* Verify sadb_address_{len,prefixlen} against sa_family.  */
@@ -790,6 +797,14 @@ static struct sk_buff *__pfkey_xfrm_state2msg(const struct xfrm_state *x,
 	if (!sockaddr_size)
 		return ERR_PTR(-EINVAL);
 
+#if defined(CONFIG_BCM_KF_SPU) && (defined (CONFIG_BCM_LOG) && defined(CONFIG_BCM_SPU_HW_OFFLOAD))
+	{
+		bcmFun_t *bcm_spuoffload_stats_update = bcmFun_get(BCM_FUN_ID_SPUOFFLOAD_STATS_UPDATE);
+		if (bcm_spuoffload_stats_update != NULL)
+			bcm_spuoffload_stats_update((void *)x);
+	}
+#endif
+
 	/* base, SA, (lifetime (HSC),) address(SD), (address(P),)
 	   key(AE), (identity(SD),) (sensitivity)> */
 	size = sizeof(struct sadb_msg) +sizeof(struct sadb_sa) +
@@ -1075,6 +1090,9 @@ static struct xfrm_state * pfkey_msg2xfrm_state(struct net *net,
 	const struct sadb_sa *sa;
 	const struct sadb_key *key;
 	const struct sadb_x_sec_ctx *sec_ctx;
+#if defined(CONFIG_BCM_KF_PFKEY_EXT)
+	const struct sadb_x_sa_replay *reply;
+#endif
 	uint16_t proto;
 	int err;
 
@@ -1135,15 +1153,26 @@ static struct xfrm_state * pfkey_msg2xfrm_state(struct net *net,
 
 	x->id.proto = proto;
 	x->id.spi = sa->sadb_sa_spi;
+#ifndef CONFIG_BCM_KF_PFKEY_EXT
 	x->props.replay_window = min_t(unsigned int, sa->sadb_sa_replay,
 					(sizeof(x->replay.bitmap) * 8));
+#endif
 	if (sa->sadb_sa_flags & SADB_SAFLAGS_NOECN)
 		x->props.flags |= XFRM_STATE_NOECN;
 	if (sa->sadb_sa_flags & SADB_SAFLAGS_DECAP_DSCP)
 		x->props.flags |= XFRM_STATE_DECAP_DSCP;
 	if (sa->sadb_sa_flags & SADB_SAFLAGS_NOPMTUDISC)
 		x->props.flags |= XFRM_STATE_NOPMTUDISC;
-
+#if defined(CONFIG_BCM_KF_PFKEY_EXT)
+	if (sa->sadb_sa_flags & SADB_X_SAFLAGS_ESN) {
+		if ((proto != IPPROTO_AH) && (proto != IPPROTO_ESP))
+		{
+			err = -EINVAL;
+			goto out;
+		}
+		x->props.flags |= XFRM_STATE_ESN;
+	}
+#endif
 	lifetime = ext_hdrs[SADB_EXT_LIFETIME_HARD - 1];
 	if (lifetime != NULL) {
 		x->lft.hard_packet_limit = _KEY2X(lifetime->sadb_lifetime_allocations);
@@ -1191,14 +1220,24 @@ static struct xfrm_state * pfkey_msg2xfrm_state(struct net *net,
 		}
 		strcpy(x->aalg->alg_name, a->name);
 		x->aalg->alg_key_len = 0;
+#if defined(CONFIG_BCM_KF_PFKEY_EXT)
+		x->aalg->alg_trunc_len = a->uinfo.auth.icv_truncbits;
+#endif
 		if (key) {
 			x->aalg->alg_key_len = key->sadb_key_bits;
 			memcpy(x->aalg->alg_key, key+1, keysize);
+#if defined(CONFIG_BCM_KF_PFKEY_EXT)
+			if(key->sadb_key_reserved)
+			   x->aalg->alg_trunc_len = key->sadb_key_reserved;
+		}
+#else
 		}
 		x->aalg->alg_trunc_len = a->uinfo.auth.icv_truncbits;
+#endif
 		x->props.aalgo = sa->sadb_sa_auth;
 		/* x->algo.flags = sa->sadb_sa_flags; */
 	}
+
 	if (sa->sadb_sa_encrypt) {
 		if (hdr->sadb_msg_satype == SADB_X_SATYPE_IPCOMP) {
 			struct xfrm_algo_desc *a = xfrm_calg_get_byid(sa->sadb_sa_encrypt);
@@ -1293,7 +1332,55 @@ static struct xfrm_state * pfkey_msg2xfrm_state(struct net *net,
 		}
 		memset(&natt->encap_oa, 0, sizeof(natt->encap_oa));
 	}
+#if defined(CONFIG_BCM_KF_PFKEY_EXT)
+	if (ext_hdrs[SADB_X_EXT_SA_REPLAY-1]) {
+		uint32_t replay_win;
+		unsigned int len;
+		struct xfrm_replay_state_esn *p, *pp;
 
+		reply = ext_hdrs[SADB_X_EXT_SA_REPLAY-1];
+		replay_win = reply->sadb_x_sa_replay_replay;
+
+		if (replay_win > (U32_MAX - 32)) {
+			err = -EINVAL;
+			goto out;
+		}
+
+		if ((replay_win != 0) && ( (sa->sadb_sa_flags & SADB_X_SAFLAGS_ESN) || replay_win > 32)) {
+			unsigned int bmp_len;
+
+			bmp_len = round_up(replay_win, sizeof(uint32_t) * 8) / 8;
+			if (bmp_len > XFRMA_REPLAY_ESN_MAX / sizeof_field(struct xfrm_replay_state_esn, bmp[0]) / 8){
+				err = -EINVAL;
+				goto out;
+			}
+
+			len = sizeof(struct xfrm_replay_state_esn) + bmp_len * sizeof(uint32_t);
+			p = kzalloc(len, GFP_KERNEL);
+			if (!p) {
+				err = -ENOMEM;
+				goto out;
+			}
+
+			pp = kzalloc(len, GFP_KERNEL);
+			if (!pp){
+				err = -ENOMEM;
+				kfree(p);
+				goto out;
+			}
+
+			p->replay_window = pp->replay_window= replay_win;
+			p->bmp_len = pp->bmp_len = bmp_len/sizeof(uint32_t);
+
+			x->replay_esn = p;
+			x->preplay_esn = pp;
+		}
+	}
+
+	if (!x->replay_esn)
+		x->props.replay_window = min_t(unsigned int, sa->sadb_sa_replay,
+					(sizeof(x->replay.bitmap) * 8));
+#endif
 	err = xfrm_init_state(x);
 	if (err)
 		goto out;

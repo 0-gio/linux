@@ -47,6 +47,9 @@
 #include <linux/netfilter_ipv6.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+#include <linux/netfilter/bcm_nf_defrag_ipv6.h>
+#endif
 #include <net/netfilter/ipv6/nf_defrag_ipv6.h>
 
 static const char nf_frags_cache_name[] = "nf-frags";
@@ -348,6 +351,10 @@ static int nf_ct_frag6_reasm(struct frag_queue *fq, struct sk_buff *skb,
 				    payload_len);
 		goto err;
 	}
+
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	nf_ct_frag6_ident_reuse(fq, skb, dev);
+#endif
 
 	/* We have to remove fragment header from datagram and to relocate
 	 * header in order to calculate ICV correctly. */

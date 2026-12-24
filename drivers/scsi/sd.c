@@ -1575,9 +1575,13 @@ static unsigned int sd_check_events(struct gendisk *disk, unsigned int clearing)
 	if (scsi_block_when_processing_errors(sdp)) {
 		struct scsi_sense_hdr sshdr = { 0, };
 
-		retval = scsi_test_unit_ready(sdp, SD_TIMEOUT, SD_MAX_RETRIES,
-					      &sshdr);
-
+		/* == 20210722 AVM/WKR - CHANGESET: STORAGE fix: TUR prevented STOP_UNIT on some hard_disks ==*/
+		if (IS_ENABLED(CONFIG_AVM_KERNEL) && (!sdp->removable && sdkp->media_present)) {
+			retval = 0;
+		} else {
+			retval = scsi_test_unit_ready(sdp, SD_TIMEOUT, SD_MAX_RETRIES,
+						      &sshdr);
+		}
 		/* failed to execute TUR, assume media not present */
 		if (host_byte(retval)) {
 			set_media_not_present(sdkp);

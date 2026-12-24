@@ -189,7 +189,49 @@ extern int __get_user_64t_4(void *);
 #define __get_user_x_64t __get_user_x
 #endif
 
-
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+#define __get_user_check(x, p)						\
+	({								\
+		unsigned long __limit = current_thread_info()->addr_limit - 1; \
+		register typeof(*(p)) __user *__p asm("r0") = (p);	\
+		register __inttype(x) __r2 asm("r2");			\
+		register unsigned long __l asm("r1") = __limit;		\
+		register int __e asm("r0");				\
+		unsigned int __ua_flags = uaccess_save_and_enable();	\
+		int __tmp_e;						\
+		switch (sizeof(*(__p))) {				\
+		case 1:							\
+			if (sizeof((x)) >= 8)				\
+				__get_user_x_64t(__r2, __p, __e, __l, 1); \
+			else						\
+				__get_user_x(__r2, __p, __e, __l, 1);	\
+			break;						\
+		case 2:							\
+			if (sizeof((x)) >= 8)				\
+				__get_user_x_64t(__r2, __p, __e, __l, 2); \
+			else						\
+				__get_user_x(__r2, __p, __e, __l, 2);	\
+			break;						\
+		case 4:							\
+			if (sizeof((x)) >= 8)				\
+				__get_user_x_64t(__r2, __p, __e, __l, 4); \
+			else						\
+				__get_user_x(__r2, __p, __e, __l, 4);	\
+			break;						\
+		case 8:							\
+			if (sizeof((x)) < 8)				\
+				__get_user_x_32t(__r2, __p, __e, __l, 4); \
+			else						\
+				__get_user_x(__r2, __p, __e, __l, 8);	\
+			break;						\
+		default: __e = __get_user_bad(); break;			\
+		}							\
+		__tmp_e = __e;						\
+		uaccess_restore(__ua_flags);				\
+		x = (typeof(*(p))) __r2;				\
+		__tmp_e;						\
+	})
+#else
 #define __get_user_check(x, p)						\
 	({								\
 		unsigned long __limit = current_thread_info()->addr_limit - 1; \
@@ -229,6 +271,7 @@ extern int __get_user_64t_4(void *);
 		x = (typeof(*(p))) __r2;				\
 		__e;							\
 	})
+#endif
 
 #define get_user(x, p)							\
 	({								\

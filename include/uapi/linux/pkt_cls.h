@@ -483,6 +483,37 @@ enum {
 	TCA_FLOWER_KEY_ENC_OPTS,
 	TCA_FLOWER_KEY_ENC_OPTS_MASK,
 
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	/*
+	 * these are the keys userspace/gpl/apps/iproute2/iproute2-5.9.0/include/uapi/linux/pkt_cls.h
+	 * knows about. We need to keep it in sync because of TCA_FLOWER_KEY_NUM_OF_VLANS.
+	 */
+	TCA_FLOWER_IN_HW_COUNT,
+
+	TCA_FLOWER_KEY_PORT_SRC_MIN,	/* be16 */
+	TCA_FLOWER_KEY_PORT_SRC_MAX,	/* be16 */
+	TCA_FLOWER_KEY_PORT_DST_MIN,	/* be16 */
+	TCA_FLOWER_KEY_PORT_DST_MAX,	/* be16 */
+
+	TCA_FLOWER_KEY_CT_STATE,	/* u16 */
+	TCA_FLOWER_KEY_CT_STATE_MASK,	/* u16 */
+	TCA_FLOWER_KEY_CT_ZONE,		/* u16 */
+	TCA_FLOWER_KEY_CT_ZONE_MASK,	/* u16 */
+	TCA_FLOWER_KEY_CT_MARK,		/* u32 */
+	TCA_FLOWER_KEY_CT_MARK_MASK,	/* u32 */
+	TCA_FLOWER_KEY_CT_LABELS,	/* u128 */
+	TCA_FLOWER_KEY_CT_LABELS_MASK,	/* u128 */
+
+	TCA_FLOWER_KEY_MPLS_OPTS,
+
+	TCA_FLOWER_KEY_HASH,		/* u32 */
+	TCA_FLOWER_KEY_HASH_MASK,	/* u32 */
+
+	TCA_FLOWER_KEY_NUM_OF_VLANS,	/* u8 */
+	TCA_FLOWER_KEY_VLAN_DEI,	/* u8 */
+	TCA_FLOWER_KEY_CVLAN_DEI,	/* u8 */
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
+
 	__TCA_FLOWER_MAX,
 };
 

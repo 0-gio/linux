@@ -670,6 +670,17 @@ bool __skb_flow_dissect(const struct sk_buff *skb,
 		memcpy(key_eth_addrs, &eth->h_dest, sizeof(*key_eth_addrs));
 	}
 
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	if (dissector_uses_key(flow_dissector,
+			       FLOW_DISSECTOR_KEY_NUM_OF_VLANS)) {
+		struct flow_dissector_key_num_of_vlans *key_num_of_vlans;
+
+		key_num_of_vlans = skb_flow_dissector_target(flow_dissector,
+							  FLOW_DISSECTOR_KEY_NUM_OF_VLANS,
+							  target_container);
+		key_num_of_vlans->num_of_vlans = 0;
+	}
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 proto_again:
 	fdret = FLOW_DISSECT_RET_CONTINUE;
 
@@ -801,6 +812,18 @@ proto_again:
 			nhoff += sizeof(*vlan);
 		}
 
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+		if (dissector_uses_key(flow_dissector, FLOW_DISSECTOR_KEY_NUM_OF_VLANS) &&
+		    !(key_control->flags & FLOW_DIS_ENCAPSULATION)) {
+			struct flow_dissector_key_num_of_vlans *key_num_of_vlans;
+
+			key_num_of_vlans = skb_flow_dissector_target(flow_dissector,
+								  FLOW_DISSECTOR_KEY_NUM_OF_VLANS,
+								  target_container);
+			key_num_of_vlans->num_of_vlans++;
+		}
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
+
 		if (dissector_vlan == FLOW_DISSECTOR_KEY_MAX) {
 			dissector_vlan = FLOW_DISSECTOR_KEY_VLAN;
 		} else if (dissector_vlan == FLOW_DISSECTOR_KEY_VLAN) {
@@ -819,12 +842,19 @@ proto_again:
 				key_vlan->vlan_id = skb_vlan_tag_get_id(skb);
 				key_vlan->vlan_priority =
 					(skb_vlan_tag_get_prio(skb) >> VLAN_PRIO_SHIFT);
+#if defined(CONFIG_BCM_KF_VLAN_DEI) && defined(CONFIG_BCM_KF_ENHANCED_TC)
+				key_vlan->vlan_dei = !!skbuff_bcm_ext_vlan_get(skb, cfi_save);
+#endif /* defined(CONFIG_BCM_KF_VLAN_DEI) && defined(CONFIG_BCM_KF_ENHANCED_TC) */
 			} else {
 				key_vlan->vlan_id = ntohs(vlan->h_vlan_TCI) &
 					VLAN_VID_MASK;
 				key_vlan->vlan_priority =
 					(ntohs(vlan->h_vlan_TCI) &
 					 VLAN_PRIO_MASK) >> VLAN_PRIO_SHIFT;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+				key_vlan->vlan_dei = !!(ntohs(vlan->h_vlan_TCI) &
+					VLAN_CFI_MASK);
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 			}
 			key_vlan->vlan_tpid = saved_vlan_tpid;
 			key_vlan->vlan_eth_type = proto;
@@ -844,9 +874,15 @@ proto_again:
 			break;
 		}
 
+#ifndef CONFIG_BCM_KF_ENHANCED_TC
 		proto = hdr->proto;
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 		nhoff += PPPOE_SES_HLEN;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+		switch (hdr->proto) {
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 		switch (proto) {
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 		case htons(PPP_IP):
 			proto = htons(ETH_P_IP);
 			fdret = FLOW_DISSECT_RET_PROTO_AGAIN;

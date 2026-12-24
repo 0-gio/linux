@@ -32,6 +32,9 @@
 #include <linux/in6.h>
 #endif
 #include <asm/unaligned.h>
+#if defined(CONFIG_BCM_KF_SPU) && (defined (CONFIG_BCM_LOG) && defined(CONFIG_BCM_SPU_HW_OFFLOAD))
+#include <linux/bcm_log.h>
+#endif
 
 static int verify_one_alg(struct nlattr **attrs, enum xfrm_attr_type_t type)
 {
@@ -785,6 +788,11 @@ out:
 
 static void copy_to_user_state(struct xfrm_state *x, struct xfrm_usersa_info *p)
 {
+#if defined(CONFIG_BCM_KF_SPU) && (defined (CONFIG_BCM_LOG) && defined(CONFIG_BCM_SPU_HW_OFFLOAD))
+	bcmFun_t *bcm_spuoffload_stats_update = bcmFun_get(BCM_FUN_ID_SPUOFFLOAD_STATS_UPDATE);
+	if (bcm_spuoffload_stats_update != NULL)
+		bcm_spuoffload_stats_update((void *)x);
+#endif
 	memset(p, 0, sizeof(*p));
 	memcpy(&p->id, &x->id, sizeof(p->id));
 	memcpy(&p->sel, &x->sel, sizeof(p->sel));

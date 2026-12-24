@@ -283,6 +283,11 @@ static inline void printk_safe_flush_on_panic(void)
 
 extern int kptr_restrict;
 
+/* extra ratelimit state for bcm_printk() and blog_dump() debugs. */
+extern int __bcm_printk_ratelimit(const char *func);
+#define bcm_printk_ratelimit() __bcm_printk_ratelimit(__func__)
+
+
 #ifndef pr_fmt
 #define pr_fmt(fmt) fmt
 #endif

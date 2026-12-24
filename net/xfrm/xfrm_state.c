@@ -28,6 +28,10 @@
 
 #include "xfrm_hash.h"
 
+#if defined(CONFIG_BCM_KF_SPU) && defined (CONFIG_BCM_LOG)
+#include <linux/bcm_log.h>
+#endif
+
 #define xfrm_state_deref_prot(table, net) \
 	rcu_dereference_protected((table), lockdep_is_held(&(net)->xfrm.xfrm_state_lock))
 
@@ -622,6 +626,23 @@ int __xfrm_state_delete(struct xfrm_state *x)
 
 	if (x->km.state != XFRM_STATE_DEAD) {
 		x->km.state = XFRM_STATE_DEAD;
+#if defined(CONFIG_BCM_KF_SPU) && (defined (CONFIG_BCM_LOG) && defined(CONFIG_BCM_SPU_HW_OFFLOAD))
+		{
+			bcmFun_t *bcm_spuoffload_stats_update = bcmFun_get(BCM_FUN_ID_SPUOFFLOAD_STATS_UPDATE);
+			if (bcm_spuoffload_stats_update != NULL) {
+				bcm_spuoffload_stats_update((void *)x);
+			}
+		}
+#endif
+#if defined(CONFIG_BCM_KF_SPU) && defined (CONFIG_BCM_LOG)
+		{
+			bcmFun_t *bcm_spu_session_del = bcmFun_get(BCM_FUN_ID_SPU_SESSION_DELETE);
+			if (bcm_spu_session_del != NULL) {
+				bcm_spu_session_del((void *)x);
+			}
+		}
+#endif
+
 		spin_lock(&net->xfrm.xfrm_state_lock);
 		list_del(&x->km.all);
 		hlist_del_rcu(&x->bydst);
@@ -1192,6 +1213,14 @@ static void __xfrm_state_bump_genids(struct xfrm_state *xnew)
 		    xfrm_addr_equal(&x->id.daddr, &xnew->id.daddr, family) &&
 		    xfrm_addr_equal(&x->props.saddr, &xnew->props.saddr, family))
 			x->genid++;
+#if defined(CONFIG_BCM_KF_SPU) && (defined (CONFIG_BCM_LOG) && defined(CONFIG_BCM_SPU_HW_OFFLOAD))
+		if (x->genid) {
+			bcmFun_t *bcm_spuoffload_stats_update = bcmFun_get(BCM_FUN_ID_SPUOFFLOAD_STATS_UPDATE);
+			if (bcm_spuoffload_stats_update != NULL) {
+				bcm_spuoffload_stats_update((void *)x);
+			}
+		}
+#endif
 	}
 }
 

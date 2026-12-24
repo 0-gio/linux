@@ -257,7 +257,7 @@ define do_install_plugins
 	  $(call do_install,$$plugin,$(plugin_dir_SQ));	\
 	done
 endef
-
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 define do_generate_dynamic_list_file
 	symbol_type=`$(NM) -u -D $1 | awk 'NF>1 {print $$1}' | \
 	xargs echo "U w W" | tr 'w ' 'W\n' | sort -u | xargs echo`;\
@@ -270,6 +270,20 @@ define do_generate_dynamic_list_file
 		(echo Either missing one of [$1] or bad version of $(NM)) 1>&2;\
 	fi
 endef
+else
+define do_generate_dynamic_list_file
+	symbol_type=`$(NM) -u -D $1 | awk 'NF>1 {print $$1}' | \
+	xargs echo "U w W" | tr 'w ' 'W\n' | sort -u | xargs echo`;\
+	if [ "$$symbol_type" = "U W" ];then				\
+		(echo '{';						\
+		$(NM) -u -D $1 | awk 'NF>1 {sub("@.*", "", $$2); print "\t"$$2";"}' | sort -u;\
+		echo '};';						\
+		) > $2;							\
+	else								\
+		(echo Either missing one of [$1] or bad version of $(NM)) 1>&2;\
+	fi
+endef
+endif # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 
 install_lib: all_cmd install_plugins
 	$(call QUIET_INSTALL, $(LIB_TARGET)) \

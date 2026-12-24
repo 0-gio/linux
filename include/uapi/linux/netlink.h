@@ -32,6 +32,9 @@
 
 #define NETLINK_INET_DIAG	NETLINK_SOCK_DIAG
 
+#define NETLINK_AUDIO		26	/* nlaudio-port (avm-specific) */
+#define NETLINK_AUDIO_MAXPAYLOAD 3086	/* nlaudio-payload (avm-specific) */
+
 #define MAX_LINKS 32		
 
 struct sockaddr_nl {

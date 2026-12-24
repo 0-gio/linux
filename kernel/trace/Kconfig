@@ -786,6 +786,14 @@ config GCOV_PROFILE_FTRACE
 	  Note that on a kernel compiled with this config, ftrace will
 	  run significantly slower.
 
+config TRACE_FSNOTIFY_EVENTS
+	bool "Trace fsnotify events"
+	depends on FSNOTIFY
+	select GENERIC_TRACER
+	default n
+	help
+	  Enable tracing fsnotify events
+
 endif # FTRACE
 
 endif # TRACING_SUPPORT

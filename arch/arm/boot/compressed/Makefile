@@ -24,7 +24,12 @@ OBJS		+= hyp-stub.o
 endif
 
 GCOV_PROFILE		:= n
-
+ifeq ($(CONFIG_BCM_KF_ARM_KASAN),y)
+KASAN_SANITIZE		:= n
+endif
+ifeq ($(CONFIG_BCM_KF_ARM_UBSAN),y)
+UBSAN_SANITIZE		:= n
+endif
 # Prevents link failures: __sanitizer_cov_trace_pc() is not linked in.
 KCOV_INSTRUMENT		:= n
 

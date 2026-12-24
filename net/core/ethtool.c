@@ -112,6 +112,9 @@ static const char netdev_features_strings[NETDEV_FEATURE_COUNT][ETH_GSTRING_LEN]
 	[NETIF_F_HW_TLS_RECORD_BIT] =	"tls-hw-record",
 	[NETIF_F_HW_TLS_TX_BIT] =	 "tls-hw-tx-offload",
 	[NETIF_F_HW_TLS_RX_BIT] =	 "tls-hw-rx-offload",
+#if defined(CONFIG_BCM_KF_MACSEC_BACKPORT)
+	[NETIF_F_HW_MACSEC_BIT] =	 "macsec-hw-offload",
+#endif	
 };
 
 static const char

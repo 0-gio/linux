@@ -16,9 +16,16 @@
 	.text
 	.align	5
 
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+.weak memset
+ENTRY(__memset)
+#endif
 ENTRY(mmioset)
 ENTRY(memset)
 UNWIND( .fnstart         )
+#if defined (CONFIG_BCM_KF_MISC_BACKPORTS)
+	and	r1, r1, #255		@ cast to unsigned char
+#endif
 	ands	r3, r0, #3		@ 1 unaligned?
 	mov	ip, r0			@ preserve r0 as return value
 	bne	6f			@ 1
@@ -135,6 +142,9 @@ UNWIND( .fnstart            )
 UNWIND( .fnend   )
 ENDPROC(memset)
 ENDPROC(mmioset)
+#if defined(CONFIG_BCM_KF_ARM_KASAN)
+ENDPROC(__memset)
+#endif
 
 ENTRY(__memset32)
 UNWIND( .fnstart         )

@@ -424,12 +424,32 @@ CFLAGS_KERNEL	=
 AFLAGS_KERNEL	=
 LDFLAGS_vmlinux =
 
+bcm-header-dirs = $(srctree)/$(REL_INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD) \
+		$(srctree)/$(REL_INC_BRCMSHARED_PUB_PATH)/pmc \
+		$(srctree)/$(REL_INC_BRCMSHARED_PUB_PATH)/drv/phys \
+		$(srctree)/$(REL_INC_BRCMSHARED_PRIV_PATH)/$(BRCM_BOARD) \
+		$(srctree)/$(REL_INC_BRCMDRIVER_PRIV_PATH)/$(BRCM_BOARD) \
+		$(srctree)/$(REL_INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD) \
+		$(srctree)/$(REL_INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)/pmc \
+		$(srctree)/$(REL_BRCMDRIVERS_DIR)/opensource/phy \
+		$(srctree)/$(REL_BRCMDRIVERS_DIR)/broadcom/char/wlcsm_ext/impl1/include \
+		$(srctree)/$(REL_BRCMDRIVERS_DIR)/opensource/misc/pmc/impl1 \
+		$(srctree)/$(REL_BRCMDRIVERS_DIR)/opensource/misc/pmc/impl1/$(BRCM_CHIP) \
+		$(srctree)/$(REL_BRCMDRIVERS_DIR)/opensource/net/enet/shared \
+		$(srctree)/$(REL_BRCMDRIVERS_DIR)/opensource/char/bcm_knvram/impl1/include \
+		$(srctree)/bcmkernel/include \
+		$(srctree)/bcmkernel/include/uapi \
+
+USERINCLUDE_BRCM_SDK = $(addprefix -I,$(bcm-header-dirs))
+
 # Use USERINCLUDE when you must reference the UAPI directories only.
 USERINCLUDE    := \
 		-I$(srctree)/arch/$(SRCARCH)/include/uapi \
 		-I$(objtree)/arch/$(SRCARCH)/include/generated/uapi \
 		-I$(srctree)/include/uapi \
 		-I$(objtree)/include/generated/uapi \
+		$(USERINCLUDE_AVM_SUBPROJECTS) \
+		$(USERINCLUDE_BRCM_SDK) \
                 -include $(srctree)/include/linux/kconfig.h
 
 # Use LINUXINCLUDE when you must reference the include/ directory.
@@ -439,6 +459,7 @@ LINUXINCLUDE    := \
 		-I$(objtree)/arch/$(SRCARCH)/include/generated \
 		$(if $(KBUILD_SRC), -I$(srctree)/include) \
 		-I$(objtree)/include \
+		$(LINUXINCLUDE_AVM_SUBPROJECTS) \
 		$(USERINCLUDE)
 
 KBUILD_AFLAGS   := -D__ASSEMBLY__
@@ -446,6 +467,7 @@ KBUILD_CFLAGS   := -Wall -Wundef -Wstrict-prototypes -Wno-trigraphs \
 		   -fno-strict-aliasing -fno-common -fshort-wchar \
 		   -Werror-implicit-function-declaration \
 		   -Werror=return-type -Wno-format-security \
+		   -Wno-unused-parameter \
 		   -std=gnu89
 KBUILD_CPPFLAGS := -D__KERNEL__
 KBUILD_AFLAGS_KERNEL :=
@@ -818,6 +840,11 @@ NOSTDINC_FLAGS += -nostdinc -isystem $(shell $(CC) -print-file-name=include)
 # warn about C99 declaration after statement
 KBUILD_CFLAGS += $(call cc-option,-Wdeclaration-after-statement,)
 
+ifdef BCM_KF # defined(CONFIG_BCM_KF_VLA_REMOVAL_BACKPORT)
+# Variable Length Arrays (VLAs) should not be used anywhere in the kernel
+#KBUILD_CFLAGS += $(call cc-option,-Werror=vla)
+endif
+
 # disable pointer signed / unsigned warnings in gcc 4.0
 KBUILD_CFLAGS += $(call cc-disable-warning, pointer-sign)
 
@@ -1021,6 +1048,9 @@ virt-y		:= $(patsubst %/, %/built-in.a, $(virt-y))
 export KBUILD_VMLINUX_INIT := $(head-y) $(init-y)
 export KBUILD_VMLINUX_MAIN := $(core-y) $(libs-y2) $(drivers-y) $(net-y) $(virt-y)
 export KBUILD_VMLINUX_LIBS := $(libs-y1)
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+include $(srctree)/bcmkernel/Makefile.brcm_pre
+endif # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 export KBUILD_LDS          := arch/$(SRCARCH)/kernel/vmlinux.lds
 export LDFLAGS_vmlinux
 # used by scripts/package/Makefile
@@ -1220,6 +1250,11 @@ headers_install: __headers
 	$(Q)$(MAKE) $(hdr-inst)=include/uapi dst=include
 	$(Q)$(MAKE) $(hdr-inst)=arch/$(SRCARCH)/include/uapi $(hdr-dst)
 
+	$(Q)$(foreach dir,\
+		$(bcm-header-dirs), \
+		$(MAKE) $(hdr-inst)=$(dir:$(srctree)/%=%) dst=include no-skip=y; \
+	)
+
 PHONY += headers_check_all
 headers_check_all: headers_install_all
 	$(Q)$(CONFIG_SHELL) $(srctree)/scripts/headers.sh check
@@ -1272,7 +1307,11 @@ endif
 
 PHONY += modules
 modules: $(vmlinux-dirs) $(if $(KBUILD_BUILTIN),vmlinux) modules.builtin
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+	$(Q)$(AWK) '!x[$$0]++' $(vmlinux-dirs:%=%/modules.order) > $(objtree)/modules.order
+else
 	$(Q)$(AWK) '!x[$$0]++' $(vmlinux-dirs:%=$(objtree)/%/modules.order) > $(objtree)/modules.order
+endif # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 	@$(kecho) '  Building modules, stage 2.';
 	$(Q)$(MAKE) -f $(srctree)/scripts/Makefile.modpost
 
@@ -1548,6 +1587,10 @@ else # KBUILD_EXTMOD
 # We are always building modules
 KBUILD_MODULES := 1
 
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+include $(srctree)/bcmkernel/Makefile.brcm_pre
+endif #BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+
 PHONY += $(objtree)/Module.symvers
 $(objtree)/Module.symvers:
 	@test -e $(objtree)/Module.symvers || ( \
@@ -1766,6 +1809,8 @@ ifneq ($(cmd_files),)
   $(cmd_files): ;	# Do not try to update included dependency files
   include $(cmd_files)
 endif
+
+-include $(srctree)/avm/make/generated/linux.make
 
 endif	# skip-makefile
 

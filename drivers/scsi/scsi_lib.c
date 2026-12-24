@@ -817,8 +817,13 @@ static void scsi_io_completion_action(struct scsi_cmnd *cmd, int result)
 				/* Detected disc change.  Set a bit
 				 * and quietly refuse further access.
 				 */
-				cmd->device->changed = 1;
-				action = ACTION_FAIL;
+				if (IS_ENABLED(CONFIG_AVM_USB_SUSPEND)) {
+					action = ACTION_DELAYED_RETRY;
+					pr_info("%s(): unit attention - retry\n", __func__);
+				} else {
+					cmd->device->changed = 1;
+					action = ACTION_FAIL;
+				}
 			} else {
 				/* Must have been a power glitch, or a
 				 * bus reset.  Could not have been a

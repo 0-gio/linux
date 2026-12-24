@@ -18,6 +18,10 @@ struct tcf_vlan_params {
 	u16               tcfv_push_vid;
 	__be16            tcfv_push_proto;
 	u8                tcfv_push_prio;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	bool              tcfv_push_prio_exists;
+	bool              tcfv_vlan_id_exists;
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	struct rcu_head   rcu;
 };
 

@@ -112,7 +112,6 @@ static int smp_spin_table_cpu_prepare(unsigned int cpu)
 
 	return 0;
 }
-
 static int smp_spin_table_cpu_boot(unsigned int cpu)
 {
 	/*

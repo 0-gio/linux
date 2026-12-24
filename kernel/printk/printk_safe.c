@@ -25,6 +25,9 @@
 
 #include "internal.h"
 
+#if defined(CONFIG_AVM_FASTIRQ)
+#include <asm/avm_enh/avm_fiq_os.h>
+#endif
 /*
  * printk() could not take logbuf_lock in NMI context. Instead,
  * it uses an alternative implementation that temporary stores
@@ -392,6 +395,11 @@ __printf(1, 0) int vprintk_func(const char *fmt, va_list args)
 		defer_console_output();
 		return len;
 	}
+
+#if defined(CONFIG_AVM_FASTIRQ)
+	if (firq_is_avm_rte())
+		return vprintk_nmi(fmt, args);
+#endif
 
 	/* Use extra buffer in NMI when logbuf_lock is taken or in safe mode. */
 	if (this_cpu_read(printk_context) & PRINTK_NMI_CONTEXT_MASK)
