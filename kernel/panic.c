@@ -17,9 +17,14 @@
 #include <linux/sysrq.h>
 #include <linux/interrupt.h>
 
+#if defined(CONFIG_NO_PRINTK) && defined(printk)
+#undef printk
+#define printk __printk
+#endif /*--- #if defined(CONFIG_NO_PRINTK) && defined(printk) ---*/
+
 asmlinkage void sys_sync(void);	/* it's really int */
 
-int panic_timeout;
+int panic_timeout = 5;
 
 struct notifier_block *panic_notifier_list;
 

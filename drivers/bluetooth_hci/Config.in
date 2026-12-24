@@ -1,0 +1,8 @@
+#
+# bluetooth hci device configuration
+#
+
+mainmenu_option next_comment
+comment 'Bluetooth subsystem'
+dep_tristate 'Bluetooth HCI Char Device Support' CONFIG_AVM_BLUETOOTH_HCI
+endmenu

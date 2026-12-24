@@ -441,6 +441,7 @@ void scan_scsis(struct Scsi_Host *shpnt,
 		}		/* for channel ends */
 	}			/* if/else hardcoded */
 
+
       leave:
 
 	{			/* Unchain SRpnt from host_queue */

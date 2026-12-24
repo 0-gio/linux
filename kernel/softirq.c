@@ -17,6 +17,8 @@
 #include <linux/init.h>
 #include <linux/tqueue.h>
 
+#include <linux/trace.h>
+
 /*
    - No shared variables, all the data are CPU local.
    - If a softirq needs serialization, let it serialize itself
@@ -44,6 +46,18 @@ irq_cpustat_t irq_stat[NR_CPUS];
 
 static struct softirq_action softirq_vec[32] __cacheline_aligned;
 
+#ifdef CONFIG_PREEMPT_TIMES
+extern void latency_cause(int,int);
+#else
+#define latency_cause(a, b)
+#endif
+
+void trigger_softirq(void)
+{
+    if(softirq_pending(smp_processor_id())) 
+	do_softirq();
+}
+        
 /*
  * we cannot loop indefinitely here to avoid userspace starvation,
  * but we also don't want to introduce a worst case 1/HZ latency
@@ -54,8 +68,16 @@ static inline void wakeup_softirqd(unsigned cpu)
 {
 	struct task_struct * tsk = ksoftirqd_task(cpu);
 
-	if (tsk && tsk->state != TASK_RUNNING)
+	if (tsk && tsk->state != TASK_RUNNING) {
 		wake_up_process(tsk);
+#if defined(CONFIG_LOG_SYSTEM_TIMES)
+        {
+        void update_one_process(struct task_struct *p, unsigned long user, unsigned long system, int cpu);
+        tsk->real_times_update_only = 1;
+	    update_one_process(tsk, 0, 1, cpu);
+        }
+#endif /*--- #if defined(CONFIG_LOG_SYSTEM_TIMES) ---*/
+    }
 }
 
 asmlinkage void do_softirq()
@@ -67,6 +89,7 @@ asmlinkage void do_softirq()
 
 	if (in_interrupt())
 		return;
+	preempt_lock_start(-99);
 
 	local_irq_save(flags);
 
@@ -84,10 +107,15 @@ restart:
 		local_irq_enable();
 
 		h = softirq_vec;
+ 
+		latency_cause(-100, pending);
+
 
 		do {
-			if (pending & 1)
+			if (pending & 1) {
+		                TRACE_SOFT_IRQ(TRACE_EV_SOFT_IRQ_SOFT_IRQ, (h - softirq_vec));
 				h->action(h);
+			}
 			h++;
 			pending >>= 1;
 		} while (pending);
@@ -95,7 +123,8 @@ restart:
 		local_irq_disable();
 
 		pending = softirq_pending(cpu);
-		if (pending & mask) {
+
+		if (pending & (mask | ALWAYS_SOFTIRQ)) {
 			mask &= ~pending;
 			goto restart;
 		}
@@ -106,6 +135,14 @@ restart:
 	}
 
 	local_irq_restore(flags);
+#ifdef CONFIG_ILATENCY
+	/*
+	 * If you have entry.S whacked up to call intr_ret_from_exception
+	 * you can remove this call, unfortunately, MIPs and ARM don't
+	 * have a simple way to do this for now so we catch them all here . . 
+	 */
+	intr_ret_from_exception();
+#endif 
 }
 
 /*
@@ -192,6 +229,9 @@ static void tasklet_action(struct softirq_action *a)
 			if (!atomic_read(&t->count)) {
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED, &t->state))
 					BUG();
+
+				TRACE_SOFT_IRQ(TRACE_EV_SOFT_IRQ_TASKLET_ACTION, (unsigned long) (t->func));
+
 				t->func(t->data);
 				tasklet_unlock(t);
 				continue;
@@ -226,6 +266,9 @@ static void tasklet_hi_action(struct softirq_action *a)
 			if (!atomic_read(&t->count)) {
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED, &t->state))
 					BUG();
+
+				TRACE_SOFT_IRQ(TRACE_EV_SOFT_IRQ_TASKLET_HI_ACTION, (unsigned long) (t->func));
+
 				t->func(t->data);
 				tasklet_unlock(t);
 				continue;
@@ -241,9 +284,9 @@ static void tasklet_hi_action(struct softirq_action *a)
 	}
 }
 
-
-void tasklet_init(struct tasklet_struct *t,
-		  void (*func)(unsigned long), unsigned long data)
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void tasklet_init(struct tasklet_struct *t, void (*func)(unsigned long), unsigned long data)
 {
 	t->next = NULL;
 	t->state = 0;
@@ -296,8 +339,10 @@ static void bh_action(unsigned long nr)
 	if (!hardirq_trylock(cpu))
 		goto resched_unlock;
 
-	if (bh_base[nr])
+	if (bh_base[nr]){
+	        TRACE_SOFT_IRQ(TRACE_EV_SOFT_IRQ_BOTTOM_HALF, (nr));
 		bh_base[nr]();
+	}
 
 	hardirq_endlock(cpu);
 	spin_unlock(&global_bh_lock);
@@ -330,6 +375,7 @@ void __init softirq_init()
 
 	open_softirq(TASKLET_SOFTIRQ, tasklet_action, NULL);
 	open_softirq(HI_SOFTIRQ, tasklet_hi_action, NULL);
+        open_softirq(RUN_TIMER_LIST,timer_softirq, NULL);
 }
 
 void __run_task_queue(task_queue *list)

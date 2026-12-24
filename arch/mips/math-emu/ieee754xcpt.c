@@ -29,6 +29,7 @@
  *  Copyright (C) 2000 MIPS Technologies, Inc.  All rights reserved.
  *************************************************************************/
 
+#include "linux/kernel.h"
 #include "ieee754.h"
 
 /*

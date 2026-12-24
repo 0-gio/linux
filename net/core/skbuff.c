@@ -4,7 +4,7 @@
  *	Authors:	Alan Cox <iiitac@pyr.swan.ac.uk>
  *			Florian La Roche <rzsfl@rz.uni-sb.de>
  *
- *	Version:	$Id: skbuff.c,v 1.90 2001/11/07 05:56:19 davem Exp $
+ *	Version:	$Id: skbuff.c,v 1.3 2002/06/10 15:03:25 jharrell Exp $
  *
  *	Fixes:	
  *		Alan Cox	:	Fixed the worst of the load balancer bugs.
@@ -60,10 +60,12 @@
 
 #include <asm/uaccess.h>
 #include <asm/system.h>
+#include <asm/atomic.h>
 
 int sysctl_hot_list_len = 128;
 
 static kmem_cache_t *skbuff_head_cache;
+static atomic_t global_skb_id;
 
 static union {
 	struct sk_buff_head	list;
@@ -111,33 +113,38 @@ void skb_under_panic(struct sk_buff *skb, int sz, void *here)
 
 static __inline__ struct sk_buff *skb_head_from_pool(void)
 {
-	struct sk_buff_head *list = &skb_head_pool[smp_processor_id()].list;
+	struct sk_buff_head *list;
+        struct sk_buff *skb = NULL;
+        unsigned long flags;
+
+        local_irq_save(flags);
+
+        list = &skb_head_pool[smp_processor_id()].list;
 
 	if (skb_queue_len(list)) {
-		struct sk_buff *skb;
-		unsigned long flags;
 
-		local_irq_save(flags);
 		skb = __skb_dequeue(list);
-		local_irq_restore(flags);
-		return skb;
 	}
-	return NULL;
+        local_irq_restore(flags);
+        return skb;
 }
 
 static __inline__ void skb_head_to_pool(struct sk_buff *skb)
 {
-	struct sk_buff_head *list = &skb_head_pool[smp_processor_id()].list;
+	struct sk_buff_head *list;
+        unsigned long flags;
+
+        local_irq_save(flags);
+        list = &skb_head_pool[smp_processor_id()].list;
 
 	if (skb_queue_len(list) < sysctl_hot_list_len) {
-		unsigned long flags;
 
-		local_irq_save(flags);
 		__skb_queue_head(list, skb);
 		local_irq_restore(flags);
 
 		return;
 	}
+        local_irq_restore(flags);
 	kmem_cache_free(skbuff_head_cache, skb);
 }
 
@@ -192,6 +199,9 @@ struct sk_buff *alloc_skb(unsigned int size,int gfp_mask)
 
 	/* XXX: does not include slab overhead */ 
 	skb->truesize = size + sizeof(struct sk_buff);
+
+    skb->uniq_id = atomic_inc_return(&global_skb_id);
+    skb->destructor_info = NULL;
 
 	/* Load the data pointers. */
 	skb->head = data;
@@ -317,10 +327,14 @@ void __kfree_skb(struct sk_buff *skb)
 
 	dst_release(skb->dst);
 	if(skb->destructor) {
+#if defined(CONFIG_MIPS_AVALANCHE_SOC)
+          /* nothing */
+#else 
 		if (in_irq()) {
 			printk(KERN_WARNING "Warning: kfree_skb on hard IRQ %p\n",
 				NET_CALLER(skb));
 		}
+#endif /* CONFIG_MIPS_AVALANCHE_SOC */
 		skb->destructor(skb);
 	}
 #ifdef CONFIG_NETFILTER
@@ -375,6 +389,8 @@ struct sk_buff *skb_clone(struct sk_buff *skb, int gfp_mask)
 	C(pkt_type);
 	C(ip_summed);
 	C(priority);
+	C(destructor_info);
+    C(uniq_id);
 	atomic_set(&n->users, 1);
 	C(protocol);
 	C(security);

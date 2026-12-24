@@ -84,7 +84,7 @@ static void scsi_dump_status(int level);
 #endif
 
 /*
-   static const char RCSid[] = "$Header: /vger/u4/cvs/linux/drivers/scsi/scsi.c,v 1.38 1997/01/19 23:07:18 davem Exp $";
+   static const char RCSid[] = "$Header: /cvs/work/hardhat2_1_ar7/linux-2.4.17_mvl21/drivers/scsi/scsi.c,v 1.1.1.1 2003/06/23 22:18:33 jharrell Exp $";
  */
 
 /*
@@ -1233,6 +1233,11 @@ void scsi_bottom_half_handler(void)
 		for (; SCpnt; SCpnt = SCnext) {
 			SCnext = SCpnt->bh_next;
 
+			if (SCpnt->host->new_stuff) {
+				/* <<<< Magic delay. Don't ask.  =OS= 20060110 */
+				mdelay(50);
+			}
+			
 			switch (scsi_decide_disposition(SCpnt)) {
 			case SUCCESS:
 				/*
@@ -1983,6 +1988,7 @@ static int scsi_register_host(Scsi_Host_Template * tpnt)
 							out_of_space = 1;
 					}
 				}
+
 		}
 
 		/*
@@ -1998,6 +2004,7 @@ static int scsi_register_host(Scsi_Host_Template * tpnt)
 				(*sdtpnt->finish) ();
 			}
 		}
+
 	}
 #if defined(USE_STATIC_SCSI_MEMORY)
 	printk("SCSI memory: total %ldKb, used %ldKb, free %ldKb.\n",

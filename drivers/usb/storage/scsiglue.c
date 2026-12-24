@@ -1,7 +1,7 @@
 /* Driver for USB Mass Storage compliant devices
  * SCSI layer glue code
  *
- * $Id: scsiglue.c,v 1.24 2001/11/11 03:33:58 mdharm Exp $
+ * $Id: scsiglue.c,v 1.1.1.1 2003/06/23 22:18:36 jharrell Exp $
  *
  * Current development and maintenance by:
  *   (c) 1999, 2000 Matthew Dharm (mdharm-usb@one-eyed-alien.net)
@@ -76,6 +76,8 @@ static int detect(struct SHT *sht)
 	struct us_data *us;
 	char local_name[32];
 
+	printk (KERN_INFO "<<<< DETECT >>>>\n");
+
 	/* This is not nice at all, but how else are we to get the
 	 * data here? */
 	us = (struct us_data *)sht->proc_dir;
@@ -95,6 +97,10 @@ static int detect(struct SHT *sht)
 	if (us->host) {
 		us->host->hostdata[0] = (unsigned long)us;
 		us->host_no = us->host->host_no;
+
+		printk (KERN_INFO "<<<< TAGGED >>>>\n");
+		us->host->new_stuff = 1;
+		
 		return 1;
 	}
 
@@ -347,6 +353,19 @@ static int proc_info (char *buffer, char **start, off_t offset, int length,
 	/* show the GUID of the device */
 	SPRINTF("         GUID: " GUID_FORMAT "\n", GUID_ARGS(us->guid));
 	SPRINTF("     Attached: %s\n", us->pusb_dev ? "Yes" : "No");
+
+	/* 
+	 * Help the hotplug machinery to work properly... =OS= 20050422 
+	 */
+	if (us->pusb_dev != NULL) {
+		SPRINTF(
+			"         Path: %03d/%03d\n", 
+			us->pusb_dev->bus->busnum, 
+			us->pusb_dev->devnum
+		);
+	} else {
+		SPRINTF("         Path: -\n");
+	}
 
 	/*
 	 * Calculate start of next buffer, and return value.

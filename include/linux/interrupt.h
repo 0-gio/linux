@@ -55,11 +55,20 @@ enum {
 
 enum
 {
-	HI_SOFTIRQ=0,
+        RUN_TIMER_LIST=0,
+        HI_SOFTIRQ,
 	NET_TX_SOFTIRQ,
 	NET_RX_SOFTIRQ,
 	TASKLET_SOFTIRQ
+       
 };
+
+/*
+ * The ALWAYS_SOFTIRQ tasks will always be called repeatedly (until the pending
+ * bit stays cleared) each time do_softirq is called.
+ */
+#define ALWAYS_SOFTIRQ (1 << RUN_TIMER_LIST)
+
 
 /* softirq mask and active fields moved to irq_cpustat_t in
  * asm/hardirq.h to get better cache usage.  KAO
@@ -70,6 +79,8 @@ struct softirq_action
 	void	(*action)(struct softirq_action *);
 	void	*data;
 };
+
+extern void timer_softirq(struct softirq_action* a);
 
 asmlinkage void do_softirq(void);
 extern void open_softirq(int nr, void (*action)(struct softirq_action*), void *data);
@@ -152,6 +163,14 @@ static inline void tasklet_unlock_wait(struct tasklet_struct *t)
 #define tasklet_unlock(t) do { } while (0)
 #endif
 
+#if 0
+static inline void trigger_softirq(void)
+{
+        if(softirq_pending(smp_processor_id())) 
+            do_softirq();         
+}
+#endif
+
 extern void FASTCALL(__tasklet_schedule(struct tasklet_struct *t));
 
 static inline void tasklet_schedule(struct tasklet_struct *t)
@@ -186,6 +205,13 @@ static inline void tasklet_enable(struct tasklet_struct *t)
 {
 	smp_mb__before_atomic_dec();
 	atomic_dec(&t->count);
+}
+
+/* Enable, even if tasklet was enabled already */
+static inline void tasklet_force_enable(struct tasklet_struct *t)
+{
+	smp_mb__before_atomic_dec();
+	atomic_set(&t->count, 0);
 }
 
 static inline void tasklet_hi_enable(struct tasklet_struct *t)

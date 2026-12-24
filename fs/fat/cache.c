@@ -14,6 +14,7 @@
 #include <linux/string.h>
 #include <linux/stat.h>
 #include <linux/fat_cvf.h>
+#include <linux/sched.h>
 
 #if 0
 #  define PRINTK(x) printk x
@@ -55,7 +56,13 @@ int default_fat_access(struct super_block *sb,int nr,int new_value)
 	}
 	b = MSDOS_SB(sb)->fat_start + (first >> sb->s_blocksize_bits);
 	if (!(bh = fat_bread(sb, b))) {
-		printk("bread in fat_access failed\n");
+		/*
+		 * =OS= 20050408:
+		 *
+		 * Limit the number of messages... watchdog is watching me!!!
+		 *                                                                      
+		 * printk("bread in fat_access failed\n");
+		 */
 		return 0;
 	}
 	if ((first >> sb->s_blocksize_bits) == (last >> sb->s_blocksize_bits)) {
@@ -63,7 +70,13 @@ int default_fat_access(struct super_block *sb,int nr,int new_value)
 	} else {
 		if (!(bh2 = fat_bread(sb, b+1))) {
 			fat_brelse(sb, bh);
-			printk("2nd bread in fat_access failed\n");
+			/*
+			 * =OS= 20050408:
+			 *
+			 * Limit the number of messages... watchdog is watching me!!!
+			 *                                                                      
+			 * printk("2nd bread in fat_access failed\n");
+			 */
 			return 0;
 		}
 	}

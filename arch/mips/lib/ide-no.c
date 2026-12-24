@@ -1,4 +1,4 @@
-/* $Id: ide-no.c,v 1.2 1998/06/30 00:21:54 ralf Exp $
+/* $Id: ide-no.c,v 1.1.1.1 2003/06/23 22:18:23 jharrell Exp $
  *
  * This file is subject to the terms and conditions of the GNU General Public
  * License.  See the file "COPYING" in the main directory of this archive
@@ -28,6 +28,7 @@ static ide_ioreg_t no_ide_default_io_base(int index)
 static void no_ide_init_hwif_ports (hw_regs_t *hw, ide_ioreg_t data_port,
                                     ide_ioreg_t ctrl_port, int *irq)
 {
+    DBG_IDE( "no_ide_init_hwif_ports: data_port: %X  ctrl_port: %X irq: %d", data_port, ctrl_port, irq  );
 }
 
 static int no_ide_request_irq(unsigned int irq,

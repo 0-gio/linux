@@ -18,6 +18,7 @@
  * Kernel command line creation using the prom monitor (YAMON) argc/argv.
  */
 #include <linux/config.h>
+#include <linux/module.h>
 #include <linux/init.h>
 #include <linux/string.h>
 
@@ -28,7 +29,7 @@ extern char **prom_argv;
 
 char arcs_cmdline[COMMAND_LINE_SIZE];
 
-char * __init prom_getcmdline(void)
+char * prom_getcmdline(void)
 {
 	return &(arcs_cmdline[0]);
 }
@@ -52,3 +53,5 @@ void  __init prom_init_cmdline(void)
 		--cp;
 	*cp = '\0';
 }
+
+EXPORT_SYMBOL( prom_getcmdline );

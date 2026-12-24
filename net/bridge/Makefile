@@ -8,9 +8,14 @@
 # Note 2! The CFLAGS definition is now in the main makefile...
 
 O_TARGET	:= bridge.o
+
+
+export-objs = br.o br_fdb.o
+
 obj-y		:= br.o br_device.o br_fdb.o br_forward.o br_if.o br_input.o \
 			br_ioctl.o br_notify.o br_stp.o br_stp_bpdu.o \
-			br_stp_if.o br_stp_timer.o
+			br_stp_if.o br_stp_timer.o br_filter.o \
+			wb_main.o wb_config.o wb_device.o
 obj-m		:= $(O_TARGET)
 
 include $(TOPDIR)/Rules.make

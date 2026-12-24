@@ -1,0 +1,65 @@
+#####################################################################################
+#
+#   vim: noexpandtab
+#
+#####################################################################################
+
+
+avm-objs	:= avm_sammel.o
+
+
+######################################################################################
+ifneq ($(CONFIG_AVM_LED),n)
+avm-objs	+= avm_led_init.o \
+				   avm_led_file.o \
+				   avm_led_write.o \
+				   avm_led_event.o \
+				   \
+				   avm_led_mode.o \
+				   avm_led_if.o \
+				   \
+				   avm_led_old.o \
+				   avm_led_hardware_error.o 
+
+ifeq ($(CONFIG_AVM_LED_OUTPUT_GPIO),y)
+avm-objs     += \
+				   avm_led_gpio_bit_driver.o \
+				   avm_led_gpio_mask_driver.o 
+
+ifneq ($(CONFIG_AVM_LED_BIER_HOLEN),n)
+avm-objs     += avm_led_gpio_bier_holen_driver.o 
+endif
+endif
+
+ifeq ($(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER),y)
+avm-objs     += \
+				   avm_led_shift_register_bit_driver.o \
+				   avm_led_shift_register_mask_driver.o 
+endif
+ifneq ($(CONFIG_MIPS_OHIO_SIMPLE_PROFILING),0)
+avm-objs     += \
+				   avm_led_profile.o 
+endif
+endif
+
+######################################################################################
+ifneq ($(CONFIG_AVM_EVENT),n)
+    avm-objs     += avm_event_main.o \
+                    avm_event_file.o \
+                    avm_event_alloc.o
+ifeq ($(CONFIG_AVM_PUSH_BUTTON),y)
+    avm-objs     += avm_event_push_button.o
+endif
+endif
+
+######################################################################################
+ifneq ($(CONFIG_AR7WDT),n)
+    avm-objs	 += ar7wdt_main.o \
+                    ar7wdt_file.o \
+					ar7wdt_hw_26.o
+endif
+
+######################################################################################
+obj-$(CONFIG_AVM_SAMMEL) += avm.o 
+
+# EXTRA_CFLAGS	+= -g -ggdb -save-temps
