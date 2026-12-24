@@ -256,6 +256,12 @@ static void __show_regs(const struct pt_regs *regs)
 #endif
 	printk("Hi    : %0*lx\n", field, regs->hi);
 	printk("Lo    : %0*lx\n", field, regs->lo);
+#if defined(__mips_dsp)
+	printk("ac1Hi: %0*lx ac1Lo: %0*lx\n", field, regs->ac1hi, field, regs->ac1lo);
+	printk("ac2Hi: %0*lx ac2Lo: %0*lx\n", field, regs->ac2hi, field, regs->ac2lo);
+	printk("ac3Hi: %0*lx ac3Lo: %0*lx\n", field, regs->ac3hi, field, regs->ac3lo);
+	printk("dspcontrol: %0*lx\n", field, regs->dspctrl);
+#endif/*--- #if defined(__mips_dsp) ---*/
 
 	/*
 	 * Saved cp0 registers
@@ -395,7 +401,15 @@ static const struct exception_table_entry *search_dbe_tables(unsigned long addr)
 {
 	const struct exception_table_entry *e;
 
-	e = search_extable(__start___dbe_table, __stop___dbe_table - 1, addr);
+
+    e = search_extable(__start___dbe_table, __stop___dbe_table - 1, addr - 8UL);
+    if(e) {
+        /*--- printk(KERN_ERR "[%s] addr=0x%lx addr-0x%lx=0x%lx e=0x%p, nextinsn 0x%lx\n", ---*/ 
+                /*--- __FUNCTION__, addr, 8UL, addr - 8UL, e, e->nextinsn); ---*/
+        return e;
+    }
+	/*--- e = search_extable(__start___dbe_table, __stop___dbe_table - 1, addr); ---*/
+
 	if (!e)
 		e = search_module_dbetables(addr);
 	return e;
@@ -643,6 +657,10 @@ asmlinkage void do_fpe(struct pt_regs *regs, unsigned long fcr31)
 		return;
 	die_if_kernel("FP exception in kernel code", regs);
 
+#ifdef CONFIG_ATH_2X8
+		printk("ATH-2X8: %s(%d): FP Error\n", __func__, __LINE__);
+		info.si_code = FPE_FLTINV;
+#else
 	if (fcr31 & FPU_CSR_UNI_X) {
 		int sig;
 
@@ -688,6 +706,7 @@ asmlinkage void do_fpe(struct pt_regs *regs, unsigned long fcr31)
 		info.si_code = FPE_FLTRES;
 	else
 		info.si_code = __SI_FAULT;
+#endif
 	info.si_signo = SIGFPE;
 	info.si_errno = 0;
 	info.si_addr = (void __user *) regs->cp0_epc;
@@ -736,8 +755,12 @@ static void do_trap_or_bp(struct pt_regs *regs, unsigned int code,
 		 * Terminate if exception was recognized as a delay slot return
 		 * otherwise handle as normal.
 		 */
+#ifdef CONFIG_ATH_2X8
+		printk("ATH-2X8: %s(%d): FP Error\n", __func__, __LINE__);
+#else
 		if (do_dsemulret(regs))
 			return;
+#endif
 
 		die_if_kernel("Math emu break/trap", regs);
 		force_sig(SIGTRAP, current);
@@ -828,6 +851,7 @@ asmlinkage void do_ri(struct pt_regs *regs)
 	}
 }
 
+#if !defined(CONFIG_ATH_2X8)
 /*
  * MIPS MT processors may have fewer FPU contexts than CPU threads. If we've
  * emulated more than some threshold number of instructions, force migration to
@@ -856,6 +880,7 @@ static void mt_ase_fp_affinity(void)
 	}
 #endif /* CONFIG_MIPS_MT_FPAFF */
 }
+#endif
 
 asmlinkage void do_cpu(struct pt_regs *regs)
 {
@@ -900,6 +925,10 @@ asmlinkage void do_cpu(struct pt_regs *regs)
 		return;
 
 	case 1:
+#ifdef CONFIG_ATH_2X8
+		printk("ATH-2X8: %s(%d): FP Error\n", __func__, __LINE__);
+		force_sig(SIGFPE, current);
+#else
 		if (used_math())	/* Using the FPU again.  */
 			own_fpu(1);
 		else {			/* First time FPU user.  */
@@ -916,6 +945,7 @@ asmlinkage void do_cpu(struct pt_regs *regs)
 			else
 				mt_ase_fp_affinity();
 		}
+#endif
 
 		return;
 
@@ -1230,14 +1260,51 @@ void ejtag_exception_handler(struct pt_regs *regs)
 /*
  * NMI exception handler.
  */
+#include <asm/current.h>
+#include <linux/sched.h>
+/*--- extern void ar7wdt_hw_deinit(void); ---*/
 NORET_TYPE void ATTRIB_NORET nmi_exception_handler(struct pt_regs *regs)
 {
+    struct task_struct *curr __attribute__ ((unused));
+    int status __attribute__ ((unused));
+
 	bust_spinlocks(1);
-	printk("NMI taken!!!!\n");
+	printk("HardwareWatchDog - NMI taken!!!!\n");
+
+#if defined(CONFIG_VR9) 
+    *(volatile unsigned int *)(0xbf101000 + 0xF0) = (1<<31);
+#endif /*--- #if defined(CONFIG_VR9) ---*/ 
+#if defined(CONFIG_VR9) || defined(CONFIG_MACH_ATHEROS)
+    /*--- ar7wdt_hw_deinit(); ---*/
+    regs->cp0_epc = read_c0_errorepc();
+
+    status = read_c0_status();
+    status &= ~(1 << 0);  /* disable all interrupts */
+    status &= ~(1 << 19); /* reset NMI status */
+    status &= ~(1 << 22); /* bootstap bit BEV zurücksetzen */
+    write_c0_status(status);
+
+    curr = get_current();
+    if (curr) {
+	    printk("<current pid %d name %s>\n", curr->pid, curr->comm);
+    } else {
+        printk("<no current found>\n");
+    }
+
+	show_stacktrace(curr, regs);
+
+    restore_printk();
+    panic("HardwareWatchDog");
+#endif /*--- #if defined(CONFIG_VR9) || defined(CONFIG_MACH_ATHEROS) ---*/
+
 	die("NMI", regs);
 }
 
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#define VECTORSPACING 0x200     /* for EI/VI mode */
+#else
 #define VECTORSPACING 0x100	/* for EI/VI mode */
+#endif
 
 unsigned long ebase;
 unsigned long exception_handlers[32];
@@ -1248,17 +1315,29 @@ unsigned long vi_handlers[64];
  * to interrupt handlers in the address range from
  * KSEG0 <= x < KSEG0 + 256mb on the Nevada.  Oh well ...
  */
-void *set_except_vector(int n, void *addr)
+void __init *set_except_vector(int n, void *addr)
 {
 	unsigned long handler = (unsigned long) addr;
 	unsigned long old_handler = exception_handlers[n];
+    extern char except_vec4_lui, except_vec4_ori, except_vec4;      /* genex.S */
 
 	exception_handlers[n] = handler;
+	if (n == 0 && cpu_has_divec) {
+		*(volatile u32 *)(&except_vec4_lui - &except_vec4 + ebase + 0x200) = 
+            (*(volatile u32 *)(&except_vec4_lui - &except_vec4 + ebase + 0x200) & 0xffff0000) | ((handler >> 16) & 0xffff);
+
+		*(volatile u32 *)(&except_vec4_ori - &except_vec4 + ebase + 0x200) = 
+            (*(volatile u32 *)(&except_vec4_ori - &except_vec4 + ebase + 0x200) & 0xffff0000) | (handler & 0xffff);
+		flush_icache_range(ebase + 0x200, ebase + 0x210);
+	}
+#if 0
 	if (n == 0 && cpu_has_divec) {
 		*(u32 *)(ebase + 0x200) = 0x08000000 |
 					  (0x03ffffff & (handler >> 2));
 		local_flush_icache_range(ebase + 0x200, ebase + 0x204);
+		printk("[%s] setup handler (%#x), %pF, op-code '%#x' \n", __FUNCTION__, handler, (void*)handler, *(u32 *)(ebase + 0x200));
 	}
+#endif
 	return (void *)old_handler;
 }
 
@@ -1376,8 +1455,10 @@ asmlinkage int (*restore_fp_context)(struct sigcontext __user *sc);
 extern asmlinkage int _save_fp_context(struct sigcontext __user *sc);
 extern asmlinkage int _restore_fp_context(struct sigcontext __user *sc);
 
+#if !defined(CONFIG_ATH_2x8)
 extern asmlinkage int fpu_emulator_save_context(struct sigcontext __user *sc);
 extern asmlinkage int fpu_emulator_restore_context(struct sigcontext __user *sc);
+#endif
 
 #ifdef CONFIG_SMP
 static int smp_save_fp_context(struct sigcontext __user *sc)
@@ -1393,6 +1474,11 @@ static int smp_restore_fp_context(struct sigcontext __user *sc)
 	       ? _restore_fp_context(sc)
 	       : fpu_emulator_restore_context(sc);
 }
+#endif
+
+#ifdef CONFIG_ATH_2X8
+int fpu_emulator_save_context(struct sigcontext __user *sc) { return 0; }
+int fpu_emulator_restore_context(struct sigcontext __user *sc) { return 0; }
 #endif
 
 static inline void signal_init(void)
@@ -1519,7 +1605,11 @@ void __cpuinit per_cpu_trap_init(void)
 		write_c0_status(sr);
 		/* Setting vector spacing enables EI/VI mode  */
 		change_c0_intctl(0x3e0, VECTORSPACING);
+	} else {
+		/*--- printk("[%s] ebase before writing %#x, new ebase %#x \n",__FUNCTION__, (unsigned int)read_c0_ebase() , (unsigned int)ebase); ---*/
+		write_c0_ebase(ebase);
 	}
+
 	if (cpu_has_divec) {
 		if (cpu_has_mipsmt) {
 			unsigned int vpflags = dvpe();
@@ -1629,6 +1719,22 @@ void __init trap_init(void)
 		return;	/* Already done */
 #endif
 
+#if 0
+	printk("[%s] rollback = %d \n", __FUNCTION__, rollback);
+	if (cpu_has_veic ) printk("[%s] cpu_has_veic \n", __FUNCTION__);
+	if (cpu_has_vint) printk("[%s] cpu_has_vint\n", __FUNCTION__);
+	if (cpu_has_ejtag ) printk("[%s] cpu_has_ejtag \n", __FUNCTION__);
+	if (cpu_has_watch) printk("[%s] cpu_has_watch\n", __FUNCTION__);
+	if (cpu_has_divec) printk("[%s] cpu_has_divec\n", __FUNCTION__);
+	if (cpu_has_vtag_icache ) printk("[%s] cpu_has_vtag_icache \n", __FUNCTION__);
+	if (cpu_has_fpu ) printk("[%s] cpu_has_fpu \n", __FUNCTION__);
+	if (cpu_has_nofpuex) printk("[%s] cpu_has_nofpuex\n", __FUNCTION__);
+	if (cpu_has_mcheck) printk("[%s] cpu_has_mcheck\n", __FUNCTION__);
+	if (cpu_has_mipsmt) printk("[%s] cpu_has_mipsmt\n", __FUNCTION__);
+	if (cpu_has_vce) printk("[%s] cpu_has_vce\n", __FUNCTION__);
+	if (cpu_has_4kex) printk("[%s] cpu_has_4kex\n", __FUNCTION__);
+#endif
+
 	if (cpu_has_veic || cpu_has_vint) {
 		unsigned long size = 0x200 + VECTORSPACING*64;
 		ebase = (unsigned long)
@@ -1676,7 +1782,10 @@ void __init trap_init(void)
 			set_vi_handler(i, NULL);
 	}
 	else if (cpu_has_divec)
-		set_handler(0x200, &except_vec4, 0x8);
+		set_handler(0x200, &except_vec4, 0x10);
+        /* hbl: Vorgeschlagene Lantiq-Aenderung
+         * set_handler(0x200, &except_vec4, 0x8);
+         */
 
 	/*
 	 * Some CPUs can enable/disable for cache parity detection, but does
