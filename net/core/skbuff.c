@@ -36,6 +36,13 @@
  *	The functions in this file will not compile correctly with gcc 2.4.x
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2011, 2018, 2020.
+ * Changed/modified portions - Copyright (c) 2011-2020 Intel Corporation
+ * 1. TI Meta Data Extensions.
+ * 2. TI Layer 2 Selective Forwarder
+ */
+
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/module.h>
@@ -78,10 +85,30 @@
 #include <linux/capability.h>
 #include <linux/user_namespace.h>
 
-struct kmem_cache *skbuff_head_cache __read_mostly;
-static struct kmem_cache *skbuff_fclone_cache __read_mostly;
+#ifdef CONFIG_TI_DOCSIS_INPUT_DEV
+#define DBRIDGE_IFINDEX_CHK(__ifindex, format, args...) \
+{ \
+    if (((__ifindex) < 0) || ((__ifindex) >= TI_MAX_DEVICE_INDEX)) \
+    { \
+        printk("\n===>>> %s - %d: Currupt " #__ifindex " - %d\n" format, __func__, __LINE__, __ifindex, ##args); \
+        BUG(); \
+    } \
+}
+#endif
+
+int skb_init_intel(struct sk_buff *skb);
+
+		struct kmem_cache *skbuff_head_cache	__read_mostly;
+static	struct kmem_cache *skbuff_fclone_cache	__read_mostly;
 int sysctl_max_skb_frags __read_mostly = MAX_SKB_FRAGS;
 EXPORT_SYMBOL(sysctl_max_skb_frags);
+#if PUMA7_OR_NEWER_SOC_TYPE && CONFIG_TI_PACKET_PROCESSOR
+        struct kmem_cache *skbuff_intel_cookie_cache    __read_mostly;
+#endif
+
+#if defined(CONFIG_PPA_PUMA7) && !defined(CONFIG_ARM_AVALANCHE_SOC)
+static struct skb_buf_manager_cb bm_cb;
+#endif
 
 /**
  *	skb_panic - private function for out-of-line support
@@ -158,6 +185,8 @@ out:
  *
  */
 
+// TBD
+
 struct sk_buff *__alloc_skb_head(gfp_t gfp_mask, int node)
 {
 	struct sk_buff *skb;
@@ -174,6 +203,13 @@ struct sk_buff *__alloc_skb_head(gfp_t gfp_mask, int node)
 	 * the tail pointer in struct sk_buff!
 	 */
 	memset(skb, 0, offsetof(struct sk_buff, tail));
+
+    if(skb_init_intel(skb))
+    {
+        kmem_cache_free(skbuff_head_cache, skb);
+        return NULL;
+    }
+
 	skb->head = NULL;
 	skb->truesize = sizeof(struct sk_buff);
 	atomic_set(&skb->users, 1);
@@ -181,6 +217,102 @@ struct sk_buff *__alloc_skb_head(gfp_t gfp_mask, int node)
 	skb->mac_header = (typeof(skb->mac_header))~0U;
 out:
 	return skb;
+}
+
+#if PUMA7_OR_NEWER_SOC_TYPE
+void __init intel_cache_init(void)
+{
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+
+    skbuff_intel_cookie_cache = kmem_cache_create("skbuff_intel_cookie_cache",
+                                             sizeof(SKB_INTEL_COOKIE),
+                                             0,
+                                             SLAB_HWCACHE_ALIGN | SLAB_PANIC,
+                                             NULL);
+#endif
+}
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+void* __alloc_skb_intel_cookie(void)
+{
+    SKB_INTEL_COOKIE *  cookie_ptr;
+
+    /* Get the HEAD */
+#ifdef CONFIG_AVM_WORKAROUND_DATAPIPE_PROBLEM
+    cookie_ptr = kmem_cache_alloc_node(skbuff_intel_cookie_cache, GFP_ATOMIC|__GFP_ZERO, NUMA_NO_NODE);
+#else
+    cookie_ptr = kmem_cache_alloc_node(skbuff_intel_cookie_cache, GFP_ATOMIC, NUMA_NO_NODE);
+#endif
+    if (!cookie_ptr)
+        return cookie_ptr;
+
+    prefetchw(cookie_ptr);
+    return (void *) cookie_ptr;
+}
+EXPORT_SYMBOL(__alloc_skb_intel_cookie);
+
+void kfree_skb_intel_cookie(struct sk_buff *skb)
+{
+	void *cookie = SKB_GET_COOKIE_P(skb);
+
+	kmem_cache_free(skbuff_intel_cookie_cache, cookie);
+	SKB_GET_COOKIE_P(skb) = NULL;
+}
+EXPORT_SYMBOL(kfree_skb_intel_cookie);
+
+#endif
+#endif
+
+/**
+ *  skb_init_intel  -   initialize TI/Intel extensions of sk_buff
+ *  @skb: pointer sk_buff structure
+ *
+ *  Initializes TI/Intel sk_buff data members. Usually used on just
+ *  allocated buffers. currently from __alloc_skb and build_skb
+ */
+int skb_init_intel(struct sk_buff *skb)
+{
+#if PUMA7_OR_NEWER_SOC_TYPE && CONFIG_TI_PACKET_PROCESSOR
+    SKB_GET_COOKIE_P(skb) = __alloc_skb_intel_cookie();
+    if (!SKB_GET_COOKIE_P(skb))
+    {
+        return -1;
+    }
+#endif
+
+#ifdef CONFIG_TI_META_DATA
+    skb->ti_meta_info = 0;
+    skb->ti_meta_info2= 0;
+    skb->ti_ds_traffic_prio = 0;
+#endif /* CONFIG_TI_META_DATA */
+
+#ifdef CONFIG_INTEL_NF_GWMETA_SUPPORT
+    skb->ti_gw_meta= 0;
+#endif /* INTEL_NF_GWMETA_SUPPORT */
+
+#ifdef CONFIG_TI_DOCSIS_INPUT_DEV
+    skb->ti_docsis_input_dev = NULL;
+#endif /* CONFIG_TI_DOCSIS_INPUT_DEV */
+
+#ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
+    skb->docsis_icmp_iif = 0;
+#endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
+
+
+#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
+    skb->ti_selective_fwd_dev_info = 0;
+#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
+
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    memset((void *)SKB_GET_COOKIE_P(skb), 0, sizeof(SKB_INTEL_COOKIE));
+    SKB_GET_PP_INFO_P(skb)->egress_queue = TI_PPM_EGRESS_QUEUE_INVALID;
+#ifndef CONFIG_MACH_PUMA5
+    SKB_GET_PP_INFO_P(skb)->pp_session.session_handle = AVALANCHE_PP_INVALID_SESSION; /* Set invalid session */
+#endif
+#endif  /* CONFIG_TI_PACKET_PROCESSOR */
+
+    return 0;
 }
 
 /**
@@ -261,6 +393,11 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	atomic_set(&shinfo->dataref, 1);
 	kmemcheck_annotate_variable(shinfo->destructor_arg);
 
+    if(skb_init_intel(skb))
+    {
+        goto no_ppinfo;
+    }
+
 	if (flags & SKB_ALLOC_FCLONE) {
 		struct sk_buff_fclones *fclones;
 
@@ -270,11 +407,18 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 		skb->fclone = SKB_FCLONE_ORIG;
 		atomic_set(&fclones->fclone_ref, 1);
 
+        if(skb_init_intel(&fclones->skb2))
+        {
+            goto no_ppinfo;
+        }
+
 		fclones->skb2.fclone = SKB_FCLONE_CLONE;
 		fclones->skb2.pfmemalloc = pfmemalloc;
 	}
 out:
 	return skb;
+no_ppinfo:
+    kfree(data);
 nodata:
 	kmem_cache_free(cache, skb);
 	skb = NULL;
@@ -329,6 +473,12 @@ struct sk_buff *__build_skb(void *data, unsigned int frag_size)
 	atomic_set(&shinfo->dataref, 1);
 	kmemcheck_annotate_variable(shinfo->destructor_arg);
 
+    if(skb_init_intel(skb))
+    {
+        kmem_cache_free(skbuff_head_cache, skb);
+        return NULL;
+    }
+
 	return skb;
 }
 
@@ -356,6 +506,9 @@ struct napi_alloc_cache {
 	struct page_frag_cache page;
 	size_t skb_count;
 	void *skb_cache[NAPI_SKB_CACHE_SIZE];
+#if defined(PUMA7_OR_NEWER_SOC_TYPE) && defined(CONFIG_TI_PACKET_PROCESSOR)
+	void *skb_cookie[NAPI_SKB_CACHE_SIZE];
+#endif
 };
 
 static DEFINE_PER_CPU(struct page_frag_cache, netdev_alloc_cache);
@@ -586,7 +739,12 @@ static void skb_clone_fraglist(struct sk_buff *skb)
 static void skb_free_head(struct sk_buff *skb)
 {
 	unsigned char *head = skb->head;
-
+#if defined(CONFIG_PPA_PUMA7) && !defined(CONFIG_ARM_AVALANCHE_SOC)
+    if (bm_cb.is_bm_skb && bm_cb.is_bm_skb(skb)) {
+            bm_cb.bm_free_skb(skb);
+            return;
+    }
+#endif
 	if (skb->head_frag)
 		skb_free_frag(head);
 	else
@@ -633,7 +791,12 @@ static void kfree_skbmem(struct sk_buff *skb)
 
 	switch (skb->fclone) {
 	case SKB_FCLONE_UNAVAILABLE:
+        {
+        #if PUMA7_OR_NEWER_SOC_TYPE && CONFIG_TI_PACKET_PROCESSOR
+            kfree_skb_intel_cookie(skb);
+        #endif
 		kmem_cache_free(skbuff_head_cache, skb);
+        }
 		return;
 
 	case SKB_FCLONE_ORIG:
@@ -654,6 +817,10 @@ static void kfree_skbmem(struct sk_buff *skb)
 	if (!atomic_dec_and_test(&fclones->fclone_ref))
 		return;
 fastpath:
+#if PUMA7_OR_NEWER_SOC_TYPE && CONFIG_TI_PACKET_PROCESSOR
+	kfree_skb_intel_cookie(&fclones->skb1);
+	kfree_skb_intel_cookie(&fclones->skb2);
+#endif
 	kmem_cache_free(skbuff_fclone_cache, fclones);
 }
 
@@ -779,6 +946,10 @@ void __kfree_skb_flush(void)
 	if (nc->skb_count) {
 		kmem_cache_free_bulk(skbuff_head_cache, nc->skb_count,
 				     nc->skb_cache);
+#if defined(PUMA7_OR_NEWER_SOC_TYPE) && defined(CONFIG_TI_PACKET_PROCESSOR)
+		kmem_cache_free_bulk(skbuff_intel_cookie_cache, nc->skb_count,
+				     nc->skb_cookie);
+#endif
 		nc->skb_count = 0;
 	}
 }
@@ -791,6 +962,9 @@ static inline void _kfree_skb_defer(struct sk_buff *skb)
 	skb_release_all(skb);
 
 	/* record skb to CPU local list */
+#if defined(PUMA7_OR_NEWER_SOC_TYPE) && defined(CONFIG_TI_PACKET_PROCESSOR)
+	nc->skb_cookie[nc->skb_count] = SKB_GET_COOKIE_P(skb);
+#endif
 	nc->skb_cache[nc->skb_count++] = skb;
 
 #ifdef CONFIG_SLUB
@@ -802,6 +976,10 @@ static inline void _kfree_skb_defer(struct sk_buff *skb)
 	if (unlikely(nc->skb_count == NAPI_SKB_CACHE_SIZE)) {
 		kmem_cache_free_bulk(skbuff_head_cache, NAPI_SKB_CACHE_SIZE,
 				     nc->skb_cache);
+#if defined(PUMA7_OR_NEWER_SOC_TYPE) && defined(CONFIG_TI_PACKET_PROCESSOR)
+		kmem_cache_free_bulk(skbuff_intel_cookie_cache, NAPI_SKB_CACHE_SIZE,
+				     nc->skb_cookie);
+#endif
 		nc->skb_count = 0;
 	}
 }
@@ -930,6 +1108,32 @@ static struct sk_buff *__skb_clone(struct sk_buff *n, struct sk_buff *skb)
 	atomic_inc(&(skb_shinfo(skb)->dataref));
 	skb->cloned = 1;
 
+#ifdef CONFIG_TI_META_DATA
+    C(ti_meta_info);
+    C(ti_meta_info2);
+    C(ti_ds_traffic_prio);
+#endif /* CONFIG_TI_META_DATA */
+
+#ifdef CONFIG_TI_DOCSIS_INPUT_DEV
+    C(ti_docsis_input_dev);
+    if (n->ti_docsis_input_dev)
+    {
+        DBRIDGE_IFINDEX_CHK(n->ti_docsis_input_dev->ifindex, "dev %p, devname %s, ti_docsis_input_dev %p, ti_docsis_input_dev->name %s", n->dev, n->dev ? n->dev->name : NULL, n->ti_docsis_input_dev, n->ti_docsis_input_dev->name);
+    }
+#endif /* CONFIG_TI_DOCSIS_INPUT_DEV */
+
+#ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
+    C(docsis_icmp_iif);
+#endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
+
+#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
+    C(ti_selective_fwd_dev_info);
+#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    memcpy((void *)SKB_GET_COOKIE_P(n), (void *)SKB_GET_COOKIE_P(skb), sizeof(SKB_INTEL_COOKIE));
+#endif  /* CONFIG_TI_PACKET_PROCESSOR */
+
 	return n;
 #undef C
 }
@@ -1048,6 +1252,12 @@ struct sk_buff *skb_clone(struct sk_buff *skb, gfp_t gfp_mask)
 		if (!n)
 			return NULL;
 
+        if(skb_init_intel(n))
+        {
+            kmem_cache_free(skbuff_head_cache, n);
+            return NULL;
+        }
+
 		kmemcheck_annotate_bitfield(n, flags1);
 		n->fclone = SKB_FCLONE_UNAVAILABLE;
 	}
@@ -1078,6 +1288,37 @@ static void copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	skb_shinfo(new)->gso_size = skb_shinfo(old)->gso_size;
 	skb_shinfo(new)->gso_segs = skb_shinfo(old)->gso_segs;
 	skb_shinfo(new)->gso_type = skb_shinfo(old)->gso_type;
+
+#ifdef CONFIG_TI_META_DATA
+    new->ti_meta_info = old->ti_meta_info;
+    new->ti_meta_info2 = old->ti_meta_info2;
+    new->ti_ds_traffic_prio = old->ti_ds_traffic_prio;
+#endif /* CONFIG_TI_META_DATA */
+
+#ifdef CONFIG_INTEL_NF_GWMETA_SUPPORT
+    new->ti_gw_meta = old->ti_gw_meta;
+#endif /* INTEL_NF_GWMETA_SUPPORT */
+
+#ifdef CONFIG_TI_DOCSIS_INPUT_DEV
+    new->ti_docsis_input_dev = old->ti_docsis_input_dev ;
+    if (new->ti_docsis_input_dev)
+    {
+        DBRIDGE_IFINDEX_CHK(new->ti_docsis_input_dev->ifindex, "dev %p, devname %s, ti_docsis_input_dev %p, ti_docsis_input_dev->name %s", new->dev, new->dev ? new->dev->name : NULL, new->ti_docsis_input_dev, new->ti_docsis_input_dev->name);
+    }
+#endif /* CONFIG_TI_DOCSIS_INPUT_DEV */
+
+#ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
+    new->docsis_icmp_iif = old->docsis_icmp_iif;
+#endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
+
+#ifdef CONFIG_TI_L2_SELECTIVE_FORWARDER
+    new->ti_selective_fwd_dev_info = old->ti_selective_fwd_dev_info;
+#endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
+
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    memcpy((void *)SKB_GET_COOKIE_P(new), (void *)SKB_GET_COOKIE_P(old), sizeof(SKB_INTEL_COOKIE));
+#endif  /* CONFIG_TI_PACKET_PROCESSOR */
 }
 
 static inline int skb_alloc_rx_flag(const struct sk_buff *skb)
@@ -3551,6 +3792,9 @@ void __init skb_init(void)
 						0,
 						SLAB_HWCACHE_ALIGN|SLAB_PANIC,
 						NULL);
+#if PUMA7_OR_NEWER_SOC_TYPE
+    intel_cache_init();
+#endif
 }
 
 static int
@@ -4364,6 +4608,9 @@ void kfree_skb_partial(struct sk_buff *skb, bool head_stolen)
 {
 	if (head_stolen) {
 		skb_release_head_state(skb);
+#if PUMA7_OR_NEWER_SOC_TYPE && CONFIG_TI_PACKET_PROCESSOR
+        kfree_skb_intel_cookie(skb);
+#endif
 		kmem_cache_free(skbuff_head_cache, skb);
 	} else {
 		__kfree_skb(skb);
@@ -4520,6 +4767,28 @@ unsigned int skb_gso_transport_seglen(const struct sk_buff *skb)
 	return thlen + shinfo->gso_size;
 }
 EXPORT_SYMBOL_GPL(skb_gso_transport_seglen);
+#if defined(CONFIG_PPA_PUMA7) && !defined(CONFIG_ARM_AVALANCHE_SOC)
+int skb_register_buf_manager(struct skb_buf_manager_cb *cb)
+{
+    if (bm_cb.is_bm_skb) {
+        pr_err("buffer manager already registered\n");
+        return 1;
+        }
+
+    pr_info("skb buffer manager registered\n");
+    memcpy(&bm_cb, cb, sizeof(bm_cb));
+    return 0;
+}
+EXPORT_SYMBOL_GPL(skb_register_buf_manager);
+
+int skb_unregister_buf_manager(void)
+{
+    pr_info("skb buffer manager unregistered\n");
+    memset(&bm_cb, 0, sizeof(bm_cb));
+}
+EXPORT_SYMBOL_GPL(skb_unregister_buf_manager);
+
+#endif
 
 /**
  * skb_gso_size_check - check the skb size, considering GSO_BY_FRAGS

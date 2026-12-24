@@ -67,6 +67,8 @@ obj-$(CONFIG_XEN_NETDEV_FRONTEND) += xen-netfront.o
 obj-$(CONFIG_XEN_NETDEV_BACKEND) += xen-netback/
 
 obj-$(CONFIG_USB_NET_DRIVERS) += usb/
+obj-$(CONFIG_ARM_AVALANCHE_CPGMAC_F) += avalanche_cpgmac_f/
+obj-$(CONFIG_ARM_AVALANCHE_PPD) += avalanche_ppd/
 
 obj-$(CONFIG_HYPERV_NET) += hyperv/
 obj-$(CONFIG_NTB_NETDEV) += ntb_netdev.o

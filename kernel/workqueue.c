@@ -52,6 +52,7 @@
 #include <linux/kvm_para.h>
 
 #include "workqueue_internal.h"
+#include <avm/profile/profile.h>
 
 enum {
 	/*
@@ -2092,7 +2093,11 @@ __acquires(&pool->lock)
 	lock_map_acquire_read(&pwq->wq->lockdep_map);
 	lock_map_acquire(&lockdep_map);
 	trace_workqueue_execute_start(work);
+    avm_simple_profiling_log(avm_profile_data_type_workitem_begin, (unsigned int)worker->current_func, 
+                                                                   (unsigned int)work);
 	worker->current_func(work);
+    avm_simple_profiling_log(avm_profile_data_type_workitem_end, (unsigned int)worker->current_func, 
+                                                                 (unsigned int)work);
 	/*
 	 * While we must be careful to not use "work" after this, the trace
 	 * point will only record its address.

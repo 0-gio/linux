@@ -208,3 +208,12 @@ config SQUASHFS_FRAGMENT_CACHE_SIZE
 
 	  Note there must be at least one cached fragment.  Anything
 	  much more than three will probably not make much difference.
+
+config SQUASHFS_NATIVE_ENDIAN
+    bool "Use CPU's native endian instead of little endian"
+    depends on SQUASHFS
+    help
+      Saying Y here to use CPU's endian instead of little endian.
+
+      If unsure, say N.
+

@@ -1,6 +1,11 @@
 #
 # Makefile for the Linux TCP/IP (INET6) layer.
 #
+# Includes Intel Corporation's changes/modifications dated: 2018.
+# Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+#
+
+ccflags-y += -Werror
 
 obj-$(CONFIG_IPV6) += ipv6.o
 

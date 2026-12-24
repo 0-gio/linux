@@ -270,6 +270,8 @@
 #include <linux/time.h>
 #include <linux/slab.h>
 
+#include <asm/ioctls.h>
+
 #include <net/icmp.h>
 #include <net/inet_common.h>
 #include <net/tcp.h>
@@ -278,7 +280,6 @@
 #include <net/sock.h>
 
 #include <asm/uaccess.h>
-#include <asm/ioctls.h>
 #include <asm/unaligned.h>
 #include <net/busy_poll.h>
 
