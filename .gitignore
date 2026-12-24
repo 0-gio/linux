@@ -48,7 +48,7 @@ modules.builtin
 #
 # git files that we don't want to ignore even it they are dot-files
 #
-!.gitignore
+# !.gitignore # AVM: Disabled due to GU's auto-svn:ignore-to-gitignore conversion
 !.mailmap
 
 #

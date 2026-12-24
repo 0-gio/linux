@@ -2,7 +2,8 @@
 # Makefile for the kernel character device drivers.
 #
 
-obj-y				+= mem.o random.o
+obj-y				        += mem.o random.o
+obj-$(CONFIG_ARCH_GEN3)   += devmem.o iosf/ aep/
 obj-$(CONFIG_TTY_PRINTK)	+= ttyprintk.o
 obj-y				+= misc.o
 obj-$(CONFIG_ATARI_DSP56K)	+= dsp56k.o
@@ -54,9 +55,22 @@ obj-$(CONFIG_MWAVE)		+= mwave/
 obj-$(CONFIG_AGP)		+= agp/
 obj-$(CONFIG_PCMCIA)		+= pcmcia/
 obj-$(CONFIG_IPMI_HANDLER)	+= ipmi/
-
+obj-$(CONFIG_ARM_AVALANCHE_LCD) += avalanche_lcd/
+obj-$(CONFIG_ARM_AVALANCHE_COLORED_LED) += avalanche_led/
+obj-$(CONFIG_ARM_AVALANCHE_KEYPAD) += avalanche_keypad/
 obj-$(CONFIG_HANGCHECK_TIMER)	+= hangcheck-timer.o
+obj-$(CONFIG_ARM_AVALANCHE_VLYNQ) += avalanche_vlynq/
 obj-$(CONFIG_TCG_TPM)		+= tpm/
+
+obj-$(CONFIG_AVM_NET_TRACE)	+= avm_net_trace/
+obj-$(CONFIG_TFFS)          += tffs/
+obj-$(CONFIG_AVM_FLASH_UPDATE)	+= flash_update/
+obj-$(CONFIG_AVM_PIGLET_NOEMIF)    += Piglet_noemif/
+obj-$(CONFIG_AVM_DECT_IO)    += dect_io/
+obj-$(CONFIG_AVM_SAMMEL)    += avm_new/
+obj-$(CONFIG_AVM_POWER)     += avm_power/
+obj-$(CONFIG_AVM_RCAPI)     += rcapi/
+obj-$(CONFIG_UBIK2)    += ubik2/
 
 obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
 obj-$(CONFIG_RAMOOPS)		+= ramoops.o
