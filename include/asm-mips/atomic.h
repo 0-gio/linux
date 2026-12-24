@@ -223,7 +223,7 @@ static __inline__ int atomic_sub_return(int i, atomic_t * v)
  */
 static __inline__ int atomic_sub_if_positive(int i, atomic_t * v)
 {
-	unsigned long result;
+	int result;
 
 	if (cpu_has_llsc && R10000_LLSC_WAR) {
 		unsigned long temp;

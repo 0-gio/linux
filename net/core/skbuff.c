@@ -69,6 +69,7 @@
 #include <asm/system.h>
 
 static kmem_cache_t *skbuff_head_cache;
+static atomic_t global_skb_id;
 
 /*
  *	Keep out-of-line to prevent kernel bloat.
@@ -149,6 +150,8 @@ struct sk_buff *alloc_skb(unsigned int size, unsigned int __nocast gfp_mask)
 	memset(skb, 0, offsetof(struct sk_buff, truesize));
 	skb->truesize = size + sizeof(struct sk_buff);
 	atomic_set(&skb->users, 1);
+    skb->uniq_id = atomic_inc_return(&global_skb_id) & 0xffffff;
+    skb->destructor_info = NULL;
 	skb->head = data;
 	skb->data = data;
 	skb->tail = data;
@@ -159,6 +162,7 @@ struct sk_buff *alloc_skb(unsigned int size, unsigned int __nocast gfp_mask)
 	skb_shinfo(skb)->tso_size = 0;
 	skb_shinfo(skb)->tso_segs = 0;
 	skb_shinfo(skb)->frag_list = NULL;
+	skb_trace(skb, 0);
 out:
 	return skb;
 nodata:
@@ -181,6 +185,7 @@ nodata:
  *	Buffers may only be allocated from interrupts using a @gfp_mask of
  *	%GFP_ATOMIC.
  */
+
 struct sk_buff *alloc_skb_from_cache(kmem_cache_t *cp,
 				     unsigned int size,
 				     unsigned int __nocast gfp_mask)
@@ -203,6 +208,8 @@ struct sk_buff *alloc_skb_from_cache(kmem_cache_t *cp,
 	memset(skb, 0, offsetof(struct sk_buff, truesize));
 	skb->truesize = size + sizeof(struct sk_buff);
 	atomic_set(&skb->users, 1);
+    skb->uniq_id = atomic_inc_return(&global_skb_id) & 0xffffff;
+    skb->destructor_info = NULL;
 	skb->head = data;
 	skb->data = data;
 	skb->tail = data;
@@ -283,14 +290,15 @@ void __kfree_skb(struct sk_buff *skb)
 {
 	BUG_ON(skb->list != NULL);
 
-	dst_release(skb->dst);
-#ifdef CONFIG_XFRM
-	secpath_put(skb->sp);
-#endif
 	if (skb->destructor) {
 		WARN_ON(in_irq());
 		skb->destructor(skb);
 	}
+	dst_release(skb->dst);
+	skb->dst = 0;
+#ifdef CONFIG_XFRM
+	secpath_put(skb->sp);
+#endif
 #ifdef CONFIG_NETFILTER
 	nf_conntrack_put(skb->nfct);
 #ifdef CONFIG_BRIDGE_NETFILTER
@@ -384,6 +392,8 @@ struct sk_buff *skb_clone(struct sk_buff *skb, unsigned int __nocast gfp_mask)
 #endif
 
 #endif
+	C(destructor_info);
+    C(uniq_id);
 	C(truesize);
 	atomic_set(&n->users, 1);
 	C(head);
@@ -393,6 +403,8 @@ struct sk_buff *skb_clone(struct sk_buff *skb, unsigned int __nocast gfp_mask)
 
 	atomic_inc(&(skb_shinfo(skb)->dataref));
 	skb->cloned = 1;
+
+    skb_trace(skb, 1);
 
 	return n;
 }
@@ -439,6 +451,7 @@ static void copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 #endif
 	new->tc_index	= old->tc_index;
 #endif
+    new->uniq_id = old->uniq_id;
 	atomic_set(&new->users, 1);
 	skb_shinfo(new)->tso_size = skb_shinfo(old)->tso_size;
 	skb_shinfo(new)->tso_segs = skb_shinfo(old)->tso_segs;
