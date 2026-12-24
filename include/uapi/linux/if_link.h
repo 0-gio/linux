@@ -275,10 +275,26 @@ enum {
 	IFLA_BR_PAD,
 	IFLA_BR_VLAN_STATS_ENABLED,
 	IFLA_BR_MCAST_STATS_ENABLED,
+	IFLA_BR_MCAST_IGMP_VERSION,
+	IFLA_BR_MCAST_MLD_VERSION,
+	IFLA_BR_VLAN_STATS_PER_PORT,
+	IFLA_BR_MULTI_BOOLOPT,
+	IFLA_BR_MCAST_FLOOD,
+	IFLA_BR_FDB_N_LEARNED = 48,
+	IFLA_BR_FDB_MAX_LEARNED,
 	__IFLA_BR_MAX,
 };
 
 #define IFLA_BR_MAX	(__IFLA_BR_MAX - 1)
+
+enum br_mcast_flood_mode {
+	/** Packet is flooded to port members of ingress bridge port */
+	BR_MCAST_FLOOD_ALL,
+	/** Packet is dscarded */
+	BR_MCAST_FLOOD_DISCARD,
+	/** Packet is forwarded to logical port 0 CTP port 0 bridge port 0 */
+	BR_MCAST_FLOOD_CPU,
+};
 
 struct ifla_bridge_id {
 	__u8	prio[2];
@@ -290,22 +306,24 @@ enum {
 	BRIDGE_MODE_HAIRPIN,
 };
 
+#define BRPORT_LEARNING_LIMIT_UNLIMITED -1
+
 enum {
 	IFLA_BRPORT_UNSPEC,
-	IFLA_BRPORT_STATE,	/* Spanning tree state     */
-	IFLA_BRPORT_PRIORITY,	/* "             priority  */
-	IFLA_BRPORT_COST,	/* "             cost      */
-	IFLA_BRPORT_MODE,	/* mode (hairpin)          */
-	IFLA_BRPORT_GUARD,	/* bpdu guard              */
-	IFLA_BRPORT_PROTECT,	/* root port protection    */
-	IFLA_BRPORT_FAST_LEAVE,	/* multicast fast leave    */
-	IFLA_BRPORT_LEARNING,	/* mac learning */
+	IFLA_BRPORT_STATE, /* Spanning tree state     */
+	IFLA_BRPORT_PRIORITY, /* "             priority  */
+	IFLA_BRPORT_COST, /* "             cost      */
+	IFLA_BRPORT_MODE, /* mode (hairpin)          */
+	IFLA_BRPORT_GUARD, /* bpdu guard              */
+	IFLA_BRPORT_PROTECT, /* root port protection    */
+	IFLA_BRPORT_FAST_LEAVE, /* multicast fast leave    */
+	IFLA_BRPORT_LEARNING, /* mac learning */
 	IFLA_BRPORT_UNICAST_FLOOD, /* flood unicast traffic */
-	IFLA_BRPORT_PROXYARP,	/* proxy ARP */
+	IFLA_BRPORT_PROXYARP, /* proxy ARP */
 	IFLA_BRPORT_LEARNING_SYNC, /* mac learning sync from device */
 	IFLA_BRPORT_PROXYARP_WIFI, /* proxy ARP for Wi-Fi */
-	IFLA_BRPORT_ROOT_ID,	/* designated root */
-	IFLA_BRPORT_BRIDGE_ID,	/* designated bridge */
+	IFLA_BRPORT_ROOT_ID, /* designated root */
+	IFLA_BRPORT_BRIDGE_ID, /* designated bridge */
 	IFLA_BRPORT_DESIGNATED_PORT,
 	IFLA_BRPORT_DESIGNATED_COST,
 	IFLA_BRPORT_ID,
@@ -319,6 +337,16 @@ enum {
 	IFLA_BRPORT_MULTICAST_ROUTER,
 	IFLA_BRPORT_PAD,
 	IFLA_BRPORT_MCAST_FLOOD,
+	IFLA_BRPORT_MCAST_TO_UCAST,
+	IFLA_BRPORT_VLAN_TUNNEL,
+	IFLA_BRPORT_BCAST_FLOOD,
+	IFLA_BRPORT_GROUP_FWD_MASK,
+	IFLA_BRPORT_NEIGH_SUPPRESS,
+	IFLA_BRPORT_ISOLATED,
+	IFLA_BRPORT_BACKUP_PORT,
+	IFLA_BRPORT_LEARNING_LIMIT,
+	IFLA_BRPORT_DEST_LOOKUP,
+	IFLA_BRPORT_SRC_LOOKUP,
 	__IFLA_BRPORT_MAX
 };
 #define IFLA_BRPORT_MAX (__IFLA_BRPORT_MAX - 1)
@@ -443,6 +471,16 @@ enum {
 };
 
 #define IFLA_MACSEC_MAX (__IFLA_MACSEC_MAX - 1)
+
+/* XFRM section */
+enum {
+	IFLA_XFRM_UNSPEC,
+	IFLA_XFRM_LINK,
+	IFLA_XFRM_IF_ID,
+	__IFLA_XFRM_MAX
+};
+
+#define IFLA_XFRM_MAX (__IFLA_XFRM_MAX - 1)
 
 enum macsec_validation_type {
 	MACSEC_VALIDATE_DISABLED = 0,

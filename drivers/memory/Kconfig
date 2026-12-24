@@ -134,6 +134,13 @@ config MTK_SMI
 	  mainly help enable/disable iommu and control the power domain and
 	  clocks for each local arbiter.
 
+config SONICS_MEMMAX
+	tristate "Sonics MemMax memory scheduler driver"
+	depends on OF
+	help
+	  This drivers is for the Sonics MemMax memory scheduler. This
+	  is hardware is found in some Maxlinear SoCs.
+
 source "drivers/memory/samsung/Kconfig"
 source "drivers/memory/tegra/Kconfig"
 
