@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+#ifndef BOOTARGS_QDMA_INIT
+# define BOOTARGS_QDMA_INIT qdma_init=2088
+#endif
+
+#include "hw295_avm.dtsi"
+
+&pwm {
+	channel-gpios = <&gpio0 17 GPIO_ACTIVE_HIGH>, /* power-led */
+			<&gpio0 26 GPIO_ACTIVE_LOW>, /* wlan-led */
+			<&gpio0 24 GPIO_ACTIVE_LOW>, /* fon-dect-led */
+			<&gpio0 22 GPIO_ACTIVE_LOW>, /* connect-led */
+			<&gpio0 18 GPIO_ACTIVE_LOW>, /* info-led */
+			<&gpio0 29 GPIO_ACTIVE_LOW>; /* info-led */
+};
+
+&nand_flash {
+	support_quad;
+};
+
+/ {
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "295";
+		subrevision = "4";
+	};
+
+	avm-hui {
+		compatible = "avm,hui";
+
+		/* BTN_WPS */
+		box-connect {
+			compatible = "avm,hui-generic-button-gpio";
+			gpios = <&gpio0 27 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	avm-usb-en-gpio {
+		compatible = "avm,gpio-aggregator";
+
+		gpios = <&gpio0 23 GPIO_ACTIVE_HIGH>;
+		gpio-line-names = "usb-pwr-en";
+	};
+};
