@@ -58,7 +58,8 @@ struct pstore_info {
 	int		(*close)(struct pstore_info *psi);
 	ssize_t		(*read)(u64 *id, enum pstore_type_id *type,
 			int *count, struct timespec *time, char **buf,
-			bool *compressed, struct pstore_info *psi);
+			bool *compressed, ssize_t *ecc_notice_size,
+			struct pstore_info *psi);
 	int		(*write)(enum pstore_type_id type,
 			enum kmsg_dump_reason reason, u64 *id,
 			unsigned int part, int count, bool compressed,
@@ -70,6 +71,8 @@ struct pstore_info {
 	int		(*erase)(enum pstore_type_id type, u64 id,
 			int count, struct timespec time,
 			struct pstore_info *psi);
+	ssize_t		(*copy)(enum pstore_type_id type, u64 id, void **buf,
+			struct pstore_info *psi);
 	void		*data;
 };
 
@@ -79,4 +82,6 @@ extern int pstore_register(struct pstore_info *);
 extern void pstore_unregister(struct pstore_info *);
 extern bool pstore_cannot_block_path(enum kmsg_dump_reason reason);
 
+#define pstore_copy pstore_copy
+extern ssize_t pstore_copy(enum pstore_type_id type, u64 id, void **buf);
 #endif /*_LINUX_PSTORE_H*/

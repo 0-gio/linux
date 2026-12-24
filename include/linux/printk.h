@@ -141,6 +141,9 @@ int printk_emit(int facility, int level,
 asmlinkage __printf(1, 2) __cold
 int printk(const char *fmt, ...);
 
+asmlinkage __printf(1, 0)
+int vprintk(const char *fmt, va_list args);
+
 /*
  * Special printk facility for scheduler/timekeeping use only, _DO_NOT_USE_ !
  */
@@ -155,7 +158,9 @@ extern int __printk_ratelimit(const char *func);
 #define printk_ratelimit() __printk_ratelimit(__func__)
 extern bool printk_timed_ratelimit(unsigned long *caller_jiffies,
 				   unsigned int interval_msec);
-
+#ifdef CONFIG_QCA_MINIDUMP
+extern void get_log_buf_info(uint64_t *log_buf, uint64_t *log_buf_len);
+#endif
 extern int printk_delay_msec;
 extern int dmesg_restrict;
 extern int kptr_restrict;
@@ -182,6 +187,20 @@ int printk(const char *s, ...)
 }
 static inline __printf(1, 2) __cold
 int printk_deferred(const char *s, ...)
+{
+	return 0;
+}
+
+static inline __printf(5, 0) __cold
+int vprintk_emit(int facility __maybe_unused, int level __maybe_unused,
+		 const char *dict __maybe_unused, size_t dictlen __maybe_unused,
+		 const char *fmt __maybe_unused, va_list args __maybe_unused)
+{
+	return 0;
+}
+
+static inline __printf(1, 2) __cold
+int printk_sched(const char *s __maybe_unused, ...)
 {
 	return 0;
 }

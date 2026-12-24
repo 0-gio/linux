@@ -13,6 +13,7 @@
 #include <linux/string.h>
 #include <linux/pagemap.h>
 #include <linux/mutex.h>
+#include <linux/ratelimit.h>
 
 #include "squashfs_fs.h"
 #include "squashfs_fs_sb.h"
@@ -147,7 +148,7 @@ static int squashfs_read_cache(struct page *target_page, u64 block, int bsize,
 	void *pageaddr;
 
 	if (res) {
-		ERROR("Unable to read page, block %llx, size %x\n", block,
+		ERROR_RATELIMITED("Unable to read page, block %llx, size %x\n", block,
 			bsize);
 		goto out;
 	}
