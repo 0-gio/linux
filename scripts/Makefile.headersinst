@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
+# Includes Intel Corporation's changes/modifications dated: 2017.
+# Changed/modified portions - Copyright © 2017, Intel Corporation.
 # ==========================================================================
 # Installing headers
 #
@@ -66,7 +68,7 @@ $(gen-headers): $(dst)/%.h: $(gen)/%.h $(srctree)/scripts/headers_install.sh FOR
 	$(call if_changed,install)
 
 quiet_cmd_remove = REMOVE  $(unwanted)
-      cmd_remove = rm -f $(unwanted)
+      cmd_remove = #rm -f $(unwanted)
 
 __headers: $(all-headers)
 ifneq ($(unwanted),)

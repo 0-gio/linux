@@ -9,6 +9,13 @@
  * (C) 2005-2012 Patrick McHardy <kaber@trash.net>
  */
 
+/*
+* Includes MaxLinear's changes dated: 2021.
+* Changed portions - Copyright 2020-2021, MaxLinear, Inc.
+* Includes Intel Corporation's changes dated: 2014, 2020.
+* Changed portions - Copyright 2014-2020, IntelCorporation.
+*/
+
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/types.h>
@@ -29,6 +36,7 @@
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
 #include <linux/socket.h>
+#include <linux/list.h>
 #include <linux/mm.h>
 #include <linux/nsproxy.h>
 #include <linux/rculist_nulls.h>
@@ -53,6 +61,7 @@
 #include <net/ip.h>
 
 #include "nf_internals.h"
+#include <linux/ti_hil.h>
 
 __cacheline_aligned_in_smp spinlock_t nf_conntrack_locks[CONNTRACK_LOCKS];
 EXPORT_SYMBOL_GPL(nf_conntrack_locks);
@@ -711,6 +720,15 @@ bool nf_ct_delete(struct nf_conn *ct, u32 portid, int report)
 
 	if (test_and_set_bit(IPS_DYING_BIT, &ct->status))
 		return false;
+
+#if defined(CONFIG_TI_PACKET_PROCESSOR) && defined(CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL)
+    /* Generate an event indicating the connection tracking entry is being deleted. */
+    ti_hil_pp_event (TI_CT_NETFILTER_DELETE, (void *)ct);
+
+    /* Did the HIL profile take over or not? */
+    if ((ct->ti_pp_status_flag & TI_PP_KILL_CONNTRACK) == 0)
+        return false;  /* HIL Profile took over... */
+#endif
 
 	tstamp = nf_conn_tstamp_find(ct);
 	if (tstamp) {
@@ -1641,6 +1659,16 @@ __nf_conntrack_alloc(struct net *net,
 
 	nf_ct_zone_add(ct, zone);
 
+#if defined(CONFIG_TI_PACKET_PROCESSOR) && defined(CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL)
+#if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
+	INIT_LIST_HEAD(&ct->tuplehash[IP_CT_DIR_ORIGINAL].pp_session_list_head);
+	INIT_LIST_HEAD(&ct->tuplehash[IP_CT_DIR_REPLY   ].pp_session_list_head);
+	ct->tuplehash[IP_CT_DIR_ORIGINAL].rst_tcp_win = 0;
+	ct->tuplehash[IP_CT_DIR_REPLY].rst_tcp_win = 0;
+	ct->ti_pp_status_flag = 0;
+#endif /* CONFIG_NF_CONNTRACK || CONFIG_NF_CONNTRACK_MODULE */
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
+
 	/* Because we use RCU lookups, we set ct_general.use to zero before
 	 * this is inserted in any list.
 	 */
@@ -1772,7 +1800,6 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 			exp->expectfn(ct, exp);
 		nf_ct_expect_put(exp);
 	}
-
 	return &ct->tuplehash[IP_CT_DIR_ORIGINAL];
 }
 
@@ -1842,6 +1869,19 @@ resolve_normal_ct(struct nf_conn *tmpl,
 		}
 	}
 	nf_ct_set(skb, ct, ctinfo);
+
+#if defined(CONFIG_TI_PACKET_PROCESSOR) && defined(CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL)
+	{
+		struct ct_entry_created_t entry_info;
+
+		entry_info.skb = skb;
+		entry_info.ct = ct;
+		/* Generate an event indicating that a connection tracking
+		* entry has been created. */
+		ti_hil_pp_event(TI_CT_ENTRY_CREATED, (void *)(&entry_info));
+	}
+#endif //CONFIG_TI_PACKET_PROCESSOR
+
 	return 0;
 }
 
@@ -1987,6 +2027,15 @@ repeat:
 		ret = NF_ACCEPT;
 		goto out;
 	}
+
+#if defined(CONFIG_TI_PACKET_PROCESSOR) && defined(CONFIG_INTEL_KERNEL_PP_DRIVER_LOCAL)
+	/* Check if the packet belongs to a connection which has not been acclerated? 
+	 * For all packets matching the connection make sure the BYPASS flag is set. */
+	if (ct->ti_pp_status_flag & TI_PP_BYPASS)
+	{
+	    TI_HIL_ADD_PP_INFO_FLAGS(skb, TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS);
+	}
+#endif
 
 	ret = nf_conntrack_handle_packet(ct, skb, dataoff, ctinfo, state);
 	if (ret <= 0) {
@@ -2528,6 +2577,12 @@ static int kill_all(struct nf_conn *i, void *data)
 {
 	return net_eq(nf_ct_net(i), data);
 }
+
+void nf_conntrack_flush_report(struct net *net, u32 portid, int report)
+{
+	nf_ct_iterate_cleanup_net(net, kill_all, NULL, portid, report);
+}
+EXPORT_SYMBOL_GPL(nf_conntrack_flush_report);
 
 void nf_conntrack_cleanup_start(void)
 {

@@ -10,6 +10,11 @@
  *  Simplified starting of init:  Michael A. Griffith <grif@acm.org>
  */
 
+/*
+ * Includes Intel Corporation's changes dated: 2017,2019,2020.
+ * Changed portions - Copyright 2017-2020, Intel Corporation.
+ */
+
 #define DEBUG		/* Enable initcall_debug */
 
 #include <linux/types.h>

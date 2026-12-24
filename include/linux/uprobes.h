@@ -192,6 +192,10 @@ static inline bool uprobe_deny_signal(void)
 {
 	return false;
 }
+static inline unsigned long uprobe_get_swbp_addr(struct pt_regs *regs)
+{
+	return 0;
+}
 static inline void uprobe_free_utask(struct task_struct *t)
 {
 }

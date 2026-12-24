@@ -202,6 +202,10 @@ int xhci_reset(struct xhci_hcd *xhci, u64 timeout_us)
 		udelay(1000);
 
 	ret = xhci_handshake(&xhci->op_regs->command, CMD_RESET, 0, timeout_us);
+#ifdef CONFIG_X86_PUMA7
+	/* PUMA7: Prevent boot with permanently dead USB controller. */
+	BUG_ON(ret);
+#endif
 	if (ret)
 		return ret;
 

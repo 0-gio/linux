@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #include <linux/kmod.h>
 #include <linux/netdevice.h>
 #include <linux/inetdevice.h>
@@ -601,3 +606,4 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr,
 		return -ENOTTY;
 	}
 }
+EXPORT_SYMBOL(dev_ioctl);

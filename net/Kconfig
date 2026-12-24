@@ -1,4 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
+# Includes Intel Corporation's changes/modifications dated: 2017, 2018.
+# Changed/modified portions - Copyright (c) 2017-2018, Intel Corporation.
+#
+
 #
 # Network configuration
 #
@@ -57,6 +61,12 @@ config NET_REDIRECT
 
 config SKB_EXTENSIONS
 	bool
+
+config MXL_SKB_POOL_EXTENSION 
+	bool
+	default y
+	help
+          For allocation SKBs in different pools.
 
 menu "Networking options"
 
@@ -365,6 +375,10 @@ source "net/mctp/Kconfig"
 
 config FIB_RULES
 	bool
+
+# TI Specific Networking Extensions
+source "net/ti.Kconfig"
+
 
 menuconfig WIRELESS
 	bool "Wireless"

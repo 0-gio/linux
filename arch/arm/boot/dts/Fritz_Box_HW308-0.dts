@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+/dts-v1/;
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	model = "FRITZ!Box 6690 Pro";
+	compatible = "arm,puma7", "puma7";
+
+	memory {
+		device_type = "memory";
+		reg = <0x00000000 0x04500000>;
+	};
+
+	chosen {
+	};
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "308";
+		subrevision = "0";
+	};
+
+	avm-portinfo {
+	};
+
+	soc {
+
+		avm_mac_addr_maceth_0 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x0b>;
+		};
+
+		avm_mac_addr_maceth_1 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x0c>;
+		};
+
+		avm_mac_addr_maceth_2 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x0d>;
+		};
+
+		avm_mac_addr_maceth_3 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x0e>;
+		};
+
+		avm_mac_addr_macwifi_0 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x10>;
+		};
+
+		avm_mac_addr_macwifi_1 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x11>;
+		};
+
+		avm_mac_addr_macwifi_2 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x12>;
+		};
+
+		avm_mac_addr_macwifi_3 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x13>;
+		};
+
+		avm_mac_addr_macwifi_4 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x14>;
+		};
+
+		avm_mac_addr_macwifi_5 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x15>;
+		};
+
+		avm_mac_addr_macwifi_6 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x16>;
+		};
+
+		avm_mac_addr_macwifi_7 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x17>;
+		};
+
+		avm_mac_addr_macwifi_8 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x18>;
+		};
+
+		avm_mac_addr_macwifi_9 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x19>;
+		};
+
+		avm_mac_addr_macwifi_10 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x1a>;
+		};
+
+		avm_mac_addr_macwifi_11 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x1b>;
+		};
+
+		avm_mac_addr_macwifi_12 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x1c>;
+		};
+
+		avm_mac_addr_macwifi_13 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x1d>;
+		};
+
+		avm_mac_addr_macwifi_14 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x1e>;
+		};
+
+		avm_mac_addr_macwifi_15 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x1f>;
+		};
+
+		avm_mac_addr_maca {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x20>;
+		};
+
+		avm_mac_addr_macb {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x21>;
+		};
+
+		avm_mac_addr_macrouter_0 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x22>;
+		};
+
+		avm_mac_addr_macrouter_1 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x23>;
+		};
+
+		avm_mac_addr_maccm_0 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x24>;
+		};
+
+		avm_mac_addr_macemta_0 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x25>;
+		};
+
+		avm_mac_addr_maclbr_0 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x26>;
+		};
+
+		avm_mac_addr_macerouter_0 {
+			mac-address = [00 00 00 00 00 00];
+			phandle = <0x27>;
+		};
+	};
+
+	__symbols__ {
+		avm_mac_addr_maceth_0 = "/soc/avm_mac_addr_maceth_0";
+		avm_mac_addr_maceth_1 = "/soc/avm_mac_addr_maceth_1";
+		avm_mac_addr_maceth_2 = "/soc/avm_mac_addr_maceth_2";
+		avm_mac_addr_maceth_3 = "/soc/avm_mac_addr_maceth_3";
+		avm_mac_addr_macwifi_0 = "/soc/avm_mac_addr_macwifi_0";
+		avm_mac_addr_macwifi_1 = "/soc/avm_mac_addr_macwifi_1";
+		avm_mac_addr_macwifi_2 = "/soc/avm_mac_addr_macwifi_2";
+		avm_mac_addr_macwifi_3 = "/soc/avm_mac_addr_macwifi_3";
+		avm_mac_addr_macwifi_4 = "/soc/avm_mac_addr_macwifi_4";
+		avm_mac_addr_macwifi_5 = "/soc/avm_mac_addr_macwifi_5";
+		avm_mac_addr_macwifi_6 = "/soc/avm_mac_addr_macwifi_6";
+		avm_mac_addr_macwifi_7 = "/soc/avm_mac_addr_macwifi_7";
+		avm_mac_addr_macwifi_8 = "/soc/avm_mac_addr_macwifi_8";
+		avm_mac_addr_macwifi_9 = "/soc/avm_mac_addr_macwifi_9";
+		avm_mac_addr_macwifi_10 = "/soc/avm_mac_addr_macwifi_10";
+		avm_mac_addr_macwifi_11 = "/soc/avm_mac_addr_macwifi_11";
+		avm_mac_addr_macwifi_12 = "/soc/avm_mac_addr_macwifi_12";
+		avm_mac_addr_macwifi_13 = "/soc/avm_mac_addr_macwifi_13";
+		avm_mac_addr_macwifi_14 = "/soc/avm_mac_addr_macwifi_14";
+		avm_mac_addr_macwifi_15 = "/soc/avm_mac_addr_macwifi_15";
+		avm_mac_addr_maca = "/soc/avm_mac_addr_maca";
+		avm_mac_addr_macb = "/soc/avm_mac_addr_macb";
+		avm_mac_addr_macrouter_0 = "/soc/avm_mac_addr_macrouter_0";
+		avm_mac_addr_macrouter_1 = "/soc/avm_mac_addr_macrouter_1";
+		avm_mac_addr_maccm_0 = "/soc/avm_mac_addr_maccm_0";
+		avm_mac_addr_macemta_0 = "/soc/avm_mac_addr_macemta_0";
+		avm_mac_addr_maclbr_0 = "/soc/avm_mac_addr_maclbr_0";
+		avm_mac_addr_macerouter_0 = "/soc/avm_mac_addr_macerouter_0";
+	};
+};
+
+
+

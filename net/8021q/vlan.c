@@ -14,6 +14,18 @@
  *		Use hash table for VLAN groups - David S. Miller <davem@redhat.com>
  */
 
+/*
+ * Includes MaxLinear's changes dated: 2022.
+ * Changed portions - Copyright (c) 2022, MaxLinear, Inc.
+ * Includes Intel Corporation's changes dated: 2017.
+ * Changed portions - Copyright (c) 2017, Intel Corporation.
+ */
+
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/capability.h>
@@ -33,6 +45,7 @@
 #include <linux/uaccess.h>
 
 #include <linux/if_vlan.h>
+#include <linux/ti_hil.h>
 #include "vlan.h"
 #include "vlanproc.h"
 
@@ -98,7 +111,13 @@ void unregister_vlan_dev(struct net_device *dev, struct list_head *head)
 
 	vlan_info = rtnl_dereference(real_dev->vlan_info);
 	BUG_ON(!vlan_info);
-
+#ifdef CONFIG_TI_PACKET_PROCESSOR	
+    /* Send an event to HIL PP indicating that the VLAN
+     * device is being brought down. The HIL PP could 
+     * clean up any if existing references to this VLAN 
+     * device in its domain. */
+    ti_hil_pp_event(TI_VLAN_DEV_DELETED, (void *)dev);
+#endif //CONFIG_TI_PACKET_PROCESSOR
 	grp = &vlan_info->grp;
 
 	grp->nr_vlan_devs--;
@@ -194,6 +213,16 @@ int register_vlan_dev(struct net_device *dev, struct netlink_ext_ack *extack)
 	vlan_group_set_device(grp, vlan->vlan_proto, vlan_id, dev);
 	grp->nr_vlan_devs++;
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Inheritance at work here. We copy the VPID Information block from the parent device
+     * to the new VLAN virtual device. */
+    ti_hil_clone_netdev_pp_info(dev, real_dev);
+
+    /* Send an event to HIL PP indicating that a new VLAN device
+     * is being created. The HIL may store the VLAN info and use it 
+     * later for PP session creation and acceleration decision making */
+    ti_hil_pp_event(TI_VLAN_DEV_CREATED, (void *)dev);
+#endif
 	netdev_update_features(dev);
 
 	return 0;
@@ -280,7 +309,16 @@ static int register_vlan_device(struct net_device *real_dev, u16 vlan_id)
 	err = register_vlan_dev(new_dev, NULL);
 	if (err < 0)
 		goto out_free_newdev;
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Inheritance at work here. We copy the VPID Information block from the parent device
+     * to the new VLAN virtual device. */
+    ti_hil_clone_netdev_pp_info(new_dev, real_dev);
 
+    /* Send an event to HIL PP indicating that a new VLAN device
+     * is being created. The HIL may store the VLAN info and use it 
+     * later for PP session creation and acceleration decision making */
+    ti_hil_pp_event(TI_VLAN_DEV_CREATED, (void *)new_dev);
+#endif
 	return 0;
 
 out_free_newdev:
