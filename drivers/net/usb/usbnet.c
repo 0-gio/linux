@@ -42,10 +42,15 @@
 #include <linux/mii.h>
 #include <linux/usb.h>
 #include <linux/usb/usbnet.h>
-#include <linux/usb/cdc.h>
 #include <linux/slab.h>
 #include <linux/kernel.h>
 #include <linux/pm_runtime.h>
+
+#ifdef CONFIG_AVM_PA
+#include <avm/pa/avm_pa.h>
+#endif
+
+#include <linux/usb/cdc.h>
 
 #define DRIVER_VERSION		"22-Aug-2005"
 
@@ -334,6 +339,12 @@ void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 
 	if (skb_defer_rx_timestamp(skb))
 		return;
+
+#if defined(CONFIG_AVM_PA)
+	if (avm_pa_dev_receive(AVM_PA_DEVINFO(dev->net), skb) == AVM_PA_RX_ACCELERATED) {
+		return;
+	}
+#endif //defined(CONFIG_AVM_PA)
 
 	status = netif_rx (skb);
 	if (status != NET_RX_SUCCESS)
@@ -1591,6 +1602,65 @@ static struct device_type wwan_type = {
 	.name	= "wwan",
 };
 
+#ifdef CONFIG_AVM_PA
+static void pa_dev_transmit(void *arg, struct sk_buff *skb)
+{
+	int rc;
+	skb->dev = arg;
+	rc = dev_queue_xmit(skb);
+	if((rc & NETDEV_TX_MASK) != NETDEV_TX_OK) {
+		pr_warn("[%s] pa_dev_transmit(%s) %d",
+		        __func__,
+		        ((struct net_device *)arg)->name,
+		        rc);
+	}
+}
+static int setup_avm_pa_eth_dev( struct net_device *dev ) {
+	/* register avm_pa pid and set hw info */
+	struct usbnet *usbdev;
+	struct avm_pa_pid_cfg *cfg;
+	struct avm_pa_vpid_cfg *vcfg;
+	struct avm_pa_pid_hwinfo hwinfo;
+	int err;
+
+	usbdev = netdev_priv(dev);
+	pr_err("[%s] dev %s\n", __func__, dev->name);
+
+	cfg = &usbdev->pid_cfg;
+	memset(cfg, 0, sizeof(*cfg));
+	vcfg = &usbdev->vpid_cfg;
+	memset(vcfg, 0, sizeof(*vcfg));
+
+	strncpy(cfg->name, dev->name, sizeof(cfg->name));
+	cfg->tx_func = &pa_dev_transmit;
+	cfg->tx_arg = dev;
+	cfg->default_mtu = 1500;
+	cfg->framing = avm_pa_framing_dev;
+	err = avm_pa_dev_pid_register(&dev->avm_pa.devinfo, cfg);
+	if(err < 0) return err;
+
+	strncpy(vcfg->name, dev->name, sizeof(vcfg->name));
+	vcfg->v4_mtu = 1500;
+	vcfg->v6_mtu = 1500;
+	err = avm_pa_dev_vpid_register(&dev->avm_pa.devinfo, vcfg);
+	if (err < 0) goto undo;
+
+	memset(&hwinfo, 0, sizeof(hwinfo));
+	err = avm_pa_pid_set_hwinfo(
+				    dev->avm_pa.devinfo.pid_handle, &hwinfo);
+
+undo:
+	if (err < 0)
+#ifdef AVM_PA_DEV_UNREGISTER_SYNC
+		avm_pa_dev_unregister_sync(&dev->avm_pa.devinfo);
+#else
+		avm_pa_dev_unregister(&dev->avm_pa.devinfo);
+#endif
+
+	return err;
+}
+#endif
+
 int
 usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 {
@@ -1674,6 +1744,13 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		if (status < 0)
 			goto out1;
 
+/*--- 20180222 AVM/WKR - we need lte0 for LTE product ---*/
+#if defined (CONFIG_ATH79_MACH_AVM_HW214) || defined (CONFIG_ATH79_MACH_AVM_HW254)
+		strcpy(net->name, "lte%d");
+#endif
+
+/*--- 20160222 AVM/VGJ - CHANGESET: AVM-TWEAK: we always want usb0, not eth4  ---*/
+#if 0
 		// heuristic:  "usb%d" for links we know are two-host,
 		// else "eth%d" when there's reasonable doubt.  userspace
 		// can rename the link if it knows better.
@@ -1681,12 +1758,18 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		    ((dev->driver_info->flags & FLAG_POINTTOPOINT) == 0 ||
 		     (net->dev_addr [0] & 0x02) == 0))
 			strcpy (net->name, "eth%d");
+#endif
+
 		/* WLAN devices should always be named "wlan%d" */
 		if ((dev->driver_info->flags & FLAG_WLAN) != 0)
 			strcpy(net->name, "wlan%d");
+
+/*--- 20160926 AVM/WKR - CHANGESET: AVM-TWEAK: use usb0 for cdc_ncm  ---*/
+#if 0
 		/* WWAN devices should always be named "wwan%d" */
 		if ((dev->driver_info->flags & FLAG_WWAN) != 0)
 			strcpy(net->name, "wwan%d");
+#endif
 
 		/* devices that cannot do ARP */
 		if ((dev->driver_info->flags & FLAG_NOARP) != 0)
@@ -1755,6 +1838,10 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 
 	if (dev->driver_info->flags & FLAG_LINK_INTR)
 		usbnet_link_change(dev, 0, 0);
+
+#ifdef CONFIG_AVM_PA
+	setup_avm_pa_eth_dev(dev->net);
+#endif
 
 	return 0;
 
@@ -1963,143 +2050,6 @@ static int __usbnet_write_cmd(struct usbnet *dev, u8 cmd, u8 reqtype,
 out:
 	return err;
 }
-
-int cdc_parse_cdc_header(struct usb_cdc_parsed_header *hdr,
-				struct usb_interface *intf,
-				u8 *buffer,
-				int buflen)
-{
-	/* duplicates are ignored */
-	struct usb_cdc_union_desc *union_header = NULL;
-
-	/* duplicates are not tolerated */
-	struct usb_cdc_header_desc *header = NULL;
-	struct usb_cdc_ether_desc *ether = NULL;
-	struct usb_cdc_mdlm_detail_desc *detail = NULL;
-	struct usb_cdc_mdlm_desc *desc = NULL;
-
-	unsigned int elength;
-	int cnt = 0;
-
-	memset(hdr, 0x00, sizeof(struct usb_cdc_parsed_header));
-	hdr->phonet_magic_present = false;
-	while (buflen > 0) {
-		elength = buffer[0];
-		if (!elength) {
-			dev_err(&intf->dev, "skipping garbage byte\n");
-			elength = 1;
-			goto next_desc;
-		}
-		if (buffer[1] != USB_DT_CS_INTERFACE) {
-			dev_err(&intf->dev, "skipping garbage\n");
-			goto next_desc;
-		}
-
-		switch (buffer[2]) {
-		case USB_CDC_UNION_TYPE: /* we've found it */
-			if (elength < sizeof(struct usb_cdc_union_desc))
-				goto next_desc;
-			if (union_header) {
-				dev_err(&intf->dev, "More than one union descriptor, skipping ...\n");
-				goto next_desc;
-			}
-			union_header = (struct usb_cdc_union_desc *)buffer;
-			break;
-		case USB_CDC_COUNTRY_TYPE:
-			if (elength < sizeof(struct usb_cdc_country_functional_desc))
-				goto next_desc;
-			hdr->usb_cdc_country_functional_desc =
-				(struct usb_cdc_country_functional_desc *)buffer;
-			break;
-		case USB_CDC_HEADER_TYPE:
-			if (elength != sizeof(struct usb_cdc_header_desc))
-				goto next_desc;
-			if (header)
-				return -EINVAL;
-			header = (struct usb_cdc_header_desc *)buffer;
-			break;
-		case USB_CDC_ACM_TYPE:
-			if (elength < sizeof(struct usb_cdc_acm_descriptor))
-				goto next_desc;
-			hdr->usb_cdc_acm_descriptor =
-				(struct usb_cdc_acm_descriptor *)buffer;
-			break;
-		case USB_CDC_ETHERNET_TYPE:
-			if (elength != sizeof(struct usb_cdc_ether_desc))
-				goto next_desc;
-			if (ether)
-				return -EINVAL;
-			ether = (struct usb_cdc_ether_desc *)buffer;
-			break;
-		case USB_CDC_CALL_MANAGEMENT_TYPE:
-			if (elength < sizeof(struct usb_cdc_call_mgmt_descriptor))
-				goto next_desc;
-			hdr->usb_cdc_call_mgmt_descriptor =
-				(struct usb_cdc_call_mgmt_descriptor *)buffer;
-			break;
-		case USB_CDC_DMM_TYPE:
-			if (elength < sizeof(struct usb_cdc_dmm_desc))
-				goto next_desc;
-			hdr->usb_cdc_dmm_desc =
-				(struct usb_cdc_dmm_desc *)buffer;
-			break;
-		case USB_CDC_MDLM_TYPE:
-			if (elength < sizeof(struct usb_cdc_mdlm_desc *))
-				goto next_desc;
-			if (desc)
-				return -EINVAL;
-			desc = (struct usb_cdc_mdlm_desc *)buffer;
-			break;
-		case USB_CDC_MDLM_DETAIL_TYPE:
-			if (elength < sizeof(struct usb_cdc_mdlm_detail_desc *))
-				goto next_desc;
-			if (detail)
-				return -EINVAL;
-			detail = (struct usb_cdc_mdlm_detail_desc *)buffer;
-			break;
-		case USB_CDC_NCM_TYPE:
-			if (elength < sizeof(struct usb_cdc_ncm_desc))
-				goto next_desc;
-			hdr->usb_cdc_ncm_desc = (struct usb_cdc_ncm_desc *)buffer;
-			break;
-		case USB_CDC_MBIM_TYPE:
-			if (elength < sizeof(struct usb_cdc_mbim_desc))
-				goto next_desc;
-
-			hdr->usb_cdc_mbim_desc = (struct usb_cdc_mbim_desc *)buffer;
-			break;
-		case USB_CDC_MBIM_EXTENDED_TYPE:
-			if (elength < sizeof(struct usb_cdc_mbim_extended_desc))
-				break;
-			hdr->usb_cdc_mbim_extended_desc =
-				(struct usb_cdc_mbim_extended_desc *)buffer;
-			break;
-		case CDC_PHONET_MAGIC_NUMBER:
-			hdr->phonet_magic_present = true;
-			break;
-		default:
-			/*
-			 * there are LOTS more CDC descriptors that
-			 * could legitimately be found here.
-			 */
-			dev_dbg(&intf->dev, "Ignoring descriptor: type %02x, length %ud\n",
-					buffer[2], elength);
-			goto next_desc;
-		}
-		cnt++;
-next_desc:
-		buflen -= elength;
-		buffer += elength;
-	}
-	hdr->usb_cdc_union_desc = union_header;
-	hdr->usb_cdc_header_desc = header;
-	hdr->usb_cdc_mdlm_detail_desc = detail;
-	hdr->usb_cdc_mdlm_desc = desc;
-	hdr->usb_cdc_ether_desc = ether;
-	return cnt;
-}
-
-EXPORT_SYMBOL(cdc_parse_cdc_header);
 
 /*
  * The function can't be called inside suspend/resume callback,
