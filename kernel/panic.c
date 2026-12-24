@@ -186,6 +186,13 @@ void panic(const char *fmt, ...)
 		dump_stack();
 #endif
 
+#if defined(CONFIG_AVM_FASTIRQ)
+	/*--- der notifier will auch noch was dumpen! ---*/
+	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
+	printk_safe_flush_on_panic();
+	kmsg_dump(KMSG_DUMP_PANIC);
+#endif
+
 	/*
 	 * If we have crashed and we have a crash kernel loaded let it handle
 	 * everything else.
@@ -213,6 +220,7 @@ void panic(const char *fmt, ...)
 		crash_smp_send_stop();
 	}
 
+#if !defined(CONFIG_AVM_FASTIRQ)
 	/*
 	 * Run any panic handlers, including those that might need to
 	 * add information to the kmsg dump output.
@@ -222,6 +230,7 @@ void panic(const char *fmt, ...)
 	/* Call flush even twice. It tries harder with a single online CPU */
 	printk_safe_flush_on_panic();
 	kmsg_dump(KMSG_DUMP_PANIC);
+#endif
 
 	/*
 	 * If you doubt kdump always works fine in any situation,
@@ -636,6 +645,9 @@ device_initcall(register_warn_debugfs);
  */
 __visible void __stack_chk_fail(void)
 {
+#ifdef CONFIG_CC_STACKPROTECTOR_BUG_ON_FAIL
+	BUG();
+#endif
 	panic("stack-protector: Kernel stack is corrupted in: %pB",
 		__builtin_return_address(0));
 }

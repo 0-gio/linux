@@ -17,6 +17,13 @@
 
 #define	PORT_WAKE_BITS	(PORT_WKOC_E|PORT_WKDISC_E|PORT_WKCONN_E)
 
+#if defined(CONFIG_AVM_USB_SUSPEND) && defined(CONFIG_BCM963178)
+#define AVM_BCM_SUSPEND_WA
+// AVM/WKR: defines for BCM WA
+#define PORT_SUSPEND_BITS (PORT_POWER|PORT_SUSPEND|PORT_PE|PORT_CONNECT)
+#define PORT_IS_SE0(value) (((value) & (3 << 10)) == 0)
+#endif
+
 #ifdef	CONFIG_PM
 
 static void unlink_empty_async_suspended(struct ehci_hcd *ehci);
@@ -587,6 +594,15 @@ static int check_reset_complete (
 			return port_status;
 		}
 
+#ifdef AVM_BCM_SUSPEND_WA
+		if (PORT_IS_SE0(port_status)) {
+			ehci_dbg(ehci, "port %d trigger disconnect\n",
+				index + 1);
+			port_status |= PORT_CSC;
+			port_status &= ~PORT_CONNECT;
+			return port_status;
+		}
+#endif
 		ehci_dbg (ehci, "port %d full speed --> companion\n",
 			index + 1);
 
@@ -673,6 +689,10 @@ ehci_hub_status_data (struct usb_hcd *hcd, char *buf)
 		 */
 
 		if ((temp & mask) != 0 || test_bit(i, &ehci->port_c_suspend)
+#ifdef AVM_BCM_SUSPEND_WA
+				// AVM/WKR: query port for disconnect in SUSPEND mode
+				|| test_bit(i, &ehci->suspended_ports)
+#endif
 				|| (ehci->reset_done[i] && time_after_eq(
 					jiffies, ehci->reset_done[i]))) {
 			if (i < 7)
@@ -960,8 +980,15 @@ int ehci_hub_control(
 				spin_lock_irqsave(&ehci->lock, flags);
 			}
 			/* resume signaling for 20 msec */
+#ifdef AVM_BCM_SUSPEND_WA
+			// AVM/WKR trigger PORT_POWER instead of RESUME
+			dbg_port(ehci, "CL-SUSP-pre", wIndex + 1, temp);
+			ehci_writel(ehci, 0, status_reg);          // deactivate port
+			ehci_writel(ehci, PORT_POWER, status_reg); //recover BCM port
+#else
 			temp &= ~PORT_WAKE_BITS;
 			ehci_writel(ehci, temp | PORT_RESUME, status_reg);
+#endif
 			ehci->reset_done[wIndex] = jiffies
 					+ msecs_to_jiffies(USB_RESUME_TIMEOUT);
 			set_bit(wIndex, &ehci->resuming_ports);
@@ -1006,6 +1033,24 @@ int ehci_hub_control(
 		wIndex--;
 		status = 0;
 		temp = ehci_readl(ehci, status_reg);
+#ifdef AVM_BCM_SUSPEND_WA
+		// AVM/WKR: detect disconnect in SUSPEND mode WA for BCM SoC
+		if ((temp & PORT_SUSPEND_BITS) == PORT_SUSPEND_BITS) {
+			if ((PORT_IS_SE0(temp)) || (temp & PORT_CSC)) {
+				//se0 or CSC -> recover port and trigger disconnect
+				dbg_port(ehci, "GET-SUSP-disc", wIndex + 1, temp);
+				ehci_writel(ehci, 0, status_reg);          // deactivate port
+				ehci_writel(ehci, PORT_POWER, status_reg); // recover port
+				temp = ehci_readl(ehci, status_reg);
+				temp |= (PORT_CSC|PORT_PEC);
+				temp &= ~PORT_CONNECT; // trigger disconnect
+			} else if (test_bit(wIndex, &ehci->suspended_ports)) {
+				// still suspended -> schedule next check
+				dbg_port(ehci, "GET-SUSP-timer", wIndex + 1, temp);
+				mod_timer(&hcd->rh_timer, jiffies + msecs_to_jiffies(1000));
+			}
+		}
+#endif
 
 		// wPortChange bits
 		if (temp & PORT_CSC)
@@ -1212,6 +1257,11 @@ int ehci_hub_control(
 				spin_lock_irqsave(&ehci->lock, flags);
 			}
 			set_bit(wIndex, &ehci->suspended_ports);
+#ifdef AVM_BCM_SUSPEND_WA
+			// trigger timer for BCM-Workaround
+			mod_timer(&hcd->rh_timer, jiffies + msecs_to_jiffies(1000));
+			temp = ehci_readl(ehci, status_reg);
+#endif
 			break;
 		case USB_PORT_FEAT_POWER:
 			if (HCS_PPC(ehci->hcs_params)) {
