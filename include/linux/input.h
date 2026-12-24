@@ -439,6 +439,8 @@ struct input_keymap_entry {
 #define KEY_RFKILL		247	/* Key that controls all radios */
 
 #define KEY_MICMUTE		248	/* Mute / unmute the microphone */
+#define KEY_RESET		248	/* factory reset */
+
 
 /* Code 255 is reserved for special needs of AT keyboard driver */
 
@@ -675,6 +677,9 @@ struct input_keymap_entry {
 #define KEY_CAMERA_DOWN		0x218
 #define KEY_CAMERA_LEFT		0x219
 #define KEY_CAMERA_RIGHT	0x21a
+#define KEY_RE				0x21b
+#define KEY_LED_ONOFF		0x21c
+
 
 #define BTN_TRIGGER_HAPPY		0x2c0
 #define BTN_TRIGGER_HAPPY1		0x2c0

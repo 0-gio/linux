@@ -372,6 +372,7 @@ static int br_nf_pre_routing_finish_bridge(struct sk_buff *skb)
 		goto free_skb;
 	dst = skb_dst(skb);
 	neigh = dst_get_neighbour_noref(dst);
+#if 0
 	if (neigh->hh.hh_len) {
 		neigh_hh_bridge(&neigh->hh, skb);
 		skb->dev = nf_bridge->physindev;
@@ -385,6 +386,12 @@ static int br_nf_pre_routing_finish_bridge(struct sk_buff *skb)
 		nf_bridge->mask |= BRNF_BRIDGED_DNAT;
 		return neigh->output(neigh, skb);
 	}
+#else
+    /* We don't correct the destination MAC address after DNAT, because we may need to pass the frame up
+		for SNAT. by mw 2015.2.12 */
+	skb->dev = nf_bridge->physindev;
+	return br_handle_frame_finish(skb);
+#endif
 free_skb:
 	kfree_skb(skb);
 	return 0;

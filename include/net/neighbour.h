@@ -101,6 +101,7 @@ struct neighbour {
 	struct sk_buff_head	arp_queue;
 	unsigned int		arp_queue_len_bytes;
 	struct timer_list	timer;
+	struct timespec	 	lasttime;
 	unsigned long		used;
 	atomic_t		probes;
 	__u8			flags;
