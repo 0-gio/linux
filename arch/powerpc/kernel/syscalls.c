@@ -57,6 +57,8 @@ int sys_ipc(uint call, int first, unsigned long second, long third,
 	version = call >> 16; /* hack for backward compatibility */
 	call &= 0xffff;
 
+	MARK(ipc_call, "%u %d", call, first);
+
 	ret = -ENOSYS;
 	switch (call) {
 	case SEMOP:

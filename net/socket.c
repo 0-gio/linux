@@ -571,7 +571,9 @@ int sock_sendmsg(struct socket *sock, struct msghdr *msg, size_t size)
 	struct kiocb iocb;
 	struct sock_iocb siocb;
 	int ret;
-
+#ifdef CONFIG_LTT
+    MARK(net_socket_sendmsg, "%p[struct socket] %zu", sock, size);
+#endif
 	init_sync_kiocb(&iocb, NULL);
 	iocb.private = &siocb;
 	ret = __sock_sendmsg(&iocb, sock, msg, size);
@@ -623,7 +625,9 @@ int sock_recvmsg(struct socket *sock, struct msghdr *msg,
 	struct kiocb iocb;
 	struct sock_iocb siocb;
 	int ret;
-
+#ifdef CONFIG_LTT
+     MARK(net_socket_recvmsg, "%p[struct socket] %zu", sock, size);
+#endif
 	init_sync_kiocb(&iocb, NULL);
 	iocb.private = &siocb;
 	ret = __sock_recvmsg(&iocb, sock, msg, size, flags);
@@ -1189,6 +1193,9 @@ asmlinkage long sys_socket(int family, int type, int protocol)
 	if (retval < 0)
 		goto out_release;
 
+#ifdef CONFIG_LTT
+    MARK(net_socket_create, "%p[struct socket] %d", sock, retval);
+#endif
 out:
 	/* It may be already another descriptor 8) Not kernel problem. */
 	return retval;
@@ -1966,6 +1973,10 @@ asmlinkage long sys_socketcall(int call, unsigned long __user *args)
 
 	a0 = a[0];
 	a1 = a[1];
+
+#ifdef CONFIG_LTT
+   MARK(net_socket_call, "%d %lu", call, a0);
+#endif
 
 	switch (call) {
 	case SYS_SOCKET:

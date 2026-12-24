@@ -390,6 +390,7 @@ dx_probe(struct dentry *dentry, struct inode *dir,
 		goto fail;
 	}
 
+						      root->info.info_length));
 	dxtrace (printk("Look up %x", hash));
 	while (1)
 	{

@@ -33,6 +33,7 @@
 #include <linux/kexec.h>
 #include <linux/backlight.h>
 #include <linux/bug.h>
+#include <linux/ltt-core.h>
 
 #include <asm/kdebug.h>
 #include <asm/pgtable.h>
@@ -132,6 +133,11 @@ int die(const char *str, struct pt_regs *regs, long err)
 	printk("%s\n", ppc_md.name ? "" : ppc_md.name);
 
 	print_modules();
+#ifdef CONFIG_LTT
+	printk("LTT NESTING LEVEL : %u ",
+			ltt_nesting[smp_processor_id()]);
+	printk("\n");
+#endif
 	show_regs(regs);
 	bust_spinlocks(0);
 	spin_unlock_irq(&die_lock);
@@ -161,6 +167,8 @@ void _exception(int signr, struct pt_regs *regs, int code, unsigned long addr)
 			return;
 	}
 
+	MARK(kernel_trap_entry, "%ld %p[struct pt_regs]", regs->trap, regs);
+
 	memset(&info, 0, sizeof(info));
 	info.si_signo = signr;
 	info.si_code = code;
@@ -188,6 +196,8 @@ void _exception(int signr, struct pt_regs *regs, int code, unsigned long addr)
 			do_exit(signr);
 		}
 	}
+
+	MARK(kernel_trap_exit, MARK_NOARGS);
 }
 
 #ifdef CONFIG_PPC64
@@ -872,7 +882,9 @@ void altivec_unavailable_exception(struct pt_regs *regs)
 
 void performance_monitor_exception(struct pt_regs *regs)
 {
+	MARK(kernel_trap_entry, "%ld %p[struct pt_regs]", regs->trap, regs);
 	perf_irq(regs);
+	MARK(kernel_trap_exit, MARK_NOARGS);
 }
 
 #ifdef CONFIG_8xx
@@ -959,12 +971,15 @@ void altivec_assist_exception(struct pt_regs *regs)
 		/* got an error reading the instruction */
 		_exception(SIGSEGV, regs, SEGV_ACCERR, regs->nip);
 	} else {
+		MARK(kernel_trap_entry, "%ld %p[struct pt_regs]",
+			regs->trap, regs);
 		/* didn't recognize the instruction */
 		/* XXX quick hack for now: set the non-Java bit in the VSCR */
 		if (printk_ratelimit())
 			printk(KERN_ERR "Unrecognized altivec instruction "
 			       "in %s at %lx\n", current->comm, regs->nip);
 		current->thread.vscr.u[3] |= 0x10000;
+		MARK(kernel_trap_exit, MARK_NOARGS);
 	}
 }
 #endif /* CONFIG_ALTIVEC */

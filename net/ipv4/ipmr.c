@@ -28,6 +28,7 @@
  *
  */
 
+#include <linux/autoconf.h>
 #include <asm/system.h>
 #include <asm/uaccess.h>
 #include <linux/types.h>
@@ -63,6 +64,10 @@
 #include <linux/netfilter_ipv4.h>
 #include <net/ipip.h>
 #include <net/checksum.h>
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+  #include <net/ifx_ppa_api.h>
+#endif
 
 #if defined(CONFIG_IP_PIMSM_V1) || defined(CONFIG_IP_PIMSM_V2)
 #define CONFIG_IP_PIMSM	1
@@ -707,6 +712,37 @@ static int ipmr_mfc_delete(struct mfcctl *mfc)
 			*cp = c->next;
 			write_unlock_bh(&mrt_lock);
 
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+			if ( ppa_hook_mc_group_get_fn != NULL && ppa_hook_mc_group_update_fn != NULL )
+			{
+				PPA_MC_GROUP ppa_mc_entry = {0}, ppa_mc_entry_cmp = {0};
+				int n, idx;
+
+				ppa_hook_mc_group_get_fn(c->mfc_mcastgrp, &ppa_mc_entry_cmp, 0);
+
+				ppa_mc_entry.if_mask = ppa_mc_entry_cmp.if_mask;
+				for ( n = c->mfc_un.res.minvif; n < c->mfc_un.res.maxvif; n++ )
+				{
+					int i;
+					struct net_device *dev = NULL;
+
+					dev = vif_table[n].dev;
+					for ( i = 0, idx = 0; i < ppa_mc_entry_cmp.num_ifs; i++ )
+					{
+						if ( strcmp(dev->name, ppa_mc_entry_cmp.array_mem_ifs[i].ifname) == 0 )
+							ppa_mc_entry.if_mask &= ~(1 << idx);
+					}
+					ppa_mc_entry.array_mem_ifs[idx].ifname = dev->name;
+					ppa_mc_entry.array_mem_ifs[idx].ttl = c->mfc_un.res.ttls[n];
+					ppa_mc_entry.ip_mc_group = c->mfc_mcastgrp;
+					ppa_mc_entry.num_ifs++;
+					idx++;
+				}
+
+				ppa_hook_mc_group_update_fn(&ppa_mc_entry, 0);
+			}
+#endif
+
 			kmem_cache_free(mrt_cachep, c);
 			return 0;
 		}
@@ -750,6 +786,31 @@ static int ipmr_mfc_add(struct mfcctl *mfc, int mrtsock)
 	ipmr_update_thresholds(c, mfc->mfcc_ttls);
 	if (!mrtsock)
 		c->mfc_flags |= MFC_STATIC;
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+	if ( ppa_hook_mc_group_update_fn != NULL )
+	{
+		PPA_MC_GROUP ppa_mc_entry = {0};
+		int n, idx;
+
+		for ( n = c->mfc_un.res.minvif, idx = 0; n < c->mfc_un.res.maxvif; n++ )
+		{
+			if (  VIF_EXISTS(n) && c->mfc_un.res.ttls[n] < 255 )
+			{
+				struct net_device *dev = vif_table[n].dev;
+
+				ppa_mc_entry.array_mem_ifs[idx].ifname = dev->name;
+				ppa_mc_entry.array_mem_ifs[idx].ttl = c->mfc_un.res.ttls[n];
+				ppa_mc_entry.if_mask |= 1 << idx;
+				ppa_mc_entry.ip_mc_group = c->mfc_mcastgrp;
+				ppa_mc_entry.num_ifs++;
+				idx++;
+			}
+		}
+
+		ppa_hook_mc_group_update_fn(&ppa_mc_entry, 0);
+	}
+#endif
 
 	write_lock_bh(&mrt_lock);
 	c->next = mfc_cache_array[line];

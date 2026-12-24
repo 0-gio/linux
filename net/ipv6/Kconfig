@@ -196,3 +196,5 @@ config IPV6_SUBTREES
 
 	  If unsure, say N.
 
+#IFX plaform specific
+source "net/ipv6/Kconfig.ifx"

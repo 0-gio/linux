@@ -41,6 +41,10 @@
 #include <asm/timex.h>
 #include <asm/io.h>
 
+#ifdef CONFIG_LTT
+#include <asm/irq_regs.h>
+#endif
+
 u64 jiffies_64 __cacheline_aligned_in_smp = INITIAL_JIFFIES;
 
 EXPORT_SYMBOL(jiffies_64);
@@ -256,6 +260,12 @@ static void internal_add_timer(tvec_base_t *base, struct timer_list *timer)
 		i = (expires >> (TVR_BITS + 3 * TVN_BITS)) & TVN_MASK;
 		vec = base->tv5.vec + i;
 	}
+
+#ifdef CONFIG_LTT
+       MARK(kernel_timer_set, "%lu %p %lu",
+               expires, timer->function, timer->data);
+#endif
+
 	/*
 	 * Timers are FIFO:
 	 */
@@ -1209,6 +1219,12 @@ void do_timer(unsigned long ticks)
 {
 	jiffies_64 += ticks;
 	update_times(ticks);
+#ifdef CONFIG_LTT
+       MARK(kernel_timer_update_time,
+       "%llu %p[struct timespec] %p[struct timespec] %p[struct pt_regs]",
+               (unsigned long long)jiffies_64,
+               &xtime, &wall_to_monotonic, get_irq_regs());
+#endif
 }
 
 #ifdef __ARCH_WANT_SYS_ALARM
@@ -1290,7 +1306,13 @@ asmlinkage long sys_getegid(void)
 
 static void process_timeout(unsigned long __data)
 {
+#ifdef CONFIG_LTT
+       struct task_struct *task = (struct task_struct *)__data;
+       MARK(kernel_timer_timeout, "%d", task->pid);
+       wake_up_process(task);
+#else
 	wake_up_process((struct task_struct *)__data);
+#endif
 }
 
 /**

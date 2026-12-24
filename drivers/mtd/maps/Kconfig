@@ -605,5 +605,8 @@ config MTD_PLATRAM
 
 	  This selection automatically selects the map_ram driver.
 
+#IFX plaform specific
+source "drivers/mtd/maps/Kconfig.ifx"
+
 endmenu
 

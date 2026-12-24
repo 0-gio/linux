@@ -618,6 +618,8 @@ void timer_interrupt(struct pt_regs * regs)
 	int cpu = smp_processor_id();
 	unsigned long ticks;
 	u64 tb_next_jiffy;
+	
+	MARK(kernel_trap_entry, "%ld %p[struct pt_regs]", regs->trap, regs);
 
 #ifdef CONFIG_PPC32
 	if (atomic_read(&ppc_n_lost_interrupts) != 0)
@@ -689,6 +691,8 @@ void timer_interrupt(struct pt_regs * regs)
 
 	irq_exit();
 	set_irq_regs(old_regs);
+
+	MARK(kernel_trap_exit, MARK_NOARGS);
 }
 
 void wakeup_decrementer(void)

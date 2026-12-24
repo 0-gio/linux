@@ -19,6 +19,11 @@
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
 
+#if defined(CONFIG_IFX_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
+extern int brnf_filter_pre_routing_enable;
+extern int brnf_filter_local_in_enable;
+#endif
+
 /* Bridge group multicast address 802.1d (pg 51). */
 const u8 br_group_address[ETH_ALEN] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 };
 
@@ -32,12 +37,21 @@ static void br_pass_frame_up(struct net_bridge *br, struct sk_buff *skb)
 	indev = skb->dev;
 	skb->dev = br->dev;
 
+#if defined(CONFIG_IFX_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
+	if (!brnf_filter_local_in_enable)
+		netif_receive_skb(skb);
+#endif
+
 	NF_HOOK(PF_BRIDGE, NF_BR_LOCAL_IN, skb, indev, NULL,
 		netif_receive_skb);
 }
 
 /* note: already called with rcu_read_lock (preempt_disabled) */
+#ifdef CONFIG_IFX_BR_OPT
+int __bridge br_handle_frame_finish(struct sk_buff *skb)
+#else
 int br_handle_frame_finish(struct sk_buff *skb)
+#endif
 {
 	const unsigned char *dest = eth_hdr(skb)->h_dest;
 	struct net_bridge_port *p = rcu_dereference(skb->dev->br_port);
@@ -145,6 +159,11 @@ int br_handle_frame(struct net_bridge_port *p, struct sk_buff **pskb)
 
 		if (!compare_ether_addr(p->br->dev->dev_addr, dest))
 			skb->pkt_type = PACKET_HOST;
+
+#if defined(CONFIG_IFX_NETFILTER_PROCFS) && (defined(CONFIG_BRIDGE_NF_EBTABLES) || defined(CONFIG_BRIDGE_NF_EBTABLES_MODULE))
+		if (!brnf_filter_pre_routing_enable)
+			return br_handle_frame_finish(skb);
+#endif
 
 		NF_HOOK(PF_BRIDGE, NF_BR_PRE_ROUTING, skb, skb->dev, NULL,
 			br_handle_frame_finish);

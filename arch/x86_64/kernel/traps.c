@@ -584,6 +584,8 @@ static void __kprobes do_trap(int trapnr, int signr, char *str,
 	tsk->thread.error_code = error_code;
 	tsk->thread.trap_no = trapnr;
 
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", trapnr, regs);
+
 	if (user_mode(regs)) {
 		if (exception_trace && unhandled_signal(tsk, signr))
 			printk(KERN_INFO
@@ -595,6 +597,7 @@ static void __kprobes do_trap(int trapnr, int signr, char *str,
 			force_sig_info(signr, info, tsk);
 		else
 			force_sig(signr, tsk);
+		MARK(kernel_trap_exit, MARK_NOARGS);
 		return;
 	}
 
@@ -607,8 +610,10 @@ static void __kprobes do_trap(int trapnr, int signr, char *str,
 			regs->rip = fixup->fixup;
 		else	
 			die(str, regs, error_code);
+		MARK(kernel_trap_exit, MARK_NOARGS);
 		return;
 	}
+	MARK(kernel_trap_exit, MARK_NOARGS);
 }
 
 #define DO_ERROR(trapnr, signr, str, name) \
@@ -692,7 +697,9 @@ asmlinkage void __kprobes do_general_protection(struct pt_regs * regs,
 			       tsk->comm, tsk->pid,
 			       regs->rip, regs->rsp, error_code); 
 
+		MARK(kernel_trap_entry, "%d %p[struct pt_regs]", 13, regs);
 		force_sig(SIGSEGV, tsk);
+		MARK(kernel_trap_exit, MARK_NOARGS);
 		return;
 	} 
 
@@ -762,6 +769,8 @@ asmlinkage __kprobes void default_do_nmi(struct pt_regs *regs)
 	unsigned char reason = 0;
 	int cpu;
 
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", 2, regs);
+
 	cpu = smp_processor_id();
 
 	/* Only the BSP gets external NMIs from the system.  */
@@ -770,21 +779,28 @@ asmlinkage __kprobes void default_do_nmi(struct pt_regs *regs)
 
 	if (!(reason & 0xc0)) {
 		if (notify_die(DIE_NMI_IPI, "nmi_ipi", regs, reason, 2, SIGINT)
-								== NOTIFY_STOP)
+								== NOTIFY_STOP) {
+			MARK(kernel_trap_exit, MARK_NOARGS);
 			return;
+		}
 		/*
 		 * Ok, so this is none of the documented NMI sources,
 		 * so it must be the NMI watchdog.
 		 */
-		if (nmi_watchdog_tick(regs,reason))
+		if (nmi_watchdog_tick(regs,reason)) {
+			MARK(kernel_trap_exit, MARK_NOARGS);
 			return;
+		}
 		if (!do_nmi_callback(regs,cpu))
 			unknown_nmi_error(reason, regs);
 
+		MARK(kernel_trap_exit, MARK_NOARGS);
 		return;
 	}
-	if (notify_die(DIE_NMI, "nmi", regs, reason, 2, SIGINT) == NOTIFY_STOP)
+	if (notify_die(DIE_NMI, "nmi", regs, reason, 2, SIGINT) == NOTIFY_STOP) {
+		MARK(kernel_trap_exit, MARK_NOARGS);
 		return; 
+	}
 
 	/* AK: following checks seem to be broken on modern chipsets. FIXME */
 
@@ -792,6 +808,8 @@ asmlinkage __kprobes void default_do_nmi(struct pt_regs *regs)
 		mem_parity_error(reason, regs);
 	if (reason & 0x40)
 		io_check_error(reason, regs);
+
+	MARK(kernel_trap_exit, MARK_NOARGS);
 }
 
 /* runs on IST stack. */
@@ -881,7 +899,9 @@ asmlinkage void __kprobes do_debug(struct pt_regs * regs,
 	info.si_errno = 0;
 	info.si_code = TRAP_BRKPT;
 	info.si_addr = user_mode(regs) ? (void __user *)regs->rip : NULL;
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", 1, regs);
 	force_sig_info(SIGTRAP, &info, tsk);
+	MARK(kernel_trap_exit, MARK_NOARGS);
 
 clear_dr7:
 	set_debugreg(0UL, 7);
@@ -1039,6 +1059,9 @@ asmlinkage void do_simd_coprocessor_error(struct pt_regs *regs)
 
 asmlinkage void do_spurious_interrupt_bug(struct pt_regs * regs)
 {
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", 16, regs);
+
+	MARK(kernel_trap_exit, MARK_NOARGS);
 }
 
 asmlinkage void __attribute__((weak)) smp_thermal_interrupt(void)

@@ -363,10 +363,17 @@ static int blk_trace_setup(request_queue_t *q, struct block_device *bdev,
 	if (!bt->dropped_file)
 		goto err;
 
+#ifdef CONFIG_LTT
+	bt->rchan = relay_open("trace", dir, buts.buf_size, buts.buf_nr, &blk_relay_callbacks, bt);
+#else
 	bt->rchan = relay_open("trace", dir, buts.buf_size, buts.buf_nr, &blk_relay_callbacks);
+#endif	
 	if (!bt->rchan)
 		goto err;
+		
+#ifndef CONFIG_LTT		
 	bt->rchan->private_data = bt;
+#endif
 
 	bt->act_mask = buts.act_mask;
 	if (!bt->act_mask)

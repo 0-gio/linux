@@ -4,6 +4,12 @@
 #include <linux/crypto.h>
 #include <net/xfrm.h>
 
+/*
+ * Byte order/swapping support.
+ */
+#define AH_LITTLE_ENDIAN    1234
+#define AH_BIG_ENDIAN       4321
+
 /* This is the maximum truncated ICV length that we know of. */
 #define MAX_AH_AUTH_LEN	12
 

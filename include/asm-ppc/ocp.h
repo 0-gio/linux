@@ -32,6 +32,7 @@
 #include <asm/ocp_ids.h>
 #include <asm/rwsem.h>
 #include <asm/semaphore.h>
+#include <asm-ppc/io.h>
 
 #ifdef CONFIG_PPC_OCP
 

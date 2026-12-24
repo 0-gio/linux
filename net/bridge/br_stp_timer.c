@@ -12,6 +12,12 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
+/*
+ * http://www.mail-archive.com/power@bughost.org/msg00229.html
+ * 	Peroidic STP timers don't have to be exact.
+ * 	The hold timer runs at 1HZ, and the hello timer normally runs
+ *	at 2HZ; save power by aligning it them to next second
+ */
 
 #include <linux/kernel.h>
 #include <linux/times.h>
@@ -43,7 +49,7 @@ static void br_hello_timer_expired(unsigned long arg)
 	if (br->dev->flags & IFF_UP) {
 		br_config_bpdu_generation(br);
 
-		mod_timer(&br->hello_timer, jiffies + br->hello_time);
+		mod_timer(&br->hello_timer, round_jiffies(jiffies + br->hello_time));
 	}
 	spin_unlock(&br->lock);
 }

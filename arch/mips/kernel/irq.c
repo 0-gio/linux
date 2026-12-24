@@ -27,8 +27,11 @@
 #include <asm/uaccess.h>
 
 static unsigned long irq_map[NR_IRQS / BITS_PER_LONG];
+#if defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_S)
+extern u32 hardware_irq_count[NR_CPUS][6];
+#endif
 
-int __devinit allocate_irqno(void)
+int allocate_irqno(void)
 {
 	int irq;
 
@@ -59,7 +62,7 @@ void __init alloc_legacy_irqno(void)
 		BUG_ON(test_and_set_bit(i, irq_map));
 }
 
-void __devinit free_irqno(unsigned int irq)
+void free_irqno(unsigned int irq)
 {
 	smp_mb__before_clear_bit();
 	clear_bit(irq, irq_map);
@@ -127,6 +130,19 @@ int show_interrupts(struct seq_file *p, void *v)
 skip:
 		spin_unlock_irqrestore(&irq_desc[i].lock, flags);
 	} else if (i == NR_IRQS) {
+#if defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_S)
+		seq_putc(p, '\n');
+                for (i = 0; i < 6; i++) {
+                        seq_printf(p, "HW%d: ", i);
+#ifndef CONFIG_SMP
+                        seq_printf(p, "%10u ", hardware_irq_count[0][i]);
+#else
+                        for_each_online_cpu(j)
+                                seq_printf(p, "%10u ", hardware_irq_count[j][i]);
+#endif
+                        seq_putc(p, '\n');
+                }
+#endif
 		seq_putc(p, '\n');
 		seq_printf(p, "ERR: %10u\n", atomic_read(&irq_err_count));
 	}

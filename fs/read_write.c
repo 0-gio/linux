@@ -145,6 +145,9 @@ asmlinkage off_t sys_lseek(unsigned int fd, off_t offset, unsigned int origin)
 		if (res != (loff_t)retval)
 			retval = -EOVERFLOW;	/* LFS: should only happen on 32 bit platforms */
 	}
+#ifdef CONFIG_LTT
+       MARK(fs_lseek, "%u %ld[off_t] %u", fd, offset, origin);
+#endif
 	fput_light(file, fput_needed);
 bad:
 	return retval;
@@ -172,6 +175,9 @@ asmlinkage long sys_llseek(unsigned int fd, unsigned long offset_high,
 	offset = vfs_llseek(file, ((loff_t) offset_high << 32) | offset_low,
 			origin);
 
+#ifdef CONFIG_LTT
+       MARK(fs_llseek, "%u %lld[loff_t] %u", fd, offset, origin);
+#endif
 	retval = (int)offset;
 	if (offset >= 0) {
 		retval = -EFAULT;
@@ -362,7 +368,13 @@ asmlinkage ssize_t sys_read(unsigned int fd, char __user * buf, size_t count)
 	file = fget_light(fd, &fput_needed);
 	if (file) {
 		loff_t pos = file_pos_read(file);
+#ifdef CONFIG_LTT
+         MARK(fs_read, "%u %zu", fd, count);
+#endif
 		ret = vfs_read(file, buf, count, &pos);
+#ifdef CONFIG_LTT
+        MARK(fs_read_ret, "%u %zd %p[char __user]", fd, ret, buf);
+#endif
 		file_pos_write(file, pos);
 		fput_light(file, fput_needed);
 	}
@@ -380,7 +392,13 @@ asmlinkage ssize_t sys_write(unsigned int fd, const char __user * buf, size_t co
 	file = fget_light(fd, &fput_needed);
 	if (file) {
 		loff_t pos = file_pos_read(file);
+#ifdef CONFIG_LTT
+         MARK(fs_write, "%u %zu", fd, count);
+#endif
 		ret = vfs_write(file, buf, count, &pos);
+#ifdef CONFIG_LTT
+         MARK(fs_write_ret, "%u %zd %p[char __user]", fd, ret, buf);
+#endif
 		file_pos_write(file, pos);
 		fput_light(file, fput_needed);
 	}
@@ -401,8 +419,15 @@ asmlinkage ssize_t sys_pread64(unsigned int fd, char __user *buf,
 	file = fget_light(fd, &fput_needed);
 	if (file) {
 		ret = -ESPIPE;
+#ifdef CONFIG_LTT
+               if (file->f_mode & FMODE_PREAD) {
+                       MARK(fs_pread64, "%u %zu %lld[loff_t]", fd, count, pos);
+					   ret = vfs_read(file, buf, count, &pos);
+                }
+#else
 		if (file->f_mode & FMODE_PREAD)
 			ret = vfs_read(file, buf, count, &pos);
+#endif
 		fput_light(file, fput_needed);
 	}
 
@@ -422,8 +447,17 @@ asmlinkage ssize_t sys_pwrite64(unsigned int fd, const char __user *buf,
 	file = fget_light(fd, &fput_needed);
 	if (file) {
 		ret = -ESPIPE;
+#ifdef CONFIG_LTT
+               if (file->f_mode & FMODE_PWRITE) {
+                       MARK(fs_pwrite64, "%u %zu %lld[loff_t]",
+                               fd, count, pos);
+                        ret = vfs_write(file, buf, count, &pos);
+               }
+		
+#else
 		if (file->f_mode & FMODE_PWRITE)  
 			ret = vfs_write(file, buf, count, &pos);
+#endif
 		fput_light(file, fput_needed);
 	}
 
@@ -669,6 +703,9 @@ sys_readv(unsigned long fd, const struct iovec __user *vec, unsigned long vlen)
 	file = fget_light(fd, &fput_needed);
 	if (file) {
 		loff_t pos = file_pos_read(file);
+#ifdef CONFIG_LTT
+        MARK(fs_readv, "%lu %lu", fd, vlen);
+#endif
 		ret = vfs_readv(file, vec, vlen, &pos);
 		file_pos_write(file, pos);
 		fput_light(file, fput_needed);
@@ -690,6 +727,9 @@ sys_writev(unsigned long fd, const struct iovec __user *vec, unsigned long vlen)
 	file = fget_light(fd, &fput_needed);
 	if (file) {
 		loff_t pos = file_pos_read(file);
+#ifdef CONFIG_LTT
+       MARK(fs_writev, "%lu %lu", fd, vlen);
+#endif
 		ret = vfs_writev(file, vec, vlen, &pos);
 		file_pos_write(file, pos);
 		fput_light(file, fput_needed);

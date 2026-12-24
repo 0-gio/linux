@@ -114,6 +114,8 @@ config SPI_S3C24XX
 	help
 	  SPI driver for Samsung S3C24XX series ARM SoCs
 
+source "drivers/spi/Kconfig.ifx"
+
 #
 # There are lots of SPI device types, with sensors and memory
 # being probably the most widely used ones.

@@ -656,6 +656,12 @@ einval:	li	v0, -EINVAL
 	sys	sys_kexec_load		4
 	sys	sys_getcpu		3
 	sys	sys_epoll_pwait		6
+    sys     sys_ioprio_set          3
+    sys     sys_ioprio_get          2
+#ifdef CONFIG_LTT
+    sys     sys_ltt_trace_generic   6
+    sys     sys_ltt_register_generic        2       /* 4315 */
+#endif
 	.endm
 
 	/* We pre-compute the number of _instruction_ bytes needed to

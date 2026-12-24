@@ -38,11 +38,11 @@
 #define __LOG_BUF_LEN	(1 << CONFIG_LOG_BUF_SHIFT)
 
 /* printk's without a loglevel use this.. */
-#define DEFAULT_MESSAGE_LOGLEVEL 4 /* KERN_WARNING */
+#define DEFAULT_MESSAGE_LOGLEVEL 6 /* KERN_WARNING */
 
 /* We show everything that is MORE important than this.. */
 #define MINIMUM_CONSOLE_LOGLEVEL 1 /* Minimum loglevel we let people use */
-#define DEFAULT_CONSOLE_LOGLEVEL 7 /* anything MORE serious than KERN_DEBUG */
+#define DEFAULT_CONSOLE_LOGLEVEL 8 /* anything MORE serious than KERN_DEBUG */
 
 DECLARE_WAIT_QUEUE_HEAD(log_wait);
 
@@ -505,6 +505,9 @@ asmlinkage int printk(const char *fmt, ...)
 	int r;
 
 	va_start(args, fmt);
+#ifdef CONFIG_LTT
+   MARK(kernel_printk, "%p", __builtin_return_address(0));
+#endif
 	r = vprintk(fmt, args);
 	va_end(args);
 
@@ -529,13 +532,42 @@ asmlinkage int vprintk(const char *fmt, va_list args)
 		zap_locks();
 
 	/* This stops the holder of console_sem just where we want him */
+#ifdef CONFIG_LTT
+    raw_local_irq_save(flags);
+#else
 	local_irq_save(flags);
+#endif
 	lockdep_off();
 	spin_lock(&logbuf_lock);
 	printk_cpu = smp_processor_id();
 
 	/* Emit the output into the temporary buffer */
 	printed_len = vscnprintf(printk_buf, sizeof(printk_buf), fmt, args);
+
+#ifdef CONFIG_LTT
+       if (printed_len > 0) {
+               unsigned int loglevel;
+               int mark_len;
+               const char *mark_buf;
+
+               if (printk_buf[0] == '<' && printk_buf[1] >='0' &&
+                  printk_buf[1] <= '7' && printk_buf[2] == '>') {
+                      loglevel = printk_buf[1] - '0';
+                       mark_buf = &printk_buf[3];
+                       mark_len = printed_len-3;
+               } else {
+                       loglevel = default_message_loglevel;
+                       mark_buf = printk_buf;
+                       mark_len = printed_len;
+               }
+               if (mark_buf[mark_len-1] == '\n')
+                       mark_len--;
+               MARK(kernel_vprintk, "%hu %d %s %p",
+                       loglevel, mark_len, mark_buf,
+                       __builtin_return_address(0));
+       }
+
+#endif
 
 	/*
 	 * Copy the output into log_buf.  If the caller didn't provide
@@ -618,7 +650,11 @@ asmlinkage int vprintk(const char *fmt, va_list args)
 			up(&console_sem);
 		}
 		lockdep_on();
+#ifdef CONFIG_LTT
+        raw_local_irq_restore(flags);
+#else
 		local_irq_restore(flags);
+#endif
 	} else {
 		/*
 		 * Someone else owns the drivers.  We drop the spinlock, which
@@ -628,7 +664,11 @@ asmlinkage int vprintk(const char *fmt, va_list args)
 		printk_cpu = UINT_MAX;
 		spin_unlock(&logbuf_lock);
 		lockdep_on();
+#ifdef CONFIG_LTT
+        raw_local_irq_restore(flags);
+#else
 		local_irq_restore(flags);
+#endif
 	}
 
 	preempt_enable();

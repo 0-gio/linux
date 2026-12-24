@@ -16,6 +16,9 @@
 #include <net/ip.h>
 #include <net/checksum.h>
 #include <linux/spinlock.h>
+#ifdef CONFIG_NF_TURBONAT
+#include <linux/ip_turbonat.h>
+#endif
 
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_core.h>
@@ -185,6 +188,19 @@ nf_nat_in(unsigned int hooknum,
 	unsigned int ret;
 	__be32 daddr = (*pskb)->nh.iph->daddr;
 
+#ifdef CONFIG_NF_TURBONAT
+        if(hooknum == NF_IP_PRE_ROUTING || hooknum == NF_IP_POST_ROUTING) {
+          if(turbonat_hook_fn != NULL) {
+		  // printk(" inside nf_nat_in \n");
+           if ((*turbonat_hook_fn)(hooknum, pskb) == 1)
+		   {
+		   // printk(" after turbonat_hook_fn \n");
+            return NF_ACCEPT;
+			}
+          }
+      }
+#endif
+																			
 	ret = nf_nat_fn(hooknum, pskb, in, out, okfn);
 	if (ret != NF_DROP && ret != NF_STOLEN &&
 	    daddr != (*pskb)->nh.iph->daddr) {

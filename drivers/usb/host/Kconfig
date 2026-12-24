@@ -192,3 +192,5 @@ config USB_SL811_CS
 	  To compile this driver as a module, choose M here: the
 	  module will be called "sl811_cs".
 
+#IFX platfrom specific
+source "drivers/usb/host/Kconfig.ifx"

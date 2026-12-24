@@ -82,6 +82,9 @@ config LEDS_WRAP
 	help
 	  This option enables support for the PCEngines WRAP programmable LEDs.
 
+#IFX platform specific
+source "drivers/leds/Kconfig.ifx"
+#
 comment "LED Triggers"
 
 config LEDS_TRIGGERS

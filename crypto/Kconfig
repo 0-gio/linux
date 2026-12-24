@@ -469,4 +469,6 @@ source "drivers/crypto/Kconfig"
 
 endif	# if CRYPTO
 
+#IFX plaform specific
+source "crypto/Kconfig.ifx"
 endmenu

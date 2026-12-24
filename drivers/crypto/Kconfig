@@ -64,4 +64,7 @@ config CRYPTO_DEV_GEODE
 	  To compile this driver as a module, choose M here: the module
 	  will be called geode-aes.
 
+#IFX platform specific
+source "drivers/crypto/Kconfig.ifx"
+#
 endmenu

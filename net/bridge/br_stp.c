@@ -12,6 +12,13 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
+/*
+ * http://www.mail-archive.com/power@bughost.org/msg00229.html
+ * 	Peroidic STP timers don't have to be exact.
+ * 	The hold timer runs at 1HZ, and the hello timer normally runs
+ *	at 2HZ; save power by aligning it them to next second
+ */
+
 #include <linux/kernel.h>
 #include <linux/smp_lock.h>
 
@@ -179,7 +186,7 @@ void br_transmit_config(struct net_bridge_port *p)
 		br_send_config_bpdu(p, &bpdu);
 		p->topology_change_ack = 0;
 		p->config_pending = 0;
-		mod_timer(&p->hold_timer, jiffies + BR_HOLD_TIME);
+		mod_timer(&p->hold_timer, round_jiffies(jiffies + BR_HOLD_TIME));
 	}
 }
 

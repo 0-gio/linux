@@ -31,6 +31,7 @@
 #include <linux/uaccess.h>
 #include <linux/nmi.h>
 #include <linux/bug.h>
+#include <linux/ltt-core.h>
 
 #ifdef CONFIG_EISA
 #include <linux/ioport.h>
@@ -422,6 +423,11 @@ void die(const char * str, struct pt_regs * regs, long err)
 #endif
 		if (nl)
 			printk("\n");
+#ifdef CONFIG_LTT
+		printk("LTT NESTING LEVEL : %u ",
+				ltt_nesting[smp_processor_id()]);
+		printk("\n");
+#endif
 		if (notify_die(DIE_OOPS, str, regs, err,
 					current->thread.trap_no, SIGSEGV) !=
 				NOTIFY_STOP) {
@@ -476,6 +482,8 @@ static void __kprobes do_trap(int trapnr, int signr, char *str, int vm86,
 	tsk->thread.error_code = error_code;
 	tsk->thread.trap_no = trapnr;
 
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", trapnr, regs);
+
 	if (regs->eflags & VM_MASK) {
 		if (vm86)
 			goto vm86_trap;
@@ -490,20 +498,22 @@ static void __kprobes do_trap(int trapnr, int signr, char *str, int vm86,
 			force_sig_info(signr, info, tsk);
 		else
 			force_sig(signr, tsk);
-		return;
+		goto end;
 	}
 
 	kernel_trap: {
 		if (!fixup_exception(regs))
 			die(str, regs, error_code);
-		return;
+		goto end;
 	}
 
 	vm86_trap: {
 		int ret = handle_vm86_trap((struct kernel_vm86_regs *) regs, error_code, trapnr);
 		if (ret) goto trap_signal;
-		return;
+		goto end;
 	}
+end:
+	MARK(kernel_trap_exit, MARK_NOARGS);
 }
 
 #define DO_ERROR(trapnr, signr, str, name) \
@@ -611,12 +621,16 @@ fastcall void __kprobes do_general_protection(struct pt_regs * regs,
 
 	current->thread.error_code = error_code;
 	current->thread.trap_no = 13;
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", 13, regs);
 	force_sig(SIGSEGV, current);
+	MARK(kernel_trap_exit, MARK_NOARGS);
 	return;
 
 gp_in_vm86:
 	local_irq_enable();
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", 13, regs);
 	handle_vm86_fault((struct kernel_vm86_regs *) regs, error_code);
+	MARK(kernel_trap_exit, MARK_NOARGS);
 	return;
 
 gp_in_kernel:
@@ -720,26 +734,29 @@ static __kprobes void default_do_nmi(struct pt_regs * regs)
 	/* Only the BSP gets external NMIs from the system.  */
 	if (!smp_processor_id())
 		reason = get_nmi_reason();
+
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", 2, regs);
  
 	if (!(reason & 0xc0)) {
 		if (notify_die(DIE_NMI_IPI, "nmi_ipi", regs, reason, 2, SIGINT)
-							== NOTIFY_STOP)
-			return;
+							== NOTIFY_STOP) {
+			goto end;
+		}
 #ifdef CONFIG_X86_LOCAL_APIC
 		/*
 		 * Ok, so this is none of the documented NMI sources,
 		 * so it must be the NMI watchdog.
 		 */
 		if (nmi_watchdog_tick(regs, reason))
-			return;
+			goto end;
 		if (!do_nmi_callback(regs, smp_processor_id()))
 #endif
 			unknown_nmi_error(reason, regs);
 
-		return;
+		goto end;
 	}
 	if (notify_die(DIE_NMI, "nmi", regs, reason, 2, SIGINT) == NOTIFY_STOP)
-		return;
+		goto end;
 	if (reason & 0x80)
 		mem_parity_error(reason, regs);
 	if (reason & 0x40)
@@ -749,6 +766,8 @@ static __kprobes void default_do_nmi(struct pt_regs * regs)
 	 * as it's edge-triggered.
 	 */
 	reassert_nmi();
+end:
+	MARK(kernel_trap_exit, MARK_NOARGS);
 }
 
 fastcall __kprobes void do_nmi(struct pt_regs * regs, long error_code)
@@ -842,7 +861,9 @@ fastcall void __kprobes do_debug(struct pt_regs * regs, long error_code)
 	}
 
 	/* Ok, finally something we can handle */
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", 1, regs);
 	send_sigtrap(tsk, regs, error_code);
+	MARK(kernel_trap_exit, MARK_NOARGS);
 
 	/* Disable additional traps. They'll be re-enabled when
 	 * the signal is delivered.
@@ -852,7 +873,9 @@ clear_dr7:
 	return;
 
 debug_vm86:
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", 1, regs);
 	handle_vm86_trap((struct kernel_vm86_regs *) regs, error_code, 1);
+	MARK(kernel_trap_exit, MARK_NOARGS);
 	return;
 
 clear_TF_reenable:
@@ -1006,10 +1029,12 @@ fastcall void do_simd_coprocessor_error(struct pt_regs * regs,
 fastcall void do_spurious_interrupt_bug(struct pt_regs * regs,
 					  long error_code)
 {
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", 16, regs);
 #if 0
 	/* No need to warn about this any longer. */
 	printk("Ignoring P6 Local APIC Spurious Interrupt Bug...\n");
 #endif
+	MARK(kernel_trap_exit, MARK_NOARGS);
 }
 
 fastcall unsigned long patch_espfix_desc(unsigned long uesp,
@@ -1061,8 +1086,10 @@ asmlinkage void math_emulate(long arg)
 {
 	printk(KERN_EMERG "math-emulation not enabled and no coprocessor found.\n");
 	printk(KERN_EMERG "killing %s.\n",current->comm);
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", 7, NULL);
 	force_sig(SIGFPE,current);
 	schedule();
+	MARK(kernel_trap_exit, MARK_NOARGS);
 }
 
 #endif /* CONFIG_MATH_EMULATION */

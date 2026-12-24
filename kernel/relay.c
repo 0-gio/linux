@@ -7,7 +7,9 @@
  * Copyright (C) 1999-2005 - Karim Yaghmour (karim@opersys.com)
  *
  * Moved to kernel/relay.c by Paul Mundt, 2006.
- *
+ * November 2006 - CPU hotplug support by Mathieu Desnoyers
+ *     (mathieu.desnoyers@polymtl.ca)
+  *
  * This file is released under the GPL.
  */
 #include <linux/errno.h>
@@ -18,6 +20,15 @@
 #include <linux/relay.h>
 #include <linux/vmalloc.h>
 #include <linux/mm.h>
+
+#ifdef CONFIG_LTT
+#include <linux/cpu.h>
+
+/* list of open channels, for cpu hotplug */
+static DEFINE_MUTEX(relay_channels_mutex);
+static LIST_HEAD(relay_channels);
+
+#endif
 
 /*
  * close() vm_op implementation for relay file mapping.
@@ -187,6 +198,11 @@ void relay_destroy_buf(struct rchan_buf *buf)
 			__free_page(buf->page_array[i]);
 		kfree(buf->page_array);
 	}
+
+#ifdef CONFIG_LTT
+	chan->buf[buf->cpu] = NULL;	
+#endif
+
 	kfree(buf->padding);
 	kfree(buf);
 	kref_put(&chan->kref, relay_destroy_channel);
@@ -362,17 +378,36 @@ static void __relay_reset(struct rchan_buf *buf, unsigned int init)
 void relay_reset(struct rchan *chan)
 {
 	unsigned int i;
-	struct rchan_buf *prev = NULL;
+
+#ifndef CONFIG_LTT
+  struct rchan_buf *prev = NULL;
+#endif
 
 	if (!chan)
 		return;
 
+#ifndef CONFIG_LTT
 	for (i = 0; i < NR_CPUS; i++) {
 		if (!chan->buf[i] || chan->buf[i] == prev)
 			break;
 		__relay_reset(chan->buf[i], 0);
 		prev = chan->buf[i];
 	}
+#endif
+#ifdef CONFIG_LTT
+
+	       if (chan->is_global && chan->buf[0]) {
+	               __relay_reset(chan->buf[0], 0);
+	               return;
+	        }
+	
+	       mutex_lock(&relay_channels_mutex);
+	       for_each_online_cpu(i)
+	               if (chan->buf[i])
+	                       __relay_reset(chan->buf[i], 0);
+	       mutex_unlock(&relay_channels_mutex);
+#endif
+
 }
 EXPORT_SYMBOL_GPL(relay_reset);
 
@@ -380,32 +415,91 @@ EXPORT_SYMBOL_GPL(relay_reset);
  *	relay_open_buf - create a new relay channel buffer
  *
  *	Internal - used by relay_open().
+ *     used by relay_open() and CPU hotplug.
  */
+#ifdef CONFIG_LTT
+static struct rchan_buf *relay_open_buf(struct rchan *chan, unsigned int cpu)
+#else
 static struct rchan_buf *relay_open_buf(struct rchan *chan,
 					const char *filename,
 					struct dentry *parent,
 					int *is_global)
+#endif
 {
+
+#ifdef CONFIG_LTT
+   struct rchan_buf *buf = NULL;
+#else
 	struct rchan_buf *buf;
+#endif	
+
 	struct dentry *dentry;
 
+#ifdef CONFIG_LTT
+    char *tmpname; 
+    if (chan->is_global)
+#else
 	if (*is_global)
+#endif
+
 		return chan->buf[0];
 
+#ifdef CONFIG_LTT
+	        tmpname = kzalloc(NAME_MAX + 1, GFP_KERNEL);
+	        if (!tmpname)
+	                goto end;
+	        snprintf(tmpname, NAME_MAX, "%s%d", chan->base_filename, cpu);
+	 
+#endif
+
 	buf = relay_create_buf(chan);
+
 	if (!buf)
-		return NULL;
+#ifdef CONFIG_LTT
+	               goto free_name;
+	
+	       buf->cpu = cpu;
+	       __relay_reset(buf, 1);
+	
+#else  
+     return NULL;
+#endif
 
 	/* Create file in fs */
+#ifdef CONFIG_LTT
+	       dentry = chan->cb->create_buf_file(tmpname, chan->parent, S_IRUSR,
+	                                          buf, &chan->is_global);
+	       if (!dentry)
+	               goto free_buf;
+	
+#else
 	dentry = chan->cb->create_buf_file(filename, parent, S_IRUSR,
 					   buf, is_global);
 	if (!dentry) {
 		relay_destroy_buf(buf);
 		return NULL;
 	}
+#endif
 
 	buf->dentry = dentry;
+
+#ifdef CONFIG_LTT
+	       if(chan->is_global) {
+	               chan->buf[0] = buf;
+	               buf->cpu = 0;
+	       }
+	
+	       goto free_name;
+	
+	free_buf:
+	       relay_destroy_buf(buf);
+	free_name:
+	       kfree(tmpname);
+	end:
+	
+#else
 	__relay_reset(buf, 1);
+#endif	
 
 	return buf;
 }
@@ -447,6 +541,50 @@ static void setup_callbacks(struct rchan *chan,
 	chan->cb = cb;
 }
 
+#ifdef CONFIG_LTT
+	 /**
+	  *
+	  *     relay_hotcpu_callback - CPU hotplug callback
+	  *     @nb: notifier block
+	  *     @action: hotplug action to take
+	  *     @hcpu: CPU number
+	  *
+	  *     Returns the success/failure of the operation. (NOTIFY_OK, NOTIFY_BAD)
+	  */
+	 static int __cpuinit relay_hotcpu_callback(struct notifier_block *nb,
+	                                unsigned long action,
+	                                void *hcpu)
+	 {
+	        unsigned int hotcpu = (unsigned long)hcpu;
+	        struct rchan *chan;
+	 
+	        switch(action) {
+	        case CPU_UP_PREPARE:
+	                mutex_lock(&relay_channels_mutex);
+	                list_for_each_entry(chan, &relay_channels, list) {
+	                        if (chan->buf[hotcpu])
+	                                continue;
+	                        chan->buf[hotcpu] = relay_open_buf(chan, hotcpu);
+	                        if(!chan->buf[hotcpu]) {
+	                                printk(KERN_ERR
+	                                        "relay_hotcpu_callback: cpu %d buffer "
+	                                        "creation failed\n", hotcpu);
+	                                mutex_unlock(&relay_channels_mutex);
+	                                return NOTIFY_BAD;
+	                        }
+	                }
+	                mutex_unlock(&relay_channels_mutex);
+	                break;
+	        case CPU_DEAD:
+	                /* No need to flush the cpu : will be flushed upon
+	                 * final relay_flush() call. */
+	                break;
+	        }
+	        return NOTIFY_OK;
+	 }
+	 
+#endif
+
 /**
  *	relay_open - create a new relay channel
  *	@base_filename: base name of files to create
@@ -454,6 +592,7 @@ static void setup_callbacks(struct rchan *chan,
  *	@subbuf_size: size of sub-buffers
  *	@n_subbufs: number of sub-buffers
  *	@cb: client callback functions
+ *  @private_data: user-defined data , if CONFIG_LTT is set
  *
  *	Returns channel pointer if successful, %NULL otherwise.
  *
@@ -466,12 +605,21 @@ struct rchan *relay_open(const char *base_filename,
 			 struct dentry *parent,
 			 size_t subbuf_size,
 			 size_t n_subbufs,
+#ifdef CONFIG_LTT
+			 struct rchan_callbacks *cb,
+			 void *private_data)
+			 
+#else
 			 struct rchan_callbacks *cb)
+#endif			 
 {
 	unsigned int i;
 	struct rchan *chan;
+
+#ifndef CONFIG_LTT	
 	char *tmpname;
 	int is_global = 0;
+#endif	
 
 	if (!base_filename)
 		return NULL;
@@ -487,38 +635,76 @@ struct rchan *relay_open(const char *base_filename,
 	chan->n_subbufs = n_subbufs;
 	chan->subbuf_size = subbuf_size;
 	chan->alloc_size = FIX_SIZE(subbuf_size * n_subbufs);
+#ifdef CONFIG_LTT
+	chan->parent = parent;
+	chan->private_data = private_data;
+	strlcpy(chan->base_filename, base_filename, NAME_MAX);
+	
+#endif
 	setup_callbacks(chan, cb);
 	kref_init(&chan->kref);
 
+#ifdef CONFIG_LTT
+	 mutex_lock(&relay_channels_mutex);
+#else
 	tmpname = kmalloc(NAME_MAX + 1, GFP_KERNEL);
 	if (!tmpname)
 		goto free_chan;
+#endif
 
 	for_each_online_cpu(i) {
+#ifdef CONFIG_LTT		
+	chan->buf[i] = relay_open_buf(chan, i);
+#else
 		sprintf(tmpname, "%s%d", base_filename, i);
 		chan->buf[i] = relay_open_buf(chan, tmpname, parent,
 					      &is_global);
+#endif						  
 		if (!chan->buf[i])
 			goto free_bufs;
-
+			
+#ifndef CONFIG_LTT
 		chan->buf[i]->cpu = i;
+#endif		
 	}
 
+#ifdef CONFIG_LTT
+	list_add(&chan->list, &relay_channels);
+	mutex_unlock(&relay_channels_mutex);
+	
+#else
 	kfree(tmpname);
+#endif
+
 	return chan;
 
 free_bufs:
+
+#ifdef CONFIG_LTT
+	 for_each_online_cpu(i) {
+#else
 	for (i = 0; i < NR_CPUS; i++) {
+#endif
 		if (!chan->buf[i])
 			break;
 		relay_close_buf(chan->buf[i]);
+		
+#ifndef CONFIG_LTT
 		if (is_global)
 			break;
+#endif
+
 	}
+#ifndef CONFIG_LTT
 	kfree(tmpname);
 
 free_chan:
+#endif
+
 	kref_put(&chan->kref, relay_destroy_channel);
+#ifdef CONFIG_LTT
+	 mutex_unlock(&relay_channels_mutex);
+#endif
 	return NULL;
 }
 EXPORT_SYMBOL_GPL(relay_open);
@@ -619,24 +805,40 @@ EXPORT_SYMBOL_GPL(relay_subbufs_consumed);
 void relay_close(struct rchan *chan)
 {
 	unsigned int i;
+#ifndef CONFIG_LTT
 	struct rchan_buf *prev = NULL;
+#endif
 
 	if (!chan)
 		return;
-
+#ifdef CONFIG_LTT
+       mutex_lock(&relay_channels_mutex);
+       if (chan->is_global && chan->buf[0])
+               relay_close_buf(chan->buf[0]);
+       else
+               for_each_possible_cpu(i)
+                       if (chan->buf[i])
+                               relay_close_buf(chan->buf[i]);
+#else
 	for (i = 0; i < NR_CPUS; i++) {
 		if (!chan->buf[i] || chan->buf[i] == prev)
 			break;
 		relay_close_buf(chan->buf[i]);
 		prev = chan->buf[i];
 	}
+#endif
 
 	if (chan->last_toobig)
 		printk(KERN_WARNING "relay: one or more items not logged "
 		       "[item size (%Zd) > sub-buffer size (%Zd)]\n",
 		       chan->last_toobig, chan->subbuf_size);
-
+#ifdef CONFIG_LTT
+	list_del(&chan->list);
+#endif
 	kref_put(&chan->kref, relay_destroy_channel);
+#ifdef CONFIG_LTT
+	 mutex_unlock(&relay_channels_mutex);
+#endif
 }
 EXPORT_SYMBOL_GPL(relay_close);
 
@@ -649,17 +851,32 @@ EXPORT_SYMBOL_GPL(relay_close);
 void relay_flush(struct rchan *chan)
 {
 	unsigned int i;
+#ifndef CONFIG_LTT
 	struct rchan_buf *prev = NULL;
-
+#endif
 	if (!chan)
 		return;
 
+#ifdef CONFIG_LTT
+	       if (chan->is_global && chan->buf[0]) {
+	               relay_switch_subbuf(chan->buf[0], 0);
+	               return;
+	        }
+	
+	       mutex_lock(&relay_channels_mutex);
+	       for_each_possible_cpu(i)
+	               if (chan->buf[i])
+	                       relay_switch_subbuf(chan->buf[i], 0);
+	       mutex_unlock(&relay_channels_mutex);
+#else
 	for (i = 0; i < NR_CPUS; i++) {
 		if (!chan->buf[i] || chan->buf[i] == prev)
 			break;
 		relay_switch_subbuf(chan->buf[i], 0);
 		prev = chan->buf[i];
 	}
+#endif
+
 }
 EXPORT_SYMBOL_GPL(relay_flush);
 
@@ -1022,3 +1239,14 @@ const struct file_operations relay_file_operations = {
 	.sendfile       = relay_file_sendfile,
 };
 EXPORT_SYMBOL_GPL(relay_file_operations);
+
+#ifdef CONFIG_LTT
+static __init int relay_init(void)
+{
+
+       hotcpu_notifier(relay_hotcpu_callback, 0);
+       return 0;
+}
+
+module_init(relay_init);
+#endif

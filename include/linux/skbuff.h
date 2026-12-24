@@ -294,6 +294,10 @@ struct sk_buff {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	struct sk_buff		*nfct_reasm;
 #endif
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	unsigned char		imq_flags;
+	struct nf_info		*nf_info;
+#endif
 #ifdef CONFIG_BRIDGE_NETFILTER
 	struct nf_bridge_info	*nf_bridge;
 #endif
@@ -998,7 +1002,11 @@ static inline void skb_reserve(struct sk_buff *skb, int len)
  * headroom, you should not reduce this.
  */
 #ifndef NET_SKB_PAD
+#ifdef CONFIG_AMAZON_S
+#define NET_SKB_PAD	64
+#else
 #define NET_SKB_PAD	16
+#endif /* CONFIG_AMAZON_S */
 #endif
 
 extern int ___pskb_trim(struct sk_buff *skb, unsigned int len);

@@ -71,8 +71,13 @@ static unsigned int mips_mt_cpu_irq_startup(unsigned int irq)
 	unsigned int vpflags = dvpe();
 
 	clear_c0_cause(0x100 << (irq - mips_cpu_irq_base));
+#ifndef CONFIG_AMAZON_S
 	evpe(vpflags);
+#endif
 	unmask_mips_mt_irq(irq);
+#ifdef CONFIG_AMAZON_S
+	evpe(vpflags);
+#endif
 
 	return 0;
 }
@@ -102,7 +107,9 @@ static struct irq_chip mips_mt_cpu_irq_controller = {
 void __init mips_cpu_irq_init(int irq_base)
 {
 	int i;
-
+#ifdef CONFIG_AMAZON_S
+        mips_cpu_irq_base = irq_base;
+#endif
 	/* Mask interrupts. */
 	clear_c0_status(ST0_IM);
 	clear_c0_cause(CAUSEF_IP);
@@ -115,9 +122,13 @@ void __init mips_cpu_irq_init(int irq_base)
 		for (i = irq_base; i < irq_base + 2; i++)
 			set_irq_chip(i, &mips_mt_cpu_irq_controller);
 
+#if !defined(CONFIG_AMAZON_S)
 	for (i = irq_base + 2; i < irq_base + 8; i++)
 		set_irq_chip_and_handler(i, &mips_cpu_irq_controller,
 					 handle_level_irq);
 
 	mips_cpu_irq_base = irq_base;
+#endif
 }
+
+

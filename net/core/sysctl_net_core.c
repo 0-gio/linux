@@ -12,6 +12,9 @@
 #include <net/sock.h>
 
 #ifdef CONFIG_SYSCTL
+#ifdef CONFIG_IFX_QDISC_DISABLE
+extern int sysctl_net_qdisc_disable;
+#endif
 
 extern int netdev_max_backlog;
 extern int weight_p;
@@ -119,6 +122,18 @@ ctl_table core_table[] = {
 		.proc_handler	= &proc_dointvec
 	},
 #endif /* CONFIG_XFRM */
+#ifdef CONFIG_IFX_QDISC_DISABLE
+/* 507141:tc.chen start */
+	{
+		.ctl_name	= NET_CORE_QDISC_DISABLE,
+		.procname	= "net_qdisc_disable",
+		.data	= &sysctl_net_qdisc_disable,
+		.maxlen	= sizeof(int),
+		.mode	= 0644,
+		.proc_handler	= &proc_dointvec
+	},
+/* 507141:tc.chen end */
+#endif
 #endif /* CONFIG_NET */
 	{
 		.ctl_name	= NET_CORE_SOMAXCONN,

@@ -75,6 +75,7 @@ static inline struct thread_info *current_thread_info(void)
 
 /* thread information flags */
 #define TIF_SYSCALL_TRACE	0	/* syscall trace active */
+#define TIF_SYSCALL_AUDIT	1	/* syscall audit active */
 #define TIF_SIGPENDING		2	/* signal pending */
 #define TIF_NEED_RESCHED	3	/* rescheduling necessary */
 #define TIF_MEMDIE		4

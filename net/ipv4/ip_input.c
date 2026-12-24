@@ -145,6 +145,16 @@
 #include <net/xfrm.h>
 #include <linux/mroute.h>
 #include <linux/netlink.h>
+#ifdef CONFIG_NF_TURBONAT
+#include <linux/ip_turbonat.h>
+#endif
+
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+/* 507141:tc.chen start */
+int sysctl_netfilter_prerouting_enable = 1;
+int sysctl_netfilter_input_enable = 1;
+/* 507141:tc.chen end */
+#endif
 
 /*
  *	SNMP management statistics
@@ -272,6 +282,13 @@ int ip_local_deliver(struct sk_buff *skb)
 			return 0;
 	}
 
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+	/* 507141:tc.chen start */
+	if (!sysctl_netfilter_input_enable)
+		return ip_local_deliver_finish(skb);
+	/* 507141:tc.chen end */
+#endif
+							  
 	return NF_HOOK(PF_INET, NF_IP_LOCAL_IN, skb, skb->dev, NULL,
 		       ip_local_deliver_finish);
 }
@@ -332,6 +349,13 @@ static inline int ip_rcv_finish(struct sk_buff *skb)
 {
 	struct iphdr *iph = skb->nh.iph;
 
+#ifdef CONFIG_NF_TURBONAT
+	        if(skb->dst != NULL) {
+	//		 printk("inside ip_rcv_finish_TR \n");
+              return skb->dst->input(skb);
+	        }
+#endif
+									
 	/*
 	 *	Initialise the virtual path cache for the packet. It describes
 	 *	how the packet travels inside Linux networking.
@@ -360,6 +384,14 @@ static inline int ip_rcv_finish(struct sk_buff *skb)
 	if (iph->ihl > 5 && ip_rcv_options(skb))
 		goto drop;
 
+#ifdef CONFIG_NF_TURBONAT
+        if (addroute_hook_fn != NULL) {
+		 //  printk("inside addroute_hook_fn \n");
+		        (*addroute_hook_fn)(skb);
+	        }
+#endif
+	
+//	printk("inside ip_rcv_finish_1 \n");
 	return dst_input(skb);
 
 drop:
@@ -419,6 +451,7 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, 
 	if (skb->len < len || len < (iph->ihl*4))
 		goto inhdr_error;
 
+	
 	/* Our transport medium may have padded the buffer out. Now we know it
 	 * is IP we can trim to the true length of the frame.
 	 * Note this now means skb->len holds ntohs(iph->tot_len).
@@ -431,6 +464,13 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, 
 	/* Remove any debris in the socket control block */
 	memset(IPCB(skb), 0, sizeof(struct inet_skb_parm));
 
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+	/* 507141:tc.chen start */
+	if (!sysctl_netfilter_prerouting_enable) 
+		return ip_rcv_finish(skb);
+	/* 507141:tc.chen end */
+#endif
+																
 	return NF_HOOK(PF_INET, NF_IP_PRE_ROUTING, skb, dev, NULL,
 		       ip_rcv_finish);
 

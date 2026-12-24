@@ -13,6 +13,7 @@
 #include <linux/utsrelease.h>
 #include <linux/version.h>
 #include <linux/sched.h>
+//#include <linux/model.h>
 
 #define version(a) Version_ ## a
 #define version_string(a) version(a)
@@ -35,11 +36,43 @@ struct uts_namespace init_uts_ns = {
 EXPORT_SYMBOL_GPL(init_uts_ns);
 
 /* FIXED STRINGS! Don't touch! */
+#if 0
 const char linux_banner[] =
-	"Linux version " UTS_RELEASE " (" LINUX_COMPILE_BY "@"
-	LINUX_COMPILE_HOST ") (" LINUX_COMPILER ") " UTS_VERSION "\n";
+	"Linux version " UTS_RELEASE "\n" " (" LINUX_COMPILE_BY "@"
+	LINUX_COMPILE_HOST ") (" LINUX_COMPILER ") " UTS_VERSION "\nCurrent Model:" MODEL_NAME "\n" MODEL_INFO "\n";
 
 const char linux_proc_banner[] =
 	"%s version %s"
 	" (" LINUX_COMPILE_BY "@" LINUX_COMPILE_HOST ")"
 	" (" LINUX_COMPILER ") %s\n";
+#endif
+
+const char linux_banner[] =
+        "Linux version " UTS_RELEASE
+#ifdef LINUX_COMPILE_DISTRIBUTION_OFFICIAL_BUILD
+        " (" LINUX_COMPILE_DISTRIBUTION " "
+             LINUX_COMPILE_DISTRIBUTION_VERSION ")"
+        " (" LINUX_COMPILE_DISTRIBUTION_UPLOADER ")"
+#else
+# ifdef LINUX_COMPILE_DISTRIBUTION_VERSION
+        " (" LINUX_COMPILE_DISTRIBUTION_VERSION ")"
+# endif
+        " (" LINUX_COMPILE_BY "@" LINUX_COMPILE_HOST ")"
+#endif
+        " (" LINUX_COMPILER ")"
+        " " UTS_VERSION "\n";
+
+const char linux_proc_banner[] =
+        "%s version %s"
+#ifdef LINUX_COMPILE_DISTRIBUTION_OFFICIAL_BUILD
+        " (" LINUX_COMPILE_DISTRIBUTION " "
+             LINUX_COMPILE_DISTRIBUTION_VERSION ")"
+        " (" LINUX_COMPILE_DISTRIBUTION_UPLOADER ")"
+#else
+# ifdef LINUX_COMPILE_DISTRIBUTION_VERSION
+        " (" LINUX_COMPILE_DISTRIBUTION_VERSION ")"
+# endif
+        " (" LINUX_COMPILE_BY "@" LINUX_COMPILE_HOST ")"
+#endif
+        " (" LINUX_COMPILER ") %s\n";
+

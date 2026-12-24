@@ -86,11 +86,19 @@ ipt_limit_match(const struct sk_buff *skb,
 		/* We're not limited. */
 		r->credit -= r->cost;
 		spin_unlock_bh(&limit_lock);
+#ifdef CONFIG_IFX_NF_ADDONS
+		return (1 ^ r->invert);
+#else
 		return 1;
+#endif		
 	}
 
        	spin_unlock_bh(&limit_lock);
+#ifdef CONFIG_IFX_NF_ADDONS
+		return (0 ^ r->invert);
+#else
 	return 0;
+#endif	
 }
 
 /* Precision saver. */

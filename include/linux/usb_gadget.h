@@ -457,6 +457,9 @@ struct usb_gadget_ops {
 	int	(*pullup) (struct usb_gadget *, int is_on);
 	int	(*ioctl)(struct usb_gadget *,
 				unsigned code, unsigned long param);
+#ifdef CONFIG_IFX_USB_LED
+	int	(*usbdev_led)(struct usb_gadget *, int mode);	// 0: off, 1: on, 2: blink
+#endif
 };
 
 /**

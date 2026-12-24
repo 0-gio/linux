@@ -165,7 +165,9 @@ asmlinkage long sys_ioctl(unsigned int fd, unsigned int cmd, unsigned long arg)
 	filp = fget_light(fd, &fput_needed);
 	if (!filp)
 		goto out;
-
+#ifdef CONFIG_LTT
+       MARK(fs_ioctl, "%u %u %lu", fd, cmd, arg);
+#endif
 	error = security_file_ioctl(filp, cmd, arg);
 	if (error)
 		goto out_fput;

@@ -13,8 +13,10 @@
  * Changes:
  * Fulton Green      :  Encapsulated position metric calculations.
  *			<kernel@FultonGreen.com>
+ * Teh Kok How	     :  MIPS CPU performace counter statistics
  */
 
+#include <linux/autoconf.h>
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/time.h>
@@ -670,6 +672,39 @@ void create_seq_entry(char *name, mode_t mode, const struct file_operations *f)
 		entry->proc_fops = f;
 }
 
+#ifdef CONFIG_PERFORMANCE_COUNTER
+extern unsigned long instructions_per_second;  /* cpu instructions completed per second */
+extern unsigned long perf_cycles, delta_c0_count;
+extern unsigned long long perf_cpu_utilization, _perf_cpu_utilization;  /* cpu utilization in promille */
+
+static int perf_counter_read_proc(char *page, char **start, off_t off,
+                                  int count, int *eof, void *data)
+{
+	int len = 0;
+
+	if (delta_c0_count == 0)
+	{
+		perf_cycles = 2;
+		delta_c0_count = 1;
+	}
+	//              perf_cpu_utilization = (perf_cycles) / (delta_c0_count/500); // utilization in promille
+	perf_cpu_utilization = perf_cycles * 50;
+	_perf_cpu_utilization = do_div(perf_cpu_utilization, delta_c0_count);
+
+	len = sprintf(page, "%llu.%llu\n", perf_cpu_utilization, _perf_cpu_utilization);
+
+	return proc_calc_metrics(page, start, off, count, eof, len);
+}
+static int instructions_counter_read_proc(char *page, char **start, off_t off,
+                                  int count, int *eof, void *data)
+{
+	int len = 0;
+
+	len = sprintf(page, "%lu\n", instructions_per_second);
+
+	return proc_calc_metrics(page, start, off, count, eof, len);
+}
+#endif
 void __init proc_misc_init(void)
 {
 	struct proc_dir_entry *entry;
@@ -691,6 +726,10 @@ void __init proc_misc_init(void)
 		{"cmdline",	cmdline_read_proc},
 		{"locks",	locks_read_proc},
 		{"execdomains",	execdomains_read_proc},
+#ifdef CONFIG_PERFORMANCE_COUNTER
+		{"perf_counter",perf_counter_read_proc},
+		{"instructions_per_second",instructions_counter_read_proc},
+#endif
 		{NULL,}
 	};
 	for (p = simple_ones; p->name; p++)

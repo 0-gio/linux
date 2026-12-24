@@ -227,7 +227,19 @@ restart:
 
 	do {
 		if (pending & 1) {
+#ifdef CONFIG_LTT
+                       MARK(kernel_softirq_entry, "%lu",
+                               ((unsigned long)h
+                                       - (unsigned long)softirq_vec)
+                                       / sizeof(*h));
+#endif
 			h->action(h);
+#ifdef CONFIG_LTT
+                       MARK(kernel_softirq_exit, "%lu",
+                               ((unsigned long)h
+                                      - (unsigned long)softirq_vec)
+                                       / sizeof(*h));
+#endif
 			rcu_bh_qsctr_inc(cpu);
 		}
 		h++;
@@ -384,7 +396,15 @@ static void tasklet_action(struct softirq_action *a)
 			if (!atomic_read(&t->count)) {
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED, &t->state))
 					BUG();
+#ifdef CONFIG_LTT
+                               MARK(kernel_tasklet_low_entry, "%p %lu",
+                                               t->func, t->data);
+#endif
 				t->func(t->data);
+#ifdef CONFIG_LTT
+                               MARK(kernel_tasklet_low_exit, "%p %lu",
+                                              t->func, t->data);
+#endif
 				tasklet_unlock(t);
 				continue;
 			}
@@ -417,7 +437,15 @@ static void tasklet_hi_action(struct softirq_action *a)
 			if (!atomic_read(&t->count)) {
 				if (!test_and_clear_bit(TASKLET_STATE_SCHED, &t->state))
 					BUG();
+#ifdef CONFIG_LTT
+                               MARK(kernel_tasklet_high_entry, "%p %lu",
+                                               t->func, t->data);
+#endif
 				t->func(t->data);
+#ifdef CONFIG_LTT
+                               MARK(kernel_tasklet_high_exit, "%p %lu",
+                                               t->func, t->data);
+#endif
 				tasklet_unlock(t);
 				continue;
 			}

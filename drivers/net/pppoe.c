@@ -1130,6 +1130,47 @@ static void __exit pppoe_exit(void)
 	proto_unregister(&pppoe_sk_proto);
 }
 
+#if (defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)) && defined(CONFIG_PPPOE)
+int32_t pppoe_check_is_netif_valid(struct net_device *dev, struct ppp_channel *pppchan)
+{
+	struct pppox_sock *po;
+	int i;
+	
+	read_lock_bh(&pppoe_hash_lock);
+	for ( i = 0; i < PPPOE_HASH_SIZE; i++ )
+	{
+		for ( po = item_hash_table[i]; po != NULL; po = po->next )
+		{
+			if ( pppchan != &(po->chan) )
+				continue;
+				
+			if ( !(po->pppoe_dev) )
+			{
+				read_unlock_bh(&pppoe_hash_lock);
+				return 0;
+			}
+				
+			if ( po->pppoe_pa.remote[0] == 0
+			  && po->pppoe_pa.remote[1] == 0
+			  && po->pppoe_pa.remote[2] == 0
+			  && po->pppoe_pa.remote[3] == 0
+			  && po->pppoe_pa.remote[4] == 0
+			  && po->pppoe_pa.remote[5] == 0 )
+			{
+				read_unlock_bh(&pppoe_hash_lock);
+				return 0;
+			}
+			
+			read_unlock_bh(&pppoe_hash_lock);
+			return 1;
+		}
+	}
+	read_unlock_bh(&pppoe_hash_lock);
+	
+	return 0;
+}
+#endif
+
 module_init(pppoe_init);
 module_exit(pppoe_exit);
 

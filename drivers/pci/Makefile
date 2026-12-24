@@ -48,3 +48,6 @@ endif
 ifeq ($(CONFIG_PCI_DEBUG),y)
 EXTRA_CFLAGS += -DDEBUG
 endif
+
+#IFX platfrom specific
+include $(TOPDIR)/drivers/pci/Makefile.ifx

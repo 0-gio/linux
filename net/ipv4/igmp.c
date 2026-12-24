@@ -147,6 +147,10 @@ static void ip_mc_clear_src(struct ip_mc_list *pmc);
 static int ip_mc_add_src(struct in_device *in_dev, __be32 *pmca, int sfmode,
 			 int sfcount, __be32 *psfsrc, int delta);
 
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+extern int sysctl_netfilter_output_enable; //507141:tc.chen
+#endif
+
 static void ip_ma_put(struct ip_mc_list *im)
 {
 	if (atomic_dec_and_test(&im->refcnt)) {
@@ -354,6 +358,12 @@ static int igmpv3_sendpack(struct sk_buff *skb)
 	igmplen = skb->tail - (unsigned char *)skb->h.igmph;
 	pig->csum = ip_compute_csum((void *)skb->h.igmph, igmplen);
 
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+	/* 507141:tc.chen start */
+	if (!sysctl_netfilter_output_enable)
+		return dst_output(skb);
+#endif
+						 
 	return NF_HOOK(PF_INET, NF_IP_LOCAL_OUT, skb, NULL, skb->dev,
 		       dst_output);
 }
@@ -689,6 +699,12 @@ static int igmp_send_report(struct in_device *in_dev, struct ip_mc_list *pmc,
 	ih->group=group;
 	ih->csum=ip_compute_csum((void *)ih, sizeof(struct igmphdr));
 
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+	/* 507141:tc.chen start */
+	if (!sysctl_netfilter_output_enable)
+		return dst_output(skb);
+#endif
+						 
 	return NF_HOOK(PF_INET, NF_IP_LOCAL_OUT, skb, NULL, rt->u.dst.dev,
 		       dst_output);
 }

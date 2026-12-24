@@ -122,6 +122,20 @@
 		*(__ksymtab_strings)					\
 	}								\
 									\
+    /* Kernel markers : pointers */                                 \
+      .markers : AT(ADDR(.markers) - LOAD_OFFSET) {                   \
+	               VMLINUX_SYMBOL(__start___markers) = .;                  \
+	               *(.markers)                                             \
+	               VMLINUX_SYMBOL(__stop___markers) = .;                   \
+	       }                                                               \
+	       .markers.c : AT(ADDR(.markers.c) - LOAD_OFFSET) {               \
+	               VMLINUX_SYMBOL(__start___markers_c) = .;                \
+	               *(.markers.c)                                           \
+	               VMLINUX_SYMBOL(__stop___markers_c) = .;                 \
+	       }                                                               \
+	       __end_rodata = .;                                               \
+	      . = ALIGN(4096);                                                 \
+	                                                                       \
 	/* Built-in module parameters. */				\
 	__param : AT(ADDR(__param) - LOAD_OFFSET) {			\
 		VMLINUX_SYMBOL(__start___param) = .;			\

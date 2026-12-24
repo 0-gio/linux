@@ -22,6 +22,7 @@
  * ==FILEVERSION 20041108==
  */
 
+#include <linux/autoconf.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/kmod.h>
@@ -47,6 +48,10 @@
 #include <linux/mutex.h>
 #include <net/slhc_vj.h>
 #include <asm/atomic.h>
+
+#if (defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)) && defined(CONFIG_PPPOE)
+  #include <linux/if_pppox.h>
+#endif
 
 #define PPP_VERSION	"2.4.2"
 
@@ -2794,6 +2799,173 @@ static void cardmap_destroy(struct cardmap **pmap)
 	}
 	*pmap = NULL;
 }
+
+#if (defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)) && defined(CONFIG_PPPOE)
+extern int32_t pppoe_check_is_netif_valid(struct net_device *, struct ppp_channel *);
+int32_t ppa_pppoe_get_pppoe_addr(struct net_device *dev, struct pppoe_addr *pa)
+{
+    /* XXX: needs to be in drivers/net/pppoe.c */
+	struct ppp *ppp = (struct ppp *)dev->priv;
+	struct list_head *list;
+	struct channel *pch;
+	struct sock *sock;
+	struct pppox_sock *po;
+	int32_t ret = -1;
+
+	if ( (unsigned int)ppp < KSEG0 )
+		return -1;
+
+	list = &ppp->channels;
+
+	if ( (ppp->flags & SC_MULTILINK) )
+        /* ML PPP not supported */
+		return -1;
+
+	if ( list->next == NULL )
+        /* No PPPoE entry */
+		return -1;
+
+    pch = list_entry(list->next, struct channel, clist);
+    
+    if ( !pppoe_check_is_netif_valid(dev, pch->chan) )
+    	return -1;
+
+    spin_lock_bh(&pch->downl);
+    if ( pch->chan && pch->chan->private )
+    {
+        sock = (struct sock *)pch->chan->private;
+        po = pppox_sk(sock);
+        *pa = po->proto.pppoe.pa;
+        ret = 0;
+    }
+    else
+    {
+        /* channel got unregistered */
+    }
+    spin_unlock_bh(&pch->downl);
+
+	return ret;
+}
+
+__u16 ppa_pppoe_get_pppoe_session_id(struct net_device *dev)
+{
+    struct channel *pch;
+
+    if ( !(dev->flags & IFF_POINTOPOINT) )
+        return 0;
+
+    if ( !dev->priv )
+        return 0;
+
+    if ( !((struct ppp *)(dev->priv))->channels.next )
+        return 0;
+
+    pch = list_entry(((struct ppp *)(dev->priv))->channels.next, struct channel, clist);
+    if ( !pppoe_check_is_netif_valid(dev, pch->chan) )
+    	return -1;
+    if ( !pch->chan || !pch->chan->private )
+        return 0;
+
+    return pppox_sk(pch->chan->private)->proto.pppoe.pa.sid;
+}
+
+__u16 ppa_get_pkt_pppoe_session_id(struct sk_buff *skb)
+{
+    struct channel *pch;
+
+    if ( !(skb->dev->flags & IFF_POINTOPOINT) )
+        return 0;
+
+    if ( !skb->dev->priv )
+        return 0;
+
+    if ( !((struct ppp *)(skb->dev->priv))->channels.next )
+        return 0;
+
+    pch = list_entry(((struct ppp *)(skb->dev->priv))->channels.next, struct channel, clist);
+    if ( !pppoe_check_is_netif_valid(skb->dev, pch->chan) )
+    	return -1;
+    if ( !pch->chan || !pch->chan->private )
+        return 0;
+
+    return pppox_sk(pch->chan->private)->proto.pppoe.pa.sid;
+}
+
+int32_t ppa_pppoe_get_eth_netif(struct net_device *netif, char pppoe_eth_ifname[IFNAMSIZ])
+{
+    struct channel *pch;
+//    struct pppoe_addr *pppoe_addr;
+    int32_t ret = -1;
+
+    if ( !netif || !pppoe_eth_ifname )
+        return -1;
+
+    if ( !(netif->flags & IFF_POINTOPOINT) )
+        return -1;   //  not PPP
+
+    if ( !netif->priv )
+        return -1;   //  no PPP info
+
+    if ( !((struct ppp *)netif->priv)->channels.next )
+        return -1;
+
+    pch = list_entry(((struct ppp *)netif->priv)->channels.next, struct channel, clist);
+    
+    if ( !pppoe_check_is_netif_valid(netif, pch->chan) )
+    	return -1;
+
+    spin_lock_bh(&pch->downl);
+
+    if ( pch->chan && pch->chan->private )
+    {
+        strcpy(pppoe_eth_ifname, pppox_sk(pch->chan->private)->proto.pppoe.pa.dev);
+        ret = 0;
+    }
+
+    spin_unlock_bh(&pch->downl);
+
+    return ret;
+}
+
+EXPORT_SYMBOL(ppa_pppoe_get_pppoe_addr);
+EXPORT_SYMBOL(ppa_pppoe_get_pppoe_session_id);
+EXPORT_SYMBOL(ppa_get_pkt_pppoe_session_id);
+EXPORT_SYMBOL(ppa_pppoe_get_eth_netif);
+#endif
+
+#if (defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)) && (defined(CONFIG_PPPOATM) || defined(CONFIG_PPPOATM_MODULE))
+int32_t ppa_ppp_get_chan(struct net_device *netif, struct ppp_channel **chan)
+{
+    struct channel *pch;
+    int32_t ret = -1;
+
+    if ( !netif || !chan )
+        return -1;
+
+    if ( !(netif->flags & IFF_POINTOPOINT) )
+        return -1;   //  not PPP
+
+    if ( !netif->priv )
+        return -1;   //  no PPP info
+
+    if ( !((struct ppp *)netif->priv)->channels.next )
+        return -1;
+
+    pch = list_entry(((struct ppp *)netif->priv)->channels.next, struct channel, clist);
+
+    //  should not be PPPoE session, otherwise may crash in PPP on Demand
+    spin_lock_bh(&pch->downl);
+    if ( (unsigned int)pch->chan >= KSEG0 )
+    {
+        *chan = pch->chan;
+        ret = 0;
+    }
+    spin_unlock_bh(&pch->downl);
+
+    return ret;
+}
+EXPORT_SYMBOL(ppa_ppp_get_chan);
+#endif
 
 /* Module/initialization stuff */
 

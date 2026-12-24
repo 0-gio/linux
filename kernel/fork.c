@@ -49,6 +49,9 @@
 #include <linux/delayacct.h>
 #include <linux/taskstats_kern.h>
 #include <linux/random.h>
+#ifdef CONFIG_LTT
+#include <linux/ltt-facilities.h>
+#endif
 
 #include <asm/pgtable.h>
 #include <asm/pgalloc.h>
@@ -69,6 +72,9 @@ DEFINE_PER_CPU(unsigned long, process_counts) = 0;
 
 __cacheline_aligned DEFINE_RWLOCK(tasklist_lock);  /* outer */
 
+#ifdef CONFIG_LTT
+EXPORT_SYMBOL(tasklist_lock);
+#endif
 int nr_processes(void)
 {
 	int cpu;
@@ -1149,6 +1155,15 @@ static struct task_struct *copy_process(unsigned long clone_flags,
 	 * of CLONE_PTRACE.
 	 */
 	clear_tsk_thread_flag(p, TIF_SYSCALL_TRACE);
+
+#ifdef CONFIG_MARKERS
+       /*
+        * Syscall tracing must always be turned on when markers are enabled.
+        * Use the syscall audit thread flag for now, as it is never cleared.
+        */
+       set_tsk_thread_flag(p, TIF_SYSCALL_AUDIT);
+#endif
+
 #ifdef TIF_SYSCALL_EMU
 	clear_tsk_thread_flag(p, TIF_SYSCALL_EMU);
 #endif
@@ -1156,6 +1171,21 @@ static struct task_struct *copy_process(unsigned long clone_flags,
 	/* Our parent execution domain becomes current domain
 	   These must match for thread signalling to apply */
 	p->parent_exec_id = p->self_exec_id;
+
+#ifdef CONFIG_LTT_USERSPACE_GENERIC
+       if (clone_flags & CLONE_THREAD)
+               memset(p->ltt_facilities, 0, sizeof(p->ltt_facilities));
+       else {
+               int i;
+               for (i = 0; i < LTT_FAC_PER_PROCESS; i++) {
+                       p->ltt_facilities[i] = current->ltt_facilities[i];
+                       if (p->ltt_facilities[i] != 0)
+                               ltt_facility_ref(p->ltt_facilities[i]);
+               }
+       }
+
+#endif //CONFIG_LTT_USERSPACE_GENERIC
+
 
 	/* ok, now we should be set up.. */
 	p->exit_signal = (clone_flags & CLONE_THREAD) ? -1 : (clone_flags & CSIGNAL);
@@ -1216,7 +1246,11 @@ static struct task_struct *copy_process(unsigned long clone_flags,
 		spin_unlock(&current->sighand->siglock);
 		write_unlock_irq(&tasklist_lock);
 		retval = -ERESTARTNOINTR;
+#ifdef CONFIG_LTT
+       goto bad_fork_cleanup_ltt_facilities;
+#else
 		goto bad_fork_cleanup_namespaces;
+#endif
 	}
 
 	if (clone_flags & CLONE_THREAD) {
@@ -1263,6 +1297,19 @@ static struct task_struct *copy_process(unsigned long clone_flags,
 	write_unlock_irq(&tasklist_lock);
 	proc_fork_connector(p);
 	return p;
+
+bad_fork_cleanup_ltt_facilities:
+#ifdef CONFIG_LTT_USERSPACE_GENERIC
+               {
+                       int i;
+                       for (i = 0; i < LTT_FAC_PER_PROCESS; i++) {
+                               if (p->ltt_facilities[i] == 0)
+                                       break;
+                               WARN_ON(ltt_facility_unregister(
+                                                       p->ltt_facilities[i]));
+                       }
+               }
+#endif //CONFIG_LTT_USERSPACE_GENERIC
 
 bad_fork_cleanup_namespaces:
 	exit_task_namespaces(p);
@@ -1376,6 +1423,10 @@ long do_fork(unsigned long clone_flags,
 	if (!IS_ERR(p)) {
 		struct completion vfork;
 
+#ifdef CONFIG_LTT
+               MARK(kernel_process_fork, "%d %d %d",
+                       current->pid, p->pid, p->tgid);
+#endif
 		if (clone_flags & CLONE_VFORK) {
 			p->vfork_done = &vfork;
 			init_completion(&vfork);

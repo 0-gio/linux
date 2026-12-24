@@ -54,6 +54,7 @@
 #include <linux/string.h>
 #include <linux/errno.h>
 #include <linux/highmem.h>
+#include <linux/autoconf.h>
 
 #include <linux/socket.h>
 #include <linux/sockios.h>
@@ -83,6 +84,17 @@
 #include <linux/mroute.h>
 #include <linux/netlink.h>
 #include <linux/tcp.h>
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+  #include <net/ifx_ppa_api.h>
+#endif
+
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+// 507141:tc.chen start
+int sysctl_netfilter_postrouting_enable = 1;
+int sysctl_netfilter_output_enable = 1;
+// 507141:tc.chen end
+#endif
 
 int sysctl_ip_default_ttl __read_mostly = IPDEFTTL;
 
@@ -154,6 +166,12 @@ int ip_build_and_send_pkt(struct sk_buff *skb, struct sock *sk,
 
 	skb->priority = sk->sk_priority;
 
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+	// 507141:tc.chen start
+	if (!sysctl_netfilter_output_enable)
+		return dst_output(skb);
+	// 507141:tc.chen end
+#endif
 	/* Send it out. */
 	return NF_HOOK(PF_INET, NF_IP_LOCAL_OUT, skb, NULL, rt->u.dst.dev,
 		       dst_output);
@@ -161,12 +179,16 @@ int ip_build_and_send_pkt(struct sk_buff *skb, struct sock *sk,
 
 EXPORT_SYMBOL_GPL(ip_build_and_send_pkt);
 
-static inline int ip_finish_output2(struct sk_buff *skb)
+#ifndef CONFIG_NF_TURBONAT
+static
+#endif
+inline int ip_finish_output2(struct sk_buff *skb)
 {
 	struct dst_entry *dst = skb->dst;
 	struct net_device *dev = dst->dev;
 	int hh_len = LL_RESERVED_SPACE(dev);
 
+//printk ("\n  ip_finish_output_1   \n ");
 	/* Be paranoid, rather than too clever. */
 	if (unlikely(skb_headroom(skb) < hh_len && dev->hard_header)) {
 		struct sk_buff *skb2;
@@ -181,6 +203,31 @@ static inline int ip_finish_output2(struct sk_buff *skb)
 		kfree_skb(skb);
 		skb = skb2;
 	}
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+	if ( ppa_hook_session_add_fn != NULL )
+	{
+#ifdef CONFIG_NF_CONNTRACK_SUPPORT
+		struct nf_conn *ct;
+#else
+		struct ip_conntrack *ct;
+#endif
+
+		enum ip_conntrack_info ctinfo;
+		uint32_t flags;
+
+  #ifdef CONFIG_NF_CONNTRACK_SUPPORT
+		ct = nf_ct_get(skb, &ctinfo);
+  #else
+		ct = ip_conntrack_get(skb, &ctinfo);
+  #endif
+
+		flags = 0;	//  post routing
+		flags |= CTINFO2DIR(ctinfo) == IP_CT_DIR_ORIGINAL ? PPA_F_SESSION_ORG_DIR : PPA_F_SESSION_REPLY_DIR;
+
+		ppa_hook_session_add_fn(skb, ct, flags);
+	}
+#endif
 
 	if (dst->hh)
 		return neigh_hh_output(dst->hh, skb);
@@ -204,8 +251,16 @@ static inline int ip_finish_output(struct sk_buff *skb)
 #endif
 	if (skb->len > dst_mtu(skb->dst) && !skb_is_gso(skb))
 		return ip_fragment(skb, ip_finish_output2);
-	else
+	else {	
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+		// 507141:tc.chen start
+		if (!sysctl_netfilter_postrouting_enable)
+		 	return ip_finish_output2(skb);
+		// 507141:tc.chen end
+#endif
+// printk("  ip_output_1 ");
 		return ip_finish_output2(skb);
+		}
 }
 
 int ip_mc_output(struct sk_buff *skb)
@@ -241,10 +296,17 @@ int ip_mc_output(struct sk_buff *skb)
 #endif
 		) {
 			struct sk_buff *newskb = skb_clone(skb, GFP_ATOMIC);
-			if (newskb)
+			if (newskb){
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+						// 507141:tc.chen start
+							if (!sysctl_netfilter_postrouting_enable)	
+								ip_dev_loopback_xmit(newskb);
+							else
+#endif
 				NF_HOOK(PF_INET, NF_IP_POST_ROUTING, newskb, NULL,
 					newskb->dev, 
 					ip_dev_loopback_xmit);
+			}					
 		}
 
 		/* Multicasts with ttl 0 must not go beyond the host */
@@ -257,9 +319,15 @@ int ip_mc_output(struct sk_buff *skb)
 
 	if (rt->rt_flags&RTCF_BROADCAST) {
 		struct sk_buff *newskb = skb_clone(skb, GFP_ATOMIC);
-		if (newskb)
+		if (newskb) {
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+				if (!sysctl_netfilter_postrouting_enable)
+					ip_dev_loopback_xmit(newskb);
+				else
+#endif
 			NF_HOOK(PF_INET, NF_IP_POST_ROUTING, newskb, NULL,
 				newskb->dev, ip_dev_loopback_xmit);
+		}
 	}
 
 	return NF_HOOK_COND(PF_INET, NF_IP_POST_ROUTING, skb, NULL, skb->dev,
@@ -361,6 +429,10 @@ packet_routed:
 
 	skb->priority = sk->sk_priority;
 
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+	if (!sysctl_netfilter_output_enable)
+		return dst_output(skb);
+#endif
 	return NF_HOOK(PF_INET, NF_IP_LOCAL_OUT, skb, NULL, rt->u.dst.dev,
 		       dst_output);
 
@@ -1256,6 +1328,13 @@ int ip_push_pending_frames(struct sock *sk)
 	skb->priority = sk->sk_priority;
 	skb->dst = dst_clone(&rt->u.dst);
 
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+	// 507141:tc.chen start
+	if (!sysctl_netfilter_output_enable)
+		err = dst_output(skb);
+	else
+	// 507141:tc.chen end
+#endif
 	/* Netfilter gets whole the not fragmented skb. */
 	err = NF_HOOK(PF_INET, NF_IP_LOCAL_OUT, skb, NULL, 
 		      skb->dst->dev, dst_output);
@@ -1401,3 +1480,8 @@ void __init ip_init(void)
 EXPORT_SYMBOL(ip_generic_getfrag);
 EXPORT_SYMBOL(ip_queue_xmit);
 EXPORT_SYMBOL(ip_send_check);
+#if defined(CONFIG_IFX_PPA_API_MODULE)
+  EXPORT_SYMBOL(ip_mc_output);
+  EXPORT_SYMBOL(ip_forward);
+  EXPORT_SYMBOL(ip_local_deliver);
+#endif

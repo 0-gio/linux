@@ -27,6 +27,24 @@
 
 #include <net/netfilter/nf_conntrack_tuple.h>
 
+#ifdef CONFIG_IFX_ALG_QOS // chandrav
+#define IFX_ALG_APP_ICMP        0x01000000
+#define IFX_ALG_APP_FTP         0x02000000
+#define IFX_ALG_APP_PPTP        0x03000000
+#define IFX_ALG_APP_SIP         0x04000000
+#define IFX_ALG_APP_CUSEEME     0x05000000
+#define IFX_ALG_APP_H323        0x06000000
+#define IFX_ALG_APP_RTSP        0x07000000
+#define IFX_ALG_APP_IPSEC       0x08000000
+
+
+#define IFX_ALG_PROTO_CTRL      0x00
+#define IFX_ALG_PROTO_RTP       0x00010000
+#define IFX_ALG_PROTO_RTCP      0x00020000
+#define IFX_ALG_PROTO_DATA      0x00030000
+#endif  //CONFIG_IFX_AL
+
+
 /* per conntrack: protocol private data */
 union nf_conntrack_proto {
 	/* insert conntrack proto private data here */
@@ -52,6 +70,10 @@ union nf_conntrack_help {
 	struct nf_ct_ftp_master ct_ftp_info;
 	struct nf_ct_pptp_master ct_pptp_info;
 	struct nf_ct_h323_master ct_h323_info;
+#ifdef CONFIG_NF_RTSP
+        struct nf_ct_rtsp_master ct_rtsp_info;
+#endif
+
 };
 
 #include <linux/types.h>
@@ -84,6 +106,48 @@ struct nf_conn_help {
 	unsigned int expecting;
 };
 
+#ifdef CONFIG_NF_TURBONAT
+#include <net/dst.h>
+struct route_info_tn
+{
+        int init;
+        int maniptype;
+        __u32 original_saddr;
+        __u32 saddr;
+        __u32 daddr;
+        //struct ip_conntrack_manip *manip;
+        struct dst_entry dst;
+#ifdef CONFIG_NETFILTER
+        /* tos/dscp marking */
+        __u8  tos;
+        /* Can be used for communication between hooks. */
+        unsigned long   nfmark;
+#endif /*CONFIG_NETFILTER*/
+};
+
+#ifdef CONFIG_ADM8668_HW_NAT
+#define LINK_TCP        1
+#define LINK_UDP        0
+
+#define DEAD_TIMER      0x1
+
+struct hwnat_info
+{
+        u8 smac[8];
+        u8 dmac[8];
+        u32 saddr;
+        u32 daddr;
+        u32 nataddr;
+        u16 sport;
+        u16 dport;
+        u16 natport;
+        u16 linktype;
+        u32 dir;
+        u32 index;
+        u32 flag;
+};
+#endif  /* CONFIG_ADM8668_HW_NAT */
+#endif
 
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
@@ -117,6 +181,26 @@ struct nf_conn
 
 	/* features - nat, helper, ... used by allocating system */
 	u_int32_t features;
+
+
+#ifdef CONFIG_IFX_ALG_QOS
+        int ifx_alg_qos_mark;
+        int rtcp_expect_registered;
+#endif
+
+#ifdef CONFIG_NF_TURBONAT
+        /* For Turbo NAT -- Joew,2003/9/19*/
+        struct route_info_tn in_route;
+        struct route_info_tn out_route;
+        __u32 tmp_saddr;
+        int tcp_ack;
+#ifdef CONFIG_ADM8668_HW_NAT
+        int hw_nat_enable;
+        unsigned long state_timeout;
+        /* for debug */
+        struct hwnat_info hwnat;
+#endif
+#endif
 
 #if defined(CONFIG_NF_CONNTRACK_MARK)
 	u_int32_t mark;

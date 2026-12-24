@@ -5,6 +5,13 @@
 menu "IP: Netfilter Configuration"
 	depends on INET && NETFILTER
 
+config IFX_NF_ADDONS
+	bool 'IFX netfilter addons'
+	depends on IFX_ADDON
+	help
+	  If chosen, all the additions done by IFX to netfilters 
+	  could be slected. It is recommended to be alwyas on.
+
 config NF_CONNTRACK_IPV4
 	tristate "IPv4 connection tracking support (required for NAT)"
 	depends on NF_CONNTRACK
@@ -254,6 +261,78 @@ config IP_NF_MATCH_TOS
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
+config IP_NF_MATCH_SYNFLOOD
+	tristate "synflood match support"
+	depends on IP_NF_IPTABLES && IFX_NF_ADDONS
+	help
+	  Firewall support against synflood DOS attack.
+
+config IP_NF_MATCH_IFXATTACK
+	tristate "ifxattack match support"
+	depends on IP_NF_IPTABLES && IFX_NF_ADDONS
+	help
+	  Firewall support against several common DOS attacks.
+								  
+config CONFIG_CODE_REDI
+	bool
+	depends on IP_NF_MATCH_IFXATTACK
+	default y
+	
+config CONFIG_CODE_REDII 
+	bool
+	depends on IP_NF_MATCH_IFXATTACK
+	default y
+	
+config CONFIG_ICQ_DOS 
+	bool
+	depends on IP_NF_MATCH_IFXATTACK
+	default y
+	
+config CONFIG_IIS_FRONTPAGE 
+	bool
+	depends on IP_NF_MATCH_IFXATTACK
+	default y
+	
+config CONFIG_LAND_ATTACK 
+	bool
+	depends on IP_NF_MATCH_IFXATTACK
+	default y
+	
+config CONFIG_FRAGGLE
+	bool
+	depends on IP_NF_MATCH_IFXATTACK
+	default y
+	
+config CONFIG_MALFORMED_MIME 
+	bool
+	depends on IP_NF_MATCH_IFXATTACK
+	default y
+	
+config CONFIG_UDP_BOMB 
+	bool
+	depends on IP_NF_MATCH_IFXATTACK
+	default y
+	
+config CONFIG_FTP_PORT_REST 
+	bool
+	depends on IP_NF_MATCH_IFXATTACK
+	default y
+	
+config IP_NF_MATCH_TIME 	
+	tristate  'TIME match support' 
+	depends on IP_NF_IPTABLES && IFX_NF_ADDONS 
+	help 
+	  This option adds a `time' match, which allows you  
+	  to match based on the packet arrival time/date  
+	  (arrival time/date at the machine which netfilter is running on) or  
+	  departure time/date (for locally generated packets).  
+	  
+	  If you say Y here, try iptables -m time --help for more information.  
+	  If you want to compile it as a module, say M here and read  
+	  Documentation/modules.txt. If unsure, say N.
+		
+							  
+	
 config IP_NF_MATCH_RECENT
 	tristate "recent match support"
 	depends on IP_NF_IPTABLES
@@ -311,6 +390,12 @@ config IP_NF_MATCH_ADDRTYPE
 	
 	  If you want to compile it as a module, say M here and read
 	  <file:Documentation/modules.txt>.  If unsure, say `N'.
+
+config IP_NF_MATCH_WEBSTR
+	tristate 'webstring type match support'
+	depends on IP_NF_IPTABLES && IFX_NF_ADDONS
+	help
+	  This allows one to filter packets based on the string they contain. 
 
 # `filter', generic and specific targets
 config IP_NF_FILTER
@@ -406,6 +491,22 @@ config NF_NAT
 	  The Full NAT option allows masquerading, port forwarding and other
 	  forms of full Network Address Port Translation.  It is controlled by
 	  the `nat' table in iptables: see the man page for iptables(8).
+
+	  To compile it as a module, choose M here.  If unsure, say N.
+
+config NF_TURBONAT
+    tristate 'Infineon-ADMtek Turbo NAT support'
+	depends on NF_NAT && IFX_ADDON
+	help
+
+config IP_NF_TARGET_TRIGGER
+	tristate 'TRIGGER target support (port-trigger)'
+	depends on NF_NAT && IFX_NF_ADDONS
+	help
+	  Port triggering is a specialized form of port forwarding in which 
+	  outbound traffic on predetermined ports "triggering ports") causes 
+	  inbound traffic to specific incoming ports to be dynamically 
+	  forwarded to the initiating host while the outbound ports are in use.
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
@@ -513,6 +614,21 @@ config NF_NAT_FTP
 	depends on IP_NF_IPTABLES && NF_CONNTRACK && NF_NAT
 	default NF_NAT && NF_CONNTRACK_FTP
 
+config NF_NAT_RTSP
+        tristate
+        depends on IP_NF_IPTABLES && NF_CONNTRACK && NF_NAT && IFX
+        default NF_NAT && NF_CONNTRACK_RTSP
+
+config NF_NAT_TALK
+        tristate
+        depends on IP_NF_IPTABLES && NF_CONNTRACK && NF_NAT && IFX
+        default NF_NAT && NF_CONNTRACK_TALK
+
+config NF_NAT_MMS
+        tristate
+        depends on IP_NF_IPTABLES && NF_CONNTRACK && NF_NAT && IFX
+        default NF_NAT && NF_CONNTRACK_MMS
+
 config IP_NF_NAT_IRC
 	tristate
 	depends on IP_NF_IPTABLES!=n && IP_NF_CONNTRACK!=n && IP_NF_NAT!=n
@@ -590,6 +706,17 @@ config IP_NF_MANGLE
 	  which can effect how the packet is routed.
 
 	  To compile it as a module, choose M here.  If unsure, say N.
+
+config IP_NF_TARGET_IMQ
+       tristate "IMQ target support"
+       depends on IP_NF_MANGLE && IFX_NF_ADDONS
+       help
+         This option adds a `IMQ' target which is used to specify if and
+         to which IMQ device packets should get enqueued/dequeued.
+
+	 For more information visit: http://www.linuximq.net/
+
+         To compile it as a module, choose M here.  If unsure, say N.
 
 config IP_NF_TARGET_TOS
 	tristate "TOS target support"
@@ -681,5 +808,7 @@ config IP_NF_ARP_MANGLE
 	  Allows altering the ARP packet payload: source and destination
 	  hardware and network addresses.
 
+#IFX plaform specific
+source "net/ipv4/netfilter/Kconfig.ifx"
 endmenu
 

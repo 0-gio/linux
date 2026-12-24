@@ -36,6 +36,12 @@ MODULE_AUTHOR("Rusty Russell <rusty@rustcorp.com.au>");
 MODULE_DESCRIPTION("ftp connection tracking helper");
 MODULE_ALIAS("ip_conntrack_ftp");
 
+
+#ifdef CONFIG_IFX_ALG_QOS  // chandrav
+#include <net/netfilter/nf_conntrack_core.h>
+#endif
+
+
 /* This is slow, but it's simple. --RR */
 static char *ftp_buffer;
 
@@ -63,6 +69,7 @@ EXPORT_SYMBOL_GPL(nf_nat_ftp_hook);
 #else
 #define DEBUGP(format, args...)
 #endif
+
 
 static int try_rfc959(const char *, size_t, struct nf_conntrack_man *, char);
 static int try_eprt(const char *, size_t, struct nf_conntrack_man *, char);
@@ -319,6 +326,25 @@ static int find_pattern(const char *data, size_t dlen,
 	return 1;
 }
 
+
+#ifdef CONFIG_IFX_ALG_QOS
+        /*
+         * The expect function for FTP ALG
+         * This will mark the ALG protocol family for the FTP data/control traffic.
+         */
+static void  ftp_expectfn(struct nf_conn *ct,struct nf_conntrack_expect *exp)
+{
+        spin_lock_bh(&nf_ftp_lock);
+       DEBUGP("\nMaster conntracker ifx_alg_qos_mark is : %x \n",ct->ifx_alg_qos_mark );
+        ct->ifx_alg_qos_mark = IFX_ALG_APP_FTP | IFX_ALG_PROTO_DATA;
+       DEBUGP("\n Marked the Child conntrackeri with value: %x !!! \n",ct->ifx_alg_qos_mark );
+
+         spin_unlock_bh(&nf_ftp_lock);
+        //return NF_ACCEPT; /* unused */
+}
+#endif  /* __CONFIG_IFX_ALG_QOS__ */
+
+
 /* Look up to see if we're just after a \n. */
 static int find_nl_seq(u32 seq, const struct nf_ct_ftp_master *info, int dir)
 {
@@ -446,6 +472,15 @@ static int help(struct sk_buff **pskb,
 		goto out_update_nl;
 	}
 
+
+#if defined(CONFIG_IP_NF_MATCH_IFXATTACK) || defined(CONFIG_IP_NF_MATCH_IFXATTACK_MODULE)
+/* Nirav : For FTP PORT Restricted */
+	if (search[dir][i].ftptype == NF_CT_FTP_PORT) {
+	DEBUGP("Found FTP port command with port %d\n", cmd.u.tcp.port);
+	ct_ftp_info->active_ftp_port =  cmd.u.tcp.port;
+	}
+#endif
+
 	DEBUGP("conntrack_ftp: match `%.*s' (%u bytes at %u)\n",
 	       (int)matchlen, fb_ptr + matchoff,
 	       matchlen, ntohl(th->seq) + matchoff);
@@ -500,10 +535,18 @@ static int help(struct sk_buff **pskb,
 
 	exp->mask = (struct nf_conntrack_tuple)
 		    { .src = { .l3num = 0xFFFF,
-			       .u = { .tcp = { 0 }},
+			      #ifdef CONFIG_IFX_NF_FIXES  
+ 				.u = { .tcp = { .port = 0 }},
+                              #else   
+                         	.u = { .tcp = { 0 }},
+                              #endif
 			     },
 		      .dst = { .protonum = 0xFF,
-			       .u = { .tcp = { __constant_htons(0xFFFF) }},
+			       	#ifdef CONFIG_IFX_NF_FIXES
+				.u = { .tcp = { .port = __constant_htons(0xFFFF) }},
+			        #else
+				.u = { .tcp = { __constant_htons(0xFFFF) }},
+				#endif
 			     },
 		    };
 	if (cmd.l3num == PF_INET) {
@@ -515,8 +558,22 @@ static int help(struct sk_buff **pskb,
 		memset(exp->mask.dst.u3.ip6, 0xFF,
 		       sizeof(exp->mask.src.u3.ip6));
 	}
+        
+     #ifdef CONFIG_IFX_ALG_QOS
+	       /*  this is used to differentiate protocols in nf_nat_follow_master  */
+	           exp->master->rtcp_expect_registered = 1;
+			   
+               DEBUGP("SRC PORT %d",exp->tuple.src.u.tcp.port);
+               DEBUGP("DST PORT %d",exp->tuple.dst.u.tcp.port);
+                /*
+                 * Set the Expect Function for FTP ALG
+                 */
+                exp->expectfn = ftp_expectfn;
+      #else
 
 	exp->expectfn = NULL;
+      #endif   /* __CONFIG_IFX_ALG_QOS__ */ 
+
 	exp->helper = NULL;
 	exp->flags = 0;
 
@@ -603,7 +660,7 @@ static int __init nf_conntrack_ftp_init(void)
 				sprintf(tmpname, "ftp-%d", ports[i]);
 			ftp[i][j].name = tmpname;
 
-			DEBUGP("nf_ct_ftp: registering helper for pf: %d "
+			printk("nf_ct_ftp: registering helper for pf: %d "
 			       "port: %d\n",
 				ftp[i][j].tuple.src.l3num, ports[i]);
 			ret = nf_conntrack_helper_register(&ftp[i][j]);

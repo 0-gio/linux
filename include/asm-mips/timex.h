@@ -53,6 +53,11 @@ static inline cycles_t get_cycles (void)
 	return read_c0_count();
 }
 
+#ifdef CONFIG_LTT
+extern unsigned int mips_hpt_frequency;
+#endif
+
+
 #endif /* __KERNEL__ */
 
 #endif /*  _ASM_TIMEX_H */

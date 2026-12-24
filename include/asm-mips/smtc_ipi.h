@@ -32,7 +32,9 @@ struct smtc_ipi {
 
 #define LINUX_SMP_IPI 1
 #define SMTC_CLOCK_TICK 2
-
+#ifdef CONFIG_MIPS_MT_SMTC_IRQAFF
+#define IRQ_AFFINITY_IPI 3
+#endif
 /*
  * A queue of IPI messages
  */

@@ -74,6 +74,9 @@ source "drivers/leds/Kconfig"
 
 source "drivers/infiniband/Kconfig"
 
+#IFX platform related changes
+source "drivers/Kconfig.ifx"
+
 source "drivers/edac/Kconfig"
 
 source "drivers/rtc/Kconfig"

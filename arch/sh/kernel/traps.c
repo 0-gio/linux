@@ -20,6 +20,7 @@
 #include <linux/io.h>
 #include <linux/debug_locks.h>
 #include <linux/limits.h>
+
 #include <asm/system.h>
 #include <asm/uaccess.h>
 
@@ -564,6 +565,8 @@ asmlinkage void do_address_error(struct pt_regs *regs,
 	lookup_exception_vector(error_code);
 #endif
 
+	MARK(kernel_trap_entry, "%lu %p[struct pt_regs]",
+		error_code >> 5, regs);
 	oldfs = get_fs();
 
 	if (user_mode(regs)) {
@@ -590,8 +593,10 @@ asmlinkage void do_address_error(struct pt_regs *regs,
 		tmp = handle_unaligned_access(instruction, regs);
 		set_fs(oldfs);
 
-		if (tmp==0)
-			return; /* sorted */
+		if (tmp==0) {
+			MARK(kernel_trap_exit, MARK_NOARGS);
+ 			return; /* sorted */
+		}
 #endif
 
 uspace_segv:
@@ -627,6 +632,7 @@ uspace_segv:
 		force_sig(SIGSEGV, current);
 #endif
 	}
+	MARK(kernel_trap_exit, MARK_NOARGS);
 }
 
 #ifdef CONFIG_SH_DSP

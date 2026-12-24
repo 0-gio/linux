@@ -42,6 +42,9 @@
 #include <linux/audit.h> /* for audit_free() */
 #include <linux/resource.h>
 #include <linux/blkdev.h>
+#ifdef CONFIG_LTT
+#include <linux/ltt-facilities.h>
+#endif
 
 #include <asm/uaccess.h>
 #include <asm/unistd.h>
@@ -62,6 +65,18 @@ static void __unhash_process(struct task_struct *p)
 
 		list_del_rcu(&p->tasks);
 		__get_cpu_var(process_counts)--;
+#ifdef CONFIG_LTT_USERSPACE_GENERIC
+               {
+                       int i;
+                       for (i = 0; i < LTT_FAC_PER_PROCESS; i++) {
+                               if (p->ltt_facilities[i] == 0)
+                                       break;
+                               WARN_ON(ltt_facility_unregister(
+                                                       p->ltt_facilities[i]));
+                       }
+               }
+#endif //CONFIG_LTT_USERSPACE_GENERIC
+
 	}
 	list_del_rcu(&p->thread_group);
 	remove_parent(p);
@@ -174,6 +189,9 @@ repeat:
 	write_unlock_irq(&tasklist_lock);
 	proc_flush_task(p);
 	release_thread(p);
+#ifdef CONFIG_LTT
+    MARK(kernel_process_free, "%d", p->pid);
+#endif
 	call_rcu(&p->rcu, delayed_put_task_struct);
 
 	p = leader;
@@ -938,6 +956,11 @@ fastcall NORET_TYPE void do_exit(long code)
 
 	if (group_dead)
 		acct_process();
+#ifdef CONFIG_LTT
+       MARK(kernel_process_exit, "%d", tsk->pid);
+
+#endif
+
 	exit_sem(tsk);
 	__exit_files(tsk);
 	__exit_fs(tsk);
@@ -1470,6 +1493,10 @@ static long do_wait(pid_t pid, int options, struct siginfo __user *infop,
 	DECLARE_WAITQUEUE(wait, current);
 	struct task_struct *tsk;
 	int flag, retval;
+  #ifdef CONFIG_LTT
+  	 MARK(kernel_process_wait, "%d", pid);
+	
+  #endif
 
 	add_wait_queue(&current->signal->wait_chldexit,&wait);
 repeat:

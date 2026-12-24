@@ -255,4 +255,6 @@ config MTD_NAND_NANDSIM
 	  The simulator may simulate various NAND flash chips for the
 	  MTD nand layer.
 
+#IFX plaform specific
+source "drivers/mtd/nand/Kconfig.ifx"
 endmenu

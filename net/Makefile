@@ -51,3 +51,6 @@ obj-$(CONFIG_NETLABEL)		+= netlabel/
 ifeq ($(CONFIG_NET),y)
 obj-$(CONFIG_SYSCTL)		+= sysctl_net.o
 endif
+
+#IFX platfrom specific
+include $(TOPDIR)/net/Makefile.ifx

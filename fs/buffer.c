@@ -91,7 +91,13 @@ void fastcall unlock_buffer(struct buffer_head *bh)
  */
 void __wait_on_buffer(struct buffer_head * bh)
 {
+#ifdef CONFIG_LTT
+    MARK(fs_buffer_wait_start, "%p", bh);
+#endif
 	wait_on_bit(&bh->b_state, BH_Lock, sync_buffer, TASK_UNINTERRUPTIBLE);
+#ifdef CONFIG_LTT
+    MARK(fs_buffer_wait_end, "%p", bh);
+#endif
 }
 
 static void

@@ -76,41 +76,47 @@
 #endif
 
 #ifdef CONFIG_USB_GADGET_S3C2410
-#define gadget_is_s3c2410(g)    !strcmp("s3c2410_udc", (g)->name)
+	#define gadget_is_s3c2410(g)    !strcmp("s3c2410_udc", (g)->name)
 #else
-#define gadget_is_s3c2410(g)    0
+	#define gadget_is_s3c2410(g)    0
 #endif
 
 #ifdef CONFIG_USB_GADGET_AT91
-#define gadget_is_at91(g)	!strcmp("at91_udc", (g)->name)
+	#define gadget_is_at91(g)	!strcmp("at91_udc", (g)->name)
 #else
-#define gadget_is_at91(g)	0
+	#define gadget_is_at91(g)	0
 #endif
 
 #ifdef CONFIG_USB_GADGET_IMX
-#define gadget_is_imx(g)	!strcmp("imx_udc", (g)->name)
+	#define gadget_is_imx(g)	!strcmp("imx_udc", (g)->name)
 #else
-#define gadget_is_imx(g)	0
+	#define gadget_is_imx(g)	0
 #endif
 
 /* Mentor high speed function controller */
 #ifdef CONFIG_USB_GADGET_MUSBHSFC
-#define gadget_is_musbhsfc(g)	!strcmp("musbhsfc_udc", (g)->name)
+	#define gadget_is_musbhsfc(g)	!strcmp("musbhsfc_udc", (g)->name)
 #else
-#define gadget_is_musbhsfc(g)	0
+	#define gadget_is_musbhsfc(g)	0
 #endif
 
 /* Mentor high speed "dual role" controller, in peripheral role */
 #ifdef CONFIG_USB_GADGET_MUSB_HDRC
-#define gadget_is_musbhdrc(g)	!strcmp("musb_hdrc", (g)->name)
+	#define gadget_is_musbhdrc(g)	!strcmp("musb_hdrc", (g)->name)
 #else
-#define gadget_is_musbhdrc(g)	0
+	#define gadget_is_musbhdrc(g)	0
 #endif
 
 #ifdef CONFIG_USB_GADGET_MPC8272
-#define gadget_is_mpc8272(g)	!strcmp("mpc8272_udc", (g)->name)
+	#define gadget_is_mpc8272(g)	!strcmp("mpc8272_udc", (g)->name)
 #else
-#define gadget_is_mpc8272(g)	0
+	#define gadget_is_mpc8272(g)	0
+#endif
+
+#if defined(CONFIG_USB_GADGET_IFX) || defined(CONFIG_USB_GADGET_INFINEON) || defined(CONFIG_USB_GADGET_INFINEON_1) || defined(CONFIG_USB_GADGET_INFINEON_2)
+	#define gadget_is_dwcotg(g)		!strcmp("dwc_otg_pcd", (g)->name)
+#else
+	#define gadget_is_dwcotg(g)	0
 #endif
 
 // CONFIG_USB_GADGET_SX2
@@ -169,5 +175,7 @@ static inline int usb_gadget_controller_number(struct usb_gadget *gadget)
 		return 0x16;
 	else if (gadget_is_mpc8272(gadget))
 		return 0x17;
+	else if (gadget_is_dwcotg(gadget))
+		return 0x18;
 	return -ENOENT;
 }

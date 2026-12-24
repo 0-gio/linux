@@ -17,6 +17,7 @@
  *	- export ip_conntrack[_expect]_{find_get,put} functions
  * */
 
+#include <linux/autoconf.h>
 #include <linux/types.h>
 #include <linux/icmp.h>
 #include <linux/ip.h>
@@ -44,6 +45,11 @@
 #include <linux/netfilter_ipv4/ip_conntrack_protocol.h>
 #include <linux/netfilter_ipv4/ip_conntrack_helper.h>
 #include <linux/netfilter_ipv4/ip_conntrack_core.h>
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+  #include <net/ifx_ppa_api.h>
+  static atomic_t g_ppa_force_timeout = {0};
+#endif
 
 #define IP_CONNTRACK_VERSION	"2.4"
 
@@ -290,6 +296,14 @@ static void
 clean_from_lists(struct ip_conntrack *ct)
 {
 	DEBUGP("clean_from_lists(%p)\n", ct);
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+	if ( ppa_hook_session_del_fn != NULL )
+	{
+		ppa_hook_session_del_fn(ct, PPA_F_SESSION_ORG_DIR | PPA_F_SESSION_REPLY_DIR);
+	}
+#endif
+
 	list_del(&ct->tuplehash[IP_CT_DIR_ORIGINAL].list);
 	list_del(&ct->tuplehash[IP_CT_DIR_REPLY].list);
 
@@ -310,6 +324,13 @@ destroy_conntrack(struct nf_conntrack *nfct)
 
 	ip_conntrack_event(IPCT_DESTROY, ct);
 	set_bit(IPS_DYING_BIT, &ct->status);
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+	if ( ppa_hook_session_del_fn != NULL )
+	{
+		ppa_hook_session_del_fn(ct, PPA_F_SESSION_ORG_DIR | PPA_F_SESSION_REPLY_DIR);
+	}
+#endif
 
 	helper = ct->helper;
 	if (helper && helper->destroy)
@@ -351,6 +372,26 @@ destroy_conntrack(struct nf_conntrack *nfct)
 static void death_by_timeout(unsigned long ul_conntrack)
 {
 	struct ip_conntrack *ct = (void *)ul_conntrack;
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+	if ( !atomic_read(&g_ppa_force_timeout) && ppa_hook_inactivity_status_fn != NULL )
+	{
+		if ( ppa_hook_inactivity_status_fn((PPA_U_SESSION *)ct) == IFX_PPA_HIT )
+		{
+			//  we need dummy skb to fulfil calling ip_ct_refresh
+			struct sk_buff *skb;
+
+			skb = dev_alloc_skb(32);
+			if ( skb )
+			{
+				skb->nfct = (struct nf_conntrack *)ct;
+				ip_ct_refresh(ct, skb, 60 * HZ);	//  to check again after default seconds
+                dev_kfree_skb_any(skb);
+				return;
+			}
+		}
+	}
+#endif
 
 	write_lock_bh(&ip_conntrack_lock);
 	/* Inside lock so preempt is disabled on module removal path.
@@ -534,7 +575,13 @@ static int early_drop(struct list_head *chain)
 		return dropped;
 
 	if (del_timer(&ct->timeout)) {
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+		atomic_inc(&g_ppa_force_timeout);
+#endif
 		death_by_timeout((unsigned long)ct);
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+		atomic_dec(&g_ppa_force_timeout);
+#endif
 		dropped = 1;
 		CONNTRACK_STAT_INC(early_drop);
 	}
@@ -870,6 +917,17 @@ unsigned int ip_conntrack_in(unsigned int hooknum,
 	if (set_reply && !test_and_set_bit(IPS_SEEN_REPLY_BIT, &ct->status))
 		ip_conntrack_event_cache(IPCT_STATUS, *pskb);
 
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+	if ( ret == NF_ACCEPT && ct != NULL && ppa_hook_session_add_fn != NULL )
+	{
+		uint32_t flags;
+
+		flags = PPA_F_BEFORE_NAT_TRANSFORM;
+		flags |= CTINFO2DIR(ctinfo) == IP_CT_DIR_ORIGINAL ? PPA_F_SESSION_ORG_DIR : PPA_F_SESSION_REPLY_DIR;
+		ppa_hook_session_add_fn(*pskb, ct, flags);
+	}
+#endif
+
 	return ret;
 }
 
@@ -1150,6 +1208,13 @@ void __ip_ct_refresh_acct(struct ip_conntrack *ct,
 
 	write_unlock_bh(&ip_conntrack_lock);
 
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+	if ( ppa_hook_set_inactivity_fn != NULL )
+	{
+		ppa_hook_set_inactivity_fn((PPA_U_SESSION *)ct, extra_jiffies / HZ);
+	}
+#endif
+
 	/* must be unlocked when calling event cache */
 	if (event)
 		ip_conntrack_event_cache(event, skb);
@@ -1259,6 +1324,10 @@ ip_ct_iterate_cleanup(int (*iter)(struct ip_conntrack *i, void *), void *data)
 	struct ip_conntrack *ct;
 	unsigned int bucket = 0;
 
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+	atomic_inc(&g_ppa_force_timeout);
+#endif
+
 	while ((ct = get_next_corpse(iter, data, &bucket)) != NULL) {
 		/* Time to push up daises... */
 		if (del_timer(&ct->timeout))
@@ -1267,6 +1336,9 @@ ip_ct_iterate_cleanup(int (*iter)(struct ip_conntrack *i, void *), void *data)
 
 		ip_conntrack_put(ct);
 	}
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+	atomic_dec(&g_ppa_force_timeout);
+#endif
 }
 
 /* Fast function for those who don't want to parse /proc (and I don't

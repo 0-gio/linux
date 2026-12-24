@@ -21,13 +21,17 @@
  *			behaves. Pegasus II support added since this version.
  *			TODO: suppressing HCD warnings spewage on disconnect.
  *		v0.4.13	Ethernet address is now set at probe(), not at open()
- *			time as this seems to break dhcpd. 
+ *			time as this seems to break dhcpd.
  *		v0.5.0	branch to 2.5.x kernels
  *		v0.5.1	ethtool support added
  *		v0.5.5	rx socket buffers are in a pool and the their allocation
  * 			is out of the interrupt routine.
  */
-
+/*
+ * $Date        $Author         $Comment
+ * 22/9/2008	Lee Jack	pegasus(IFX 8515) with PPA DirectPath support
+ * 26/9/2008	Lin Mars	Multiple DirectPath devices coexisting support
+ */
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/init.h>
@@ -41,6 +45,77 @@
 #include <asm/byteorder.h>
 #include <asm/uaccess.h>
 #include "pegasus.h"
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+#include <net/ifx_ppa_api.h>
+#include <net/ifx_ppa_hook.h>
+
+#define PEGASUS_PPA_ENABLE
+
+#if defined(CONFIG_IFX_PPA_API_DIRECTPATH) || defined(CONFIG_IFX_PPA_API_INDIRECTPATH)
+#ifdef PEGASUS_PPA_ENABLE
+/* wrapper fxn registered with PPA Directpath */
+static int ifx_eth_start_xmit (struct net_device *rx_dev, struct net_device *tx_dev, struct sk_buff *skb, int len)
+{
+	int ret = -1;
+	if (rx_dev != NULL) {
+		skb->protocol = eth_type_trans(skb, rx_dev);
+		ret = netif_receive_skb(skb);
+	} else {
+		skb->dev = tx_dev;
+		ret = dev_queue_xmit(skb);
+		if (ret < 0) {
+			printk(KERN_ERR "%s,%s,%d --- dev_queue_xmit failed, ret = %d\n", __FILE__, __FUNCTION__, __LINE__, ret);
+		}
+	}
+	return ret;
+}
+
+static int ifx_pegasus_directpath_register(pegasus_t *pegasus)
+{
+	PPA_DIRECTPATH_CB	*p_directpath_cb = NULL;
+	int ret = -1;
+
+	if (ppa_hook_directpath_register_dev_fn && (pegasus->g_if_id == 0)) {
+		p_directpath_cb = (PPA_DIRECTPATH_CB *) kmalloc (sizeof(PPA_DIRECTPATH_CB), GFP_ATOMIC);
+		if (p_directpath_cb == NULL) {
+			printk(KERN_ERR "%s -- kmalloc failed for p_directpath_cb!\n", __FUNCTION__);
+			ret = -1;
+		} else {
+			/* register callback */
+			p_directpath_cb->rx_fn       = ifx_eth_start_xmit;
+			p_directpath_cb->stop_tx_fn  = NULL;
+			p_directpath_cb->start_tx_fn = NULL;
+			if(ppa_hook_directpath_register_dev_fn(&(pegasus->g_if_id), pegasus->net, p_directpath_cb, PPA_F_DIRECTPATH_ETH_IF|PPA_F_DIRECTPATH_REGISTER)) {
+				printk(KERN_ERR "%s -- ppa_directpath_register_dev_fn failed!\n", __FUNCTION__);
+				ret = -1;
+			} else {
+				printk(KERN_ERR "%s -- ppa_directpath_register_dev_fn done, g_if_id=%u!\n", __FUNCTION__, pegasus->g_if_id);
+				ret = 0;
+			}
+			kfree(p_directpath_cb);
+		}
+	}
+	return ret;
+}
+
+static int ifx_pegasus_directpath_deregister(pegasus_t *pegasus)
+{
+	if (ppa_hook_directpath_register_dev_fn && (pegasus->g_if_id != 0)) {
+		if(!(ppa_hook_directpath_register_dev_fn(&(pegasus->g_if_id), NULL, NULL, 0))) {
+			printk(KERN_ERR "deregister ppa_directpath_register_dev_fn[%u] failed!\n", pegasus->g_if_id);
+			return -1;
+		} else {
+			printk(KERN_ERR "deregister ppa_directpath_register_dev_fn[%u] done!\n", pegasus->g_if_id);
+			pegasus->g_if_id=0;
+		}
+	}
+	return 0;
+}
+
+#endif	// PEGASUS_PPA_ENABLE
+#endif	// defined(CONFIG_IFX_PPA_API_DIRECTPATH) || defined(CONFIG_IFX_PPA_API_INDIRECTPATH)
+#endif	// defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
 
 /*
  * Version Information
@@ -99,11 +174,12 @@ static int update_eth_regs_async(pegasus_t *);
 static void ctrl_callback(struct urb *urb)
 {
 	pegasus_t *pegasus = urb->context;
+	int status = urb->status;
 
 	if (!pegasus)
 		return;
 
-	switch (urb->status) {
+	switch (status) {
 	case 0:
 		if (pegasus->flags & ETH_REGS_CHANGE) {
 			pegasus->flags &= ~ETH_REGS_CHANGE;
@@ -119,7 +195,7 @@ static void ctrl_callback(struct urb *urb)
 	default:
 		if (netif_msg_drv(pegasus))
 			dev_dbg(&pegasus->intf->dev, "%s, status %d\n",
-				__FUNCTION__, urb->status);
+				__FUNCTION__, status);
 	}
 	pegasus->flags &= ~ETH_REGS_CHANGED;
 	wake_up(&pegasus->ctrl_wait);
@@ -149,8 +225,8 @@ static int get_registers(pegasus_t * pegasus, __u16 indx, __u16 size,
 	pegasus->dr.bRequestType = PEGASUS_REQT_READ;
 	pegasus->dr.bRequest = PEGASUS_REQ_GET_REGS;
 	pegasus->dr.wValue = cpu_to_le16(0);
-	pegasus->dr.wIndex = cpu_to_le16p(&indx);
-	pegasus->dr.wLength = cpu_to_le16p(&size);
+	pegasus->dr.wIndex = cpu_to_le16(indx);
+	pegasus->dr.wLength = cpu_to_le16(size);
 	pegasus->ctrl_urb->transfer_buffer_length = size;
 
 	usb_fill_control_urb(pegasus->ctrl_urb, pegasus->usb,
@@ -187,7 +263,6 @@ static int set_registers(pegasus_t * pegasus, __u16 indx, __u16 size,
 	int ret;
 	char *buffer;
 	DECLARE_WAITQUEUE(wait, current);
-
 	buffer = kmalloc(size, GFP_KERNEL);
 	if (!buffer) {
 		if (netif_msg_drv(pegasus))
@@ -260,7 +335,7 @@ static int set_register(pegasus_t * pegasus, __u16 indx, __u8 data)
 	pegasus->dr.bRequestType = PEGASUS_REQT_WRITE;
 	pegasus->dr.bRequest = PEGASUS_REQ_SET_REG;
 	pegasus->dr.wValue = cpu_to_le16(data);
-	pegasus->dr.wIndex = cpu_to_le16p(&indx);
+	pegasus->dr.wIndex = cpu_to_le16(indx);
 	pegasus->dr.wLength = cpu_to_le16(1);
 	pegasus->ctrl_urb->transfer_buffer_length = 1;
 
@@ -474,7 +549,7 @@ static inline void get_node_id(pegasus_t * pegasus, __u8 * id)
 
 	for (i = 0; i < 3; i++) {
 		read_eprom_word(pegasus, i, &w16);
-		((__le16 *) id)[i] = cpu_to_le16p(&w16);
+		((__le16 *) id)[i] = cpu_to_le16(w16);
 	}
 }
 
@@ -575,7 +650,9 @@ static void fill_skb_pool(pegasus_t * pegasus)
 		if (pegasus->rx_pool[i] == NULL)
 			return;
 		pegasus->rx_pool[i]->dev = pegasus->net;
+#if 0	// howard no shift
 		skb_reserve(pegasus->rx_pool[i], 2);
+#endif
 	}
 }
 
@@ -611,8 +688,13 @@ static void read_bulk_callback(struct urb *urb)
 	pegasus_t *pegasus = urb->context;
 	struct net_device *net;
 	int rx_status, count = urb->actual_length;
+	int status = urb->status;
 	u8 *buf = urb->transfer_buffer;
 	__u16 pkt_len;
+#ifdef PEGASUS_PPA_ENABLE
+	int 		ret = -1;
+	unsigned int ppa_flags = 0; /* reserved for now */
+#endif
 
 	if (!pegasus)
 		return;
@@ -621,7 +703,7 @@ static void read_bulk_callback(struct urb *urb)
 	if (!netif_device_present(net) || !netif_running(net))
 		return;
 
-	switch (urb->status) {
+	switch (status) {
 	case 0:
 		break;
 	case -ETIME:
@@ -639,11 +721,11 @@ static void read_bulk_callback(struct urb *urb)
 	case -ECONNRESET:
 	case -ESHUTDOWN:
 		if (netif_msg_ifdown(pegasus))
-			pr_debug("%s: rx unlink, %d\n", net->name, urb->status);
+			pr_debug("%s: rx unlink, %d\n", net->name, status);
 		return;
 	default:
 		if (netif_msg_rx_err(pegasus))
-			pr_debug("%s: RX status %d\n", net->name, urb->status);
+			pr_debug("%s: RX status %d\n", net->name, status);
 		goto goon;
 	}
 
@@ -687,8 +769,14 @@ static void read_bulk_callback(struct urb *urb)
 	 * so we go ahead and pass up the packet.
 	 */
 	skb_put(pegasus->rx_skb, pkt_len);
+#ifdef PEGASUS_PPA_ENABLE
+	if (ppa_hook_directpath_send_fn && (pegasus->g_if_id != 0)) {
+		ret = ppa_hook_directpath_send_fn(pegasus->g_if_id, pegasus->rx_skb, pkt_len, ppa_flags);
+	}
+#else
 	pegasus->rx_skb->protocol = eth_type_trans(pegasus->rx_skb, net);
 	netif_rx(pegasus->rx_skb);
+#endif
 	pegasus->stats.rx_packets++;
 	pegasus->stats.rx_bytes += pkt_len;
 
@@ -768,15 +856,18 @@ done:
 static void write_bulk_callback(struct urb *urb)
 {
 	pegasus_t *pegasus = urb->context;
-	struct net_device *net = pegasus->net;
+	struct net_device *net;
+	int status = urb->status;
 
 	if (!pegasus)
 		return;
 
+	net = pegasus->net;
+
 	if (!netif_device_present(net) || !netif_running(net))
 		return;
 
-	switch (urb->status) {
+	switch (status) {
 	case -EPIPE:
 		/* FIXME schedule_work() to clear the tx halt */
 		netif_stop_queue(net);
@@ -788,11 +879,11 @@ static void write_bulk_callback(struct urb *urb)
 	case -ECONNRESET:
 	case -ESHUTDOWN:
 		if (netif_msg_ifdown(pegasus))
-			pr_debug("%s: tx unlink, %d\n", net->name, urb->status);
+			pr_debug("%s: tx unlink, %d\n", net->name, status);
 		return;
 	default:
 		if (netif_msg_tx_err(pegasus))
-			pr_info("%s: TX status %d\n", net->name, urb->status);
+			pr_info("%s: TX status %d\n", net->name, status);
 		/* FALL THROUGH */
 	case 0:
 		break;
@@ -806,13 +897,13 @@ static void intr_callback(struct urb *urb)
 {
 	pegasus_t *pegasus = urb->context;
 	struct net_device *net;
-	int status;
+	int res, status = urb->status;
 
 	if (!pegasus)
 		return;
 	net = pegasus->net;
 
-	switch (urb->status) {
+	switch (status) {
 	case 0:
 		break;
 	case -ECONNRESET:	/* unlink */
@@ -825,7 +916,7 @@ static void intr_callback(struct urb *urb)
 		 */
 		if (netif_msg_timer(pegasus))
 			pr_debug("%s: intr status %d\n", net->name,
-					urb->status);
+					status);
 	}
 
 	if (urb->actual_length >= 6) {
@@ -847,21 +938,31 @@ static void intr_callback(struct urb *urb)
 		 * d[0].NO_CARRIER kicks in only with failed TX.
 		 * ... so monitoring with MII may be safest.
 		 */
-		if (d[0] & NO_CARRIER)
-			netif_carrier_off(net);	
-		else
-			netif_carrier_on(net);
+#if 0
+		if (pegasus->features & TRUST_LINK_STATUS) {
+			if (d[5] & LINK_STATUS) {
+				netif_carrier_on(net);
+			} else {
+				netif_carrier_off(net);
+			}
+		} else {
+			/* Never set carrier _on_ based on ! NO_CARRIER */
+			if (d[0] & NO_CARRIER) {
+				netif_carrier_off(net);
+			}
+		}
+#endif
 
 		/* bytes 3-4 == rx_lostpkt, reg 2E/2F */
 		pegasus->stats.rx_missed_errors += ((d[3] & 0x7f) << 8) | d[4];
 	}
 
-	status = usb_submit_urb(urb, GFP_ATOMIC);
-	if (status == -ENODEV)
+	res = usb_submit_urb(urb, GFP_ATOMIC);
+	if (res == -ENODEV)
 		netif_device_detach(pegasus->net);
-	if (status && netif_msg_timer(pegasus))
+	if (res && netif_msg_timer(pegasus))
 		printk(KERN_ERR "%s: can't resubmit interrupt urb, %d\n",
-				net->name, status);
+				net->name, res);
 }
 
 static void pegasus_tx_timeout(struct net_device *net)
@@ -941,8 +1042,22 @@ static inline void get_interrupt_interval(pegasus_t * pegasus)
 			write_eprom_word(pegasus, 4, *(__u16 *) data);
 #endif
 		}
+		pegasus->intr_interval = data[1];
+		dev_info(&pegasus->intf->dev, "intr interval is %ums\n",pegasus->intr_interval);
 	}
-	pegasus->intr_interval = data[1];
+	else{
+		if     (data[1]<0x01) pegasus->intr_interval = 1;
+		else if(data[1]<0x02) pegasus->intr_interval = 2;
+		else if(data[1]<0x04) pegasus->intr_interval = 3;
+		else if(data[1]<0x08) pegasus->intr_interval = 4;
+		else if(data[1]<0x10) pegasus->intr_interval = 5;
+		else if(data[1]<0x20) pegasus->intr_interval = 6;
+		else if(data[1]<0x40) pegasus->intr_interval = 7;
+		else                  pegasus->intr_interval = 8;
+		pegasus->intr_interval+=3;
+		dev_info(&pegasus->intf->dev, "intr interval is %u/8ms\n",1<<(pegasus->intr_interval-1) );
+	}
+//	data[1]=8+3;
 }
 
 static void set_carrier(struct net_device *net)
@@ -950,7 +1065,7 @@ static void set_carrier(struct net_device *net)
 	pegasus_t *pegasus = netdev_priv(net);
 	u16 tmp;
 
-	if (!read_mii_word(pegasus, pegasus->phy, MII_BMSR, &tmp))
+	if (read_mii_word(pegasus, pegasus->phy, MII_BMSR, &tmp))
 		return;
 
 	if (tmp & BMSR_LSTATUS)
@@ -1017,7 +1132,7 @@ static int pegasus_open(struct net_device *net)
 		return -ENOMEM;
 
 	res = set_registers(pegasus, EthID, 6, net->dev_addr);
-	
+
 	usb_fill_bulk_urb(pegasus->rx_urb, pegasus->usb,
 			  usb_rcvbulkpipe(pegasus->usb, 1),
 			  pegasus->rx_skb->data, PEGASUS_MTU + 8,
@@ -1100,7 +1215,7 @@ pegasus_set_wol(struct net_device *dev, struct ethtool_wolinfo *wol)
 {
 	pegasus_t	*pegasus = netdev_priv(dev);
 	u8		reg78 = 0x04;
-	
+
 	if (wol->wolopts & ~WOL_SUPPORTED)
 		return -EINVAL;
 
@@ -1120,7 +1235,7 @@ pegasus_set_wol(struct net_device *dev, struct ethtool_wolinfo *wol)
 static inline void pegasus_reset_wol(struct net_device *dev)
 {
 	struct ethtool_wolinfo wol;
-	
+
 	memset(&wol, 0, sizeof wol);
 	(void) pegasus_set_wol(dev, &wol);
 }
@@ -1130,12 +1245,8 @@ pegasus_get_settings(struct net_device *dev, struct ethtool_cmd *ecmd)
 {
 	pegasus_t *pegasus;
 
-	if (in_atomic())
-		return 0;
-
 	pegasus = netdev_priv(dev);
 	mii_ethtool_gset(&pegasus->mii, ecmd);
-
 	return 0;
 }
 
@@ -1215,16 +1326,18 @@ static void pegasus_set_multicast(struct net_device *net)
 		pegasus->eth_regs[EthCtrl2] |= RX_PROMISCUOUS;
 		if (netif_msg_link(pegasus))
 			pr_info("%s: Promiscuous mode enabled.\n", net->name);
-	} else if (net->mc_count ||
-		   (net->flags & IFF_ALLMULTI)) {
+	} else if (net->mc_count || (net->flags & IFF_ALLMULTI)) {
 		pegasus->eth_regs[EthCtrl0] |= RX_MULTICAST;
 		pegasus->eth_regs[EthCtrl2] &= ~RX_PROMISCUOUS;
-		if (netif_msg_link(pegasus))
-			pr_info("%s: set allmulti\n", net->name);
+		if (netif_msg_link(pegasus)) {
+			pr_debug("%s: set allmulti\n", net->name);
+		}
 	} else {
 		pegasus->eth_regs[EthCtrl0] &= ~RX_MULTICAST;
 		pegasus->eth_regs[EthCtrl2] &= ~RX_PROMISCUOUS;
 	}
+
+	pegasus->ctrl_urb->status = 0;
 
 	pegasus->flags |= ETH_REGS_CHANGE;
 	ctrl_callback(pegasus->ctrl_urb);
@@ -1249,7 +1362,7 @@ static __u8 mii_phy_probe(pegasus_t * pegasus)
 static inline void setup_pegasus_II(pegasus_t * pegasus)
 {
 	__u8 data = 0xa5;
-	
+
 	set_register(pegasus, Reg1d, 0);
 	set_register(pegasus, Reg7b, 1);
 	mdelay(100);
@@ -1270,7 +1383,7 @@ static inline void setup_pegasus_II(pegasus_t * pegasus)
 	set_register(pegasus, 0x80, 0xc0);
 	set_register(pegasus, 0x83, 0xff);
 	set_register(pegasus, 0x84, 0x01);
-	
+
 	if (pegasus->features & HAS_HOME_PNA && mii_mode)
 		set_register(pegasus, Reg81, 6);
 	else
@@ -1278,6 +1391,7 @@ static inline void setup_pegasus_II(pegasus_t * pegasus)
 }
 
 
+static int pegasus_count;
 static struct workqueue_struct *pegasus_workqueue = NULL;
 #define CARRIER_CHECK_DELAY (2 * HZ)
 
@@ -1291,6 +1405,33 @@ static void check_carrier(struct work_struct *work)
 	}
 }
 
+static int pegasus_blacklisted(struct usb_device *udev)
+{
+	struct usb_device_descriptor *udd = &udev->descriptor;
+
+	/* Special quirk to keep the driver from handling the Belkin Bluetooth
+	 * dongle which happens to have the same ID.
+	 */
+	if ((udd->idVendor == VENDOR_BELKIN && udd->idProduct == 0x0121) &&
+	    (udd->bDeviceClass == USB_CLASS_WIRELESS_CONTROLLER) &&
+	    (udd->bDeviceProtocol == 1))
+		return 1;
+
+	return 0;
+}
+
+/* we rely on probe() and remove() being serialized so we
+ * don't need extra locking on pegasus_count.
+ */
+static void pegasus_dec_workqueue(void)
+{
+	pegasus_count--;
+	if (pegasus_count == 0) {
+		destroy_workqueue(pegasus_workqueue);
+		pegasus_workqueue = NULL;
+	}
+}
+
 static int pegasus_probe(struct usb_interface *intf,
 			 const struct usb_device_id *id)
 {
@@ -1300,7 +1441,18 @@ static int pegasus_probe(struct usb_interface *intf,
 	int dev_index = id - pegasus_ids;
 	int res = -ENOMEM;
 
+	if (pegasus_blacklisted(dev))
+		return -ENODEV;
+
+	if (pegasus_count == 0) {
+		pegasus_workqueue = create_singlethread_workqueue("pegasus");
+		if (!pegasus_workqueue)
+			return -ENOMEM;
+	}
+	pegasus_count++;
+
 	usb_get_dev(dev);
+
 	net = alloc_etherdev(sizeof(struct pegasus));
 	if (!net) {
 		dev_err(&intf->dev, "can't allocate %s\n", "device");
@@ -1309,6 +1461,9 @@ static int pegasus_probe(struct usb_interface *intf,
 
 	pegasus = netdev_priv(net);
 	memset(pegasus, 0, sizeof (struct pegasus));
+#ifdef PEGASUS_PPA_ENABLE
+	pegasus->g_if_id = 0;
+#endif
 	pegasus->dev_index = dev_index;
 	init_waitqueue_head(&pegasus->ctrl_wait);
 
@@ -1371,6 +1526,10 @@ static int pegasus_probe(struct usb_interface *intf,
 	queue_delayed_work(pegasus_workqueue, &pegasus->carrier_check,
 				CARRIER_CHECK_DELAY);
 
+#ifdef PEGASUS_PPA_ENABLE
+	ifx_pegasus_directpath_register(pegasus);
+#endif
+
 	dev_info(&intf->dev, "%s, %s, %02x:%02x:%02x:%02x:%02x:%02x\n",
 		net->name,
 		usb_dev_id[dev_index].name,
@@ -1388,6 +1547,7 @@ out1:
 	free_netdev(net);
 out:
 	usb_put_dev(dev);
+	pegasus_dec_workqueue();
 	return res;
 }
 
@@ -1402,21 +1562,27 @@ static void pegasus_disconnect(struct usb_interface *intf)
 	}
 
 	pegasus->flags |= PEGASUS_UNPLUG;
+#ifdef PEGASUS_PPA_ENABLE
+	ifx_pegasus_directpath_deregister(pegasus);
+#endif
 	cancel_delayed_work(&pegasus->carrier_check);
 	unregister_netdev(pegasus->net);
 	usb_put_dev(interface_to_usbdev(intf));
 	unlink_all_urbs(pegasus);
 	free_all_urbs(pegasus);
 	free_skb_pool(pegasus);
-	if (pegasus->rx_skb)
+	if (pegasus->rx_skb != NULL) {
 		dev_kfree_skb(pegasus->rx_skb);
+		pegasus->rx_skb = NULL;
+	}
 	free_netdev(pegasus->net);
+	pegasus_dec_workqueue();
 }
 
 static int pegasus_suspend (struct usb_interface *intf, pm_message_t message)
 {
 	struct pegasus *pegasus = usb_get_intfdata(intf);
-	
+
 	netif_device_detach (pegasus->net);
 	cancel_delayed_work(&pegasus->carrier_check);
 	if (netif_running(pegasus->net)) {
@@ -1490,15 +1656,11 @@ static int __init pegasus_init(void)
 	pr_info("%s: %s, " DRIVER_DESC "\n", driver_name, DRIVER_VERSION);
 	if (devid)
 		parse_id(devid);
-	pegasus_workqueue = create_singlethread_workqueue("pegasus");
-	if (!pegasus_workqueue)
-		return -ENOMEM;
 	return usb_register(&pegasus_driver);
 }
 
 static void __exit pegasus_exit(void)
 {
-	destroy_workqueue(pegasus_workqueue);
 	usb_deregister(&pegasus_driver);
 }
 

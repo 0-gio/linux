@@ -4,6 +4,9 @@ config IEEE80211
 	This option enables the hardware independent IEEE 802.11
 	networking stack.
 
+#IFX platform related changes
+source "net/ieee80211/Kconfig.ifx"
+
 config IEEE80211_DEBUG
 	bool "Enable full debugging output"
 	depends on IEEE80211

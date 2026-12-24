@@ -1,6 +1,17 @@
 #
 # IP configuration
 #
+config IFX_QDISC_DISABLE
+	bool "IFX Fast Brdiging / Routing"
+	depends on IFX_ADDON
+	help
+	  Saying Y here will add a parameter net_qdisc_disable under
+	  /proc/sys/core/net/. It is set to 1 by default which causes
+	  the packet queuing to be bypassed in bridging and routing paths.
+	  Instead the packet is transmitted directly using hard_start_xmit.
+	  setting it to 0 will enable packet queuing.
+	  
+
 config IP_MULTICAST
 	bool "IP: multicasting"
 	help
@@ -632,3 +643,6 @@ config TCP_MD5SIG
 
 source "net/ipv4/ipvs/Kconfig"
 
+
+#IFX plaform specific
+source "net/ipv4/Kconfig.ifx"

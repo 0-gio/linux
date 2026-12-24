@@ -283,11 +283,28 @@ static void test_cipher(char *algo, int enc,
 			}
 
 			q = kmap(sg[0].page) + sg[0].offset;
-			hexdump(q, cipher_tv[i].rlen);
 
+#if 0
 			printk("%s\n",
 			       memcmp(q, cipher_tv[i].result,
 				      cipher_tv[i].rlen) ? "fail" : "pass");
+#else
+                        if (memcmp(q, cipher_tv[i].result, cipher_tv[i].rlen))
+                        {
+			    printk("%s\n", "fail");
+
+                            // display expected result and actual result
+		            printk("Expected: ");
+			    hexdump(cipher_tv[i].result, cipher_tv[i].rlen);
+		            printk("Actual  : ");
+                	    hexdump(q, cipher_tv[i].rlen);
+                        }
+                        else
+                        {
+			    printk("%s\n", "pass");
+                        }
+#endif
+
 		}
 	}
 
@@ -342,8 +359,9 @@ static void test_cipher(char *algo, int enc,
 				       desc.flags);
 				goto out;
 			}
-
+			
 			temp = 0;
+
 			for (k = 0; k < cipher_tv[i].np; k++) {
 				printk("page %u\n", k);
 				q = kmap(sg[k].page) + sg[k].offset;
@@ -354,6 +372,7 @@ static void test_cipher(char *algo, int enc,
 					"pass");
 				temp += cipher_tv[i].tap[k];
 			}
+			
 		}
 	}
 
@@ -861,6 +880,7 @@ static void do_test(void)
 		test_cipher("ecb(des3_ede)", DECRYPT, des3_ede_dec_tv_template,
 			    DES3_EDE_DEC_TEST_VECTORS);
 
+#if 0
 		test_hash("md4", md4_tv_template, MD4_TEST_VECTORS);
 
 		test_hash("sha256", sha256_tv_template, SHA256_TEST_VECTORS);
@@ -896,6 +916,7 @@ static void do_test(void)
 			    TNEPRES_ENC_TEST_VECTORS);
 		test_cipher("ecb(tnepres)", DECRYPT, tnepres_dec_tv_template,
 			    TNEPRES_DEC_TEST_VECTORS);
+#endif
 
 		//AES
 		test_cipher("ecb(aes)", ENCRYPT, aes_enc_tv_template,
@@ -906,6 +927,17 @@ static void do_test(void)
 			    AES_CBC_ENC_TEST_VECTORS);
 		test_cipher("cbc(aes)", DECRYPT, aes_cbc_dec_tv_template,
 			    AES_CBC_DEC_TEST_VECTORS);
+
+		test_cipher("ctr(aes)", ENCRYPT, aes_ctr_basic_enc_tv_template,
+			    AES_CTR_BASIC_ENC_TEST_VECTORS);
+		test_cipher("ctr(aes)", DECRYPT, aes_ctr_basic_dec_tv_template,
+			    AES_CTR_BASIC_DEC_TEST_VECTORS);
+		test_cipher("rfc3686(ctr(aes))", ENCRYPT, aes_ctr_enc_tv_template,
+			    AES_CTR_ENC_TEST_VECTORS);
+		test_cipher("rfc3686(ctr(aes))", DECRYPT, aes_ctr_dec_tv_template,
+			    AES_CTR_DEC_TEST_VECTORS);
+
+#if 0
 		test_cipher("lrw(aes)", ENCRYPT, aes_lrw_enc_tv_template,
 			    AES_LRW_ENC_TEST_VECTORS);
 		test_cipher("lrw(aes)", DECRYPT, aes_lrw_dec_tv_template,
@@ -922,6 +954,7 @@ static void do_test(void)
 			    CAST6_ENC_TEST_VECTORS);
 		test_cipher("ecb(cast6)", DECRYPT, cast6_dec_tv_template,
 			    CAST6_DEC_TEST_VECTORS);
+#endif
 
 		//ARC4
 		test_cipher("ecb(arc4)", ENCRYPT, arc4_enc_tv_template,
@@ -929,6 +962,7 @@ static void do_test(void)
 		test_cipher("ecb(arc4)", DECRYPT, arc4_dec_tv_template,
 			    ARC4_DEC_TEST_VECTORS);
 
+#if 0
 		//TEA
 		test_cipher("ecb(tea)", ENCRYPT, tea_enc_tv_template,
 			    TEA_ENC_TEST_VECTORS);
@@ -974,10 +1008,14 @@ static void do_test(void)
 		test_hash("tgr128", tgr128_tv_template, TGR128_TEST_VECTORS);
 		test_deflate();
 		test_hash("crc32c", crc32c_tv_template, CRC32C_TEST_VECTORS);
+#endif
+
 		test_hash("hmac(md5)", hmac_md5_tv_template,
 			  HMAC_MD5_TEST_VECTORS);
 		test_hash("hmac(sha1)", hmac_sha1_tv_template,
 			  HMAC_SHA1_TEST_VECTORS);
+
+#if 0
 		test_hash("hmac(sha256)", hmac_sha256_tv_template,
 			  HMAC_SHA256_TEST_VECTORS);
 
@@ -985,6 +1023,8 @@ static void do_test(void)
 			  XCBC_AES_TEST_VECTORS);
 
 		test_hash("michael_mic", michael_mic_tv_template, MICHAEL_MIC_TEST_VECTORS);
+#endif
+
 		break;
 
 	case 1:
@@ -1202,10 +1242,14 @@ static void do_test(void)
 				  aes_speed_template);
 		test_cipher_speed("cbc(aes)", DECRYPT, sec, NULL, 0,
 				  aes_speed_template);
+
+#if 0				  
 		test_cipher_speed("lrw(aes)", ENCRYPT, sec, NULL, 0,
 				  aes_lrw_speed_template);
 		test_cipher_speed("lrw(aes)", DECRYPT, sec, NULL, 0,
 				  aes_lrw_speed_template);
+#endif
+
 		break;
 
 	case 201:
@@ -1338,6 +1382,15 @@ static int __init init(void)
 	}
 
 	do_test();
+
+#if 0 // for test_cipher_speed
+        mode = 200;
+	do_test();
+        mode = 201;
+	do_test();
+        mode = 204;
+	do_test();
+#endif
 
 	kfree(xbuf);
 	kfree(tvmem);

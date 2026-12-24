@@ -67,6 +67,9 @@ cflags-y		+= $(call cc-option,-msym32)
 endif
 endif
 
+MAKEBOOT = $(MAKE) -C arch/$(ARCH)/boot
+
+check_gcc = $(shell if $(CC) $(1) -S -o /dev/null -xc /dev/null > /dev/null 2>&1; then echo "$(1)"; else echo "$(2)"; fi)
 
 #
 # GCC uses -G 0 -mabicalls -fpic as default.  We don't want PIC in the kernel
@@ -603,6 +606,9 @@ core-$(CONFIG_TOSHIBA_RBTX4938) += arch/mips/tx4938/toshiba_rbtx4938/
 core-$(CONFIG_TOSHIBA_RBTX4938) += arch/mips/tx4938/common/
 load-$(CONFIG_TOSHIBA_RBTX4938) += 0xffffffff80100000
 
+#IFX plaform specific
+include $(TOPDIR)/arch/mips/Makefile.ifx
+
 cflags-y			+= -Iinclude/asm-mips/mach-generic
 drivers-$(CONFIG_PCI)		+= arch/mips/pci/
 
@@ -638,6 +644,7 @@ OBJCOPYFLAGS		+= --remove-section=.reginfo
 # none has been choosen above.
 #
 
+LOADADDR	:= 0x80080000
 CPPFLAGS_vmlinux.lds := \
 	$(CFLAGS) \
 	-D"LOADADDR=$(load-y)" \
@@ -674,6 +681,7 @@ vmlinux.32: vmlinux
 vmlinux.64: vmlinux
 	$(OBJCOPY) -O $(64bit-bfd) $(OBJCOPYFLAGS) $< $@
 
+MAKEBOOT = $(MAKE) -C arch/$(ARCH)/boot
 makeboot =$(Q)$(MAKE) $(build)=arch/mips/boot VMLINUX=$(vmlinux-32) $(1)
 
 ifdef CONFIG_BOOT_ELF32
@@ -707,14 +715,35 @@ endif
 vmlinux.bin: $(vmlinux-32)
 	+@$(call makeboot,$@)
 
-vmlinux.ecoff: $(vmlinux-32)
-	+@$(call makeboot,$@)
+#vmlinux.ecoff: $(vmlinux-32)
+#	+@$(call makeboot,$@)
 
-vmlinux.srec: $(vmlinux-32)
-	+@$(call makeboot,$@)
+#vmlinux.srec: $(vmlinux-32)
+#	+@$(call makeboot,$@)
 
 CLEAN_FILES += vmlinux.ecoff \
 	       vmlinux.srec
+
+
+boot: mips-boot
+
+mips-boot: vmlinux
+	@$(MAKEBOOT) boot
+
+vmlinux.ecoff: vmlinux
+	@$(MAKEBOOT) $@
+
+vmlinux.srec: vmlinux
+	@$(MAKEBOOT) $@
+
+uImage.lzma:    vmlinux
+	@$(MAKEBOOT) LOADADDR=$(load-y) $@
+
+uImage.bzip2:   vmlinux
+	@$(MAKEBOOT) LOADADDR=$(load-y) $@
+
+uImage.gzip:    vmlinux
+	@$(MAKEBOOT) LOADADDR=$(load-y) $@
 
 archclean:
 	@$(MAKE) $(clean)=arch/mips/boot

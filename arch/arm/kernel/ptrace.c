@@ -812,6 +812,12 @@ asmlinkage int syscall_trace(int why, struct pt_regs *regs, int scno)
 {
 	unsigned long ip;
 
+	if (!why)
+		MARK(kernel_syscall_entry, "%d %p[struct pt_regs]",
+			scno, regs);
+	else
+		MARK(kernel_syscall_exit, MARK_NOARGS);
+
 	if (!test_thread_flag(TIF_SYSCALL_TRACE))
 		return scno;
 	if (!(current->ptrace & PT_PTRACED))

@@ -237,7 +237,16 @@ config USB_DUMMY_HCD
 # NOTE:  Please keep dummy_hcd LAST so that "real hardware" appears
 # first and will be selected by default.
 
+#IFX platfrom specific
+source "drivers/usb/gadget/Kconfig.ifx"
+
 endchoice
+
+config IFX_USB_LED
+	boolean "Infineon USB Gadget LED Support" if USB && AMAZON_S
+	default y
+	help
+	Amazon-S USB Gadget LED Support
 
 config USB_GADGET_DUALSPEED
 	bool

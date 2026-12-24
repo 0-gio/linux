@@ -35,3 +35,6 @@ obj-$(CONFIG_IPV6_TUNNEL) += ip6_tunnel.o
 obj-y += exthdrs_core.o
 
 obj-$(subst m,y,$(CONFIG_IPV6)) += inet6_hashtables.o
+
+#IFX platfrom specific
+include $(TOPDIR)/net/ipv6/Makefile.ifx

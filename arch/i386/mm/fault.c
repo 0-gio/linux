@@ -450,16 +450,21 @@ good_area:
 	 * make sure we exit gracefully rather than endlessly redo
 	 * the fault.
 	 */
+	MARK(kernel_trap_entry, "%d %p[struct pt_regs]", 14, regs);
 	switch (handle_mm_fault(mm, vma, address, write)) {
 		case VM_FAULT_MINOR:
+			MARK(kernel_trap_exit, MARK_NOARGS);
 			tsk->min_flt++;
 			break;
 		case VM_FAULT_MAJOR:
+			MARK(kernel_trap_exit, MARK_NOARGS);
 			tsk->maj_flt++;
 			break;
 		case VM_FAULT_SIGBUS:
+			MARK(kernel_trap_exit, MARK_NOARGS);
 			goto do_sigbus;
 		case VM_FAULT_OOM:
+			MARK(kernel_trap_exit, MARK_NOARGS);
 			goto out_of_memory;
 		default:
 			BUG();

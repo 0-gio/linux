@@ -546,4 +546,16 @@ config NET_ESTIMATOR
 
 endif # NET_SCHED
 
+config IFX_ALG_QOS
+	bool "IFX QOS Enhancements"
+	depends on IFX_ADDON && IFX
+	---help---
+	  This option is used to select the QOS enhacements to control the
+	  traffic .This uses a 32 bit key which we set in different ALG's
+	  and this 32 bit key is compared and decision is taken whether to
+	  control/limit the traffic or not . Here we have more flexibility
+	  to control the traffic for control and data session seperately.  
+
+#IFX plaform specific
+source "net/sched/Kconfig.ifx"
 endmenu

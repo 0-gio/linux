@@ -305,3 +305,6 @@ SYSCALL_SPU(faccessat)
 COMPAT_SYS_SPU(get_robust_list)
 COMPAT_SYS_SPU(set_robust_list)
 COMPAT_SYS(move_pages)
+SYSCALL(ltt_trace_generic)
+SYSCALL(ltt_register_generic)
+

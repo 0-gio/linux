@@ -61,6 +61,9 @@
 /* NEC v850.  */
 #define PORT_V850E_UART	40
 
+/* IFX ASC */
+#define PORT_IFX_ASC    43
+
 /* DZ */
 #define PORT_DZ		47
 

@@ -23,6 +23,7 @@
 
 #if 0
 #define DEBUGP printk
+#define DEBUGP1
 #else
 #define DEBUGP(format, args...)
 #endif
@@ -126,12 +127,12 @@ static int set_sig_addr(struct sk_buff **pskb, struct nf_conn *ct,
 				    (ntohl(addr.ip) & 0xff000000) == 0x7f000000)
 					i = 0;
 
-				DEBUGP
+			/*	DEBUGP1
 				    ("nf_nat_ras: set signal address "
 				     "%u.%u.%u.%u:%hu->%u.%u.%u.%u:%hu\n",
 				     NIPQUAD(ip), port,
 				     NIPQUAD(ct->tuplehash[!dir].tuple.dst.
-					     ip), info->sig_port[!dir]);
+					     ip), info->sig_port[!dir]);*/
 				return set_h225_addr(pskb, data, 0, &taddr[i],
 						     &ct->tuplehash[!dir].
 						     tuple.dst.u3,
@@ -139,12 +140,13 @@ static int set_sig_addr(struct sk_buff **pskb, struct nf_conn *ct,
 			} else if (addr.ip == ct->tuplehash[dir].tuple.dst.u3.ip &&
 				   port == info->sig_port[dir]) {
 				/* GK->GW */
-				DEBUGP
+			/*	DEBUGP1
 				    ("nf_nat_ras: set signal address "
 				     "%u.%u.%u.%u:%hu->%u.%u.%u.%u:%hu\n",
 				     NIPQUAD(ip), port,
 				     NIPQUAD(ct->tuplehash[!dir].tuple.src.
-					     ip), info->sig_port[!dir]);
+					     ip), info->sig_port[!dir]);*/
+						 
 				return set_h225_addr(pskb, data, 0, &taddr[i],
 						     &ct->tuplehash[!dir].
 						     tuple.src.u3,
@@ -171,12 +173,12 @@ static int set_ras_addr(struct sk_buff **pskb, struct nf_conn *ct,
 		if (get_h225_addr(ct, *data, &taddr[i], &addr, &port) &&
 		    addr.ip == ct->tuplehash[dir].tuple.src.u3.ip &&
 		    port == ct->tuplehash[dir].tuple.src.u.udp.port) {
-			DEBUGP("nf_nat_ras: set rasAddress "
+		/*	DEBUGP1("nf_nat_ras: set rasAddress "
 			       "%u.%u.%u.%u:%hu->%u.%u.%u.%u:%hu\n",
 			       NIPQUAD(ip), ntohs(port),
 			       NIPQUAD(ct->tuplehash[!dir].tuple.dst.u3.ip),
 			       ntohs(ct->tuplehash[!dir].tuple.dst.u.udp.
-				     port));
+				     port)); */
 			return set_h225_addr(pskb, data, 0, &taddr[i],
 					     &ct->tuplehash[!dir].tuple.dst.u3,
 					     ct->tuplehash[!dir].tuple.
@@ -390,6 +392,17 @@ static void ip_nat_q931_expect(struct nf_conn *new,
 		return;
 	}
 
+
+ #ifdef CONFIG_IFX_ALG_QOS
+    // if (this->master->rtcp_expect_registered == 5 )
+	  //   {
+
+		      new->ifx_alg_qos_mark = IFX_ALG_APP_H323;
+		       //printk("\nMaster conntracker ifx_alg_qos_mark (ip_nat_H323) is : %x \n",new->ifx_alg_qos_mark );
+
+      // }
+#endif	   
+						
 	/* This must be a fresh one. */
 	BUG_ON(new->status & IPS_NAT_DONE_MASK);
 
@@ -420,6 +433,11 @@ static int nat_q931(struct sk_buff **pskb, struct nf_conn *ct,
 	int dir = CTINFO2DIR(ctinfo);
 	u_int16_t nated_port = ntohs(port);
 	union nf_conntrack_address addr;
+
+ //  ct->ifx_alg_qos_mark = IFX_ALG_APP_H323;
+  // printk("\nMaster conntracker ifx_alg_qos_mark (ip_nat_H323) is : %x \n",ct->ifx_alg_qos_mark );
+
+
 
 	/* Set expectations for NAT */
 	exp->saved_proto.tcp.port = exp->tuple.dst.u.tcp.port;

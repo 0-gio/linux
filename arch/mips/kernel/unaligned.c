@@ -496,15 +496,27 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	unsigned int __user *pc;
 	mm_segment_t seg;
 
+#ifdef CONFIG_LTT
+       MARK(kernel_trap_entry, "%ld %p[struct pt_regs]",
+               CAUSE_EXCCODE(regs->cp0_cause), regs);
+
+#endif
+
 	/*
 	 * Address errors may be deliberately induced by the FPU emulator to
 	 * retake control of the CPU after executing the instruction in the
 	 * delay slot of an emulated branch.
 	 */
 	/* Terminate if exception was recognized as a delay slot return */
+#ifdef CONFIG_LTT
+       if (do_dsemulret(regs)) {
+               MARK(kernel_trap_exit, MARK_NOARGS);
+			    return;
+		}		
+#else
 	if (do_dsemulret(regs))
 		return;
-
+#endif
 	/* Otherwise handle as normal */
 
 	/*
@@ -515,7 +527,7 @@ asmlinkage void do_ade(struct pt_regs *regs)
 		goto sigbus;
 
 	pc = (unsigned int __user *) exception_epc(regs);
-	if ((current->thread.mflags & MF_FIXADE) == 0)
+	if (user_mode(regs) && (current->thread.mflags & MF_FIXADE) == 0)
 		goto sigbus;
 
 	/*
@@ -537,6 +549,9 @@ asmlinkage void do_ade(struct pt_regs *regs)
 	}
 	set_fs(seg);
 
+#ifdef CONFIG_LTT
+       MARK(kernel_trap_exit, MARK_NOARGS);
+#endif
 	return;
 
 sigbus:
@@ -546,4 +561,7 @@ sigbus:
 	/*
 	 * XXX On return from the signal handler we should advance the epc
 	 */
+#ifdef CONFIG_LTT
+       MARK(kernel_trap_exit, MARK_NOARGS);
+#endif
 }

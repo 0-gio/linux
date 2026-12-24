@@ -1282,7 +1282,7 @@ syscall_allowed:
 
 	getcon	KCR0, r2
 	ld.l	r2, TI_FLAGS, r4
-	movi	(1 << TIF_SYSCALL_TRACE), r6
+	movi	((1 << TIF_SYSCALL_TRACE) | (1 << TIF_SYSCALL_AUDIT)), r6
 	and	r6, r4, r6
 	beq/l	r6, ZERO, tr0
 

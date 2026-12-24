@@ -34,6 +34,7 @@
  */
 
 #include <linux/module.h>
+#include <linux/autoconf.h>
 #include <linux/init.h>
 #include <linux/skbuff.h>
 #include <linux/atm.h>
@@ -272,6 +273,9 @@ static /*const*/ struct ppp_channel_ops pppoatm_ops = {
 	.ioctl = pppoatm_devppp_ioctl,
 };
 
+#if defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4) || defined(CONFIG_DANUBE_PPA_A4)
+  extern void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int);
+#endif
 static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
 {
 	struct atm_backend_ppp be;
@@ -307,6 +311,10 @@ static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
 	atmvcc->user_back = pvcc;
 	atmvcc->push = pppoatm_push;
 	atmvcc->pop = pppoatm_pop;
+#if defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4) || defined(CONFIG_DANUBE_PPA_A4)
+        if ( ppa_hook_mpoa_setup )
+                ppa_hook_mpoa_setup(atmvcc, 2, pvcc->encaps == e_llc ? 1 : 0);  //  PPPoA
+#endif
 	__module_get(THIS_MODULE);
 	return 0;
 }
@@ -362,6 +370,54 @@ static void __exit pppoatm_exit(void)
 
 module_init(pppoatm_init);
 module_exit(pppoatm_exit);
+
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+extern int32_t ppa_ppp_get_chan(struct net_device *netif, struct ppp_channel **chan);
+
+int32_t ppa_pppoa_get_vcc(struct net_device *netif, struct atm_vcc **patmvcc)
+{
+    struct ppp_channel *chan;
+    struct pppoatm_vcc *pvcc;
+
+    if ( ppa_ppp_get_chan(netif, &chan) >= 0 )
+    {
+        pvcc = (struct pppoatm_vcc *)chan->private;
+        if ( (unsigned int)pvcc >= KSEG0 && &pvcc->chan == chan && pvcc->atmvcc )
+        {
+            *patmvcc = pvcc->atmvcc;
+            return 0;
+        }
+    }
+
+    return -1;
+}
+
+int32_t ppa_if_is_pppoa(struct net_device *netif, char *ifname)
+{
+    struct ppp_channel *chan;
+    struct pppoatm_vcc *pvcc;
+
+    if ( !netif )
+    {
+        netif = dev_get_by_name(ifname);
+        if ( netif )
+            dev_put(netif);
+        else
+            return 0;   //  can not get
+    }
+
+    if ( ppa_ppp_get_chan(netif, &chan) >= 0 )
+    {
+        pvcc = (struct pppoatm_vcc *)chan->private;
+        return (unsigned int)pvcc >= KSEG0 && &pvcc->chan == chan ? 1 : 0;
+    }
+
+    return 0;
+}
+
+EXPORT_SYMBOL(ppa_pppoa_get_vcc);
+EXPORT_SYMBOL(ppa_if_is_pppoa);
+#endif
 
 MODULE_AUTHOR("Mitchell Blank Jr <mitch@sfgoth.com>");
 MODULE_DESCRIPTION("RFC2364 PPP over ATM/AAL5");

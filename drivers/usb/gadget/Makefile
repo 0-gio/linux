@@ -31,3 +31,6 @@ obj-$(CONFIG_USB_FILE_STORAGE)	+= g_file_storage.o
 obj-$(CONFIG_USB_G_SERIAL)	+= g_serial.o
 obj-$(CONFIG_USB_MIDI_GADGET)	+= g_midi.o
 
+#IFX platfrom specific
+include $(TOPDIR)/drivers/usb/gadget/Makefile.ifx
+

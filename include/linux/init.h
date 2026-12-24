@@ -40,6 +40,12 @@
 
 /* These are for everybody (although not all archs will actually
    discard it in modules) */
+#ifdef CONFIG_IFX_BR_OPT
+#define __bridge        __attribute__ ((__section__ ("bridge")))
+#endif
+#ifdef CONFIG_IFX_SYS_OPT
+#define __system        __attribute__ ((__section__ ("system")))
+#endif
 #define __init		__attribute__ ((__section__ (".init.text")))
 #define __initdata	__attribute__ ((__section__ (".init.data")))
 #define __exitdata	__attribute__ ((__section__(".exit.data")))

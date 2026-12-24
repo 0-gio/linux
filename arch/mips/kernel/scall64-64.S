@@ -471,3 +471,10 @@ sys_call_table:
 	PTR	sys_kexec_load			/* 5270 */
 	PTR	sys_getcpu
 	PTR	sys_epoll_pwait
+    PTR     sys_ioprio_set
+    PTR     sys_ioprio_get
+#ifdef CONFIG_LTT
+    PTR     sys_ltt_trace_generic
+    PTR     sys_ltt_register_generic
+#endif
+   .size   sys_call_table,.-sys_call_table

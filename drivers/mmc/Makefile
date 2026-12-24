@@ -31,3 +31,7 @@ mmc_core-$(CONFIG_BLOCK) += mmc_queue.o
 ifeq ($(CONFIG_MMC_DEBUG),y)
 EXTRA_CFLAGS += -DDEBUG
 endif
+
+#IFX platfrom specific
+include $(TOPDIR)/drivers/mmc/Makefile.ifx
+

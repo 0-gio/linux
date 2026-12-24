@@ -372,6 +372,9 @@
 #define __NR_move_pages			(__NR_SYSCALL_BASE+344)
 #define __NR_getcpu			(__NR_SYSCALL_BASE+345)
 					/* 346 for epoll_pwait */
+#define    __NR_ltt_trace_generic      (__NR_SYSCALL_BASE+347)
+#define    __NR_ltt_register_generic   (__NR_SYSCALL_BASE+348)
+
 
 /*
  * The following SWIs are ARM private.

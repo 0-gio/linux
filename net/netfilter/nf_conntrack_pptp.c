@@ -89,6 +89,7 @@ EXPORT_SYMBOL(pptp_msg_name);
 #define DEBUGP(format, args...)	printk(KERN_DEBUG "%s:%s: " format, __FILE__, __FUNCTION__, ## args)
 #else
 #define DEBUGP(format, args...)
+#define IFX_ALG_QOS_DBG(format, args...)
 #endif
 
 #define SECS *HZ
@@ -103,6 +104,18 @@ static void pptp_expectfn(struct nf_conn *ct,
 {
 	typeof(nf_nat_pptp_hook_expectfn) nf_nat_pptp_expectfn;
 	DEBUGP("increasing timeouts\n");
+          
+   #ifdef CONFIG_IFX_ALG_QOS  // chandrav
+    IFX_ALG_QOS_DBG("\nPPTP_ALG: Master conntracker ifx_alg_qos_mark is : %x \n",ct->ifx_alg_qos_mark );
+    /*
+     * Mark the connection tracker with PPTP ALG Application Family type
+     * (IFX_ALG_PROTO_DATA) and PPTP ALG Protocol Family type
+     * (IFX_ALG_PROTO_DATA)
+     */
+    ct->ifx_alg_qos_mark = IFX_ALG_APP_PPTP | IFX_ALG_PROTO_DATA;
+    IFX_ALG_QOS_DBG("\nPPTP ALG:Marked the Child conntracker with:%x \n",
+                    ct->ifx_alg_qos_mark );
+    #endif /* CONFIG_IFX_ALG_QOS */
 
 	/* increase timeout of GRE data channel conntrack entry */
 	ct->proto.gre.timeout	     = PPTP_GRE_TIMEOUT;
@@ -510,6 +523,16 @@ conntrack_pptp_help(struct sk_buff **pskb, unsigned int protoff,
 	int oldsstate, oldcstate;
 	int ret;
 	u_int16_t msg;
+
+	#ifdef CONFIG_IFX_ALG_QOS  //  chandrav
+        /*
+         * Mark the connection tracket with PPTP ALG Family type
+         * ( IFX_ALG_APP_PPTP) for PPTP traffic.
+         */
+        ct->ifx_alg_qos_mark = IFX_ALG_APP_PPTP;
+        IFX_ALG_QOS_DBG("\nPPTP_ALG helper marked ct->ifx_alg_qos_mark to : %x ***\n",ct->ifx_alg_qos_mark );
+        #endif  /* CONFIG_IFX_ALG_QOS */
+
 
 	/* don't do any tracking before tcp handshake complete */
 	if (ctinfo != IP_CT_ESTABLISHED &&

@@ -86,6 +86,9 @@ struct sched_param {
 
 #include <asm/processor.h>
 
+#ifdef CONFIG_LTT
+#include <linux/ltt-facilities.h>
+#endif
 struct exec_domain;
 struct futex_pi_state;
 
@@ -1051,6 +1054,10 @@ struct task_struct {
 #ifdef CONFIG_FAULT_INJECTION
 	int make_it_fail;
 #endif
+#ifdef CONFIG_LTT_USERSPACE_GENERIC
+       ltt_facility_t ltt_facilities[LTT_FAC_PER_PROCESS];
+#endif //CONFIG_LTT_USERSPACE_GENERIC
+
 };
 
 static inline pid_t process_group(struct task_struct *tsk)

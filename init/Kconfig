@@ -65,6 +65,12 @@ endmenu
 
 menu "General setup"
 
+config IFX
+	bool "Enable IFX enhancements"
+	default y
+	help
+	  Enables all config options and features added by IFX.
+
 config LOCALVERSION
 	string "Local version - append to kernel release"
 	help
@@ -100,6 +106,12 @@ config SWAP
 	  for so called swap devices or swap files in your kernel that are
 	  used to provide more virtual memory than the actual RAM present
 	  in your computer.  If unsure say Y.
+
+config IFX_SYS_OPT
+	bool "IFX sys optimization"
+	depends on IFX
+	help
+	  Enbaling this feature improves the networking performance due to IFX enhancements to IRQ scheduling.
 
 config SYSVIPC
 	bool "System V IPC"

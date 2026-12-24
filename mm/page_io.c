@@ -122,6 +122,10 @@ int swap_writepage(struct page *page, struct writeback_control *wbc)
 		rw |= (1 << BIO_RW_SYNC);
 	count_vm_event(PSWPOUT);
 	set_page_writeback(page);
+#ifdef CONFIG_LTT
+    MARK(mm_swap_out, "%p", page_address(page));
+#endif
+
 	unlock_page(page);
 	submit_bio(rw, bio);
 out:

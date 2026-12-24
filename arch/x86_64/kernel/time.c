@@ -39,6 +39,7 @@
 #include <asm/proto.h>
 #include <asm/hpet.h>
 #include <asm/sections.h>
+#include <asm/ltt.h>
 #include <linux/cpufreq.h>
 #include <linux/hpet.h>
 #include <asm/apic.h>
@@ -353,6 +354,10 @@ void main_timer_handler(void)
  */
 
 	write_seqlock(&xtime_lock);
+
+#ifdef CONFIG_LTT
+	ltt_reset_timestamp();
+#endif //CONFIG_LTT
 
 	if (vxtime.hpet_address)
 		offset = hpet_readl(HPET_COUNTER);

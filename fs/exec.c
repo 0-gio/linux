@@ -50,6 +50,9 @@
 #include <linux/tsacct_kern.h>
 #include <linux/cn_proc.h>
 #include <linux/audit.h>
+#ifdef CONFIG_LTT
+#include <linux/ltt-facilities.h>
+#endif
 
 #include <asm/uaccess.h>
 #include <asm/mmu_context.h>
@@ -1192,6 +1195,20 @@ int do_execve(char * filename,
 
 	retval = search_binary_handler(bprm,regs);
 	if (retval >= 0) {
+#ifdef CONFIG_LTT
+#ifdef CONFIG_LTT_USERSPACE_GENERIC
+               {
+                       int i;
+                       for (i = 0; i < LTT_FAC_PER_PROCESS; i++) {
+                               if (current->ltt_facilities[i] == 0)
+                                       break;
+                               WARN_ON(ltt_facility_unregister(
+                                               current->ltt_facilities[i]));
+                       }
+               }
+#endif //CONFIG_LTT_USERSPACE_GENERIC
+               MARK(fs_exec, "%s", filename);
+#endif
 		free_arg_pages(bprm);
 
 		/* execve success */

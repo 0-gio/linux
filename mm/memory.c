@@ -2000,6 +2000,9 @@ static int do_swap_page(struct mm_struct *mm, struct vm_area_struct *vma,
 	delayacct_set_flag(DELAYACCT_PF_SWAPIN);
 	page = lookup_swap_cache(entry);
 	if (!page) {
+#ifdef CONFIG_LTT
+        MARK(mm_swap_in, "%lu", address);
+#endif
 		grab_swap_token(); /* Contend for token _before_ read-in */
  		swapin_readahead(entry, address, vma);
  		page = read_swap_cache_async(entry, vma, address);
@@ -2448,30 +2451,75 @@ unlock:
 int __handle_mm_fault(struct mm_struct *mm, struct vm_area_struct *vma,
 		unsigned long address, int write_access)
 {
+#ifdef CONFIG_LTT
+    int res;
+#endif
 	pgd_t *pgd;
 	pud_t *pud;
 	pmd_t *pmd;
 	pte_t *pte;
 
+#ifdef CONFIG_LTT
+   MARK(mm_handle_fault_entry, "%lu %ld", address, KSTK_EIP(current));
+#endif
 	__set_current_state(TASK_RUNNING);
 
 	count_vm_event(PGFAULT);
 
+#ifdef CONFIG_LTT
+       if (unlikely(is_vm_hugetlb_page(vma))) {
+               res = hugetlb_fault(mm, vma, address, write_access);
+               goto end;
+       }
+#else
 	if (unlikely(is_vm_hugetlb_page(vma)))
 		return hugetlb_fault(mm, vma, address, write_access);
+#endif
 
 	pgd = pgd_offset(mm, address);
 	pud = pud_alloc(mm, pgd, address);
+	
+#ifdef CONFIG_LTT
+       if (!pud) {
+               res = VM_FAULT_OOM;
+               goto end;
+       }
+#else
 	if (!pud)
 		return VM_FAULT_OOM;
+#endif
+
 	pmd = pmd_alloc(mm, pud, address);
+#ifdef CONFIG_LTT
+       if (!pmd) {
+               res = VM_FAULT_OOM;
+               goto end;
+       }
+#else
 	if (!pmd)
 		return VM_FAULT_OOM;
+#endif
+
 	pte = pte_alloc_map(mm, pmd, address);
+#ifdef CONFIG_LTT
+       if (!pte) {
+               res = VM_FAULT_OOM;
+               goto end;
+       }
+#else
 	if (!pte)
 		return VM_FAULT_OOM;
+#endif
 
+#ifdef CONFIG_LTT
+       res = handle_pte_fault(mm, vma, address, pte, pmd, write_access);
+end:
+       MARK(mm_handle_fault_exit, MARK_NOARGS);
+       return res;
+#else
 	return handle_pte_fault(mm, vma, address, pte, pmd, write_access);
+#endif
+
 }
 
 EXPORT_SYMBOL_GPL(__handle_mm_fault);

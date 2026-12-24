@@ -224,6 +224,10 @@ static int putreg(struct task_struct *child,
 {
 	unsigned long tmp; 
 	
+	/* Some code in the 64bit emulation may not be 64bit clean.
+	   Don't take any chances. */
+	if (test_tsk_thread_flag(child, TIF_IA32))
+		value &= 0xffffffff;
 	switch (regno) {
 		case offsetof(struct user_regs_struct,fs):
 			if (value && (value & 3) != 3)
@@ -592,6 +596,8 @@ static void syscall_trace(struct pt_regs *regs)
 
 asmlinkage void syscall_trace_enter(struct pt_regs *regs)
 {
+	MARK(kernel_syscall_entry, "%ld %p[struct pt_regs]",
+		regs->orig_rax, regs);
 	/* do the secure computing check first */
 	secure_computing(regs->orig_rax);
 
@@ -616,6 +622,8 @@ asmlinkage void syscall_trace_enter(struct pt_regs *regs)
 
 asmlinkage void syscall_trace_leave(struct pt_regs *regs)
 {
+	MARK(kernel_syscall_exit, MARK_NOARGS);
+
 	if (unlikely(current->audit_context))
 		audit_syscall_exit(AUDITSC_RESULT(regs->rax), regs->rax);
 

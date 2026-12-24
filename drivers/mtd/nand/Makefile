@@ -27,3 +27,6 @@ obj-$(CONFIG_MTD_NAND_AT91)		+= at91_nand.o
 
 nand-objs := nand_base.o nand_bbt.o
 cafe_nand-objs := cafe.o cafe_ecc.o
+
+#IFX platfrom specific
+include $(TOPDIR)/drivers/mtd/nand/Makefile.ifx

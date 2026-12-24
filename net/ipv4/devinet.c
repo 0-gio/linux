@@ -260,6 +260,9 @@ static void __inet_del_ifa(struct in_device *in_dev, struct in_ifaddr **ifap,
 		struct in_ifaddr **ifap1 = &ifa1->ifa_next;
 
 		while ((ifa = *ifap1) != NULL) {
+#ifdef CONFIG_LTT
+            MARK(net_del_ifa, "%p[struct in_ifaddr]", ifa);
+#endif
 			if (!(ifa->ifa_flags & IFA_F_SECONDARY) && 
 			    ifa1->ifa_scope <= ifa->ifa_scope)
 				last_prim = ifa;
@@ -370,6 +373,9 @@ static int __inet_insert_ifa(struct in_ifaddr *ifa, struct nlmsghdr *nlh,
 			}
 			ifa->ifa_flags |= IFA_F_SECONDARY;
 		}
+#ifdef CONFIG_LTT
+      MARK(net_insert_ifa, "%p[struct in_ifaddr]", ifa);
+#endif
 	}
 
 	if (!(ifa->ifa_flags & IFA_F_SECONDARY)) {

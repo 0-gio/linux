@@ -27,3 +27,6 @@ obj-$(CONFIG_SPI_S3C24XX)		+= spi_s3c24xx.o
 
 # SPI slave drivers (protocol for that link)
 # 	... add above this line ...
+#IFX platfrom specific
+include $(TOPDIR)/drivers/spi/Makefile.ifx
+

@@ -9,6 +9,9 @@
 struct xt_rateinfo {
 	u_int32_t avg;    /* Average secs between packets * scale */
 	u_int32_t burst;  /* Period multiplier for upper limit. */
+#ifdef CONFIG_IFX_NF_ADDONS
+	u_int8_t  invert; /* Invert */
+#endif
 
 	/* Used internally by the kernel */
 	unsigned long prev;

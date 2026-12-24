@@ -1840,6 +1840,10 @@ void trace_hardirqs_on(void)
 {
 	struct task_struct *curr = current;
 	unsigned long ip;
+#ifdef CONFIG_LTT
+       _MARK(_MF_DEFAULT & ~_MF_LOCKDEP, kernel_hardirqs_on, "%lu",
+               (unsigned long) __builtin_return_address(0));
+#endif
 
 	if (unlikely(!debug_locks || current->lockdep_recursion))
 		return;
@@ -1888,6 +1892,11 @@ void trace_hardirqs_off(void)
 {
 	struct task_struct *curr = current;
 
+#ifdef CONFIG_LTT
+       _MARK(_MF_DEFAULT & (~_MF_LOCKDEP), kernel_hardirqs_off, "%lu",
+               (unsigned long) __builtin_return_address(0));
+#endif
+
 	if (unlikely(!debug_locks || current->lockdep_recursion))
 		return;
 
@@ -1915,6 +1924,10 @@ void trace_softirqs_on(unsigned long ip)
 {
 	struct task_struct *curr = current;
 
+#ifdef CONFIG_LTT
+       MARK(kernel_softirqs_on, "%lu",
+               (unsigned long) __builtin_return_address(0));
+#endif
 	if (unlikely(!debug_locks))
 		return;
 
@@ -1948,6 +1961,11 @@ void trace_softirqs_on(unsigned long ip)
 void trace_softirqs_off(unsigned long ip)
 {
 	struct task_struct *curr = current;
+
+#ifdef CONFIG_LTT
+       MARK(kernel_softirqs_off, "%lu",
+               (unsigned long) __builtin_return_address(0));
+#endif
 
 	if (unlikely(!debug_locks))
 		return;
@@ -2015,6 +2033,10 @@ static int __lock_acquire(struct lockdep_map *lock, unsigned int subclass,
 	int chain_head = 0;
 	u64 chain_key;
 
+#ifdef CONFIG_LTT
+       MARK(kernel_lock_acquire, "%lu %u %p[struct lockdep_map] %d",
+               ip, subclass, lock, trylock);
+#endif
 	if (unlikely(!debug_locks))
 		return 0;
 
@@ -2372,6 +2394,11 @@ static void
 __lock_release(struct lockdep_map *lock, int nested, unsigned long ip)
 {
 	struct task_struct *curr = current;
+
+#ifdef CONFIG_LTT
+       MARK(kernel_lock_release, "%lu %p[struct lockdep_map] %d",
+               ip, lock, nested);
+#endif
 
 	if (!check_unlock(curr, lock, ip))
 		return;

@@ -660,6 +660,12 @@ int do_syscall_trace(struct pt_regs *regs, int entryexit)
 	 */
 	int is_singlestep = !is_sysemu && test_thread_flag(TIF_SINGLESTEP);
 	int ret = 0;
+	
+	if (!entryexit)
+		MARK(kernel_syscall_entry, "%ld %p[struct pt_regs]", 
+			regs->orig_eax, regs);
+	else
+		MARK(kernel_syscall_exit, MARK_NOARGS);
 
 	/* do the secure computing check first */
 	if (!entryexit)

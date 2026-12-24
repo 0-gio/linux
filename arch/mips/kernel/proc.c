@@ -16,6 +16,9 @@
 #include <asm/processor.h>
 #include <asm/watch.h>
 
+#include <asm/uaccess.h>
+#include <linux/proc_fs.h>
+
 unsigned int vced_count, vcei_count;
 
 static const char *cpu_name[] = {
@@ -164,3 +167,19 @@ struct seq_operations cpuinfo_op = {
 	.stop	= c_stop,
 	.show	= show_cpuinfo,
 };
+
+/*
+ * Support for MIPS/local /proc hooks in /proc/mips/
+ */
+
+static struct proc_dir_entry *mips_proc = NULL;
+
+struct proc_dir_entry *get_mips_proc_dir(void)
+{
+       /*
+        * This ought not to be preemptable.
+        */
+       if(mips_proc == NULL)
+               mips_proc = proc_mkdir("mips", &proc_root);
+       return(mips_proc);
+}

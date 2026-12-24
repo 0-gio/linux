@@ -619,8 +619,12 @@ __SYSCALL(__NR_sync_file_range, sys_sync_file_range)
 __SYSCALL(__NR_vmsplice, sys_vmsplice)
 #define __NR_move_pages		279
 __SYSCALL(__NR_move_pages, sys_move_pages)
+#define __NR_ltt_trace_generic     280
+__SYSCALL(__NR_ltt_trace_generic,  sys_ltt_trace_generic)
+#define __NR_ltt_register_generic      281
+__SYSCALL(__NR_ltt_register_generic,   sys_ltt_register_generic)
 
-#define __NR_syscall_max __NR_move_pages
+#define __NR_syscall_max __NR_ltt_register_generic
 
 #ifndef __NO_STUBS
 #define __ARCH_WANT_OLD_READDIR

@@ -411,9 +411,53 @@ void nf_nat_follow_master(struct nf_conn *ct,
 			  struct nf_conntrack_expect *exp)
 {
 	struct nf_nat_range range;
-
+        
+         
 	/* This must be a fresh one. */
 	BUG_ON(ct->status & IPS_NAT_DONE_MASK);
+
+	DEBUGP("inside the ip_nat_follow_master with saved= %u ...tcp = %u  udp ...=  %u   \n ",
+	exp->saved_proto,exp->tuple.dst.u.tcp.port,exp->tuple.dst.u.udp.port);
+
+  // printk(" \n exp->master->rtcp_expect_registered = %u \n  " , exp->master->rtcp_expect_registered);
+
+    #ifdef CONFIG_IFX_ALG_QOS
+     if(exp->master->rtcp_expect_registered == 1)
+	 { 
+       DEBUGP("\nMaster conntracker ifx_alg_qos_mark is : %x \n",ct->ifx_alg_qos_mark );
+        ct->ifx_alg_qos_mark = IFX_ALG_APP_FTP | IFX_ALG_PROTO_DATA;
+       DEBUGP("\n Marked the Child conntrackeri with value: %x !!! \n",ct->ifx_alg_qos_mark );
+     }
+	 
+	 else if(exp->master->rtcp_expect_registered == 2 )
+	 {
+	 DEBUGP("\nMaster conntracker ifx_alg_qos_mark(RTSP) is : %x \n",ct->ifx_alg_qos_mark ); 
+	 ct->ifx_alg_qos_mark = IFX_ALG_APP_RTSP | IFX_ALG_PROTO_RTP;
+	// printk("\nMaster conntracker ifx_alg_qos_mark (RTSP) is : %x \n",ct->ifx_alg_qos_mark );
+	 }
+	
+	else if (exp->master->rtcp_expect_registered == 3 )
+	     {
+		      ct->ifx_alg_qos_mark = IFX_ALG_APP_H323 | IFX_ALG_PROTO_RTP;
+			 // printk("\nMaster conntracker ifx_alg_qos_mark (RTP) is : %x \n",ct->ifx_alg_qos_mark );
+		 }
+		
+	else if (exp->master->rtcp_expect_registered == 4 )
+     {
+		      ct->ifx_alg_qos_mark = IFX_ALG_APP_H323 | IFX_ALG_PROTO_RTCP;
+			 // printk("\nMaster conntracker ifx_alg_qos_mark (RTCP) is : %x \n",ct->ifx_alg_qos_mark );
+      }
+				   
+	 else if (exp->master->rtcp_expect_registered == 5 )
+	 {
+	 
+	 ct->ifx_alg_qos_mark = IFX_ALG_APP_H323;
+	// printk("\nMaster conntracker ifx_alg_qos_mark (H323) is : %x \n",ct->ifx_alg_qos_mark );
+	 
+	 }
+	 
+   #endif
+
 
 	/* Change src to where master sends to */
 	range.flags = IP_NAT_RANGE_MAP_IPS;
@@ -428,6 +472,10 @@ void nf_nat_follow_master(struct nf_conn *ct,
 	range.min_ip = range.max_ip
 		= ct->master->tuplehash[!exp->dir].tuple.src.u3.ip;
 	/* hook doesn't matter, but it has to do destination manip */
+	
+//	printk("\n inside the ip_nat_follow_master with saved= %u ...tcp = %u  udp ...=  %u   \n ",
+//	    exp->saved_proto.udp.port ,exp->tuple.dst.u.tcp.port,exp->tuple.dst.u.udp.port);
+		
 	nf_nat_setup_info(ct, &range, NF_IP_PRE_ROUTING);
 }
 EXPORT_SYMBOL(nf_nat_follow_master);

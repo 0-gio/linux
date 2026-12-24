@@ -25,6 +25,8 @@ SECTIONS
 #endif
   . = LOADADDR;
   /* read-only */
+	bridge : { *(bridge) }
+	system : { *(system) }
   _text = .;			/* Text and read-only data */
   .text : {
     *(.text)

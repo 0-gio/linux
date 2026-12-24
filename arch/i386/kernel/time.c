@@ -57,6 +57,7 @@
 #include <asm/processor.h>
 #include <asm/timer.h>
 #include <asm/time.h>
+#include <asm/ltt.h>
 
 #include "mach_time.h"
 
@@ -185,6 +186,10 @@ irqreturn_t timer_interrupt(int irq, void *dev_id)
 		spin_unlock(&i8259A_lock);
 	}
 #endif
+
+#ifdef CONFIG_LTT
+	ltt_reset_timestamp();
+#endif //CONFIG_LTT
 
 	do_timer_interrupt_hook();
 

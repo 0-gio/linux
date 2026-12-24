@@ -61,6 +61,9 @@ struct irq_desc irq_desc[NR_IRQS] __cacheline_aligned = {
 	}
 };
 
+#ifdef CONFIG_LTT
+EXPORT_SYMBOL(irq_desc);
+#endif
 /*
  * What should we do if we get a hw irq event on an illegal vector?
  * Each architecture has to answer this themself.
@@ -131,7 +134,11 @@ irqreturn_t handle_IRQ_event(unsigned int irq, struct irqaction *action)
 {
 	irqreturn_t ret, retval = IRQ_NONE;
 	unsigned int status = 0;
+#ifdef CONFIG_LTT
+       struct pt_regs *regs = get_irq_regs();
 
+       MARK(kernel_irq_entry, "%u %u", irq, (regs)?(!user_mode(regs)):(1));
+#endif
 	handle_dynamic_tick(action);
 
 	if (!(action->flags & IRQF_DISABLED))
@@ -149,6 +156,9 @@ irqreturn_t handle_IRQ_event(unsigned int irq, struct irqaction *action)
 		add_interrupt_randomness(irq);
 	local_irq_disable();
 
+#ifdef CONFIG_LTT
+       MARK(kernel_irq_exit, MARK_NOARGS);
+#endif
 	return retval;
 }
 
@@ -164,7 +174,11 @@ irqreturn_t handle_IRQ_event(unsigned int irq, struct irqaction *action)
  * This is the original x86 implementation which is used for every
  * interrupt type.
  */
+#ifdef CONFIG_IFX_SYS_OPT
+fastcall unsigned int __system __do_IRQ(unsigned int irq)
+#else
 fastcall unsigned int __do_IRQ(unsigned int irq)
+#endif
 {
 	struct irq_desc *desc = irq_desc + irq;
 	struct irqaction *action;

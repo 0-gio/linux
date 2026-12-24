@@ -14,6 +14,9 @@
 #include <linux/compiler.h>
 #include <linux/bitops.h>
 #include <linux/log2.h>
+#ifdef CONFIG_LTT
+#include <linux/marker.h>
+#endif
 #include <asm/byteorder.h>
 #include <asm/bug.h>
 

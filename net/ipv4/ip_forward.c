@@ -41,6 +41,10 @@
 #include <net/route.h>
 #include <net/xfrm.h>
 
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+int sysctl_netfilter_forward_enable = 1; //507141:tc.chen
+#endif
+
 static inline int ip_forward_finish(struct sk_buff *skb)
 {
 	struct ip_options * opt	= &(IPCB(skb)->opt);
@@ -103,6 +107,13 @@ int ip_forward(struct sk_buff *skb)
 
 	skb->priority = rt_tos2priority(iph->tos);
 
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+	// 507141:tc.chen start
+	if (!sysctl_netfilter_forward_enable)
+		return ip_forward_finish(skb);
+	// 507141:tc.chen end
+#endif
+								
 	return NF_HOOK(PF_INET, NF_IP_FORWARD, skb, skb->dev, rt->u.dst.dev,
 		       ip_forward_finish);
 

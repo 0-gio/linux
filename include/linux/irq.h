@@ -278,7 +278,11 @@ extern void fastcall handle_bad_irq(unsigned int irq, struct irq_desc *desc);
  * (is an explicit fastcall, because i386 4KSTACKS calls it from assembly)
  */
 #ifndef CONFIG_GENERIC_HARDIRQS_NO__DO_IRQ
+#ifdef CONFIG_IFX_SYS_OPT
+extern fastcall unsigned int __system __do_IRQ(unsigned int irq);
+#else
 extern fastcall unsigned int __do_IRQ(unsigned int irq);
+#endif
 #endif
 
 /*
@@ -287,7 +291,11 @@ extern fastcall unsigned int __do_IRQ(unsigned int irq);
  * irqchip-style controller then we call the ->handle_irq() handler,
  * and it calls __do_IRQ() if it's attached to an irqtype-style controller.
  */
+#ifdef CONFIG_IFX_SYS_OPT
+static inline void __system generic_handle_irq(unsigned int irq)
+#else
 static inline void generic_handle_irq(unsigned int irq)
+#endif
 {
 	struct irq_desc *desc = irq_desc + irq;
 

@@ -132,6 +132,9 @@ int it_real_fn(struct hrtimer *timer)
 {
 	struct signal_struct *sig =
 	    container_of(timer, struct signal_struct, real_timer);
+#ifdef CONFIG_LTT
+     MARK(kernel_timer_expired, "%d", sig->tsk->pid);
+#endif
 
 	send_group_sig_info(SIGALRM, SEND_SIG_PRIV, sig->tsk);
 
@@ -215,6 +218,16 @@ int do_setitimer(int which, struct itimerval *value, struct itimerval *ovalue)
 	 * Scheduled for replacement in March 2007
 	 */
 	check_itimerval(value);
+
+#ifdef CONFIG_LTT
+       MARK(kernel_timer_set_itimer, "%d %ld %ld %ld %ld",
+                       which,
+                       value->it_interval.tv_sec,
+                       value->it_interval.tv_usec,
+                       value->it_value.tv_sec,
+                       value->it_value.tv_usec);
+
+#endif
 
 	switch (which) {
 	case ITIMER_REAL:

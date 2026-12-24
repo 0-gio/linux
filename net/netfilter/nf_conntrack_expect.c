@@ -358,7 +358,8 @@ int nf_conntrack_expect_related(struct nf_conntrack_expect *expect)
 
 	nf_conntrack_expect_insert(expect);
 	nf_conntrack_expect_event(IPEXP_NEW, expect);
-	ret = 0;
+      ret = 0;
+
 out:
 	write_unlock_bh(&nf_conntrack_lock);
 	return ret;

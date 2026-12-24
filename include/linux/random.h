@@ -32,6 +32,9 @@
 /* Clear the entropy pool and associated counters.  (Superuser only.) */
 #define RNDCLEARPOOL	_IO( 'R', 0x06 )
 
+/* Patch from OCF */
+#define HAS_RANDOM_INPUT_WAIT 1
+
 struct rand_pool_info {
 	int	entropy_count;
 	int	buf_size;

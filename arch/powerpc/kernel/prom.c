@@ -1019,8 +1019,6 @@ void __init early_init_devtree(void *params)
 	DBG(" <- early_init_devtree()\n");
 }
 
-#undef printk
-
 int
 prom_n_addr_cells(struct device_node* np)
 {

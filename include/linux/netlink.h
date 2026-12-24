@@ -23,7 +23,9 @@
 #define NETLINK_GENERIC		16
 /* leave room for NETLINK_DM (DM Events) */
 #define NETLINK_SCSITRANSPORT	18	/* SCSI Transports */
-
+#ifdef CONFIG_LTT
+#define NETLINK_LTT            31      /* Linux Trace Toolkit FIXME */
+#endif
 #define MAX_LINKS 32		
 
 struct sockaddr_nl

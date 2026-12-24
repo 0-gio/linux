@@ -22,6 +22,17 @@
 /* From af_inet.c */
 extern int sysctl_ip_nonlocal_bind;
 
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+// 507141:tc.chen start
+/* from netfilter */
+extern int sysctl_netfilter_prerouting_enable;
+extern int sysctl_netfilter_postrouting_enable;
+extern int sysctl_netfilter_input_enable;
+extern int sysctl_netfilter_output_enable;
+extern int sysctl_netfilter_forward_enable;
+// 507141:tc.chen end
+#endif
+
 #ifdef CONFIG_SYSCTL
 static int zero;
 static int tcp_retr1_max = 255; 
@@ -803,6 +814,50 @@ ctl_table ipv4_table[] = {
 		.proc_handler   = &proc_allowed_congestion_control,
 		.strategy	= &strategy_allowed_congestion_control,
 	},
+#ifdef CONFIG_IFX_NETFILTER_PROCFS
+	//507141:tc.chen start
+	{
+		.ctl_name   = NET_NETFILTER_PREROUTING_ENABLE,
+		.procname   = "netfilter_prerouting_enable",
+		.data       = &sysctl_netfilter_prerouting_enable,
+		.maxlen     = sizeof(int),
+		.mode       = 0644,
+		.proc_handler	=&proc_dointvec,
+	},
+	{
+		.ctl_name   = NET_NETFILTER_POSTROUTING_ENABLE,
+		.procname   = "netfilter_postrouting_enable",
+		.data       = &sysctl_netfilter_postrouting_enable,
+		.maxlen     = sizeof(int),
+		.mode       = 0644,
+		.proc_handler   =&proc_dointvec,
+	},
+	{
+		.ctl_name   = NET_NETFILTER_INPUT_ENABLE,
+		.procname   = "netfilter_input_enable",
+		.data       = &sysctl_netfilter_input_enable,
+		.maxlen     = sizeof(int),
+		.mode       = 0644,
+		.proc_handler   =&proc_dointvec,
+	},
+	{
+		.ctl_name   = NET_NETFILTER_OUTPUT_ENABLE,
+		.procname   = "netfilter_output_enable",
+		.data       = &sysctl_netfilter_output_enable,
+		.maxlen     = sizeof(int),
+		.mode       = 0644,
+		.proc_handler   =&proc_dointvec,
+	},
+	{
+		.ctl_name   = NET_NETFILTER_FORWARD_ENABLE,
+		.procname   = "netfilter_forward_enable",
+		.data       = &sysctl_netfilter_forward_enable,
+		.maxlen     = sizeof(int),
+		.mode       = 0644,
+		.proc_handler   =&proc_dointvec,
+	},
+	//507141:tc.chen end
+#endif 	
 	{ .ctl_name = 0 }
 };
 

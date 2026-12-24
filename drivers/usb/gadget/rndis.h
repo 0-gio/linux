@@ -69,6 +69,10 @@
 #define OID_PNP_ENABLE_WAKE_UP			0xFD010106
 
 
+#ifndef __le32
+	#define __le32 u32
+#endif
+
 typedef struct rndis_init_msg_type
 {
 	__le32	MessageType;
@@ -253,8 +257,13 @@ int  rndis_set_param_dev (u8 configNr, struct net_device *dev,
 int  rndis_set_param_vendor (u8 configNr, u32 vendorID,
 			    const char *vendorDescr);
 int  rndis_set_param_medium (u8 configNr, u32 medium, u32 speed);
-void rndis_add_hdr (struct sk_buff *skb);
+#if 1
+	void rndis_add_hdr (void * buf,struct sk_buff *skb);
+#else
+	void rndis_add_hdr (struct sk_buff *skb);
+#endif
 int rndis_rm_hdr (struct sk_buff *skb);
+int rndis_rm_hdr_dma(void *buf,uint32_t *offset,uint32_t *length);
 u8   *rndis_get_next_response (int configNr, u32 *length);
 void rndis_free_response (int configNr, u8 *buf);
 

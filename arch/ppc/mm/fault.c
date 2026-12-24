@@ -249,16 +249,22 @@ good_area:
 	 * the fault.
 	 */
  survive:
+ 	MARK(kernel_trap_entry, "%lu %p[struct pt_regs]",
+		regs->trap, regs);
         switch (handle_mm_fault(mm, vma, address, is_write)) {
         case VM_FAULT_MINOR:
+		MARK(kernel_trap_exit, MARK_NOARGS);
                 current->min_flt++;
                 break;
         case VM_FAULT_MAJOR:
+		MARK(kernel_trap_exit, MARK_NOARGS);
                 current->maj_flt++;
                 break;
         case VM_FAULT_SIGBUS:
+		MARK(kernel_trap_exit, MARK_NOARGS);
                 goto do_sigbus;
         case VM_FAULT_OOM:
+		MARK(kernel_trap_exit, MARK_NOARGS);
                 goto out_of_memory;
 	default:
 		BUG();

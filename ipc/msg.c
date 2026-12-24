@@ -288,6 +288,9 @@ asmlinkage long sys_msgget(key_t key, int msgflg)
 	}
 	mutex_unlock(&msg_ids(ns).mutex);
 
+#ifdef CONFIG_LTT
+      MARK(ipc_msg_create, "%d %d", ret, msgflg);
+#endif
 	return ret;
 }
 

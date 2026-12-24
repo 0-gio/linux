@@ -783,6 +783,10 @@ specific_send_sig_info(int sig, struct siginfo *info, struct task_struct *t)
 	/* Short-circuit ignored signals.  */
 	if (sig_ignored(t, sig))
 		goto out;
+		
+#ifdef CONFIG_LTT
+       MARK(kernel_signal, "%d %d", t->pid, sig);
+#endif
 
 	/* Support queueing exactly one non-rt signal, so that we
 	   can get more detailed information about the cause of

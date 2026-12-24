@@ -384,6 +384,9 @@ asmlinkage long sys_shmget (key_t key, size_t size, int shmflg)
 		shm_unlock(shp);
 	}
 	mutex_unlock(&shm_ids(ns).mutex);
+#ifdef CONFIG_LTT
+   MARK(ipc_shm_create, "%d %d", err, shmflg);
+#endif
 
 	return err;
 }

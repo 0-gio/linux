@@ -1115,6 +1115,9 @@ void wait_task_inactive(struct task_struct *p)
 
 repeat:
 	rq = task_rq_lock(p, &flags);
+#ifdef CONFIG_LTT
+    MARK(kernel_sched_wait_task, "%d %ld", p->pid, p->state);
+#endif
 	/* Must be off runqueue entirely, not preempted. */
 	if (unlikely(p->array || task_running(rq, p))) {
 		/* If it's preempted, we yield.  It could be a while. */
@@ -1408,6 +1411,9 @@ static int try_to_wake_up(struct task_struct *p, unsigned int state, int sync)
 #endif
 
 	rq = task_rq_lock(p, &flags);
+#ifdef CONFIG_LTT
+    MARK(kernel_sched_try_wakeup, "%d %ld", p->pid, p->state);
+#endif
 	old_state = p->state;
 	if (!(old_state & state))
 		goto out;
@@ -1648,6 +1654,9 @@ void fastcall wake_up_new_task(struct task_struct *p, unsigned long clone_flags)
 	int this_cpu, cpu;
 
 	rq = task_rq_lock(p, &flags);
+#ifdef CONFIG_LTT
+    MARK(kernel_sched_wakeup_new_task, "%d %ld", p->pid, p->state);
+#endif
 	BUG_ON(p->state != TASK_RUNNING);
 	this_cpu = smp_processor_id();
 	cpu = task_cpu(p);
@@ -2033,7 +2042,10 @@ static void sched_migrate_task(struct task_struct *p, int dest_cpu)
 	if (!cpu_isset(dest_cpu, p->cpus_allowed)
 	    || unlikely(cpu_is_offline(dest_cpu)))
 		goto out;
-
+#ifdef CONFIG_LTT
+       MARK(kernel_sched_migrate_task, "%d %ld %d",
+               p->pid, p->state, dest_cpu);
+#endif
 	/* force the process onto the specified CPU */
 	if (migrate_task(p, dest_cpu, &req)) {
 		/* Need to wait for migration thread (might exit: take ref). */
@@ -3557,6 +3569,10 @@ switch_tasks:
 		++*switch_count;
 
 		prepare_task_switch(rq, next);
+#ifdef CONFIG_LTT
+               MARK(kernel_sched_schedule, "%d %d %ld",
+                       prev->pid, next->pid, prev->state);
+#endif
 		prev = context_switch(rq, prev, next);
 		barrier();
 		/*

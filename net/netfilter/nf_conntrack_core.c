@@ -55,6 +55,11 @@
 #include <net/netfilter/nf_conntrack_helper.h>
 #include <net/netfilter/nf_conntrack_core.h>
 
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+  #include <net/ifx_ppa_api.h>
+  static atomic_t g_ppa_force_timeout = {0};
+#endif
+
 #define NF_CONNTRACK_VERSION	"0.5.0"
 
 #if 0
@@ -62,6 +67,13 @@
 #else
 #define DEBUGP(format, args...)
 #endif
+
+#ifdef CONFIG_IFX_ALG_QOS
+#include <linux/in.h>
+#define IFX_ALG_QOS_DBG DEBUGP
+#endif
+
+
 
 DEFINE_RWLOCK(nf_conntrack_lock);
 EXPORT_SYMBOL_GPL(nf_conntrack_lock);
@@ -93,6 +105,10 @@ static unsigned int nf_conntrack_next_id;
 
 DEFINE_PER_CPU(struct ip_conntrack_stat, nf_conntrack_stat);
 EXPORT_PER_CPU_SYMBOL(nf_conntrack_stat);
+
+#ifdef CONFIG_ADM8668_HW_NAT
+extern int HwNatEntryFunc(struct ip_conntrack *link, int oper);
+#endif
 
 /*
  * This scheme offers various size of "struct nf_conn" dependent on
@@ -289,10 +305,13 @@ nf_ct_invert_tuple(struct nf_conntrack_tuple *inverse,
 {
 	NF_CT_TUPLE_U_BLANK(inverse);
 
+  //printk(" inside nf_ct_invert_tuple \n");
 	inverse->src.l3num = orig->src.l3num;
 	if (l3proto->invert_tuple(inverse, orig) == 0)
 		return 0;
-
+		
+  // printk(" inside l3proto->invert_tuple  \n");
+   
 	inverse->dst.dir = !orig->dst.dir;
 
 	inverse->dst.protonum = orig->dst.protonum;
@@ -304,6 +323,12 @@ static void
 clean_from_lists(struct nf_conn *ct)
 {
 	DEBUGP("clean_from_lists(%p)\n", ct);
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+    if ( ppa_hook_session_del_fn != NULL )
+    {
+        ppa_hook_session_del_fn(ct, PPA_F_SESSION_ORG_DIR | PPA_F_SESSION_REPLY_DIR);
+    }
+#endif
 	list_del(&ct->tuplehash[IP_CT_DIR_ORIGINAL].list);
 	list_del(&ct->tuplehash[IP_CT_DIR_REPLY].list);
 
@@ -322,7 +347,12 @@ destroy_conntrack(struct nf_conntrack *nfct)
 	DEBUGP("destroy_conntrack(%p)\n", ct);
 	NF_CT_ASSERT(atomic_read(&nfct->use) == 0);
 	NF_CT_ASSERT(!timer_pending(&ct->timeout));
-
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+  if ( ppa_hook_session_del_fn != NULL )
+  {
+    ppa_hook_session_del_fn(ct, PPA_F_SESSION_ORG_DIR | PPA_F_SESSION_REPLY_DIR);
+  }
+#endif
 	nf_conntrack_event(IPCT_DESTROY, ct);
 	set_bit(IPS_DYING_BIT, &ct->status);
 
@@ -370,6 +400,48 @@ static void death_by_timeout(unsigned long ul_conntrack)
 {
 	struct nf_conn *ct = (void *)ul_conntrack;
 
+#ifdef CONFIG_ADM8668_HW_NAT
+        int ret_que;
+
+        if (ct->hw_nat_enable == 1) {
+              ret_que = HwNatEntryFunc(ct, 6); //Query
+		 if ( ret_que == 1 ) { // The traffic in HW NAT is alive
+	            printk("HWNAT entry still alive! \n");
+         ct->hwnat.flag |= DEAD_TIMER;
+        if ( ct->state_timeout != 0 )
+			nf_ct_refresh(ct,0, ct->state_timeout);
+        else
+          nf_ct_refresh(ct,0 , 60*HZ); //to check again after default seconds
+         return;
+       }
+       else {
+	        HwNatEntryFunc(ct, 2); //Delete
+	        }
+   }
+#endif													
+                          
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+  /* if this function is called from within a timer interrupt then the timer
+     has actually expired. We need to make this distinction since this function 
+     is also called to remove conntrack's for various reasons other than inactivity
+     timeout */
+     
+	if ( !atomic_read(&g_ppa_force_timeout) && ppa_hook_inactivity_status_fn != NULL)
+    {
+        if ( ppa_hook_inactivity_status_fn((PPA_U_SESSION *)ct) == IFX_PPA_HIT )
+        {
+            nf_ct_refresh(ct, 0, 60 * HZ); //to check again after default seconds
+
+            if( !timer_pending(&ct->timeout) )
+            {
+                ct->timeout.expires = jiffies + 60 * HZ;
+                add_timer(&ct->timeout);
+            }
+            return;
+        }
+    }
+#endif
+													
 	write_lock_bh(&nf_conntrack_lock);
 	/* Inside lock so preempt is disabled on module removal path.
 	 * Otherwise we can get spurious warnings. */
@@ -558,7 +630,13 @@ static int early_drop(struct list_head *chain)
 		return dropped;
 
 	if (del_timer(&ct->timeout)) {
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+		atomic_inc(&g_ppa_force_timeout);
+#endif
 		death_by_timeout((unsigned long)ct);
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+		atomic_dec(&g_ppa_force_timeout);
+#endif
 		dropped = 1;
 		NF_CT_STAT_INC(early_drop);
 	}
@@ -695,6 +773,14 @@ init_conntrack(const struct nf_conntrack_tuple *tuple,
 		return (struct nf_conntrack_tuple_hash *)conntrack;
 	}
 
+#ifdef CONFIG_NF_TURBONAT
+   conntrack->in_route.maniptype = -1;
+   conntrack->out_route.maniptype = -1;
+	#ifdef CONFIG_ADM8668_HW_NAT
+        conntrack->hw_nat_enable = 0;
+	#endif
+#endif
+							
 	if (!l4proto->new(conntrack, skb, dataoff)) {
 		nf_conntrack_free(conntrack);
 		DEBUGP("init conntrack: can't track with proto module\n");
@@ -817,6 +903,8 @@ nf_conntrack_in(int pf, unsigned int hooknum, struct sk_buff **pskb)
 		return NF_ACCEPT;
 	}
 
+
+
 	l3proto = __nf_ct_l3proto_find((u_int16_t)pf);
 	if ((ret = l3proto->prepare(pskb, hooknum, &dataoff, &protonum)) <= 0) {
 		DEBUGP("not prepared to track yet or error occured\n");
@@ -843,6 +931,25 @@ nf_conntrack_in(int pf, unsigned int hooknum, struct sk_buff **pskb)
 		return NF_ACCEPT;
 	}
 
+
+	#ifdef CONFIG_IFX_ALG_QOS
+                /*
+                 * Mark the ICMP packets for ICMP ALG
+                 * Mark the ifx_alg_qos_mark field of the conn_track for ICMP packets.
+                 * Note that this is ALG application family marking
+                 */
+                // printk("inside ICMP %u ,  %u \n", l3proto->l3proto , l4proto->l3proto);
+
+                if ( l4proto->l4proto == IPPROTO_ICMP ) {
+                        ct->ifx_alg_qos_mark = IFX_ALG_APP_ICMP;  //ICMP = 0x01000000
+
+                        //printk("\n***Marked for ICMP ct_alg:%x \n",ct->ifx_alg_qos_mark);
+                        IFX_ALG_QOS_DBG("\n after marking ICMP : schduled if:%s",(*pskb)->dev->name);
+             
+		   }
+        #endif
+
+
 	if (IS_ERR(ct)) {
 		/* Too stressed to deal. */
 		NF_CT_STAT_INC(drop);
@@ -864,7 +971,17 @@ nf_conntrack_in(int pf, unsigned int hooknum, struct sk_buff **pskb)
 
 	if (set_reply && !test_and_set_bit(IPS_SEEN_REPLY_BIT, &ct->status))
 		nf_conntrack_event_cache(IPCT_STATUS, *pskb);
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+    if ( ret == NF_ACCEPT && ct != NULL && ppa_hook_session_add_fn != NULL )
+    {
+        uint32_t flags;
 
+        flags = PPA_F_BEFORE_NAT_TRANSFORM;
+        flags |= CTINFO2DIR(ctinfo) == IP_CT_DIR_ORIGINAL ? PPA_F_SESSION_ORG_DIR : PPA_F_SESSION_REPLY_DIR;
+
+        ppa_hook_session_add_fn(*pskb, ct, flags);
+    }
+#endif
 	return ret;
 }
 EXPORT_SYMBOL_GPL(nf_conntrack_in);
@@ -872,6 +989,7 @@ EXPORT_SYMBOL_GPL(nf_conntrack_in);
 int nf_ct_invert_tuplepr(struct nf_conntrack_tuple *inverse,
 			 const struct nf_conntrack_tuple *orig)
 {
+ //printk("inside above nf_ct_invert_tuplepr \n ");
 	return nf_ct_invert_tuple(inverse, orig,
 				  __nf_ct_l3proto_find(orig->src.l3num),
 				  __nf_ct_l4proto_find(orig->src.l3num,
@@ -912,6 +1030,10 @@ void __nf_ct_refresh_acct(struct nf_conn *ct,
 	NF_CT_ASSERT(ct->timeout.data == (unsigned long)ct);
 	NF_CT_ASSERT(skb);
 
+#ifdef CONFIG_ADM8668_HW_NAT
+    ct->state_timeout = extra_jiffies;
+#endif
+	
 	write_lock_bh(&nf_conntrack_lock);
 
 	/* Only update if this is not a fixed timeout */
@@ -936,6 +1058,13 @@ void __nf_ct_refresh_acct(struct nf_conn *ct,
 			add_timer(&ct->timeout);
 			event = IPCT_REFRESH;
 		}
+#ifdef CONFIG_ADM8668_HW_NAT
+                if (ct->hw_nat_enable && (ct->hwnat.flag & DEAD_TIMER)) {
+                       ct->timeout.expires = jiffies + extra_jiffies;
+                       add_timer(&ct->timeout);
+               }
+#endif
+		
 	}
 
 #ifdef CONFIG_NF_CT_ACCT
@@ -951,6 +1080,12 @@ void __nf_ct_refresh_acct(struct nf_conn *ct,
 #endif
 
 	write_unlock_bh(&nf_conntrack_lock);
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+    if ( ppa_hook_set_inactivity_fn != NULL )
+    {
+        ppa_hook_set_inactivity_fn((PPA_U_SESSION *)ct, extra_jiffies / HZ);
+    }
+#endif
 
 	/* must be unlocked when calling event cache */
 	if (event)
@@ -1068,6 +1203,10 @@ nf_ct_iterate_cleanup(int (*iter)(struct nf_conn *i, void *data), void *data)
 	struct nf_conn *ct;
 	unsigned int bucket = 0;
 
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+	atomic_inc(&g_ppa_force_timeout);
+#endif
+
 	while ((ct = get_next_corpse(iter, data, &bucket)) != NULL) {
 		/* Time to push up daises... */
 		if (del_timer(&ct->timeout))
@@ -1076,6 +1215,9 @@ nf_ct_iterate_cleanup(int (*iter)(struct nf_conn *i, void *data), void *data)
 
 		nf_ct_put(ct);
 	}
+#if defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE)
+	atomic_dec(&g_ppa_force_timeout);
+#endif
 }
 EXPORT_SYMBOL_GPL(nf_ct_iterate_cleanup);
 

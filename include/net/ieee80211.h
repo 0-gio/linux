@@ -25,6 +25,7 @@
  */
 #ifndef IEEE80211_H
 #define IEEE80211_H
+#include <linux/autoconf.h>
 #include <linux/if_ether.h>	/* ETH_ALEN */
 #include <linux/kernel.h>	/* ARRAY_SIZE */
 #include <linux/wireless.h>
@@ -39,6 +40,9 @@
    bytes is allowed, which is a bit confusing, I suspect this
    represents the 2304 bytes of real data, plus a possible 8 bytes of
    WEP IV and ICV. (this interpretation suggested by Ramiro Barreiro) */
+#define IEEE80211_ADDR_LEN  6               /* size of 802.11 address. Used in Atheros driver */
+/* is 802.11 address multicast/broadcast? */
+#define IEEE80211_IS_MULTICAST(_a)      (*(_a) & 0x01)
 
 #define IEEE80211_1ADDR_LEN 10
 #define IEEE80211_2ADDR_LEN 16
@@ -67,6 +71,20 @@
 #define IEEE80211_FTYPE_MGMT		0x0000
 #define IEEE80211_FTYPE_CTL		0x0004
 #define IEEE80211_FTYPE_DATA		0x0008
+
+/* These are from Atheros driver src */
+#define IEEE80211_FC0_VERSION_MASK              IEEE80211_FCTL_VERS
+#define IEEE80211_FC0_VERSION_SHIFT             0
+#define IEEE80211_FC0_VERSION_0                 0x00
+#define IEEE80211_FC0_TYPE_MASK                 IEEE80211_FCTL_FTYPE
+#define IEEE80211_FC0_TYPE_SHIFT                2
+#define IEEE80211_FC0_TYPE_MGT                  0x00
+#define IEEE80211_FC0_TYPE_CTL                  IEEE80211_FTYPE_CTL
+#define IEEE80211_FC0_TYPE_DATA                 IEEE80211_FTYPE_DATA
+
+#define IEEE80211_FC0_SUBTYPE_MASK              IEEE80211_FCTL_STYPE
+#define IEEE80211_FC0_SUBTYPE_SHIFT             4
+/* End of import from Atheros driver src */
 
 /* management */
 #define IEEE80211_STYPE_ASSOC_REQ	0x0000
@@ -106,6 +124,77 @@
 
 /* QOS control */
 #define IEEE80211_QCTL_TID		0x000F
+
+/* These are from Atheros driver src */
+#define WME_AC_TO_TID(_ac) (       \
+        ((_ac) == WME_AC_VO) ? 6 : \
+        ((_ac) == WME_AC_VI) ? 5 : \
+        ((_ac) == WME_AC_BK) ? 1 : \
+        0)
+
+#define TID_TO_WME_AC(_tid) (      \
+	(((_tid) == 0) || ((_tid) == 3)) ? WME_AC_BE : \
+	(((_tid) == 1) || ((_tid) == 2)) ? WME_AC_BK : \
+	(((_tid) == 4) || ((_tid) == 5)) ? WME_AC_VI : \
+	WME_AC_VO)
+
+#define IEEE80211_CRC_LEN               CRC_LENGTH
+
+#define IEEE80211_TX_CHAINMASK_MIN      1
+#define IEEE80211_TX_CHAINMASK_MAX      7
+
+#define IEEE80211_RX_CHAINMASK_MIN      1
+#define IEEE80211_RX_CHAINMASK_MAX      7
+
+#define IEEE80211_CHANSWITCHANN_BYTES 5
+#define IEEE80211_EXTCHANSWITCHANN_BYTES 6
+
+/* for TYPE_MGT */
+#define IEEE80211_FC0_SUBTYPE_ASSOC_REQ         IEEE80211_STYPE_ASSOC_REQ
+#define IEEE80211_FC0_SUBTYPE_ASSOC_RESP        IEEE80211_STYPE_ASSOC_RESP
+#define IEEE80211_FC0_SUBTYPE_REASSOC_REQ       IEEE80211_STYPE_REASSOC_REQ
+#define IEEE80211_FC0_SUBTYPE_REASSOC_RESP      IEEE80211_STYPE_REASSOC_RESP
+#define IEEE80211_FC0_SUBTYPE_PROBE_REQ         IEEE80211_STYPE_PROBE_REQ
+#define IEEE80211_FC0_SUBTYPE_PROBE_RESP        IEEE80211_STYPE_PROBE_RESP
+#define IEEE80211_FC0_SUBTYPE_BEACON            IEEE80211_STYPE_BEACON
+#define IEEE80211_FC0_SUBTYPE_ATIM              IEEE80211_STYPE_ATIM
+#define IEEE80211_FC0_SUBTYPE_DISASSOC          IEEE80211_STYPE_DISASSOC
+#define IEEE80211_FC0_SUBTYPE_AUTH              IEEE80211_STYPE_AUTH
+#define IEEE80211_FC0_SUBTYPE_DEAUTH            IEEE80211_STYPE_DEAUTH
+#define IEEE80211_FC0_SUBTYPE_ACTION            IEEE80211_STYPE_ACTION
+/* for TYPE_CTL */
+#define IEEE80211_FC0_SUBTYPE_BAR               0x80
+#define IEEE80211_FC0_SUBTYPE_PS_POLL           IEEE80211_STYPE_PSPOLL
+#define IEEE80211_FC0_SUBTYPE_RTS               IEEE80211_STYPE_RTS
+#define IEEE80211_FC0_SUBTYPE_CTS               IEEE80211_STYPE_CTS
+#define IEEE80211_FC0_SUBTYPE_ACK               IEEE80211_STYPE_ACK
+#define IEEE80211_FC0_SUBTYPE_CF_END            IEEE80211_STYPE_CFEND
+#define IEEE80211_FC0_SUBTYPE_CF_END_ACK        IEEE80211_STYPE_CFENDACK
+/* for TYPE_DATA (bit combination) */
+#define IEEE80211_FC0_SUBTYPE_DATA              IEEE80211_STYPE_DATA
+#define IEEE80211_FC0_SUBTYPE_CF_ACK            IEEE80211_STYPE_DATA_CFACK
+#define IEEE80211_FC0_SUBTYPE_CF_POLL           IEEE80211_STYPE_DATA_CFPOLL
+#define IEEE80211_FC0_SUBTYPE_CF_ACPL           IEEE80211_STYPE_DATA_CFACKPOLL
+#define IEEE80211_FC0_SUBTYPE_NODATA            IEEE80211_STYPE_NULLFUNC
+#define IEEE80211_FC0_SUBTYPE_CFACK             IEEE80211_STYPE_CFACK
+#define IEEE80211_FC0_SUBTYPE_CFPOLL            IEEE80211_STYPE_CFPOLL
+#define IEEE80211_FC0_SUBTYPE_CF_ACK_CF_ACK     IEEE80211_STYPE_CFACKPOLL
+#define IEEE80211_FC0_SUBTYPE_QOS               IEEE80211_STYPE_QOS_DATA
+#define IEEE80211_FC0_SUBTYPE_QOS_NULL          0xc0
+
+#define IEEE80211_FC1_DIR_MASK                  0x03
+#define IEEE80211_FC1_DIR_NODS                  0x00/* STA->STA */
+#define IEEE80211_FC1_DIR_TODS                  0x01/* STA->AP  */
+#define IEEE80211_FC1_DIR_FROMDS                0x02/* AP ->STA */
+#define IEEE80211_FC1_DIR_DSTODS                0x03/* AP ->AP  */
+
+#define IEEE80211_FC1_MORE_FRAG                 0x04
+#define IEEE80211_FC1_RETRY                  	0x08 
+#define IEEE80211_FC1_PWR_MGT                   0x10
+#define IEEE80211_FC1_MORE_DATA                 0x20
+#define IEEE80211_FC1_WEP                       0x40
+#define IEEE80211_FC1_ORDER                     0x80
+/* End import from Atheros driver src */
 
 /* debug macros */
 
@@ -546,63 +635,150 @@ struct ieee80211_hdr {
 } __attribute__ ((packed));
 
 struct ieee80211_hdr_1addr {
-	__le16 frame_ctl;
-	__le16 duration_id;
+	union {
+		__le16 frame_ctl;
+		u8 i_fc[2];
+	};
+	union {
+		__le16 duration_id;
+		u8 i_dur[2];
+	};
 	u8 addr1[ETH_ALEN];
+#define i_addr1 addr1
 	u8 payload[0];
 } __attribute__ ((packed));
+#define ieee80211_frame_ack ieee80211_hdr_1addr
 
 struct ieee80211_hdr_2addr {
-	__le16 frame_ctl;
-	__le16 duration_id;
+	union {
+		__le16 frame_ctl;
+		u8 i_fc[2];
+	};
+	union {
+		__le16 duration_id;
+		u8 i_aidordur[2];
+		u8 i_dur[2];
+	};
 	u8 addr1[ETH_ALEN];
+#define i_addr1 addr1
 	u8 addr2[ETH_ALEN];
+#define i_addr2 addr2
 	u8 payload[0];
+} __attribute__ ((packed));
+#define ieee80211_frame_min ieee80211_hdr_2addr
+#define ieee80211_ctlframe_addr2 ieee80211_hdr_2addr
+
+struct ieee80211_frame_bar {
+	union {
+		__le16 frame_ctl;
+		u8 i_fc[2];
+	};
+	union {
+		__le16 duration_id;
+		u8 i_dur[2];
+	};
+        u8 i_ra[ETH_ALEN];
+        u8 i_ta[ETH_ALEN];
+	__le16 i_ctl;
+	__le16 i_seq;
+        /* FCS */
 } __attribute__ ((packed));
 
 struct ieee80211_hdr_3addr {
-	__le16 frame_ctl;
-	__le16 duration_id;
+	union {
+		__le16 frame_ctl;
+		u8 i_fc[2];
+	};
+	union {
+		__le16 duration_id;
+		u8 i_dur[2];
+	};
 	u8 addr1[ETH_ALEN];
+#define i_addr1 addr1
 	u8 addr2[ETH_ALEN];
+#define i_addr2 addr2
 	u8 addr3[ETH_ALEN];
-	__le16 seq_ctl;
+#define i_addr3 addr3
+	union {
+		__le16 seq_ctl;
+		u8 i_seq[2];
+	};
 	u8 payload[0];
 } __attribute__ ((packed));
+#define ieee80211_frame ieee80211_hdr_3addr
 
 struct ieee80211_hdr_4addr {
-	__le16 frame_ctl;
-	__le16 duration_id;
+	union {
+		__le16 frame_ctl;
+		u8 i_fc[2];
+	};
+	union {
+		__le16 duration_id;
+		u8 i_dur[2];
+	};
 	u8 addr1[ETH_ALEN];
+#define i_addr1 addr1
 	u8 addr2[ETH_ALEN];
+#define i_addr2 addr2
 	u8 addr3[ETH_ALEN];
-	__le16 seq_ctl;
+#define i_addr3 addr3
+	union {
+		__le16 seq_ctl;
+		u8 i_seq[2];
+	};
 	u8 addr4[ETH_ALEN];
+#define i_addr4 addr4
 	u8 payload[0];
 } __attribute__ ((packed));
+#define ieee80211_frame_addr4 ieee80211_hdr_4addr
 
 struct ieee80211_hdr_3addrqos {
-	__le16 frame_ctl;
-	__le16 duration_id;
+	union {
+		__le16 frame_ctl;
+		u8 i_fc[2];
+	};
+	union {
+		__le16 duration_id;
+		u8 i_dur[2];
+	};
 	u8 addr1[ETH_ALEN];
 	u8 addr2[ETH_ALEN];
 	u8 addr3[ETH_ALEN];
-	__le16 seq_ctl;
+	union {
+		__le16 seq_ctl;
+		u8 i_seq[2];
+	};
 	u8 payload[0];
-	__le16 qos_ctl;
+	union {
+		__le16 qos_ctl;
+		u8 i_qos[2];
+	};
 } __attribute__ ((packed));
-
+#define ieee80211_qosframe ieee80211_hdr_3addrqos
 struct ieee80211_hdr_4addrqos {
-	__le16 frame_ctl;
-	__le16 duration_id;
+	union {
+		__le16 frame_ctl;
+		u8 i_fc[2];
+	};
+	union {
+		__le16 duration_id;
+		u8 i_dur[2];
+	};
 	u8 addr1[ETH_ALEN];
 	u8 addr2[ETH_ALEN];
 	u8 addr3[ETH_ALEN];
-	__le16 seq_ctl;
+	union {
+		__le16 seq_ctl;
+		u8 i_seq[2];
+	};
 	u8 addr4[ETH_ALEN];
 	u8 payload[0];
-	__le16 qos_ctl;
+	union {
+		__le16 qos_ctl;
+		u8 i_qos[2];
+	};
 } __attribute__ ((packed));
+#define ieee80211_qosframe_addr4 ieee80211_hdr_4addrqos
 
 struct ieee80211_info_element {
 	u8 id;
@@ -648,6 +824,8 @@ struct ieee80211_action {
 	struct ieee80211_hdr_3addr header;
 	u8 category;
 	u8 action;
+#define ia_category category
+#define ia_action action
 	union {
 		struct ieee80211_action_exchange {
 			u8 token;
@@ -720,6 +898,153 @@ struct ieee80211_txb {
 	struct sk_buff *fragments[0];
 };
 
+/* Import from Atheros driver */
+/*
+ * Reason codes
+ *
+ * Unlisted codes are reserved
+ */
+enum {
+        IEEE80211_REASON_UNSPECIFIED            = 1,
+        IEEE80211_REASON_AUTH_EXPIRE            = 2,
+        IEEE80211_REASON_AUTH_LEAVE             = 3,
+        IEEE80211_REASON_ASSOC_EXPIRE           = 4,
+        IEEE80211_REASON_ASSOC_TOOMANY          = 5,
+        IEEE80211_REASON_NOT_AUTHED             = 6,
+        IEEE80211_REASON_NOT_ASSOCED            = 7,
+        IEEE80211_REASON_ASSOC_LEAVE            = 8,
+        IEEE80211_REASON_ASSOC_NOT_AUTHED       = 9,
+
+        IEEE80211_REASON_RSN_REQUIRED           = 11,
+        IEEE80211_REASON_RSN_INCONSISTENT       = 12,
+        IEEE80211_REASON_IE_INVALID             = 13,
+        IEEE80211_REASON_MIC_FAILURE            = 14,
+
+        IEEE80211_STATUS_SUCCESS                = 0,
+        IEEE80211_STATUS_UNSPECIFIED            = 1,
+        IEEE80211_STATUS_CAPINFO                = 10,
+        IEEE80211_STATUS_NOT_ASSOCED            = 11,
+        IEEE80211_STATUS_OTHER                  = 12,
+        IEEE80211_STATUS_ALG                    = 13,
+        IEEE80211_STATUS_SEQUENCE               = 14,
+        IEEE80211_STATUS_CHALLENGE              = 15,
+        IEEE80211_STATUS_TIMEOUT                = 16,
+        IEEE80211_STATUS_TOOMANY                = 17,
+        IEEE80211_STATUS_BASIC_RATE             = 18,
+        IEEE80211_STATUS_SP_REQUIRED            = 19,
+        IEEE80211_STATUS_PBCC_REQUIRED          = 20,
+        IEEE80211_STATUS_CA_REQUIRED            = 21,
+        IEEE80211_STATUS_TOO_MANY_STATIONS      = 22,
+        IEEE80211_STATUS_RATES                  = 23,
+        IEEE80211_STATUS_SHORTSLOT_REQUIRED     = 25,
+        IEEE80211_STATUS_DSSSOFDM_REQUIRED      = 26,
+        IEEE80211_STATUS_REFUSED                = 37,
+        IEEE80211_STATUS_INVALID_PARAM          = 38,
+};
+
+/* Transmit Burst Limit */
+enum {
+        IEEE80211_HTINFO_TXBURST_UNLIMITED, /* Transmit Burst is unlimited */
+        IEEE80211_HTINFO_TXBURST_LIMITED, /* Transmit Burst is limited */
+};
+
+/* OBSS Non-HT STAs present */
+enum {
+        IEEE80211_HTINFO_OBBSS_NONHT_NOT_PRESENT, /* OBSS Non-HT STAs not present */
+        IEEE80211_HTINFO_OBBSS_NONHT_PRESENT, /* OBSS Non-HT STAs present */
+};
+
+/* categories */
+#define IEEE80211_ACTION_CAT_QOS                0       /* qos */
+#define IEEE80211_ACTION_CAT_BA                 3       /* BA */
+#define IEEE80211_ACTION_CAT_HT                 7       /* HT per IEEE802.11n-D1.06 */
+
+#define WME_NUM_AC              		4       /* 4 AC categories */
+#define WME_PARAM_ACI           0x60    /* Mask for ACI field */
+#define WME_PARAM_ACI_S         5       /* Shift for ACI field */
+#define WME_PARAM_ACM           0x10    /* Mask for ACM bit */
+#define WME_PARAM_ACM_S         4       /* Shift for ACM bit */
+#define WME_PARAM_AIFSN         0x0f    /* Mask for aifsn field */
+#define WME_PARAM_AIFSN_S       0       /* Shift for aifsn field */
+#define WME_PARAM_LOGCWMIN      0x0f    /* Mask for CwMin field (in log) */
+#define WME_PARAM_LOGCWMIN_S    0       /* Shift for CwMin field */
+#define WME_PARAM_LOGCWMAX      0xf0    /* Mask for CwMax field (in log) */
+#define WME_PARAM_LOGCWMAX_S    4       /* Shift for CwMax field */
+
+#define IEEE80211_NWID_LEN                      32
+
+/* Import from Atheros driver src */
+/* WME stream classes */
+#define WME_AC_BE       0               /* best effort */
+#define WME_AC_BK       1               /* background */
+#define WME_AC_VI       2               /* video */
+#define WME_AC_VO       3               /* voice */
+
+#define WME_OUI                 0xf25000
+#define WME_OUI_TYPE            0x02
+#define WME_INFO_OUI_SUBTYPE    0x00
+#define WME_PARAM_OUI_SUBTYPE   0x01
+#define WME_VERSION             1
+
+/*
+ * The 802.11 spec says at most 2007 stations may be
+ * associated at once.  For most AP's this is way more
+ * than is feasible so we use a default of 128.  This
+ * number may be overridden by the driver and/or by
+ * user configuration.
+ */
+//ernest 2007-09-03
+#define IEEE80211_AID_MAX               2007
+#define IEEE80211_AID_DEF               128
+
+#define IEEE80211_AID(b)        ((b) &~ 0xc000)
+
+#define WPA_ASE_NONE            0x00
+#define WPA_ASE_8021X_UNSPEC    0x01
+#define WPA_ASE_8021X_PSK       0x02
+#define IEEE80211_CAPINFO_ESS                   0x0001
+#define IEEE80211_CAPINFO_IBSS                  0x0002
+#define IEEE80211_CAPINFO_CF_POLLABLE           0x0004
+#define IEEE80211_CAPINFO_CF_POLLREQ            0x0008
+#define IEEE80211_CAPINFO_PRIVACY               0x0010
+#define IEEE80211_CAPINFO_SHORT_PREAMBLE        0x0020
+#define IEEE80211_CAPINFO_PBCC                  0x0040
+#define IEEE80211_CAPINFO_CHNL_AGILITY          0x0080
+/* bits 8-9 are reserved (8 now for specturm management) */
+#define IEEE80211_CAPINFO_SPECTRUM_MGMT         0x0100
+#define IEEE80211_CAPINFO_SHORT_SLOTTIME        0x0400
+#define IEEE80211_CAPINFO_RSN                   0x0800 /* bit 12 is reserved */
+#define IEEE80211_CAPINFO_DSSSOFDM              0x2000 /* bits 14-15 are reserved */
+#define IEEE80211_SEQ_FRAG_MASK                 0x000f
+#define IEEE80211_SEQ_FRAG_SHIFT                0
+#define IEEE80211_SEQ_SEQ_MASK                  0xfff0
+#define IEEE80211_SEQ_SEQ_SHIFT                 4
+
+#define IEEE80211_SEQ_LEQ(a,b)  ((int)((a)-(b)) <= 0)
+/* Atheros capabilities */
+#define IEEE80211_ATHC_TURBOP   0x0001          /* Turbo Prime */
+#define IEEE80211_ATHC_COMP     0x0002          /* Compression */
+#define IEEE80211_ATHC_FF       0x0004          /* Fast Frames */
+#define IEEE80211_ATHC_XR       0x0008          /* Xtended Range support */
+#define IEEE80211_ATHC_AR       0x0010          /* Advanced Radar support */
+#define IEEE80211_ATHC_BURST    0x0020          /* Bursting - not negotiated */
+#define IEEE80211_ATHC_WME      0x0040          /* CWMin tuning */
+#define IEEE80211_ATHC_BOOST    0x0080          /* Boost */
+/* Atheros extended capabilities */
+#define IEEE80211_ATH_EXTCAP_OWL        0x00000001      /* OWL device */
+
+#define IEEE80211_QOS_TXOP                      0x00ff
+
+#define IEEE80211_QOS_AMSDU                     0x80
+#define IEEE80211_QOS_AMSDU_S                   7
+#define IEEE80211_QOS_ACKPOLICY                 0x60
+#define IEEE80211_QOS_ACKPOLICY_S               5
+#define IEEE80211_QOS_EOSP                      0x10
+#define IEEE80211_QOS_EOSP_S                    4
+#define IEEE80211_QOS_TID                       0x0f
+
+/* End import from Atheros driver src */
+
 /* SWEEP TABLE ENTRIES NUMBER */
 #define MAX_SWEEP_TAB_ENTRIES		  42
 #define MAX_SWEEP_TAB_ENTRIES_PER_PACKET  7
@@ -738,6 +1063,58 @@ struct ieee80211_txb {
 #define NETWORK_EMPTY_ESSID    (1<<0)
 #define NETWORK_HAS_OFDM       (1<<1)
 #define NETWORK_HAS_CCK        (1<<2)
+
+/*
+ * 802.11i defines an extended IV for use with non-WEP ciphers.
+ * When the EXTIV bit is set in the key id byte an additional
+ * 4 bytes immediately follow the IV for TKIP.  For CCMP the
+ * EXTIV bit is likewise set but the 8 bytes represent the
+ * CCMP header rather than IV+extended-IV.
+ */
+#define IEEE80211_WEP_EXTIV             0x20
+#define IEEE80211_WEP_EXTIVLEN          4       /* extended IV length */
+#define IEEE80211_WEP_MICLEN            8       /* trailing MIC */
+
+/*
+ * Maximum acceptable MTU is:
+ *      IEEE80211_MAX_LEN - WEP overhead - CRC -
+ *              QoS overhead - RSN/WPA overhead
+ * Min is arbitrarily chosen > IEEE80211_MIN_LEN.  The default
+ * mtu is Ethernet-compatible; it's set by ether_ifattach.
+ */
+#define IEEE80211_MTU_MAX               2290
+#define IEEE80211_MTU_MIN               32
+
+#define IEEE80211_MAX_LEN               (2300 + IEEE80211_CRC_LEN + \
+    (IEEE80211_WEP_IVLEN + IEEE80211_WEP_KIDLEN + IEEE80211_WEP_CRCLEN))
+#define IEEE80211_ACK_LEN \
+        (sizeof(struct ieee80211_frame_ack) + IEEE80211_CRC_LEN)
+#define IEEE80211_MIN_LEN \
+        (sizeof(struct ieee80211_frame_min) + IEEE80211_CRC_LEN)
+
+/* An 802.11 data frame can be one of three types:
+ * 1. An unaggregated frame: The maximum length of an unaggregated data frame is 2324 bytes + headers.
+ * 2. A data frame that is part of an AMPDU: The maximum length of an AMPDU may be upto 65535 bytes, but data frame is limited to 2324 bytes + header.
+ * 3. An AMSDU: The maximum length of an AMSDU is eihther 3839 or 7095 bytes.
+ * The maximum frame length supported by hardware is 4095 bytes.
+ * A length of 3839 bytes is chosen here to support unaggregated data frames, any size AMPDUs and 3839 byte AMSDUs.
+ * */
+#define IEEE80211N_MAX_FRAMELEN  3839
+#define IEEE80211N_MAX_LEN (IEEE80211N_MAX_FRAMELEN + IEEE80211_CRC_LEN + \
+    (IEEE80211_WEP_IVLEN + IEEE80211_WEP_KIDLEN + IEEE80211_WEP_CRCLEN))
+
+/*
+ * RTS frame length parameters.  The default is specified in
+ * the 802.11 spec.  The max may be wrong for jumbo frames.
+ */
+#define IEEE80211_RTS_DEFAULT           512
+#define IEEE80211_RTS_MIN               1
+#define IEEE80211_RTS_MAX               2346
+
+/*
+ * Regulatory extention identifier for country IE.
+ */
+#define IEEE80211_REG_EXT_ID            201
 
 /* QoS structure */
 #define NETWORK_HAS_QOS_PARAMETERS      (1<<3)
@@ -762,6 +1139,760 @@ struct ieee80211_txb {
 #define QOS_OUI_PARAM_SUB_TYPE          1
 #define QOS_VERSION_1                   1
 #define QOS_AIFSN_MIN_VALUE             2
+
+/* Import from Atheros driver src */
+#define IEEE80211_WEP_KEYLEN            5       /* 40bit */
+#define IEEE80211_WEP_IVLEN             3       /* 24bit */
+#define IEEE80211_WEP_KIDLEN            1       /* 1 octet */
+#define IEEE80211_WEP_CRCLEN            4       /* CRC-32 */
+#define IEEE80211_WEP_NKID              4       /* number of key ids */
+
+#ifdef CONFIG_CPU_BIG_ENDIAN
+#define __BYTE_ORDER __BIG_ENDIAN
+#elif defined(CONFIG_CPU_LITTLE_ENDIAN
+#define __BYTE_ORDER __LITTLE_ENDIAN
+#else
+#error CPU Endiannes undefined!!!
+#endif
+
+/* operating flags */
+#define IEEE80211_HTINFO_OPMODE_PURE                0x00 /* no protection */
+#define IEEE80211_HTINFO_OPMODE_MIXED_PROT_OPT  0x01 /* prot optional (legacy device maybe present) */
+#define IEEE80211_HTINFO_OPMODE_MIXED_PROT_40   0x02 /* prot required (20 MHz) */
+#define IEEE80211_HTINFO_OPMODE_MIXED_PROT_ALL  0x03 /* prot required (legacy devices present) */
+#define IEEE80211_HTINFO_OPMODE_MASK            0x03 /* For protection 0x00-0x03 */
+
+/* BA actions */
+#define IEEE80211_ACTION_BA_ADDBA_REQUEST       0   /* ADDBA request */
+#define IEEE80211_ACTION_BA_ADDBA_RESPONSE      1   /* ADDBA response */
+#define IEEE80211_ACTION_BA_DELBA               2   /* DELBA */
+
+#define  IEEE80211_BA_POLICY_DELAYED      0
+#define  IEEE80211_BA_POLICY_IMMEDIATE    1
+
+/*
+ * BAR frame format
+ */
+#define IEEE80211_BAR_CTL_TID_M     0xF000      /* tid mask             */
+#define IEEE80211_BAR_CTL_TID_S         12      /* tid shift            */
+#define IEEE80211_BAR_CTL_NOACK     0x0001      /* no-ack policy        */
+#define IEEE80211_BAR_CTL_COMBA     0x0004      /* compressed block-ack */
+
+struct ieee80211_tim_ie {
+        u_int8_t        tim_ie;                 /* IEEE80211_ELEMID_TIM */
+        u_int8_t        tim_len;
+        u_int8_t        tim_count;              /* DTIM count */
+        u_int8_t        tim_period;             /* DTIM period */
+        u_int8_t        tim_bitctl;             /* bitmap control */
+        u_int8_t        tim_bitmap[1];          /* variable-length bitmap */
+} __attribute__((packed));
+
+/*
+ * Country information element.
+ */
+/*
+ *  * Country/Region Codes from MS WINNLS.H
+ *   * Numbering from ISO 3166
+ *    * XXX belongs elsewhere
+ *     */
+enum CountryCode {
+    CTRY_ALBANIA              = 8,       /* Albania */
+    CTRY_ALGERIA              = 12,      /* Algeria */
+    CTRY_ARGENTINA            = 32,      /* Argentina */
+    CTRY_ARMENIA              = 51,      /* Armenia */
+    CTRY_AUSTRALIA            = 36,      /* Australia */
+    CTRY_AUSTRIA              = 40,      /* Austria */
+    CTRY_AZERBAIJAN           = 31,      /* Azerbaijan */
+    CTRY_BAHRAIN              = 48,      /* Bahrain */
+    CTRY_BELARUS              = 112,     /* Belarus */
+    CTRY_BELGIUM              = 56,      /* Belgium */
+    CTRY_BELIZE               = 84,      /* Belize */
+    CTRY_BOLIVIA              = 68,      /* Bolivia */
+    CTRY_BOSNIA_HERZEGOWINA   = 70,      /* Bosnia and Herzegowina */
+    CTRY_BRAZIL               = 76,      /* Brazil */
+    CTRY_BRUNEI_DARUSSALAM    = 96,      /* Brunei Darussalam */
+    CTRY_BULGARIA             = 100,     /* Bulgaria */
+    CTRY_CANADA               = 124,     /* Canada */
+    CTRY_CHILE                = 152,     /* Chile */
+    CTRY_CHINA                = 156,     /* People's Republic of China */
+    CTRY_COLOMBIA             = 170,     /* Colombia */
+    CTRY_COSTA_RICA           = 188,     /* Costa Rica */
+    CTRY_CROATIA              = 191,     /* Croatia */
+    CTRY_CYPRUS               = 196,	 /* Cyprus */
+    CTRY_CZECH                = 203,     /* Czech Republic */
+    CTRY_DENMARK              = 208,     /* Denmark */
+    CTRY_DOMINICAN_REPUBLIC   = 214,     /* Dominican Republic */
+    CTRY_ECUADOR              = 218,     /* Ecuador */
+    CTRY_EGYPT                = 818,     /* Egypt */
+    CTRY_EL_SALVADOR          = 222,     /* El Salvador */
+    CTRY_ESTONIA              = 233,     /* Estonia */
+    CTRY_FAEROE_ISLANDS       = 234,     /* Faeroe Islands */
+    CTRY_FINLAND              = 246,     /* Finland */
+    CTRY_FRANCE               = 250,     /* France */
+    CTRY_FRANCE2              = 255,     /* France2 */
+    CTRY_GEORGIA              = 268,     /* Georgia */
+    CTRY_GERMANY              = 276,     /* Germany */
+    CTRY_GREECE               = 300,     /* Greece */
+    CTRY_GUATEMALA            = 320,     /* Guatemala */
+    CTRY_HONDURAS             = 340,     /* Honduras */
+    CTRY_HONG_KONG            = 344,     /* Hong Kong S.A.R., P.R.C. */
+    CTRY_HUNGARY              = 348,     /* Hungary */
+    CTRY_ICELAND              = 352,     /* Iceland */
+    CTRY_INDIA                = 356,     /* India */
+    CTRY_INDONESIA            = 360,     /* Indonesia */
+    CTRY_IRAN                 = 364,     /* Iran */
+    CTRY_IRAQ                 = 368,     /* Iraq */
+    CTRY_IRELAND              = 372,     /* Ireland */
+    CTRY_ISRAEL               = 376,     /* Israel */
+    CTRY_ISRAEL2              = 377,     /* Israel */
+    CTRY_ITALY                = 380,     /* Italy */
+    CTRY_JAMAICA              = 388,     /* Jamaica */
+    CTRY_JAPAN                = 392,     /* Japan */
+    CTRY_JAPAN1               = 393,     /* Japan (JP1) */
+    CTRY_JAPAN2               = 394,     /* Japan (JP0) */
+    CTRY_JAPAN3               = 395,     /* Japan (JP1-1) */
+    CTRY_JAPAN4               = 396,     /* Japan (JE1) */
+    CTRY_JAPAN5               = 397,     /* Japan (JE2) */
+    CTRY_JAPAN6               = 399,     /* Japan (JP6) */
+    CTRY_JAPAN7               = 4007,    /* Japan */
+    CTRY_JAPAN8               = 4008,    /* Japan */
+    CTRY_JAPAN9               = 4009,    /* Japan */
+    CTRY_JAPAN10              = 4010,    /* Japan */
+    CTRY_JAPAN11              = 4011,    /* Japan */
+    CTRY_JAPAN12              = 4012,    /* Japan */
+    CTRY_JAPAN13              = 4013,    /* Japan */
+    CTRY_JAPAN14              = 4014,    /* Japan */
+    CTRY_JAPAN15              = 4015,    /* Japan */
+    CTRY_JAPAN16              = 4016,    /* Japan */
+    CTRY_JAPAN17              = 4017,    /* Japan */
+    CTRY_JAPAN18              = 4018,    /* Japan */
+    CTRY_JAPAN19              = 4019,    /* Japan */
+    CTRY_JAPAN20              = 4020,    /* Japan */
+    CTRY_JAPAN21              = 4021,    /* Japan */
+    CTRY_JAPAN22              = 4022,    /* Japan */
+    CTRY_JAPAN23              = 4023,    /* Japan */
+    CTRY_JAPAN24              = 4024,    /* Japan */
+    CTRY_JAPAN25              = 4025,    /* Japan (J25) */
+    CTRY_JAPAN26              = 4026,    /* Japan (J26) */
+    CTRY_JAPAN27              = 4027,    /* Japan (J27) */
+
+    CTRY_JAPAN28              = 4028,    /* Japan (J28) */
+    CTRY_JAPAN29              = 4029,    /* Japan (J29) */
+    CTRY_JAPAN30              = 4030,    /* Japan (J30) */
+
+    CTRY_JAPAN31              = 4031,    /* Japan (J31) */
+    CTRY_JAPAN32              = 4032,    /* Japan (J32) */
+    CTRY_JAPAN33              = 4033,    /* Japan (J33) */
+
+    CTRY_JAPAN34              = 4034,    /* Japan (J34) */
+    CTRY_JAPAN35              = 4035,    /* Japan (J35) */
+    CTRY_JAPAN36              = 4036,    /* Japan (J36) */
+
+    CTRY_JAPAN37              = 4037,    /* Japan (J37) */
+    CTRY_JAPAN38              = 4038,    /* Japan (J38) */
+    CTRY_JAPAN39              = 4039,    /* Japan (J39) */
+
+    CTRY_JAPAN40              = 4040,    /* Japan (J40) */
+    CTRY_JAPAN41              = 4041,    /* Japan (J41) */
+    CTRY_JAPAN42              = 4042,    /* Japan (J42) */
+    CTRY_JAPAN43              = 4043,    /* Japan (J43) */
+    CTRY_JAPAN44              = 4044,    /* Japan (J44) */
+    CTRY_JAPAN45              = 4045,    /* Japan (J45) */
+    CTRY_JAPAN46              = 4046,    /* Japan (J46) */
+    CTRY_JAPAN47              = 4047,    /* Japan (J47) */
+    CTRY_JAPAN48              = 4048,    /* Japan (J48) */
+    CTRY_JAPAN49              = 4049,    /* Japan (J49) */
+
+    CTRY_JAPAN50              = 4050,    /* Japan (J50) */
+    CTRY_JAPAN51              = 4051,    /* Japan (J51) */
+    CTRY_JAPAN52              = 4052,    /* Japan (J52) */
+    CTRY_JAPAN53              = 4053,    /* Japan (J53) */
+    CTRY_JAPAN54              = 4054,    /* Japan (J54) */
+
+    CTRY_AUSTRALIA2           = 5000,    /* Australia */
+    CTRY_CANADA2              = 5001,    /* Canada */
+
+    CTRY_JORDAN               = 400,     /* Jordan */
+    CTRY_KAZAKHSTAN           = 398,     /* Kazakhstan */
+    CTRY_KENYA                = 404,     /* Kenya */
+    CTRY_KOREA_NORTH          = 408,     /* North Korea */
+    CTRY_KOREA_ROC            = 410,     /* South Korea */
+    CTRY_KOREA_ROC2           = 411,     /* South Korea */
+    CTRY_KOREA_ROC3           = 412,     /* South Korea */
+    CTRY_KUWAIT               = 414,     /* Kuwait */
+    CTRY_LATVIA               = 428,     /* Latvia */
+    CTRY_LEBANON              = 422,     /* Lebanon */
+    CTRY_LIBYA                = 434,     /* Libya */
+    CTRY_LIECHTENSTEIN        = 438,     /* Liechtenstein */
+    CTRY_LITHUANIA            = 440,     /* Lithuania */
+    CTRY_LUXEMBOURG           = 442,     /* Luxembourg */
+    CTRY_MACAU                = 446,     /* Macau */
+    CTRY_MACEDONIA            = 807,     /* the Former Yugoslav Republic of Macedonia */
+    CTRY_MALAYSIA             = 458,     /* Malaysia */
+    CTRY_MALTA                = 470,     /* Malta */
+    CTRY_MEXICO               = 484,     /* Mexico */
+    CTRY_MONACO               = 492,     /* Principality of Monaco */
+    CTRY_MOROCCO              = 504,     /* Morocco */
+    CTRY_NETHERLANDS          = 528,     /* Netherlands */
+    CTRY_NETHERLANDS_ANT      = 530,     /* Netherlands-Antellis */
+    CTRY_NEW_ZEALAND          = 554,     /* New Zealand */
+    CTRY_NICARAGUA            = 558,     /* Nicaragua */
+    CTRY_NORWAY               = 578,     /* Norway */
+    CTRY_OMAN                 = 512,     /* Oman */
+    CTRY_PAKISTAN             = 586,     /* Islamic Republic of Pakistan */
+    CTRY_PANAMA               = 591,     /* Panama */
+    CTRY_PARAGUAY             = 600,     /* Paraguay */
+    CTRY_PERU                 = 604,     /* Peru */
+    CTRY_PHILIPPINES          = 608,     /* Republic of the Philippines */
+    CTRY_POLAND               = 616,     /* Poland */
+    CTRY_PORTUGAL             = 620,     /* Portugal */
+    CTRY_PUERTO_RICO          = 630,     /* Puerto Rico */
+    CTRY_QATAR                = 634,     /* Qatar */
+    CTRY_ROMANIA              = 642,     /* Romania */
+    CTRY_RUSSIA               = 643,     /* Russia */
+    CTRY_SAUDI_ARABIA         = 682,     /* Saudi Arabia */
+    CTRY_SERBIA_MONT          = 891,     /* Serbia and Montenegro */
+    CTRY_SINGAPORE            = 702,     /* Singapore */
+    CTRY_SLOVAKIA             = 703,     /* Slovak Republic */
+    CTRY_SLOVENIA             = 705,     /* Slovenia */
+    CTRY_SOUTH_AFRICA         = 710,     /* South Africa */
+    CTRY_SPAIN                = 724,     /* Spain */
+    CTRY_SRI_LANKA            = 144,     /* Sri Lanka */
+    CTRY_SWEDEN               = 752,     /* Sweden */
+    CTRY_SWITZERLAND          = 756,     /* Switzerland */
+    CTRY_SYRIA                = 760,     /* Syria */
+    CTRY_TAIWAN               = 158,     /* Taiwan */
+    CTRY_THAILAND             = 764,     /* Thailand */
+    CTRY_TRINIDAD_Y_TOBAGO    = 780,     /* Trinidad y Tobago */
+    CTRY_TUNISIA              = 788,     /* Tunisia */
+    CTRY_TURKEY               = 792,     /* Turkey */
+    CTRY_UAE                  = 784,     /* U.A.E. */
+    CTRY_UKRAINE              = 804,     /* Ukraine */
+    CTRY_UNITED_KINGDOM       = 826,     /* United Kingdom */
+    CTRY_UNITED_STATES        = 840,     /* United States */
+    CTRY_UNITED_STATES_FCC49  = 842,     /* United States (Public Safety)*/
+    CTRY_URUGUAY              = 858,     /* Uruguay */
+    CTRY_UZBEKISTAN           = 860,     /* Uzbekistan */
+    CTRY_VENEZUELA            = 862,     /* Venezuela */
+    CTRY_VIET_NAM             = 704,     /* Viet Nam */
+    CTRY_YEMEN                = 887,     /* Yemen */
+    CTRY_ZIMBABWE             = 716      /* Zimbabwe */
+};
+
+#define IEEE80211_COUNTRY_MAX_TRIPLETS (83)
+struct ieee80211_ie_country {
+        u_int8_t        country_id;
+        u_int8_t        country_len;
+        u_int8_t        country_str[3];
+        u_int8_t        country_triplet[IEEE80211_COUNTRY_MAX_TRIPLETS*3];
+} __attribute__ ((packed));
+
+struct ieee80211_ba_seqctrl {
+#if __BYTE_ORDER == __BIG_ENDIAN
+        u_int16_t       startseqnum     : 12,    /* B4-15  starting sequence number */
+                        fragnum         : 4;     /* B0-3  fragment number */
+#else
+        u_int16_t       fragnum         : 4,     /* B0-3  fragment number */
+                        startseqnum     : 12;    /* B4-15  starting sequence number */
+#endif
+} __attribute__ ((packed));
+
+struct ieee80211_ba_parameterset {
+#if __BYTE_ORDER == __BIG_ENDIAN
+        u_int16_t       buffersize      : 10,   /* B6-15  buffer size */
+                        tid             : 4,    /* B2-5   TID */
+                        bapolicy        : 1,    /* B1   block ack policy */
+                        reserved0       : 1;    /* B0   reserved */
+#else
+        u_int16_t       reserved0       : 1,    /* B0   reserved */
+                        bapolicy        : 1,    /* B1   block ack policy */
+                        tid             : 4,    /* B2-5   TID */
+                        buffersize      : 10;   /* B6-15  buffer size */
+#endif
+} __attribute__ ((packed));
+
+struct ieee80211_delba_parameterset {
+#if __BYTE_ORDER == __BIG_ENDIAN
+        u_int16_t       tid             : 4,     /* B12-15  tid */
+                        initiator       : 1,     /* B11     initiator */
+                        reserved0       : 11;    /* B0-10   reserved */
+#else
+        u_int16_t       reserved0       : 11,    /* B0-10   reserved */
+                        initiator       : 1,     /* B11     initiator */
+                        tid             : 4;     /* B12-15  tid */
+#endif
+} __attribute__ ((packed));
+
+struct ieee80211_ie_htcap_cmn {
+        u_int16_t       hc_cap;                 /* HT capabilities */
+#if __BYTE_ORDER == __BIG_ENDIAN
+        u_int8_t        hc_reserved     : 3,    /* B5-7 reserved */
+                hc_mpdudensity  : 3,    /* B2-4 MPDU density (aka Minimum MPDU Start Spacing) */
+                hc_maxampdu     : 2;    /* B0-1 maximum rx A-MPDU factor */
+#else
+        u_int8_t        hc_maxampdu     : 2,    /* B0-1 maximum rx A-MPDU factor */
+                hc_mpdudensity  : 3,    /* B2-4 MPDU density (aka Minimum MPDU Start Spacing) */
+                hc_reserved     : 3;    /* B5-7 reserved */
+#endif
+        u_int8_t        hc_mcsset[16];          /* supported MCS set */
+        u_int16_t       hc_extcap;              /* extended HT capabilities */
+        u_int32_t       hc_txbf;                /* txbf capabilities */
+        u_int8_t        hc_antenna;             /* antenna capabilities */
+} __attribute__((packed));
+
+/*
+ * 802.11i/WPA information element (maximally sized).
+ */
+struct ieee80211_ie_wpa {
+        u_int8_t        wpa_id;         /* IEEE80211_ELEMID_VENDOR */
+        u_int8_t        wpa_len;        /* length in bytes */
+        u_int8_t        wpa_oui[3];     /* 0x00, 0x50, 0xf2 */
+        u_int8_t        wpa_type;       /* OUI type */
+        u_int16_t       wpa_version;    /* spec revision */
+        u_int32_t       wpa_mcipher[1]; /* multicast/group key cipher */
+        u_int16_t       wpa_uciphercnt; /* # pairwise key ciphers */
+        u_int32_t       wpa_uciphers[8];/* ciphers */
+        u_int16_t       wpa_authselcnt; /* authentication selector cnt*/
+        u_int32_t       wpa_authsels[8];/* selectors */
+        u_int16_t       wpa_caps;       /* 802.11i capabilities */
+        u_int16_t       wpa_pmkidcnt;   /* 802.11i pmkid count */
+        u_int16_t       wpa_pmkids[8];  /* 802.11i pmkids */
+} __attribute__((packed));
+
+#define IEEE80211_HTCAP_MAXRXAMPDU_FACTOR   13
+
+/* EPR information element flags */
+#define IEEE80211_ERP_NON_ERP_PRESENT   0x01
+#define IEEE80211_ERP_USE_PROTECTION    0x02
+#define IEEE80211_ERP_LONG_PREAMBLE     0x04
+
+/* HT actions */
+#define IEEE80211_ACTION_HT_TXCHWIDTH           0       /* recommended transmission channel width */
+#define IEEE80211_ACTION_HT_SMPOWERSAVE         1       /* Spatial Multiplexing (SM) Power Save */
+
+/* HT capability flags */
+#define IEEE80211_HTCAP_C_ADVCODING                   0x0001
+#define IEEE80211_HTCAP_C_CHWIDTH40               0x0002
+#define IEEE80211_HTCAP_C_SMPOWERSAVE_STATIC      0x0000 /* Capable of SM Power Save (Static) */
+#define IEEE80211_HTCAP_C_SMPOWERSAVE_DYNAMIC     0x0004 /* Capable of SM Power Save (Dynamic) */
+#define IEEE80211_HTCAP_C_SM_RESERVED             0x0008 /* Reserved */
+#define IEEE80211_HTCAP_C_SM_ENABLED              0x000c /* SM enabled, no SM Power Save */
+#define IEEE80211_HTCAP_C_GREENFIELD          0x0010
+#define IEEE80211_HTCAP_C_SHORTGI20                   0x0020
+#define IEEE80211_HTCAP_C_SHORTGI40               0x0040
+#define IEEE80211_HTCAP_C_TXSTBC                  0x0080
+#define IEEE80211_HTCAP_C_RXSTBC                  0x0100  /* 2 bits */
+#define IEEE80211_HTCAP_C_DELAYEDBLKACK           0x0400
+#define IEEE80211_HTCAP_C_MAXAMSDUSIZE            0x0800  /* 1 = 8K, 0 = 3839B */
+#define IEEE80211_HTCAP_C_DSSSCCK40               0x1000
+#define IEEE80211_HTCAP_C_PSMP                    0x2000
+#define IEEE80211_HTCAP_C_INTOLERANT40            0x4000
+#define IEEE80211_HTCAP_C_LSIGTXOPPROT            0x8000
+
+#define IEEE80211_HTCAP_C_SM_MASK                 0x000c /* Spatial Multiplexing (SM) capabitlity bitmask */
+
+/* B0-1 maximum rx A-MPDU factor 2^(13+Max Rx A-MPDU Factor) */
+enum {
+        IEEE80211_HTCAP_MAXRXAMPDU_8192,        /* 2 ^ 13 */
+        IEEE80211_HTCAP_MAXRXAMPDU_16384,   /* 2 ^ 14 */
+        IEEE80211_HTCAP_MAXRXAMPDU_32768,   /* 2 ^ 15 */
+        IEEE80211_HTCAP_MAXRXAMPDU_65536,   /* 2 ^ 16 */
+};
+
+/* B2-4 MPDU density (usec) */
+enum {
+        IEEE80211_HTCAP_MPDUDENSITY_NA,         /* No time restriction */
+        IEEE80211_HTCAP_MPDUDENSITY_0_25,       /* 1/4 usec */
+        IEEE80211_HTCAP_MPDUDENSITY_0_5,    /* 1/2 usec */
+        IEEE80211_HTCAP_MPDUDENSITY_1,          /* 1 usec */
+        IEEE80211_HTCAP_MPDUDENSITY_2,          /* 2 usec */
+        IEEE80211_HTCAP_MPDUDENSITY_4,          /* 4 usec */
+        IEEE80211_HTCAP_MPDUDENSITY_8,          /* 8 usec */
+        IEEE80211_HTCAP_MPDUDENSITY_16,         /* 16 usec */
+};
+
+/* HT extended capability flags */
+#define IEEE80211_HTCAP_EXTC_PCO                        0x0001
+#define IEEE80211_HTCAP_EXTC_TRANS_TIME_RSVD    0x0000
+#define IEEE80211_HTCAP_EXTC_TRANS_TIME_400     0x0002 /* 20-40 switch time */
+#define IEEE80211_HTCAP_EXTC_TRANS_TIME_1500    0x0004 /* in us             */
+#define IEEE80211_HTCAP_EXTC_TRANS_TIME_5000    0x0006
+#define IEEE80211_HTCAP_EXTC_RSVD_1             0x00f8
+#define IEEE80211_HTCAP_EXTC_MCS_FEEDBACK_NONE  0x0000
+#define IEEE80211_HTCAP_EXTC_MCS_FEEDBACK_RSVD  0x0100
+#define IEEE80211_HTCAP_EXTC_MCS_FEEDBACK_UNSOL 0x0200
+#define IEEE80211_HTCAP_EXTC_MCS_FEEDBACK_FULL  0x0300
+#define IEEE80211_HTCAP_EXTC_RSVD_2             0xfc00
+
+struct ieee80211_ie_htinfo_cmn {
+        u_int8_t        hi_ctrlchannel;         /* control channel */
+#if __BYTE_ORDER == __BIG_ENDIAN
+        u_int8_t        hi_serviceinterval : 3,    /* B5-7 svc interval granularity */
+                hi_ctrlaccess      : 1,    /* B4   controlled access only */
+                hi_rifsmode        : 1,    /* B3   rifs mode */
+                hi_txchwidth       : 1,    /* B2   recommended xmiss width set */
+                hi_extchoff        : 2;    /* B0-1 extension channel offset */
+#else
+        u_int8_t    hi_extchoff        : 2,    /* B0-1 extension channel offset */
+                hi_txchwidth       : 1,    /* B2   recommended xmiss width set */
+                hi_rifsmode        : 1,    /* B3   rifs mode */
+                hi_ctrlaccess      : 1,    /* B4   controlled access only */
+                hi_serviceinterval : 3;    /* B5-7 svc interval granularity */
+#endif
+#if __BYTE_ORDER == __BIG_ENDIAN
+    u_int8_t   hi_reserved0       : 3,   /* B5-7 Reserved */
+                hi_obssnonhtpresent: 1,    /* B4    OBSS Non-HT STAs Present */
+                hi_txburstlimit    : 1,    /* B3    Transmit Burst Limit */
+                hi_nongfpresent    : 1,    /* B2    Non-greenfield STAs present */
+                hi_opmode          : 2;    /* B0-1  Operating Mode */
+#else
+    u_int8_t   hi_opmode          : 2,    /* B0-1  Operating Mode */
+                hi_nongfpresent    : 1,    /* B2    Non-greenfield STAs present */
+                hi_txburstlimit    : 1,    /* B3    Transmit Burst Limit */
+                hi_obssnonhtpresent: 1,    /* B4    OBSS Non-HT STAs Present */
+                hi_reserved0       : 3;   /* B5-7 Reserved */
+#endif
+    u_int8_t    hi_reserved1;
+    u_int16_t   hi_miscflags;
+
+        u_int8_t        hi_basicmcsset[16];     /* basic MCS set */
+} __attribute__((packed));
+
+/*
+ * 802.11n HT Information IE
+ */
+struct ieee80211_ie_htinfo {
+        u_int8_t                            hi_id;                      /* element ID */
+        u_int8_t                            hi_len;                     /* length in bytes */
+        struct ieee80211_ie_htinfo_cmn  hi_ie;
+} __attribute__((packed));
+
+/*
+ * Atheros Advanced Capability information element.
+ */
+struct ieee80211_ie_athAdvCap {
+        u_int8_t        athAdvCap_id;           /* IEEE80211_ELEMID_VENDOR */
+        u_int8_t        athAdvCap_len;          /* length in bytes */
+        u_int8_t        athAdvCap_oui[3];       /* 0x00, 0x03, 0x7f */
+        u_int8_t        athAdvCap_type;         /* OUI type */
+        u_int8_t        athAdvCap_subtype;      /* OUI subtype */
+        u_int8_t        athAdvCap_version;      /* spec revision */
+        u_int8_t        athAdvCap_capability;   /* Capability info */
+        u_int16_t       athAdvCap_defKeyIndex;
+} __attribute__((packed));
+
+/*
+ *  * Atheros Extended Capability information element.
+ *   */
+struct ieee80211_ie_ath_extcap {
+        u_int8_t        ath_extcap_id;  /* IEEE80211_ELEMID_VENDOR */
+        u_int8_t        ath_extcap_len; /* length in bytes */
+        u_int8_t        ath_extcap_oui[3];      /* 0x00, 0x03, 0x7f */
+        u_int8_t        ath_extcap_type;        /* OUI type */
+        u_int8_t        ath_extcap_subtype;     /* OUI subtype */
+        u_int8_t        ath_extcap_version;     /* spec revision */
+        u_int32_t       ath_extcap_data;        /* Data */
+} __attribute__((packed));
+
+/*
+ *  * Atheros XR information element.
+ *   */
+struct ieee80211_xr_param {
+        u_int8_t        param_id;
+        u_int8_t        param_len;
+        u_int8_t        param_oui[3];
+        u_int8_t        param_oui_type;
+        u_int8_t        param_oui_sybtype;
+        u_int8_t        param_version;
+        u_int8_t        param_Info;
+        u_int8_t        param_base_bssid[IEEE80211_ADDR_LEN];
+        u_int8_t        param_xr_bssid[IEEE80211_ADDR_LEN];
+        u_int16_t       param_xr_beacon_interval;
+        u_int8_t        param_base_ath_capability;
+        u_int8_t        param_xr_ath_capability;
+} __attribute__((packed));
+
+/*
+ * WME Parameter Element
+ */
+struct ieee80211_wme_acparams {
+        u_int8_t        acp_aci_aifsn;
+        u_int8_t        acp_logcwminmax;
+        u_int16_t       acp_txop;
+} __attribute__((packed));
+
+struct ieee80211_wme_param {
+        u_int8_t        param_id;
+        u_int8_t        param_len;
+        u_int8_t        param_oui[3];
+        u_int8_t        param_oui_type;
+        u_int8_t        param_oui_sybtype;
+        u_int8_t        param_version;
+        u_int8_t        param_qosInfo;
+        u_int8_t        param_reserved;
+        struct ieee80211_wme_acparams   params_acParams[WME_NUM_AC];
+} __attribute__((packed));
+
+/*
+ * Temporary vendor private HT Capability IE
+ */
+struct vendor_ie_htcap {
+        u_int8_t                            hc_id;                      /* element ID */
+        u_int8_t                            hc_len;                     /* length in bytes */
+        u_int8_t                        hc_oui[3];
+        u_int8_t                        hc_ouitype;
+        struct ieee80211_ie_htcap_cmn   hc_ie;
+} __attribute__((packed));
+
+/*
+ * Temporary vendor private HT Information IE
+ */
+struct vendor_ie_htinfo {
+        u_int8_t                            hi_id;                      /* element ID */
+        u_int8_t                        hi_len;                 /* length in bytes */
+    u_int8_t                        hi_oui[3];
+    u_int8_t                        hi_ouitype;
+    struct ieee80211_ie_htinfo_cmn  hi_ie;
+} __attribute__((packed));
+
+/*
+ * 802.11n HT Capability IE
+ */
+struct ieee80211_ie_htcap {
+        u_int8_t                            hc_id;                      /* element ID */
+        u_int8_t                            hc_len;                     /* length in bytes */
+        struct ieee80211_ie_htcap_cmn   hc_ie;
+} __attribute__((packed));
+
+/* BA - ADDBA request */
+struct ieee80211_action_ba_addbarequest {
+        struct ieee80211_action                 rq_header;
+        u_int8_t                                rq_dialogtoken;
+        struct ieee80211_ba_parameterset        rq_baparamset;
+        u_int16_t                               rq_batimeout;   /* in TUs */
+        struct ieee80211_ba_seqctrl             rq_basequencectrl;
+} __attribute__((packed));
+
+/* BA - ADDBA response */
+struct ieee80211_action_ba_addbaresponse {
+        struct ieee80211_action                 rs_header;
+        u_int8_t                                rs_dialogtoken;
+        u_int16_t                               rs_statuscode;
+        struct ieee80211_ba_parameterset        rs_baparamset;
+        u_int16_t                               rs_batimeout;          /* in TUs */
+} __attribute__((packed));
+
+/* BA - DELBA */
+struct ieee80211_action_ba_delba {
+        struct ieee80211_action                 dl_header;
+        struct ieee80211_delba_parameterset     dl_delbaparamset;
+        u_int16_t                               dl_reasoncode;
+} __attribute__((packed));
+
+/* HT - recommended transmission channel width */
+struct ieee80211_action_ht_txchwidth {
+        struct ieee80211_action         at_header;
+        u_int8_t                        at_chwidth;
+} __attribute__((packed));
+
+/* HT - Spatial Multiplexing (SM) Power Save */
+struct ieee80211_action_ht_smpowersave {
+        struct ieee80211_action         as_header;
+        u_int8_t                        as_control;
+} __attribute__((packed));
+
+/*
+ * WME/802.11e information element.
+ */
+struct ieee80211_ie_wme {
+        u_int8_t        wme_id;         /* IEEE80211_ELEMID_VENDOR */
+        u_int8_t        wme_len;        /* length in bytes */
+        u_int8_t        wme_oui[3];     /* 0x00, 0x50, 0xf2 */
+        u_int8_t        wme_type;       /* OUI type */
+        u_int8_t        wme_subtype;    /* OUI subtype */
+        u_int8_t        wme_version;    /* spec revision */
+        u_int8_t        wme_info;       /* QoS info */
+} __attribute__((packed));
+
+/* values defined for 'as_control' field per 802.11n-D1.06 */
+#define IEEE80211_A_HT_SMPOWERSAVE_DISABLED     0x00   /* SM Power Save Disabled, SM packets ok  */
+#define IEEE80211_A_HT_SMPOWERSAVE_ENABLED      0x01   /* SM Power Save Enabled bit  */
+#define IEEE80211_A_HT_SMPOWERSAVE_MODE         0x02   /* SM Power Save Mode bit */
+#define IEEE80211_A_HT_SMPOWERSAVE_RESERVED     0xFC   /* SM Power Save Reserved bits */
+
+/* extension channel offset (2 bit signed number) */
+enum {
+        IEEE80211_HTINFO_EXTOFFSET_NA    = 0,   /* 0  no extension channel is present */
+        IEEE80211_HTINFO_EXTOFFSET_ABOVE = 1,   /* +1 extension channel above control channel */
+        IEEE80211_HTINFO_EXTOFFSET_UNDEF = 2,   /* -2 undefined */
+        IEEE80211_HTINFO_EXTOFFSET_BELOW = 3    /* -1 extension channel below control channel*/
+};
+
+/* recommended transmission width set */
+enum {
+        IEEE80211_HTINFO_TXWIDTH_20,
+        IEEE80211_HTINFO_TXWIDTH_2040
+};
+
+/* HT capability flags */
+#define IEEE80211_HTCAP_C_ADVCODING                   0x0001
+#define IEEE80211_HTCAP_C_CHWIDTH40               0x0002
+#define IEEE80211_HTCAP_C_SMPOWERSAVE_STATIC      0x0000 /* Capable of SM Power Save (Static) */
+#define IEEE80211_HTCAP_C_SMPOWERSAVE_DYNAMIC     0x0004 /* Capable of SM Power Save (Dynamic) */
+#define IEEE80211_HTCAP_C_SM_RESERVED             0x0008 /* Reserved */
+#define IEEE80211_HTCAP_C_SM_ENABLED              0x000c /* SM enabled, no SM Power Save */
+#define IEEE80211_HTCAP_C_GREENFIELD          0x0010
+#define IEEE80211_HTCAP_C_SHORTGI20                   0x0020
+#define IEEE80211_HTCAP_C_SHORTGI40               0x0040
+#define IEEE80211_HTCAP_C_TXSTBC                  0x0080
+#define IEEE80211_HTCAP_C_RXSTBC                  0x0100  /* 2 bits */
+#define IEEE80211_HTCAP_C_DELAYEDBLKACK           0x0400
+#define IEEE80211_HTCAP_C_MAXAMSDUSIZE            0x0800  /* 1 = 8K, 0 = 3839B */
+#define IEEE80211_HTCAP_C_DSSSCCK40               0x1000
+#define IEEE80211_HTCAP_C_PSMP                    0x2000
+#define IEEE80211_HTCAP_C_INTOLERANT40            0x4000
+#define IEEE80211_HTCAP_C_LSIGTXOPPROT            0x8000
+
+#define IEEE80211_HTCAP_C_SM_MASK                 0x000c /* Spatial Multiplexing (SM) capabitlity bitmask */
+
+/*
+ * WME U-APSD qos info field defines
+ */
+#define WME_CAPINFO_UAPSD_EN                    0x00000080
+#define WME_CAPINFO_UAPSD_VO                    0x00000001
+#define WME_CAPINFO_UAPSD_VI                    0x00000002
+#define WME_CAPINFO_UAPSD_BK                    0x00000004
+#define WME_CAPINFO_UAPSD_BE                    0x00000008
+#define WME_CAPINFO_UAPSD_ACFLAGS_SHIFT         0
+#define WME_CAPINFO_UAPSD_ACFLAGS_MASK          0xF
+#define WME_CAPINFO_UAPSD_MAXSP_SHIFT           5
+#define WME_CAPINFO_UAPSD_MAXSP_MASK            0x3
+#define WME_CAPINFO_IE_OFFSET                   8
+#define WME_UAPSD_MAXSP(_qosinfo) (((_qosinfo) >> WME_CAPINFO_UAPSD_MAXSP_SHIFT) & WME_CAPINFO_UAPSD_MAXSP_MASK)
+#define WME_UAPSD_AC_ENABLED(_ac, _qosinfo) ( (1<<(3 - (_ac))) &   \
+                (((_qosinfo) >> WME_CAPINFO_UAPSD_ACFLAGS_SHIFT) & WME_CAPINFO_UAPSD_ACFLAGS_MASK) )
+
+#define WME_QOSINFO_COUNT       0x0f  /* Mask for Param Set Count field */
+
+#define IEEE80211_CHALLENGE_LEN         128
+
+#define IEEE80211_SUPPCHAN_LEN          26
+
+#define IEEE80211_RATE_BASIC            0x80
+#define IEEE80211_RATE_VAL              0x7f
+
+#define IEEE80211_AUTH_ALG_OPEN         0x0000
+#define IEEE80211_AUTH_ALG_SHARED       0x0001
+#define IEEE80211_AUTH_ALG_LEAP         0x0080
+
+#define IEEE80211_A_HT_TXCHWIDTH_20     0
+#define IEEE80211_A_HT_TXCHWIDTH_2040   1
+
+enum {
+        IEEE80211_AUTH_OPEN_REQUEST             = 1,
+        IEEE80211_AUTH_OPEN_RESPONSE            = 2,
+};
+
+enum {
+        IEEE80211_AUTH_SHARED_REQUEST           = 1,
+        IEEE80211_AUTH_SHARED_CHALLENGE         = 2,
+        IEEE80211_AUTH_SHARED_RESPONSE          = 3,
+        IEEE80211_AUTH_SHARED_PASS              = 4,
+};
+
+/*
+ *  * Management information element payloads.
+ *   */
+
+enum {
+        IEEE80211_ELEMID_SSID           = 0,
+        IEEE80211_ELEMID_RATES          = 1,
+        IEEE80211_ELEMID_FHPARMS        = 2,
+        IEEE80211_ELEMID_DSPARMS        = 3,
+        IEEE80211_ELEMID_CFPARMS        = 4,
+        IEEE80211_ELEMID_TIM            = 5,
+        IEEE80211_ELEMID_IBSSPARMS      = 6,
+        IEEE80211_ELEMID_COUNTRY        = 7,
+        IEEE80211_ELEMID_REQINFO        = 10,
+        IEEE80211_ELEMID_CHALLENGE      = 16,
+        /* 17-31 reserved for challenge text extension */
+        IEEE80211_ELEMID_PWRCNSTR       = 32,
+        IEEE80211_ELEMID_PWRCAP         = 33,
+        IEEE80211_ELEMID_TPCREQ         = 34,
+        IEEE80211_ELEMID_TPCREP         = 35,
+        IEEE80211_ELEMID_SUPPCHAN       = 36,
+        IEEE80211_ELEMID_CHANSWITCHANN  = 37,
+        IEEE80211_ELEMID_MEASREQ        = 38,
+        IEEE80211_ELEMID_MEASREP        = 39,
+        IEEE80211_ELEMID_QUIET          = 40,
+        IEEE80211_ELEMID_IBSSDFS        = 41,
+        IEEE80211_ELEMID_ERP            = 42,
+        IEEE80211_ELEMID_HTCAP_ANA      = 45,
+        IEEE80211_ELEMID_RSN            = 48,
+        IEEE80211_ELEMID_XRATES         = 50,
+        IEEE80211_ELEMID_HTCAP          = 51,
+        IEEE80211_ELEMID_HTINFO         = 52,
+        IEEE80211_ELEMID_EXTCHANSWITCHANN = 60, /* Fix this later as per ANA definition */
+        IEEE80211_ELEMID_HTINFO_ANA     = 61,
+        IEEE80211_ELEMID_TPC            = 150,
+        IEEE80211_ELEMID_CCKM           = 156,
+        IEEE80211_ELEMID_VENDOR         = 221,  /* vendor private */
+};
+
+/* RIFS mode */
+enum {
+        IEEE80211_HTINFO_RIFSMODE_PROHIBITED,   /* use of rifs prohibited */
+        IEEE80211_HTINFO_RIFSMODE_ALLOWED,      /* use of rifs permitted */
+};
+
+#define ATH_OUI                 0x7f0300                /* Atheros OUI */
+#define ATH_OUI_TYPE            0x01
+#define ATH_OUI_SUBTYPE         0x01
+#define ATH_OUI_VERSION         0x00
+#define ATH_OUI_TYPE_XR         0x03
+#define ATH_OUI_VER_XR          0x01
+#define ATH_OUI_EXTCAP_TYPE     0x04    /* Atheros Extended Cap Type */
+#define ATH_OUI_EXTCAP_SUBTYPE  0x01    /* Atheros Extended Cap Sub-type */
+#define ATH_OUI_EXTCAP_VERSION  0x00    /* Atheros Extended Cap Version */
+
+#define WPA_OUI                 0xf25000
+#define WPA_OUI_TYPE            0x01
+#define WPA_VERSION             1               /* current supported version */
+
+#define WSC_OUI                 0x0050f204
+
+#define WPA_CSE_NULL            0x00
+#define WPA_CSE_WEP40           0x01
+#define WPA_CSE_TKIP            0x02
+#define WPA_CSE_CCMP            0x04
+#define WPA_CSE_WEP104          0x05
+
+#define WPA_ASE_NONE            0x00
+#define WPA_ASE_8021X_UNSPEC    0x01
+#define WPA_ASE_8021X_PSK       0x02
+
+#define RSN_OUI                 0xac0f00
+#define RSN_VERSION             1               /* current supported version */
+
+#define RSN_CSE_NULL            0x00
+#define RSN_CSE_WEP40           0x01
+#define RSN_CSE_TKIP            0x02
+#define RSN_CSE_WRAP            0x03
+#define RSN_CSE_CCMP            0x04
+#define RSN_CSE_WEP104          0x05
+
+#define RSN_ASE_NONE            0x00
+#define RSN_ASE_8021X_UNSPEC    0x01
+#define RSN_ASE_8021X_PSK       0x02
+
+#define RSN_CAP_PREAUTH         0x01
+
+/* does frame have QoS sequence control data */
+#define IEEE80211_QOS_HAS_SEQ(wh) \
+        (((wh)->frame_ctl & \
+          (IEEE80211_FC0_TYPE_MASK | IEEE80211_FC0_SUBTYPE_QOS)) == \
+          (IEEE80211_FC0_TYPE_DATA | IEEE80211_FC0_SUBTYPE_QOS))
+/* End import from Atheros driver src */
 
 struct ieee80211_qos_information_element {
 	u8 elementID;
@@ -947,14 +2078,26 @@ struct ieee80211_network {
 };
 
 enum ieee80211_state {
-	IEEE80211_UNINITIALIZED = 0,
-	IEEE80211_INITIALIZED,
-	IEEE80211_ASSOCIATING,
-	IEEE80211_ASSOCIATED,
-	IEEE80211_AUTHENTICATING,
-	IEEE80211_AUTHENTICATED,
-	IEEE80211_SHUTDOWN
+	IEEE80211_UNINITIALIZED = 0, /* was 0 */
+	IEEE80211_INITIALIZED   = 1,
+	IEEE80211_ASSOCIATING   = 2,
+	IEEE80211_ASSOCIATED    = 3,
+	IEEE80211_AUTHENTICATING= 4,
+	IEEE80211_AUTHENTICATED = 5,
+	IEEE80211_SHUTDOWN	= 6,
+/* Below are required by Atheros driver */
+	IEEE80211_S_INIT	= 0,
+	IEEE80211_S_SCAN 	= 1,
+	IEEE80211_S_JOIN 	= 2,
+	IEEE80211_S_AUTH 	= 3,
+	IEEE80211_S_ASSOC 	= 4,
+	IEEE80211_S_RUN 	= 5
 };
+#ifdef CONFIG_IEEE80211_ATHEROS
+#define IEEE80211_S_MAX (IEEE80211_S_RUN+1)
+#else
+#define IEEE80211_S_MAX (IEEE80211_SHUTDOWN+1)
+#endif
 
 #define DEFAULT_MAX_SCAN_AGE (15 * HZ)
 #define DEFAULT_FTS 2346
@@ -983,12 +2126,27 @@ enum {
 	IEEE80211_CH_INVALID = (1 << 6),
 };
 
+#if 1
+/* Also Defined in _ieee80211.h */
 struct ieee80211_channel {
 	u32 freq;	/* in MHz */
 	u8 channel;
-	u8 flags;
+	u32 flags;	/* was 'u8' */
 	u8 max_power;	/* in dBm */
+	/* Below are imports from _ieee80211.h required by Atheros driver */
+//        u_int16_t       ic_freq;        /* setting in Mhz */
+//        u_int32_t       ic_flags;       /* see below */
+#define ic_freq freq
+#define ic_flags flags
+//        u_int8_t        ic_ieee;        /* IEEE channel number */
+#define ic_ieee channel
+        int8_t          ic_maxregpower; /* maximum regulatory tx power in dBm */
+//        int8_t          ic_maxpower;    /* maximum tx power in dBm */
+#define ic_maxpower max_power
+        int8_t          ic_minpower;    /* minimum tx power in dBm */
+        u_int8_t        ic_regclassid;  /* regulatory class id */
 };
+#endif
 
 struct ieee80211_geo {
 	u8 name[4];

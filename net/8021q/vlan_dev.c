@@ -889,3 +889,8 @@ void vlan_dev_set_multicast_list(struct net_device *vlan_dev)
 		vlan_copy_mc_list(vlan_dev->mc_list, VLAN_DEV_INFO(vlan_dev));
 	}
 }
+
+#if defined(CONFIG_IFX_PPA_API_MODULE)
+  EXPORT_SYMBOL(vlan_dev_get_vid);
+#endif
+

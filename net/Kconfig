@@ -60,10 +60,26 @@ config INET
 
 	  Short answer: say Y.
 
+
+config IFX_ADDON
+	bool "IFX Networking enhancements"
+	depends on IFX && INET
+	help
+	  Enables all network related config options and features added by IFX.
+
+config IFX_UDP_REDIRECT
+	bool "IFX Kernel Packet Interface for UDP re-direction"
+	depends on IFX_ADDON
+	help
+	  You can say Y here if you want to use hooks from kernel for
+	  UDP re-direction
+
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
+#IFX platform specific build changes
+source "net/Kconfig.ifx"
 
 endif # if INET
 
@@ -141,6 +157,14 @@ config NETFILTER_DEBUG
 	help
 	  You can say Y here if you want to get additional messages useful in
 	  debugging the netfilter code.
+
+config IFX_NETFILTER_PROCFS
+	bool"IFX netfilter procfs configurability"
+	depends on NETFILTER && IFX_ADDON && SYSCTL 
+	help
+	  If chosen, several hooks will be added to procfs for
+	  selecting / deselecting netfilter chains at runtime.
+	  It is recommended to be always on.
 
 config BRIDGE_NETFILTER
 	bool "Bridged IP/ARP packets filtering"

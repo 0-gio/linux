@@ -284,6 +284,9 @@ static int expect_rtp_rtcp(struct sk_buff **pskb, struct nf_conn *ct,
 	/* Create expect for RTP */
 	if ((rtp_exp = nf_conntrack_expect_alloc(ct)) == NULL)
 		return -1;
+	#ifdef CONFIG_IFX_ALG_QOS
+	rtp_exp->master->rtcp_expect_registered = 3 ;
+	#endif
 	nf_conntrack_expect_init(rtp_exp, ct->tuplehash[!dir].tuple.src.l3num,
 				 &ct->tuplehash[!dir].tuple.src.u3,
 				 &ct->tuplehash[!dir].tuple.dst.u3,
@@ -294,10 +297,22 @@ static int expect_rtp_rtcp(struct sk_buff **pskb, struct nf_conn *ct,
 		nf_conntrack_expect_put(rtp_exp);
 		return -1;
 	}
+
+    #ifdef CONFIG_IFX_ALG_QOS
+	    rtcp_exp->master->rtcp_expect_registered = 4 ;
+    #endif
+			
 	nf_conntrack_expect_init(rtcp_exp, ct->tuplehash[!dir].tuple.src.l3num,
 				 &ct->tuplehash[!dir].tuple.src.u3,
 				 &ct->tuplehash[!dir].tuple.dst.u3,
 				 IPPROTO_UDP, NULL, &rtcp_port);
+
+    #ifdef CONFIG_IFX_ALG_QOS
+
+	        rtp_exp->master->rtcp_expect_registered = 3 ;
+	        rtcp_exp->master->rtcp_expect_registered = 4 ;
+    #endif
+						
 
 	if (memcmp(&ct->tuplehash[dir].tuple.src.u3,
 	   	   &ct->tuplehash[!dir].tuple.dst.u3,
@@ -676,12 +691,27 @@ static int expect_h245(struct sk_buff **pskb, struct nf_conn *ct,
 	/* Create expect for h245 connection */
 	if ((exp = nf_conntrack_expect_alloc(ct)) == NULL)
 		return -1;
+
+  #ifdef CONFIG_IFX_ALG_QOS
+
+                  //  ct->ifx_alg_qos_mark = IFX_ALG_APP_H323;
+                   exp->master->rtcp_expect_registered = 5 ;
+
+  #endif
+										   
 	nf_conntrack_expect_init(exp, ct->tuplehash[!dir].tuple.src.l3num,
 				 &ct->tuplehash[!dir].tuple.src.u3,
 				 &ct->tuplehash[!dir].tuple.dst.u3,
 				 IPPROTO_TCP, NULL, &port);
 	exp->helper = &nf_conntrack_helper_h245;
 
+       #ifdef CONFIG_IFX_ALG_QOS
+
+	            //  ct->ifx_alg_qos_mark = IFX_ALG_APP_H323;
+		          exp->master->rtcp_expect_registered = 5 ;
+
+	   #endif
+							   
 	if (memcmp(&ct->tuplehash[dir].tuple.src.u3,
 		   &ct->tuplehash[!dir].tuple.dst.u3,
 		   sizeof(ct->tuplehash[dir].tuple.src.u3)) &&
@@ -1165,6 +1195,15 @@ static int q931_help(struct sk_buff **pskb, unsigned int protoff,
 			/* We don't drop when decoding error */
 			break;
 		}
+	
+	#ifdef CONFIG_IFX_ALG_QOS
+
+	      ct->ifx_alg_qos_mark = IFX_ALG_APP_H323;
+		        printk ("\nH323_ALG h245_help marked ct->ifx_alg_qos_mark to : %x ***\n",
+		                 ct->ifx_alg_qos_mark );
+
+    #endif
+									 
 
 		/* Process Q.931 signal */
 		if (process_q931(pskb, ct, ctinfo, &data, dataoff, &q931) < 0)

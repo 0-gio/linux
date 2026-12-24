@@ -43,3 +43,6 @@ obj-$(CONFIG_PCMCIA_RAYCS)	+= ray_cs.o
 obj-$(CONFIG_PCMCIA_WL3501)	+= wl3501_cs.o
 
 obj-$(CONFIG_USB_ZD1201)	+= zd1201.o
+
+#IFX platfrom specific
+include $(TOPDIR)/drivers/net/wireless/Makefile.ifx
