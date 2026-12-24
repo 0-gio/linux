@@ -1,0 +1,66 @@
+From: Benas Bagvilas <benas.bagvilas@teltonika.lt>
+Date: Thu Apr 2 10:36:47 2026 +0300
+Subject: net: netfilter: flowtables: trim sk_buff len to one specified in IP header in fast-path
+
+Fixes short packets being dropped on some peer IPSec gateways when using route-based XFRM with
+flowtables. 
+
+Flowtables fast-path does not trim IP frames to match IP total len field, unlike in ip[6]_rcv_core.
+This can cause packets destined for route-based XFRM interfaces to be encapsulated in the ESP payload
+with superfluous padding bytes, separate from ESP protocol-defined padding. While this does not
+necessarily seem to break ESP spec (superfluous padding not counted in ESP's padding length, so
+receiver should know not to expect a specific padding pattern), some IPsec gateways seem to not
+accept it, and drop any encapsulated packets with mismatched IP and frame lengths.
+
+Also noted to cause issues with certain mobile operators.
+
+Fix it by adding analogous trim logic to flowtable ip and ipv6 hooks.
+
+Signed-off-by: Benas Bagvilas <benas.bagvilas@teltonika.lt>
+---
+ net/netfilter/nf_flow_table_ip.c |   13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+--- a/net/netfilter/nf_flow_table_ip.c
++++ b/net/netfilter/nf_flow_table_ip.c
+@@ -389,6 +389,7 @@ static int nf_flow_offload_forward(struc
+ 	struct flow_offload *flow;
+ 	unsigned int thoff, mtu;
+ 	struct iphdr *iph;
++	u32 totlen;
+ 
+ 	dir = tuplehash->tuple.dir;
+ 	flow = container_of(tuplehash, struct flow_offload, tuplehash[dir]);
+@@ -416,6 +417,11 @@ static int nf_flow_offload_forward(struc
+ 	thoff -= ctx->offset;
+ 
+ 	iph = ip_hdr(skb);
++
++	totlen = iph_totlen(skb, iph) + skb_network_offset(skb);
++	if (pskb_trim_rcsum(skb, totlen))
++		return -1;
++
+ 	nf_flow_nat_ip(flow, skb, thoff, dir, iph);
+ 
+ 	ip_decrease_ttl(iph);
+@@ -790,6 +796,7 @@ static int nf_flow_offload_ipv6_forward(
+ 	struct flow_offload *flow;
+ 	unsigned int thoff, mtu;
+ 	struct ipv6hdr *ip6h;
++	u32 pkt_len;
+ 
+ 	dir = tuplehash->tuple.dir;
+ 	flow = container_of(tuplehash, struct flow_offload, tuplehash[dir]);
+@@ -816,6 +823,12 @@ static int nf_flow_offload_ipv6_forward(
+ 	nf_flow_encap_pop(skb, tuplehash);
+ 
+ 	ip6h = ipv6_hdr(skb);
++
++	pkt_len = ntohs(ip6h->payload_len);
++	if (pkt_len &&
++		pskb_trim_rcsum(skb, pkt_len + sizeof(struct ipv6hdr) + skb_network_offset(skb)))
++		return -1;
++
+ 	nf_flow_nat_ipv6(flow, skb, dir, ip6h);
+ 
+ 	ip6h->hop_limit--;

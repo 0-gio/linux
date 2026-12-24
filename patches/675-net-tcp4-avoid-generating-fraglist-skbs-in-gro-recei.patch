@@ -1,0 +1,56 @@
+From 9546a1973a922e39a7319f3184b26f1f9b332ba1 Mon Sep 17 00:00:00 2001
+From: Benas Bagvilas <benas.bagvilas@teltonika.lt>
+Date: Mon, 31 Aug 2026 13:23:48 +0300
+Subject: [PATCH] net: tcp4: avoid generating fraglist skbs in gro receive path
+
+Some networking drivers might not support TSO with fraglist skbs,
+or with skbs that have excessive number of segments. In these cases
+limiting tcp GRO receive to accumulate only up to MAX_SKB_FRAGS can
+lead to better performance in the general case.
+
+Add kconfig toggle to TCP GRO to always flush skb when MAX_SKB_FRAGS
+segments are reached.
+
+Signed-off-by: Benas Bagvilas <benas.bagvilas@teltonika.lt>
+---
+ net/ipv4/Kconfig       | 11 +++++++++++
+ net/ipv4/tcp_offload.c |  4 ++++
+ 2 files changed, 15 insertions(+)
+
+diff --git a/net/ipv4/Kconfig b/net/ipv4/Kconfig
+index 4c90d1693..970e746bb 100644
+--- a/net/ipv4/Kconfig
++++ b/net/ipv4/Kconfig
+@@ -466,6 +466,17 @@ config INET_DIAG_DESTROY
+ 	  had been disconnected.
+ 	  If unsure, say N.
+ 
++config TCP_GRO_AVOID_FRAGLIST
++	bool "TCP: avoid generating fraglist skbs in GRO receive path"
++	default n
++	help
++	  Some networking drivers might not support TSO with fraglist skbs,
++	  or with skbs that have excessive number of segments. In these cases
++	  limiting tcp GRO receive to acumulate only up to MAX_SKB_FRAGS can
++	  lead to better performance in the general case.
++
++	  If unsure, say N.
++
+ menuconfig TCP_CONG_ADVANCED
+ 	bool "TCP: advanced congestion control"
+ 	help
+diff --git a/net/ipv4/tcp_offload.c b/net/ipv4/tcp_offload.c
+index 7b09f6d08..f3dced64b 100644
+--- a/net/ipv4/tcp_offload.c
++++ b/net/ipv4/tcp_offload.c
+@@ -333,6 +333,10 @@ struct sk_buff *tcp_gro_receive(struct list_head *head, struct sk_buff *skb)
+ 	else
+ 		NAPI_GRO_CB(p)->is_atomic = false;
+ 
++	if (IS_ENABLED(CONFIG_TCP_GRO_AVOID_FRAGLIST) &&
++	    skb_shinfo(p)->nr_frags + 1 + skb_shinfo(skb)->nr_frags > MAX_SKB_FRAGS)
++		flush |= 1;
++
+ 	mss = skb_shinfo(p)->gso_size;
+ 
+ 	/* If skb is a GRO packet, make sure its gso_size matches prior packet mss.

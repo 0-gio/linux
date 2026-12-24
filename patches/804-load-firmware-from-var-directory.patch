@@ -1,0 +1,24 @@
+From fd87b470d3bb0c2874a2ffd6be9534c68399bdda Mon Sep 17 00:00:00 2001
+From: OpenEmbedded <oe.patch@oe>
+Date: Wed, 8 Jan 2025 08:24:11 +0200
+Subject: [PATCH] meta-teltonika-bsp: add 5.10 kernel support
+
+---
+ drivers/base/firmware_loader/main.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/base/firmware_loader/main.c b/drivers/base/firmware_loader/main.c
+index f3133ba83..ad4e76256 100644
+--- a/drivers/base/firmware_loader/main.c
++++ b/drivers/base/firmware_loader/main.c
+@@ -473,7 +473,9 @@ static const char * const fw_path[] = {
+ 	"/lib/firmware/updates/" UTS_RELEASE,
+ 	"/lib/firmware/updates",
+ 	"/lib/firmware/" UTS_RELEASE,
+-	"/lib/firmware"
++	"/lib/firmware",
++	"/var/" UTS_RELEASE,
++	"/var"
+ };
+ 
+ /*
