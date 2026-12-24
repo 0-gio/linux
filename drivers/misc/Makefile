@@ -54,3 +54,9 @@ obj-$(CONFIG_LATTICE_ECP3_CONFIG)	+= lattice-ecp3-config.o
 obj-$(CONFIG_SRAM)		+= sram.o
 obj-y				+= mic/
 obj-$(CONFIG_GENWQE)		+= genwqe/
+obj-$(CONFIG_QSEECOM)		+= qseecom.o
+obj-$(CONFIG_QSEECOM)           += ipq40xx_qseecom.o
+
+CFLAGS_fw_auth.o += -I$(srctree)/crypto/asymmetric_keys
+obj-$(CONFIG_FW_AUTH) += fw_auth.o
+obj-$(CONFIG_FW_AUTH_TEST) += fw_auth_test.o
