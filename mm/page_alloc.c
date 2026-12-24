@@ -5065,10 +5065,12 @@ void __init free_area_init_nodes(unsigned long *max_zone_pfn)
 	for (i = 1; i < MAX_NR_ZONES; i++) {
 		if (i == ZONE_MOVABLE)
 			continue;
-		arch_zone_lowest_possible_pfn[i] =
-			arch_zone_highest_possible_pfn[i-1];
-		arch_zone_highest_possible_pfn[i] =
-			max(max_zone_pfn[i], arch_zone_lowest_possible_pfn[i]);
+		if (i > 0) {
+			arch_zone_lowest_possible_pfn[i] =
+				arch_zone_highest_possible_pfn[i-1];
+			arch_zone_highest_possible_pfn[i] =
+				max(max_zone_pfn[i], arch_zone_lowest_possible_pfn[i]);
+		}
 	}
 	arch_zone_lowest_possible_pfn[ZONE_MOVABLE] = 0;
 	arch_zone_highest_possible_pfn[ZONE_MOVABLE] = 0;
