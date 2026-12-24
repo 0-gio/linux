@@ -29,6 +29,8 @@
 #include <asm/highmem.h>		/* For VMALLOC_END */
 #include <linux/kdebug.h>
 
+#include <avm/profile/profile.h>
+
 int show_unhandled_signals = 1;
 
 /*
@@ -153,7 +155,9 @@ good_area:
 	 * make sure we exit gracefully rather than endlessly redo
 	 * the fault.
 	 */
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)regs->cp0_epc, AVM_PROFILE_PAGE_FAULT_ID);
 	fault = handle_mm_fault(mm, vma, address, flags);
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, AVM_PROFILE_PAGE_FAULT_ID);
 
 	if ((fault & VM_FAULT_RETRY) && fatal_signal_pending(current))
 		return;

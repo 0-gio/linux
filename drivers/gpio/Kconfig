@@ -992,10 +992,16 @@ menu "SPI GPIO expanders"
 
 config GPIO_74X164
 	tristate "74x164 serial-in/parallel-out 8-bits shift register"
-	depends on OF
 	help
 	  Driver for 74x164 compatible serial-in/parallel-out 8-outputs
 	  shift registers. This driver can be used to provide access
+	  to more gpio outputs.
+
+config GPIO_AVM_74HC595
+	tristate "74HC595 serial-in/parallel-out 8-bits shift register"
+	help
+	  Driver for 74HC595 serial-in/parallel-out 8-outputs shift
+	  registers. This driver can be used to provide access
 	  to more gpio outputs.
 
 config GPIO_MAX7301
@@ -1040,5 +1046,34 @@ config GPIO_VIPERBOARD
           of the module parameters.
 
 endmenu
+
+menu "Virtual GPIO drivers"
+
+config GPIO_AGGREGATOR
+	tristate "GPIO Aggregator"
+	help
+	  Say yes here to enable the GPIO Aggregator, which provides a way to
+	  aggregate existing GPIO lines into a new virtual GPIO chip.
+	  This can serve the following purposes:
+	    - Assign permissions for a collection of GPIO lines to a user,
+	    - Export a collection of GPIO lines to a virtual machine,
+	    - Provide a generic driver for a GPIO-operated device in an
+	      industrial control context, to be operated from userspace using
+	      the GPIO chardev interface.
+
+endmenu
+
+comment "Other GPIO expanders"
+
+config GPIO_NXP_74HC153
+	tristate "NXP 74HC153 Dual 4-input multiplexer"
+	help
+	  Platform driver for NXP 74HC153 Dual 4-input Multiplexer. This
+	  provides a GPIO interface supporting input mode only.
+
+config GPIO_LATCH
+	tristate "GPIO latch driver"
+	help
+	  Say yes here to enable a GPIO latch driver.
 
 endif

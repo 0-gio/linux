@@ -29,6 +29,9 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/thermal.h>
+
+#include <avm/power/power.h>
+
 #include "lm75.h"
 
 
@@ -89,6 +92,9 @@ struct lm75_data {
 						   0 = input
 						   1 = max
 						   2 = hyst */
+#if IS_ENABLED(CONFIG_AVM_POWER)
+	void *avm_power_handle;
+#endif
 };
 
 static int lm75_read_value(struct i2c_client *client, u8 reg);
@@ -181,6 +187,20 @@ ATTRIBUTE_GROUPS(lm75);
 static const struct thermal_zone_of_device_ops lm75_of_thermal_ops = {
 	.get_temp = lm75_read_temp,
 };
+
+#if IS_ENABLED(CONFIG_AVM_POWER)
+static int lm75_avm_power_cb(void *handle, void *dev, int *temp)
+{
+	struct lm75_data *data = lm75_update_device(dev);
+
+	if (IS_ERR(data))
+		return PTR_ERR(data);
+
+	*temp = lm75_reg_to_mc(data->temp[0], data->resolution) / 100;
+
+	return 0;
+}
+#endif
 
 /*-----------------------------------------------------------------------*/
 
@@ -311,6 +331,12 @@ lm75_probe(struct i2c_client *client, const struct i2c_device_id *id)
 						   &lm75_of_thermal_ops);
 	if (IS_ERR(data->tz))
 		data->tz = NULL;
+
+#if IS_ENABLED(CONFIG_AVM_POWER)
+	data->avm_power_handle = TemperaturSensorRegister(client->name, lm75_avm_power_cb, dev);
+	if (IS_ERR(data->avm_power_handle))
+		data->avm_power_handle = NULL;
+#endif
 
 	dev_info(dev, "%s: sensor '%s'\n",
 		 dev_name(data->hwmon_dev), client->name);
