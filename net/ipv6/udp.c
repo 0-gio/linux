@@ -55,6 +55,8 @@
 #include <trace/events/skb.h>
 #include "udp_impl.h"
 
+#include <avm/pa/avm_pa.h>
+
 static void udpv6_destruct_sock(struct sock *sk)
 {
 	udp_destruct_common(sk);
@@ -699,10 +701,13 @@ static __inline__ int udpv6_err(struct sk_buff *skb,
 static int udpv6_queue_rcv_one_skb(struct sock *sk, struct sk_buff *skb)
 {
 	struct udp_sock *up = udp_sk(sk);
+	struct net *net = dev_net(skb->dev);
 	int is_udplite = IS_UDPLITE(sk);
 
 	if (!xfrm6_policy_check(sk, XFRM_POLICY_IN, skb))
 		goto drop;
+
+	avm_pa_add_local_session(AVM_PA_NET_IP6_DEVINFO(net), skb, sk);
 
 	if (static_branch_unlikely(&udpv6_encap_needed_key) && up->encap_type) {
 		int (*encap_rcv)(struct sock *sk, struct sk_buff *skb);

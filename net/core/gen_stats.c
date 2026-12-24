@@ -294,6 +294,9 @@ __gnet_stats_copy_queue_cpu(struct gnet_stats_queue *qstats,
 		qstats->qlen = 0;
 		qstats->backlog += qcpu->backlog;
 		qstats->drops += qcpu->drops;
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+		qstats->drops_bytes += qcpu->drops_bytes;
+#endif
 		qstats->requeues += qcpu->requeues;
 		qstats->overlimits += qcpu->overlimits;
 	}
@@ -310,6 +313,9 @@ void __gnet_stats_copy_queue(struct gnet_stats_queue *qstats,
 		qstats->qlen = q->qlen;
 		qstats->backlog = q->backlog;
 		qstats->drops = q->drops;
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+		qstats->drops_bytes = q->drops_bytes;
+#endif
 		qstats->requeues = q->requeues;
 		qstats->overlimits = q->overlimits;
 	}

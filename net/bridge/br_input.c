@@ -23,6 +23,11 @@
 #include "br_private.h"
 #include "br_private_tunnel.h"
 
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+#include <linux/bcm_br_fdb.h>
+#include <net/bcm_bridge.h>
+#endif
+
 static int
 br_netif_receive_skb(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
@@ -88,7 +93,12 @@ int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb
 	u16 vid = 0;
 	u8 state;
 
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+	if (!p || (p->state == BR_STATE_DISABLED &&
+		!bcm_br_hook_handle_frame_finish(skb, BR_STATE_DISABLED)))
+#else
 	if (!p || p->state == BR_STATE_DISABLED)
+#endif
 		goto drop;
 
 	brmctx = &p->br->multicast_ctx;
@@ -121,6 +131,9 @@ int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb
 	}
 
 	if (state == BR_STATE_LEARNING)
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+	if (!bcm_br_hook_handle_frame_finish(skb, BR_STATE_LEARNING))
+#endif
 		goto drop;
 
 	BR_INPUT_SKB_CB(skb)->brdev = br->dev;
@@ -151,12 +164,12 @@ int br_handle_frame_finish(struct net *net, struct sock *sk, struct sk_buff *skb
 			if ((mdst && mdst->host_joined) ||
 			    br_multicast_is_router(brmctx, skb)) {
 				local_rcv = true;
-				DEV_STATS_INC(br->dev, multicast);
+				br->dev->stats.multicast++;
 			}
 			mcast_hit = true;
 		} else {
 			local_rcv = true;
-			DEV_STATS_INC(br->dev, multicast);
+			br->dev->stats.multicast++;
 		}
 		break;
 	case BR_PKT_UNICAST:
@@ -230,7 +243,7 @@ static int nf_hook_bridge_pre(struct sk_buff *skb, struct sk_buff **pskb)
 		goto frame_finish;
 #endif
 
-	e = rcu_dereference(net->nf.hooks_bridge[NF_BR_PRE_ROUTING]);
+	e = rcu_dereference(get_nf_hooks_bridge(net)[NF_BR_PRE_ROUTING]);
 	if (!e)
 		goto frame_finish;
 
@@ -298,6 +311,11 @@ static rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 
 	if (!is_valid_ether_addr(eth_hdr(skb)->h_source))
 		goto drop;
+
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+	if (bcm_br_fdb_mac_limit(skb))
+		goto drop;
+#endif
 
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
@@ -375,6 +393,16 @@ static rx_handler_result_t br_handle_frame(struct sk_buff **pskb)
 		return RX_HANDLER_PASS;
 
 forward:
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+	if (bcm_br_hook_handle_frame_finish(skb, p->state)) {
+		/* force to forward brcm_type event packet */
+		NF_HOOK(NFPROTO_BRIDGE, NF_BR_PRE_ROUTING,
+		dev_net(skb->dev), NULL, skb, skb->dev, NULL,
+		br_handle_frame_finish);
+		return RX_HANDLER_CONSUMED;
+	}
+#endif
+
 	switch (p->state) {
 	case BR_STATE_FORWARDING:
 	case BR_STATE_LEARNING:

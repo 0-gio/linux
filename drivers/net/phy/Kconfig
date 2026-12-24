@@ -112,6 +112,12 @@ config BCM54140_PHY
 	  This driver also supports the hardware monitoring of this PHY and
 	  exposes voltage and temperature sensors.
 
+config BCM531XX_PHY
+	tristate "Drivers for Broadcom BCM531XX switches"
+	help
+	  Currently supports the Broadcom BCM53101 and BCM53125 external
+	  switches.
+
 config BCM63XX_PHY
 	tristate "Broadcom 63xx SOCs internal PHY"
 	depends on BCM63XX || COMPILE_TEST

@@ -248,6 +248,15 @@ struct sadb_x_filter {
 } __attribute__((packed));
 /* sizeof(struct sadb_x_filter) == 40 */
 
+#if defined(CONFIG_BCM_KF_PFKEY_EXT)
+/* Additional large replay window support */
+struct sadb_x_sa_replay {
+  __u16 sadb_x_sa_replay_len;
+  __u16 sadb_x_sa_replay_exttype;
+  __u32 sadb_x_sa_replay_replay;	/* in packets */
+}__attribute__((packed));
+#endif
+
 /* Message types */
 #define SADB_RESERVED		0
 #define SADB_GETSPI		1
@@ -281,6 +290,10 @@ struct sadb_x_filter {
 #define SADB_SAFLAGS_NOPMTUDISC	0x20000000
 #define SADB_SAFLAGS_DECAP_DSCP	0x40000000
 #define SADB_SAFLAGS_NOECN	0x80000000
+
+#if defined(CONFIG_BCM_KF_PFKEY_EXT)
+#define SADB_X_SAFLAGS_ESN      0x400
+#endif
 
 /* Security Association states */
 #define SADB_SASTATE_LARVAL	0
@@ -372,7 +385,12 @@ struct sadb_x_filter {
 /* Used with MIGRATE to pass @ to IKE for negotiation */
 #define SADB_X_EXT_KMADDRESS		25
 #define SADB_X_EXT_FILTER		26
+#if defined(CONFIG_BCM_KF_PFKEY_EXT)
+#define SADB_X_EXT_SA_REPLAY            27
+#define SADB_EXT_MAX			27
+#else
 #define SADB_EXT_MAX			26
+#endif
 
 /* Identity Extension values */
 #define SADB_IDENTTYPE_RESERVED	0

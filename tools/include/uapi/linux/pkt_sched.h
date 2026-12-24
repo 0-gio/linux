@@ -415,6 +415,9 @@ enum {
 	TCA_HTB_CEIL64,
 	TCA_HTB_PAD,
 	TCA_HTB_OFFLOAD,
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	TCA_HTB_PHYS_ID,
+#endif
 	__TCA_HTB_MAX,
 };
 

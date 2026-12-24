@@ -12,6 +12,9 @@
 #include <net/netfilter/nf_conntrack_core.h>
 #include <net/netfilter/nf_conntrack_tuple.h>
 #include <net/netfilter/nf_conntrack_zones.h>
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+#include <net/ip6_tunnel.h>
+#endif
 
 struct nft_connlimit {
 	struct nf_conncount_list	*list;
@@ -42,6 +45,37 @@ static inline void nft_connlimit_do_eval(struct nft_connlimit *priv,
 		regs->verdict.code = NF_DROP;
 		return;
 	}
+
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+	if (nft_pf(pkt) == NFPROTO_IPV4 && nft_hook(pkt) == NF_INET_POST_ROUTING) {
+		const struct net_device *out = nft_out(pkt);
+		bool found = false;
+
+		if (out->type == ARPHRD_TUNNEL6) {
+			struct ip6_tnl *tnl = netdev_priv(out);
+
+			if (tnl->parms.proto == IPPROTO_IPIP)
+				found = true;
+		} else {
+			u32 sig = *((u32 *)netdev_priv(out));
+
+			if (sig == NAT46_DEVICE_SIGNATURE)
+				found = true;
+		}
+
+		if (found) {
+			count = priv->list->count;
+
+			/* check the existing connetion count, don't add new connections
+			 * to this once limit is reached (needed for SNAT)
+			 */
+			if (count >= priv->limit && !priv->invert) {
+				regs->verdict.code = NFT_BREAK;
+				return;
+			}
+		}
+	}
+#endif
 
 	if (nf_conncount_add(nft_net(pkt), priv->list, tuple_ptr, zone)) {
 		regs->verdict.code = NF_DROP;

@@ -20,6 +20,9 @@
 #include <net/pkt_sched.h>
 #include <net/inet_ecn.h>
 #include <net/pie.h>
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+#include <net/pkt_cls.h>
+#endif
 
 /* private data for the Qdisc */
 struct pie_sched_data {
@@ -435,10 +438,38 @@ static void pie_timer(struct timer_list *t)
 	spin_unlock(root_lock);
 }
 
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+static int pie_offload(struct Qdisc *sch, bool enable)
+{
+	struct net_device *dev = qdisc_dev(sch);
+	struct tc_pie_qopt_offload opt = {
+		.handle = sch->handle,
+		.parent = sch->parent,
+	};
+
+	if (!tc_can_offload(dev) || !dev->netdev_ops->ndo_setup_tc)
+		return 0;
+
+	if (enable)
+		opt.command = TC_PIE_REPLACE;
+	else
+		opt.command = TC_PIE_DESTROY;
+
+	return dev->netdev_ops->ndo_setup_tc(dev, TC_SETUP_QDISC_PIE, &opt);
+}
+#endif
+
 static int pie_init(struct Qdisc *sch, struct nlattr *opt,
 		    struct netlink_ext_ack *extack)
 {
 	struct pie_sched_data *q = qdisc_priv(sch);
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	int ret;
+
+	ret = pie_offload(sch, true);
+	if (ret)
+		return ret;
+#endif
 
 	pie_params_init(&q->params);
 	pie_vars_init(&q->vars);
@@ -538,6 +569,9 @@ static void pie_destroy(struct Qdisc *sch)
 {
 	struct pie_sched_data *q = qdisc_priv(sch);
 
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	pie_offload(sch, false);
+#endif
 	q->params.tupdate = 0;
 	del_timer_sync(&q->adapt_timer);
 }

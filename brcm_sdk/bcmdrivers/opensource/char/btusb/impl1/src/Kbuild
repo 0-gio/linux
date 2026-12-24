@@ -1,0 +1,32 @@
+MYBASEDIR := $(src)/..
+
+usbobjs := \
+        btusb.o \
+        btusb_dev.o \
+        btusb_isoc.o \
+        btusb_version.o
+
+gkiobjs := \
+        gki/gki_buffer.o \
+        gki/gki_klinux.o
+
+# Specify Include folders
+ccflags-y += -I$(MYBASEDIR)
+ccflags-y += -I$(MYBASEDIR)/inc
+ccflags-y += -I$(MYBASEDIR)/src
+ccflags-y += -I$(MYBASEDIR)/src/gki
+ccflags-y += -DEXPORT_SYMTAB
+
+ifeq ($(CONFIG_PROC_FS),y)
+usbobjs += \
+        btusb_proc.o
+endif
+        
+obj-m += btusbdrv.o
+btusbdrv-objs := $(usbobjs) $(gkiobjs)
+
+clean:
+	rm -f Module.markers
+	rm -f Module.symvers
+	rm -f modules.order
+

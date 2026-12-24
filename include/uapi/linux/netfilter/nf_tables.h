@@ -890,6 +890,9 @@ enum nft_exthdr_attributes {
  * @NFT_META_TIME_HOUR: hour of day (in seconds)
  * @NFT_META_SDIF: slave device interface index
  * @NFT_META_SDIFNAME: slave device interface name
+#if defined(CONFIG_BCM_KF_MISC_BACKPORTS)
+ * @NFT_META_BRI_BROUTE: packet br_netfilter_broute bit
+#endif
  */
 enum nft_meta_keys {
 	NFT_META_LEN,
@@ -927,6 +930,9 @@ enum nft_meta_keys {
 	NFT_META_TIME_HOUR,
 	NFT_META_SDIF,
 	NFT_META_SDIFNAME,
+#if defined(CONFIG_BCM_KF_MISC_BACKPORTS)
+	NFT_META_BRI_BROUTE,
+#endif /* CONFIG_BCM_KF_MISC_BACKPORTS */
 };
 
 /**

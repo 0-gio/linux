@@ -23,6 +23,7 @@
  *
  * @cinfo: SCMI channel info
  * @shmem: Transmit/Receive shared memory area
+ * @io_ops: Transport specific I/O operations
  * @shmem_lock: Lock to protect access to Tx/Rx shared memory area
  * @func_id: smc/hvc call function id
  * @irq: Optional; employed when platforms indicates msg completion by intr.
@@ -32,6 +33,7 @@
 struct scmi_smc {
 	struct scmi_chan_info *cinfo;
 	struct scmi_shared_mem __iomem *shmem;
+	struct scmi_shmem_io_ops *io_ops;
 	struct mutex shmem_lock;
 	u32 func_id;
 	int irq;
@@ -117,6 +119,8 @@ static int smc_chan_setup(struct scmi_chan_info *cinfo, struct device *dev,
 		scmi_info->irq = irq;
 	}
 
+	scmi_info->io_ops = shmem_get_io_ops(np);
+
 	scmi_info->func_id = func_id;
 	scmi_info->cinfo = cinfo;
 	mutex_init(&scmi_info->shmem_lock);
@@ -146,7 +150,7 @@ static int smc_send_message(struct scmi_chan_info *cinfo,
 
 	mutex_lock(&scmi_info->shmem_lock);
 
-	shmem_tx_prepare(scmi_info->shmem, xfer);
+	shmem_tx_prepare(scmi_info->shmem, xfer, scmi_info->io_ops->toio);
 
 	if (scmi_info->irq)
 		reinit_completion(&scmi_info->tx_complete);
@@ -172,7 +176,8 @@ static void smc_fetch_response(struct scmi_chan_info *cinfo,
 {
 	struct scmi_smc *scmi_info = cinfo->transport_info;
 
-	shmem_fetch_response(scmi_info->shmem, xfer);
+	shmem_fetch_response(scmi_info->shmem, xfer,
+			     scmi_info->io_ops->fromio);
 }
 
 static bool

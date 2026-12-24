@@ -1142,10 +1142,15 @@ void __init debug_ll_io_init(void)
 
 static unsigned long __initdata vmalloc_size = 240 * SZ_1M;
 
+static bool __initdata brcmstb_did_override_vmalloc;
+
 /*
  * vmalloc=size forces the vmalloc area to be exactly 'size'
  * bytes. This can be used to increase (or decrease) the vmalloc
  * area - the default is 240MiB.
+ *
+ * NOTE: different default for BRCMSTB with >= 1GiB RAM, see
+ * brcmstb_maybe_increase_vmalloc() below.
  */
 static int __init early_vmalloc(char *arg)
 {
@@ -1166,9 +1171,22 @@ static int __init early_vmalloc(char *arg)
 	}
 
 	vmalloc_size = vmalloc_reserve;
+	brcmstb_did_override_vmalloc = true;
 	return 0;
 }
 early_param("vmalloc", early_vmalloc);
+
+static void __init brcmstb_maybe_increase_vmalloc(void)
+{
+#ifdef CONFIG_BRCMSTB
+	if (brcmstb_did_override_vmalloc)
+		return;
+	if (memblock.memory.total_size >= SZ_1G)
+		vmalloc_size = 744 << 20;
+#else
+	return;
+#endif
+}
 
 phys_addr_t arm_lowmem_limit __initdata = 0;
 
@@ -1185,6 +1203,7 @@ void __init adjust_lowmem_bounds(void)
 	 * and may itself be outside the valid range for which phys_addr_t
 	 * and therefore __pa() is defined.
 	 */
+	brcmstb_maybe_increase_vmalloc();
 	vmalloc_limit = (u64)VMALLOC_END - vmalloc_size - VMALLOC_OFFSET -
 			PAGE_OFFSET + PHYS_OFFSET;
 

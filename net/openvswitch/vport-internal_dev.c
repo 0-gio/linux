@@ -38,6 +38,12 @@ internal_dev_xmit(struct sk_buff *skb, struct net_device *netdev)
 	/* store len value because skb can be freed inside ovs_vport_receive() */
 	len = skb->len;
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_lock();
+	blog_link(IF_DEVICE, blog_ptr(skb), (void *)netdev, DIR_TX, skb->len);
+	blog_unlock();
+#endif
+
 	rcu_read_lock();
 	err = ovs_vport_receive(internal_dev_priv(netdev)->vport, skb, NULL);
 	rcu_read_unlock();
@@ -118,6 +124,9 @@ static void do_setup(struct net_device *netdev)
 	netdev->hw_features = netdev->features & ~NETIF_F_LLTX;
 
 	eth_hw_addr_random(netdev);
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	bcm_netdev_ext_field_set(netdev, blog_stats_flags, BLOG_DEV_STAT_FLAG_INCLUDE_ALL);
+#endif
 }
 
 static struct vport *internal_dev_create(const struct vport_parms *parms)
@@ -199,6 +208,24 @@ static netdev_tx_t internal_dev_recv(struct sk_buff *skb)
 		return NETDEV_TX_OK;
 	}
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	{
+		struct blog_t *blog_p = blog_ptr(skb);
+
+		if (blog_p) {
+			blog_lock();
+			blog_link(IF_DEVICE, blog_p, (void *)netdev, DIR_RX, skb->len);
+			blog_unlock();
+
+			/* No host client present, complete learning */
+			/* host client support for OVS bridge may be added in future */
+			if (BLOG_RX_MCAST(blog_p) || BLOG_RX_UNKNOWN_UCAST(blog_p)) {
+				blog_inc_known_exception_client_count(skb);
+				blog_free(skb, blog_free_reason_known_exception_client);
+			}
+		}
+	}
+#endif
 	skb_dst_drop(skb);
 	nf_reset_ct(skb);
 	secpath_reset(skb);

@@ -405,6 +405,10 @@ static int __init br_init(void)
 	if (err)
 		goto err_out6;
 
+	err = br_flood_rl_init();
+	if (err)
+		goto err_out7;
+
 	brioctl_set(br_ioctl_stub);
 
 #if IS_ENABLED(CONFIG_ATM_LANE)
@@ -419,6 +423,8 @@ static int __init br_init(void)
 
 	return 0;
 
+err_out7:
+	br_netlink_fini();
 err_out6:
 	unregister_switchdev_blocking_notifier(&br_switchdev_blocking_notifier);
 err_out5:
@@ -439,6 +445,7 @@ err_out:
 static void __exit br_deinit(void)
 {
 	stp_proto_unregister(&br_stp_proto);
+	br_flood_rl_fini();
 	br_netlink_fini();
 	unregister_switchdev_blocking_notifier(&br_switchdev_blocking_notifier);
 	unregister_switchdev_notifier(&br_switchdev_notifier);

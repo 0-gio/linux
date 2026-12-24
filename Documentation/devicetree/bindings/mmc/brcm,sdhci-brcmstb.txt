@@ -11,7 +11,9 @@ Required properties:
 - compatible: should be one of the following
   - "brcm,bcm7425-sdhci"
   - "brcm,bcm7445-sdhci"
+  - "brcm,bcm72116-sdhci"
   - "brcm,bcm7216-sdhci"
+  - "brcm,bcm74165b0-sdhci"
 
 Refer to clocks/clock-bindings.txt for generic clock consumer properties.
 

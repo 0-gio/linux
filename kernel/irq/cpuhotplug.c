@@ -16,6 +16,48 @@
 
 #include "internals.h"
 
+#ifdef CONFIG_BCM_KF_CPU_AFFINITY_HINT
+void bcm63xx_rehint_one_irq(struct irq_desc *desc, int cpu)
+{
+	struct irq_data *d = irq_desc_get_irq_data(desc);
+	struct cpumask *affinity_dst;
+	const struct cpumask *affinity = affinity_dst = d->common->affinity;
+	struct irq_chip *c;
+	int ret;
+
+	/* If this is a per-CPU interrupt then we have nothing to do.
+	 */
+	if (irqd_is_per_cpu(d))
+		return;
+
+	/* If there is no affinity_hint then we have nothing to do.
+	 */
+	if (!desc->affinity_hint)
+		return;
+
+	/* If affinity matches affinity_hint then we have nothing to do.
+	 */
+	if (cpumask_equal(affinity, desc->affinity_hint))
+		return;
+
+	affinity = desc->affinity_hint;
+
+	// ignore irq_set_affinity failures due to affinity_hint
+	// not intersecting cpu_online_mask
+	c = irq_data_get_irq_chip(d);
+	if (!c->irq_set_affinity) {
+		pr_warn("IRQ%u: unable to set affinity\n", d->irq);
+		return;
+	}
+	ret = c->irq_set_affinity(d, affinity, false);
+	if (ret == IRQ_SET_MASK_OK || ret == IRQ_SET_MASK_OK_DONE) {
+		pr_info("IRQ%d: affinity change from %32pbl to %32pbl\n",
+			d->irq, affinity_dst, affinity);
+		cpumask_copy(affinity_dst, affinity);
+	}
+}
+#endif
+
 /* For !GENERIC_IRQ_EFFECTIVE_AFF_MASK this looks at general affinity mask */
 static inline bool irq_needs_fixup(struct irq_data *d)
 {
@@ -120,6 +162,13 @@ static bool migrate_one_irq(struct irq_desc *desc)
 			irq_shutdown_and_deactivate(desc);
 			return false;
 		}
+#ifdef CONFIG_BCM_KF_CPU_AFFINITY_HINT
+		// affine cpu is offline; any hinted cpu online?
+		if (desc->affinity_hint && cpumask_any_and(desc->affinity_hint,
+					cpu_online_mask) < nr_cpu_ids)
+			affinity = desc->affinity_hint;
+		else
+#endif
 		affinity = cpu_online_mask;
 		brokeaff = true;
 	}
@@ -225,6 +274,9 @@ int irq_affinity_online_cpu(unsigned int cpu)
 		desc = irq_to_desc(irq);
 		raw_spin_lock_irq(&desc->lock);
 		irq_restore_affinity_of_irq(desc, cpu);
+#ifdef CONFIG_BCM_KF_CPU_AFFINITY_HINT
+		bcm63xx_rehint_one_irq(desc, cpu);
+#endif
 		raw_spin_unlock_irq(&desc->lock);
 	}
 	irq_unlock_sparse();

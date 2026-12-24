@@ -59,6 +59,9 @@ struct gnet_stats_rate_est64 {
 struct gnet_stats_queue {
 	__u32	qlen;
 	__u32	backlog;
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	__u64	drops_bytes;
+#endif
 	__u32	drops;
 	__u32	requeues;
 	__u32	overlimits;

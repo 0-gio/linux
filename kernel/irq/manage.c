@@ -294,6 +294,7 @@ int irq_do_set_affinity(struct irq_data *data, const struct cpumask *mask,
 
 	return ret;
 }
+EXPORT_SYMBOL_GPL(irq_do_set_affinity);
 
 #ifdef CONFIG_GENERIC_PENDING_IRQ
 static inline int irq_set_affinity_pending(struct irq_data *data,
@@ -1918,7 +1919,9 @@ static struct irqaction *__free_irq(struct irq_desc *desc, void *dev_id)
 
 #ifdef CONFIG_SMP
 	/* make sure affinity_hint is cleaned up */
+#ifndef CONFIG_BCM_KF_CPU_AFFINITY_HINT
 	if (WARN_ON_ONCE(desc->affinity_hint))
+#endif
 		desc->affinity_hint = NULL;
 #endif
 

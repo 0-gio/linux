@@ -56,6 +56,32 @@ static inline void macvlan_count_rx(const struct macvlan_dev *vlan,
 	}
 }
 
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+static inline void macvlan_broadcast_count_rx(const struct macvlan_dev *vlan,
+				    unsigned int len, bool success,
+				    bool multicast)
+{
+	if (likely(success)) {
+		struct vlan_pcpu_stats *pcpu_stats;
+
+		pcpu_stats = get_cpu_ptr(vlan->pcpu_stats);
+		u64_stats_update_begin(&pcpu_stats->syncp);
+		pcpu_stats->rx_packets++;
+		pcpu_stats->rx_bytes += len;
+		if (multicast) {
+			pcpu_stats->rx_multicast++;
+			pcpu_stats->rx_multicast_bytes += len;
+		} else {
+			pcpu_stats->rx_broadcast_packets++;
+		}
+		u64_stats_update_end(&pcpu_stats->syncp);
+		put_cpu_ptr(vlan->pcpu_stats);
+	} else {
+		this_cpu_inc(vlan->pcpu_stats->rx_errors);
+	}
+}
+#endif
+
 extern void macvlan_common_setup(struct net_device *dev);
 
 extern int macvlan_common_newlink(struct net *src_net, struct net_device *dev,

@@ -728,7 +728,6 @@ int gpiochip_add_data_with_key(struct gpio_chip *gc, void *data,
 	spin_unlock_irqrestore(&gpio_lock, flags);
 
 	BLOCKING_INIT_NOTIFIER_HEAD(&gdev->notifier);
-	init_rwsem(&gdev->sem);
 
 #ifdef CONFIG_PINCTRL
 	INIT_LIST_HEAD(&gdev->pin_ranges);
@@ -867,8 +866,6 @@ void gpiochip_remove(struct gpio_chip *gc)
 	unsigned long	flags;
 	unsigned int	i;
 
-	down_write(&gdev->sem);
-
 	/* FIXME: should the legacy sysfs handling be moved to gpio_device? */
 	gpiochip_sysfs_unregister(gdev);
 	gpiochip_free_hogs(gc);
@@ -903,10 +900,30 @@ void gpiochip_remove(struct gpio_chip *gc)
 	 * gone.
 	 */
 	gcdev_unregister(gdev);
-	up_write(&gdev->sem);
 	put_device(&gdev->dev);
 }
 EXPORT_SYMBOL_GPL(gpiochip_remove);
+
+#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
+struct gpio_chip *gpiochip_avm_find_by_name(const char *name)
+{
+	struct gpio_device *gdev;
+	struct gpio_chip *chip = NULL;
+	unsigned long flags;
+
+	spin_lock_irqsave(&gpio_lock, flags);
+	list_for_each_entry(gdev, &gpio_devices, list)
+		if (gdev->chip && !strcmp(gdev->chip->label, name)) {
+			chip = gdev->chip;
+			break;
+		}
+
+	spin_unlock_irqrestore(&gpio_lock, flags);
+
+	return chip;
+}
+EXPORT_SYMBOL(gpiochip_avm_find_by_name);
+#endif
 
 /**
  * gpiochip_find() - iterator for locating a specific gpio_chip
@@ -1579,14 +1596,9 @@ static int gpiochip_add_irqchip(struct gpio_chip *gc,
 	}
 
 	if (gc->irq.parent_handler) {
+		void *data = gc->irq.parent_handler_data ?: gc;
+
 		for (i = 0; i < gc->irq.num_parents; i++) {
-			void *data;
-
-			if (gc->irq.per_parent_data)
-				data = gc->irq.parent_handler_data_array[i];
-			else
-				data = gc->irq.parent_handler_data ?: gc;
-
 			/*
 			 * The parent IRQ chip is already using the chip_data
 			 * for this IRQ chip, so our callbacks simply use the
@@ -1683,14 +1695,6 @@ int gpiochip_irqchip_add_domain(struct gpio_chip *gc,
 
 	gc->to_irq = gpiochip_to_irq;
 	gc->irq.domain = domain;
-
-	/*
-	 * Using barrier() here to prevent compiler from reordering
-	 * gc->irq.initialized before adding irqdomain.
-	 */
-	barrier();
-
-	gc->irq.initialized = true;
 
 	return 0;
 }
@@ -2458,6 +2462,43 @@ set_output_flag:
 	return ret;
 }
 EXPORT_SYMBOL_GPL(gpiod_direction_output);
+
+#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
+int _gpiod_set_gpio_function_raw(struct gpio_desc *desc, unsigned int function)
+{
+	int ret;
+	struct gpio_chip *gc = desc->gdev->chip;
+
+	ret = gc->set_function(gc, gpio_chip_hwgpio(desc), function);
+
+	return 0;
+
+}
+
+int gpiod_set_gpio_function(struct gpio_desc *desc, unsigned int function)
+{
+	VALIDATE_DESC(desc);
+	return _gpiod_set_gpio_function_raw(desc, function);
+}
+EXPORT_SYMBOL_GPL(gpiod_set_gpio_function);
+
+int _gpiod_get_gpio_function_raw(struct gpio_desc *desc)
+{
+	int ret;
+	struct gpio_chip *gc = desc->gdev->chip;
+
+	ret = gc->get_function(gc, gpio_chip_hwgpio(desc));
+
+	return ret;
+}
+
+int gpiod_get_gpio_function(struct gpio_desc *desc)
+{
+	VALIDATE_DESC(desc);
+	return _gpiod_get_gpio_function_raw(desc);
+}
+EXPORT_SYMBOL_GPL(gpiod_get_gpio_function);
+#endif
 
 /**
  * gpiod_set_config - sets @config for a GPIO

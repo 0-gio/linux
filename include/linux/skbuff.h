@@ -41,6 +41,8 @@
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
 #include <linux/netfilter/nf_conntrack_common.h>
 #endif
+#include <linux/android_kabi.h>
+#include <linux/android_vendor.h>
 
 /* The interface for checksum offload between the stack and networking drivers
  * is as follows...
@@ -249,7 +251,7 @@ struct bpf_prog;
 union bpf_attr;
 struct skb_ext;
 
-#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER) || defined(CONFIG_BCM_KF_SKB_EXT)
 struct nf_bridge_info {
 	enum {
 		BRNF_PROTO_UNCHANGED,
@@ -552,6 +554,14 @@ int skb_zerocopy_iter_stream(struct sock *sk, struct sk_buff *skb,
  * the end of the header data, ie. at skb->end.
  */
 struct skb_shared_info {
+#if defined(CONFIG_BCM_KF_NBUFF)
+	/* to preserve compat with binary only modules, do not change the
+	 * position of this field relative to the start of the structure.
+	 */
+	__u8		*dirty_p;
+#endif	/* defined(CONFIG_BCM_KF_NBUFF) */
+
+	__u8		__unused;
 	__u8		flags;
 	__u8		meta_len;
 	__u8		nr_frags;
@@ -572,6 +582,8 @@ struct skb_shared_info {
 	/* Intermediate layers must ensure that destructor_arg
 	 * remains valid until skb destructor */
 	void *		destructor_arg;
+
+	ANDROID_OEM_DATA_ARRAY(1, 3);
 
 	/* must be last field, see pskb_expand_head() */
 	skb_frag_t	frags[MAX_SKB_FRAGS];
@@ -650,6 +662,9 @@ typedef unsigned int sk_buff_data_t;
 typedef unsigned char *sk_buff_data_t;
 #endif
 
+#if defined(CONFIG_BCM_KF_SKB_EXT)
+#include <linux/bcm_skbuff.h>
+#else
 /**
  *	struct sk_buff - socket buffer
  *	@next: Next buffer in list
@@ -660,6 +675,8 @@ typedef unsigned char *sk_buff_data_t;
  *	@rbnode: RB tree node, alternative to next/prev for netem/tcp
  *	@list: queue head
  *	@sk: Socket we are owned by
+ *	@ip_defrag_offset: (aka @sk) alternate use of @sk, used in
+ *		fragmentation management
  *	@dev: Device we arrived on/are leaving by
  *	@dev_scratch: (aka @dev) alternate use of @dev when @dev would be %NULL
  *	@cb: Control buffer. Free for use by every layer. Put private vars here
@@ -776,7 +793,10 @@ struct sk_buff {
 		struct list_head	list;
 	};
 
-	struct sock		*sk;
+	union {
+		struct sock		*sk;
+		int			ip_defrag_offset;
+	};
 
 	union {
 		ktime_t		tstamp;
@@ -907,7 +927,6 @@ struct sk_buff {
 	__u8			decrypted:1;
 #endif
 	__u8			slow_gro:1;
-	__u8			scm_io_uring:1;
 
 #ifdef CONFIG_NET_SCHED
 	__u16			tc_index;	/* traffic control index */
@@ -962,6 +981,27 @@ struct sk_buff {
 	__u32			headers_end[0];
 	/* public: */
 
+	/* Android KABI preservation.
+	 *
+	 * "open coded" version of ANDROID_KABI_USE() to pack more
+	 * fields/variables into the space that we have.
+	 *
+	 * scm_io_uring is from 04df9719df18 ("io_uring/af_unix: defer
+	 * registered files gc to io_uring release")
+	 */
+	/* NOTE: due to these fields ending up after headers_end, we have to
+	 * manually copy them in the __copy_skb_header() call in skbuf.c.  Be
+	 * very aware of that if you change these fields.
+	 */
+	_ANDROID_KABI_REPLACE(_ANDROID_KABI_RESERVE(1),
+			 struct {
+				__u8 scm_io_uring:1;
+				__u8 android_kabi_reserved1_padding1;
+				__u16 android_kabi_reserved1_padding2;
+				__u32 android_kabi_reserved1_padding3;
+				});
+	ANDROID_KABI_RESERVE(2);
+
 	/* These elements must be at the end, see alloc_skb() for details.  */
 	sk_buff_data_t		tail;
 	sk_buff_data_t		end;
@@ -975,6 +1015,7 @@ struct sk_buff {
 	struct skb_ext		*extensions;
 #endif
 };
+#endif
 
 #ifdef __KERNEL__
 /*
@@ -1108,15 +1149,7 @@ static inline bool skb_unref(struct sk_buff *skb)
 }
 
 void kfree_skb_reason(struct sk_buff *skb, enum skb_drop_reason reason);
-
-/**
- *	kfree_skb - free an sk_buff with 'NOT_SPECIFIED' reason
- *	@skb: buffer to free
- */
-static inline void kfree_skb(struct sk_buff *skb)
-{
-	kfree_skb_reason(skb, SKB_DROP_REASON_NOT_SPECIFIED);
-}
+void kfree_skb(struct sk_buff *skb);
 
 void skb_release_head_state(struct sk_buff *skb);
 void kfree_skb_list(struct sk_buff *segs);
@@ -1130,6 +1163,12 @@ static inline void consume_skb(struct sk_buff *skb)
 {
 	return kfree_skb(skb);
 }
+#endif
+
+#ifdef CONFIG_AVM_SKB_RECYCLER
+int skb_recycler_consume(struct sk_buff *skb);
+#else
+static inline int skb_recycler_consume(struct sk_buff *skb) { return 0; }
 #endif
 
 void __consume_stateless_skb(struct sk_buff *skb);
@@ -4464,11 +4503,42 @@ static inline void skb_ext_copy(struct sk_buff *dst, const struct sk_buff *s) {}
 static inline bool skb_has_extensions(struct sk_buff *skb) { return false; }
 #endif /* CONFIG_SKB_EXTENSIONS */
 
-static inline void nf_reset_ct(struct sk_buff *skb)
+
+#if IS_ENABLED(CONFIG_AVM_PA_GENERIC_CT)
+static inline void generic_ct_reset(struct sk_buff *skb)
+{
+	generic_ct_put(SKB_GENERIC_CT(skb));
+	SKB_GENERIC_CT(skb) = NULL;
+}
+
+static inline void __generic_ct_copy(struct sk_buff *dst,
+				     const struct sk_buff *src)
+{
+	SKB_GENERIC_CT(dst) = generic_ct_get(SKB_GENERIC_CT(src));
+	SKB_GENERIC_CT_DIR(dst) = SKB_GENERIC_CT_DIR(src);
+}
+
+static inline void generic_ct_copy(struct sk_buff *dst,
+				   const struct sk_buff *src)
+{
+	generic_ct_put(SKB_GENERIC_CT(dst));
+	__generic_ct_copy(dst, src);
+}
+#endif
+
+static inline void nf_reset_no_generic_ct(struct sk_buff *skb)
 {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	nf_conntrack_put(skb_nfct(skb));
 	skb->_nfct = 0;
+#endif
+}
+
+static inline void nf_reset_ct(struct sk_buff *skb)
+{
+	nf_reset_no_generic_ct(skb);
+#ifdef CONFIG_AVM_PA_GENERIC_CT
+	generic_ct_reset(skb);
 #endif
 }
 
@@ -4487,7 +4557,7 @@ static inline void ipvs_reset(struct sk_buff *skb)
 }
 
 /* Note: This doesn't put any conntrack info in dst. */
-static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src,
+static inline void __nf_copy_no_generic_ct(struct sk_buff *dst, const struct sk_buff *src,
 			     bool copy)
 {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
@@ -4500,13 +4570,32 @@ static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src,
 #endif
 }
 
-static inline void nf_copy(struct sk_buff *dst, const struct sk_buff *src)
+/* Note: This doesn't put any conntrack and bridge info in dst. */
+static inline void __nf_copy(struct sk_buff *dst, const struct sk_buff *src,
+			     bool copy)
+{
+	__nf_copy_no_generic_ct(dst, src, copy);
+#ifdef CONFIG_AVM_PA_GENERIC_CT
+	__generic_ct_copy(dst, src);
+#endif
+}
+
+static inline void nf_copy_no_generic_ct(struct sk_buff *dst,
+					 const struct sk_buff *src)
 {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	nf_conntrack_put(skb_nfct(dst));
 #endif
 	dst->slow_gro = src->slow_gro;
-	__nf_copy(dst, src, true);
+	__nf_copy_no_generic_ct(dst, src, true);
+}
+
+static inline void nf_copy(struct sk_buff *dst, const struct sk_buff *src)
+{
+	nf_copy_no_generic_ct(dst, src);
+#ifdef CONFIG_AVM_PA_GENERIC_CT
+	generic_ct_copy(dst, src);
+#endif
 }
 
 #ifdef CONFIG_NETWORK_SECMARK
@@ -4848,6 +4937,13 @@ static inline bool skb_pp_recycle(struct sk_buff *skb, void *data)
 		return false;
 	return page_pool_return_skb_page(virt_to_page(data));
 }
+
+struct exynos_pktproc_cb_ops {
+	bool (*is_self_mng)(struct sk_buff *skb);
+	void (*skb_free_head)(struct sk_buff *skb);
+};
+
+extern void set_exynos_pktproc_cb(struct exynos_pktproc_cb_ops *ops);
 
 #endif	/* __KERNEL__ */
 #endif	/* _LINUX_SKBUFF_H */

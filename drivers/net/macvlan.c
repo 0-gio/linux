@@ -239,6 +239,10 @@ static int macvlan_broadcast_one(struct sk_buff *skb,
 	else
 		skb->pkt_type = PACKET_MULTICAST;
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_link(IF_DEVICE, blog_ptr(skb), (void *)skb->dev, DIR_RX, skb->len + ETH_HLEN);
+#endif
+
 	return 0;
 }
 
@@ -286,8 +290,15 @@ static void macvlan_broadcast(struct sk_buff *skb,
 			err = macvlan_broadcast_one(nskb, vlan, eth,
 					mode == MACVLAN_MODE_BRIDGE) ?:
 			      netif_rx_ni(nskb);
+
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+		macvlan_broadcast_count_rx(vlan, skb->len + ETH_HLEN,
+					   err == NET_RX_SUCCESS,
+					   skb->pkt_type == PACKET_MULTICAST);
+#else
 		macvlan_count_rx(vlan, skb->len + ETH_HLEN,
 				 err == NET_RX_SUCCESS, true);
+#endif
 	}
 }
 
@@ -513,6 +524,10 @@ static rx_handler_result_t macvlan_handle_frame(struct sk_buff **pskb)
 
 	ret = NET_RX_SUCCESS;
 	handle_res = RX_HANDLER_ANOTHER;
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_link(IF_DEVICE, blog_ptr(skb), (void *)skb->dev, DIR_RX, len);
+#endif
 out:
 	macvlan_count_rx(vlan, len, ret == NET_RX_SUCCESS, false);
 	return handle_res;
@@ -564,7 +579,21 @@ static netdev_tx_t macvlan_start_xmit(struct sk_buff *skb,
 	struct macvlan_dev *vlan = netdev_priv(dev);
 	unsigned int len = skb->len;
 	int ret;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	struct vlan_ethhdr *veth = (struct vlan_ethhdr *)(skb->data);
+	bool is_bcast = false, is_mcast = false;
 
+	if (unlikely(is_multicast_ether_addr(veth->h_dest))) {
+		if (is_broadcast_ether_addr(veth->h_dest))
+			is_bcast = true;
+		else
+			is_mcast = true;
+	}
+#endif
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_link(IF_DEVICE, blog_ptr(skb), (void *)dev, DIR_TX, skb->len);
+#endif
 	if (unlikely(netpoll_tx_running(dev)))
 		return macvlan_netpoll_send_skb(vlan, skb);
 
@@ -577,6 +606,14 @@ static netdev_tx_t macvlan_start_xmit(struct sk_buff *skb,
 		u64_stats_update_begin(&pcpu_stats->syncp);
 		pcpu_stats->tx_packets++;
 		pcpu_stats->tx_bytes += len;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+		if (unlikely(is_bcast)) {
+			pcpu_stats->tx_broadcast_packets++;
+		} else if (unlikely(is_mcast)) {
+			pcpu_stats->tx_multicast_packets++;
+			pcpu_stats->tx_multicast_bytes += len;
+		}
+#endif
 		u64_stats_update_end(&pcpu_stats->syncp);
 	} else {
 		this_cpu_inc(vlan->pcpu_stats->tx_dropped);
@@ -941,6 +978,9 @@ static void macvlan_dev_get_stats64(struct net_device *dev,
 		u32 rx_errors = 0, tx_dropped = 0;
 		unsigned int start;
 		int i;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+		u64 txmulticast, txbroadcast, rxbroadcast, txmulticastbytes, rxmulticastbytes;
+#endif
 
 		for_each_possible_cpu(i) {
 			p = per_cpu_ptr(vlan->pcpu_stats, i);
@@ -951,6 +991,13 @@ static void macvlan_dev_get_stats64(struct net_device *dev,
 				rx_multicast	= p->rx_multicast;
 				tx_packets	= p->tx_packets;
 				tx_bytes	= p->tx_bytes;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+				txmulticast = p->tx_multicast_packets;
+				txbroadcast = p->tx_broadcast_packets;
+				txmulticastbytes = p->tx_multicast_bytes;
+				rxbroadcast = p->rx_broadcast_packets;
+				rxmulticastbytes = p->rx_multicast_bytes;
+#endif
 			} while (u64_stats_fetch_retry_irq(&p->syncp, start));
 
 			stats->rx_packets	+= rx_packets;
@@ -958,6 +1005,13 @@ static void macvlan_dev_get_stats64(struct net_device *dev,
 			stats->multicast	+= rx_multicast;
 			stats->tx_packets	+= tx_packets;
 			stats->tx_bytes		+= tx_bytes;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+			stats->tx_multicast_packets += txmulticast;
+			stats->tx_broadcast_packets += txbroadcast;
+			stats->tx_multicast_bytes += txmulticastbytes;
+			stats->rx_broadcast_packets += rxbroadcast;
+			stats->rx_multicast_bytes += rxmulticastbytes;
+#endif
 			/* rx_errors & tx_dropped are u32, updated
 			 * without syncp protection.
 			 */
@@ -1086,6 +1140,9 @@ static netdev_features_t macvlan_fix_features(struct net_device *dev,
 	features = netdev_increment_features(lowerdev_features, features, mask);
 	features |= ALWAYS_ON_FEATURES;
 	features &= (ALWAYS_ON_FEATURES | MACVLAN_FEATURES);
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	features |= NETIF_F_EXTSTATS;
+#endif
 
 	return features;
 }
@@ -1197,6 +1254,9 @@ static void macvlan_setup(struct net_device *dev)
 {
 	macvlan_common_setup(dev);
 	dev->priv_flags |= IFF_NO_QUEUE;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	bcm_netdev_ext_field_set(dev, blog_stats_flags, BLOG_DEV_STAT_FLAG_INCLUDE_ALL);
+#endif
 }
 
 static int macvlan_port_create(struct net_device *dev)

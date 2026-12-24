@@ -1156,6 +1156,10 @@ static int ipmr_cache_unresolved(struct mr_table *mrt, vifi_t vifi,
 			skb->dev = dev;
 			skb->skb_iif = dev->ifindex;
 		}
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+		if (skb->blog_p)
+			blog_free(skb, blog_free_reason_ipmr_unresolved);
+#endif
 		skb_queue_tail(&c->_c.mfc_un.unres.unresolved, skb);
 		err = 0;
 	}

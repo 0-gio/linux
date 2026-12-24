@@ -384,6 +384,22 @@ static int gpio_fwd_set_config(struct gpio_chip *chip, unsigned int offset,
 	return gpiod_set_config(fwd->descs[offset], config);
 }
 
+#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
+static int gpio_fwd_get_function(struct gpio_chip *chip, unsigned int offset)
+{
+	struct gpiochip_fwd *fwd = gpiochip_get_data(chip);
+
+	return gpiod_get_gpio_function(fwd->descs[offset]);
+}
+
+static int gpio_fwd_set_function(struct gpio_chip *chip, unsigned int offset, unsigned int function)
+{
+	struct gpiochip_fwd *fwd = gpiochip_get_data(chip);
+
+	return gpiod_set_gpio_function(fwd->descs[offset], function);
+}
+#endif
+
 /**
  * gpiochip_fwd_create() - Create a new GPIO forwarder
  * @dev: Parent device pointer
@@ -444,6 +460,10 @@ static struct gpiochip_fwd *gpiochip_fwd_create(struct device *dev,
 	chip->set_multiple = gpio_fwd_set_multiple_locked;
 	chip->base = -1;
 	chip->ngpio = ngpios;
+#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
+	chip->get_function = gpio_fwd_get_function;
+	chip->set_function = gpio_fwd_set_function;
+#endif
 	fwd->descs = descs;
 
 	if (chip->can_sleep)
@@ -498,6 +518,9 @@ static const struct of_device_id gpio_aggregator_dt_ids[] = {
 	 * Add GPIO-operated devices controlled from userspace below,
 	 * or use "driver_override" in sysfs
 	 */
+#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
+	{.compatible = "avm,gpio-aggregator"},
+#endif
 	{}
 };
 MODULE_DEVICE_TABLE(of, gpio_aggregator_dt_ids);

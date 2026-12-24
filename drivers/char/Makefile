@@ -39,6 +39,12 @@ obj-y				+= agp/
 obj-$(CONFIG_PCMCIA)		+= pcmcia/
 
 obj-$(CONFIG_HANGCHECK_TIMER)	+= hangcheck-timer.o
+
+obj-$(CONFIG_AVM_POWER)     += avm_power/
+obj-$(CONFIG_AVM_SAMMEL)	+= avm_new/
+obj-$(CONFIG_AVM_NET_TRACE) += avm_net_trace/
+obj-$(CONFIG_TFFS)		+= tffs/
+
 obj-$(CONFIG_TCG_TPM)		+= tpm/
 
 obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
@@ -46,3 +52,5 @@ obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
 obj-$(CONFIG_XILLYBUS_CLASS)	+= xillybus/
 obj-$(CONFIG_POWERNV_OP_PANEL)	+= powernv-op-panel.o
 obj-$(CONFIG_ADI)		+= adi.o
+obj-$(CONFIG_BRCM_MOCA)		+= bmoca.o
+obj-$(CONFIG_BRCM_BCM6802)	+= bcm6802.o

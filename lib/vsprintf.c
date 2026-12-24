@@ -51,11 +51,18 @@
 #include <asm/byteorder.h>	/* cpu_to_le16 */
 #include <asm/unaligned.h>
 
+#include <avm/enh/module_mem.h>
+
 #include <linux/string_helpers.h>
+
+#if defined(CONFIG_AVM_ENHANCED)
+#include <avm/rte/bthelper.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED)  ---*/
+
 #include "kstrtox.h"
 
 /* Disable pointer hashing if requested */
-bool no_hash_pointers __ro_after_init;
+bool no_hash_pointers __ro_after_init = IS_ENABLED(CONFIG_AVM_ENHANCED);
 EXPORT_SYMBOL_GPL(no_hash_pointers);
 
 static noinline unsigned long long simple_strntoull(const char *startp, size_t max_chars, char **endp, unsigned int base)
@@ -1019,12 +1026,23 @@ char *symbol_string(char *buf, char *end, void *ptr,
 	else if (*fmt == 'S' && (fmt[1] == 'b' || (fmt[1] == 'R' && fmt[2] == 'b')))
 		sprint_symbol_build_id(sym, value);
 	else if (*fmt != 's')
+#if defined(CONFIG_AVM_ENHANCED)
+		print_memory_classifier(sym, sizeof(sym), value, 1);
+#else
 		sprint_symbol(sym, value);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	else
-		sprint_symbol_no_offset(sym, value);
+		kallsyms_lookup(value, NULL, NULL, NULL, sym);
 
 	return string_nocheck(buf, end, sym, spec);
 #else
+#if defined(CONFIG_AVM_BOOTMEM)
+    if(!IS_ERR(module_alloc_find_module_name)) {
+        char sym[KSYM_SYMBOL_LEN];
+        module_alloc_find_module_name(sym, sym + sizeof(sym), value);
+        return string(buf, end, sym, spec);
+    }
+#endif/*--- #if defined(CONFIG_AVM_BOOTMEM)  ---*/
 	return special_hex_number(buf, end, value, sizeof(void *));
 #endif
 }

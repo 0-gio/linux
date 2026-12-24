@@ -3,6 +3,17 @@
  * Copyright (C) 2015-2019 Jason A. Donenfeld <Jason@zx2c4.com>. All Rights Reserved.
  */
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+//#define DEBUG
+#define pr_dbg(fmt, ...)                                   \
+	pr_debug("cpu%d:%pSR->%s:%d " fmt, smp_processor_id(), \
+		__builtin_return_address(0), __func__, __LINE__,   \
+		## __VA_ARGS__)
+#define pr_buf(pre, buf, len)                              \
+		print_hex_dump_debug(pre, DUMP_PREFIX_OFFSET,      \
+				16, 1, buf, len, true)
+#endif
+
 #include "queueing.h"
 #include "socket.h"
 #include "timers.h"
@@ -24,6 +35,8 @@
 #include <net/rtnetlink.h>
 #include <net/ip_tunnels.h>
 #include <net/addrconf.h>
+
+#include <avm/pa/avm_pa.h>
 
 static LIST_HEAD(device_list);
 
@@ -153,6 +166,8 @@ static netdev_tx_t wg_xmit(struct sk_buff *skb, struct net_device *dev)
 		goto err_peer;
 	}
 
+	avm_pa_add_local_session(&wg->pa_pid, skb, NULL);
+
 	mtu = skb_valid_dst(skb) ? dst_mtu(skb_dst(skb)) : dev->mtu;
 
 	__skb_queue_head_init(&packets);
@@ -193,7 +208,7 @@ static netdev_tx_t wg_xmit(struct sk_buff *skb, struct net_device *dev)
 	 */
 	while (skb_queue_len(&peer->staged_packet_queue) > MAX_STAGED_PACKETS) {
 		dev_kfree_skb(__skb_dequeue(&peer->staged_packet_queue));
-		DEV_STATS_INC(dev, tx_dropped);
+		++dev->stats.tx_dropped;
 	}
 	skb_queue_splice_tail(&packets, &peer->staged_packet_queue);
 	spin_unlock_bh(&peer->staged_packet_queue.lock);
@@ -211,9 +226,107 @@ err_icmp:
 	else if (skb->protocol == htons(ETH_P_IPV6))
 		icmpv6_ndo_send(skb, ICMPV6_DEST_UNREACH, ICMPV6_ADDR_UNREACH, 0);
 err:
-	DEV_STATS_INC(dev, tx_errors);
+	++dev->stats.tx_errors;
 	kfree_skb(skb);
 	return ret;
+}
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+void wg_blog_emit(struct sk_buff *skb, int dir)
+{
+	struct blog_t *blog_p = blog_ptr(skb);
+	BlogFcArgs_t fcArgs = {};
+	struct wg_peer *peer;
+	struct net_device *skb_dev;
+	BlogAction_t action;
+	static const char *action_names[] = {
+		"0-done", "1-norm", "2-blog", "3-drop"
+	};
+
+	pr_dbg("skb %p dev %s len %d blog %p dir %d\n",
+			skb, skb->dev ? skb->dev->name : "null", skb->len, blog_p, dir);
+	if (!blog_p)
+		return;
+
+	blog_p->encrypt = (dir == WG_BLOG_DIR_US);
+	blog_p->use_xmit_args = 1;
+	skb_dev = skb->dev;
+	peer = wg_peer_get(PACKET_PEER(skb));
+	skb->dev = peer->device->dev;
+	action = blog_emit_args(skb, skb->dev, TYPE_IP, 0, BLOG_WGPHY, &fcArgs);
+	wg_peer_put(peer);
+	pr_dbg("skb %p dev %s blog emit action %s dir %d\n",
+			skb, skb->dev->name, action_names[action], dir);
+	WARN_ON_ONCE(action == PKT_DONE);
+	skb->dev = skb_dev;
+}
+
+int wg_blog_dev_xmit_args(pNBuff_t pnbuf, struct net_device *dev,
+		BlogFcArgs_t *args)
+{
+	int ret = -EOPNOTSUPP;
+	struct sk_buff *skb;
+	unsigned char *pdata;
+	int nbuflen;
+
+	if (unlikely(IS_SKBUFF_PTR(pnbuf))) {
+		skb = (struct sk_buff *)PNBUFF_2_PBUF(pnbuf);
+		pdata = skb->data;
+		nbuflen = skb->len;
+		skb_shinfo(skb)->dirty_p = NULL; // make sure dirty_p is NULL
+	} else {
+		FkBuff_t *fkb = (FkBuff_t *)PNBUFF_2_PBUF(pnbuf);
+
+		fkb = fkb_unshare(fkb);
+		pdata = fkb->data;
+		nbuflen = fkb->len;
+		pr_dbg("fkb %p\n", fkb);
+		skb = nbuff_xlate(pnbuf);
+	}
+
+	pr_dbg("skb %p len %d dev %s proto %0#6x encrypt %d blog %p\n",
+			skb, nbuflen, dev->name, ntohs(skb->protocol),
+			args->encrypt, blog_ptr(skb));
+
+	switch (*pdata) {
+	case 0x45:
+		skb->protocol = htons(ETH_P_IP);
+		skb_set_transport_header(skb, sizeof(struct iphdr));
+		break;
+	case 0x60:
+		skb->protocol = htons(ETH_P_IPV6);
+		skb_set_transport_header(skb, sizeof(struct ipv6hdr));
+		break;
+	default:
+		pr_dbg("packet type %0#6x is not supported\n", *pdata);
+		goto discard;
+	}
+	skb_reset_network_header(skb);
+	if (!skb->dev)
+		skb->dev = dev;
+
+	if (args->encrypt)
+		return wg_xmit(skb, dev);
+
+	wg_packet_receive(netdev_priv(dev), skb);
+	return 0;
+
+discard:
+	if (pnbuf)
+		nbuff_free(pnbuf);
+	return ret;
+}
+
+#endif
+
+static void wg_pa_xmit(void *arg, struct sk_buff *skb)
+{
+	struct wg_device *wg = arg;
+	int ret;
+
+	ret = wg_xmit(skb, wg->dev);
+	if (unlikely(ret < 0))
+		net_err_ratelimited("%s: failed to send packet: %d\n", __func__, ret);
 }
 
 static const struct net_device_ops netdev_ops = {
@@ -226,6 +339,8 @@ static const struct net_device_ops netdev_ops = {
 static void wg_destruct(struct net_device *dev)
 {
 	struct wg_device *wg = netdev_priv(dev);
+
+	avm_pa_dev_unregister_sync(&wg->pa_pid);
 
 	rtnl_lock();
 	list_del(&wg->device_list);
@@ -295,6 +410,7 @@ static int wg_newlink(struct net *src_net, struct net_device *dev,
 		      struct netlink_ext_ack *extack)
 {
 	struct wg_device *wg = netdev_priv(dev);
+	struct avm_pa_pid_cfg pa_cfg = {};
 	int ret = -ENOMEM;
 
 	rcu_assign_pointer(wg->creating_net, src_net);
@@ -358,11 +474,23 @@ static int wg_newlink(struct net *src_net, struct net_device *dev,
 
 	list_add(&wg->device_list, &device_list);
 
+	strlcpy(pa_cfg.name, dev->name, sizeof(pa_cfg.name));
+	pa_cfg.default_mtu = 0xffff;
+	pa_cfg.framing = avm_pa_framing_ip;
+	pa_cfg.tx_func = wg_pa_xmit;
+	pa_cfg.tx_arg = wg;
+	if (avm_pa_dev_pid_register(&wg->pa_pid, &pa_cfg) < 0)
+		pr_err("failed to register avm_pa pid\n");
+
 	/* We wait until the end to assign priv_destructor, so that
 	 * register_netdevice doesn't call it for us if it fails.
 	 */
 	dev->priv_destructor = wg_destruct;
 
+#if defined(CONFIG_BCM_KF_NETDEV_EXT) && defined(CONFIG_BCM_KF_BLOG) && \
+	defined(CONFIG_BLOG)
+	bcm_netdev_ext_field_set(dev, dev_xmit_args, wg_blog_dev_xmit_args);
+#endif
 	pr_debug("%s: Interface created\n", dev->name);
 	return ret;
 

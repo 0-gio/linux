@@ -46,3 +46,6 @@ obj-$(CONFIG_HW_RANDOM_NPCM) += npcm-rng.o
 obj-$(CONFIG_HW_RANDOM_CCTRNG) += cctrng.o
 obj-$(CONFIG_HW_RANDOM_XIPHERA) += xiphera-trng.o
 obj-$(CONFIG_HW_RANDOM_ARM_SMCCC_TRNG) += arm_smccc_trng.o
+ifdef BCM_KF # defined(CONFIG_BCM_KF_HW_RANDOM_BCMBCA_TRNG)
+obj-$(CONFIG_HW_RANDOM_BCMBCA_TRNG) += bcmbca-trng.o
+endif # BCM_KF # defined(CONFIG_BCM_KF_HW_RANDOM_BCMBCA_TRNG)

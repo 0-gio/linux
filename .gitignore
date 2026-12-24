@@ -45,6 +45,7 @@
 *.symversions
 *.tab.[ch]
 *.tar
+*.usyms
 *.xz
 *.zst
 Module.symvers
@@ -160,3 +161,14 @@ x509.genkey
 
 # Documentation toolchain
 sphinx_*/
+
+# AVM sub repositories
+/brcm_sdk/
+/drivers/char/avm_net_trace/
+/drivers/char/avm_new/
+/drivers/char/avm_power/
+/drivers/char/tffs/
+/drivers/isdn/capi_oslib/
+/fs/antfs/
+/kernel/rte/
+/net/avm_pa/

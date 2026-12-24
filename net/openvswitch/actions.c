@@ -230,14 +230,24 @@ static int pop_vlan(struct sk_buff *skb, struct sw_flow_key *key)
 static int push_vlan(struct sk_buff *skb, struct sw_flow_key *key,
 		     const struct ovs_action_push_vlan *vlan)
 {
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	int err;
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	if (skb_vlan_tag_present(skb)) {
 		invalidate_flow_key(key);
 	} else {
 		key->eth.vlan.tci = vlan->vlan_tci;
 		key->eth.vlan.tpid = vlan->vlan_tpid;
 	}
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	err = skb_vlan_push(skb, vlan->vlan_tpid,
+			    ntohs(vlan->vlan_tci) & ~VLAN_CFI_MASK);
+	skb_reset_mac_len(skb);
+	return err;
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 	return skb_vlan_push(skb, vlan->vlan_tpid,
 			     ntohs(vlan->vlan_tci) & ~VLAN_CFI_MASK);
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 }
 
 /* 'src' is already properly masked. */
@@ -917,6 +927,15 @@ static void do_output(struct datapath *dp, struct sk_buff *skb, int out_port,
 		u16 mru = OVS_CB(skb)->mru;
 		u32 cutlen = OVS_CB(skb)->cutlen;
 
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+		if (skb->blog_p && BLOG_RX_MCAST(skb->blog_p)) {
+			if (!netif_is_ovs_master(vport->dev)) {
+				/* Leaf device. Increment client count */
+				blog_alloc_shared_info_if_null(skb);
+				blog_inc_client_count(skb);
+			}
+		}
+#endif
 		if (unlikely(cutlen > 0)) {
 			if (skb->len - cutlen > ovs_mac_header_len(key))
 				pskb_trim(skb, skb->len - cutlen);

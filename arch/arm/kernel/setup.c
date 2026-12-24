@@ -63,6 +63,8 @@
 
 #include "atags.h"
 
+#include <avm/enh/fw_info.h>
+#include <avm/enh/module_mem.h>
 
 #if defined(CONFIG_FPE_NWFPE) || defined(CONFIG_FPE_FASTFPE)
 char fpe_type[8];
@@ -1163,6 +1165,9 @@ void __init setup_arch(char **cmdline_p)
 
 	unflatten_device_tree();
 
+	avm_fw_info_init();
+	avm_module_mem_init();
+
 	arm_dt_init_cpu_maps();
 	psci_dt_init();
 #ifdef CONFIG_SMP
@@ -1248,6 +1253,9 @@ static const char *hwcap_str[] = {
 	"vfpd32",
 	"lpae",
 	"evtstrm",
+	"fphp",
+	"asimdhp",
+	"asimddp",
 	NULL
 };
 

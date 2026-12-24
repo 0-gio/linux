@@ -602,6 +602,15 @@ config STACKPROTECTOR_STRONG
 	  about 20% of all kernel functions, which increases the kernel code
 	  size by about 2%.
 
+config CC_STACKPROTECTOR_BUG_ON_FAIL
+	bool "Detection of stack-corruption will trigger BUG()"
+	default n
+	depends on HAVE_STACKPROTECTOR
+	help
+	  Detection of stack-corruption will trigger BUG().
+	  Depend on implementation of BUG() further info (backtrace,
+	  registerdump,stacktrace) possible.
+
 config ARCH_SUPPORTS_SHADOW_CALL_STACK
 	bool
 	help
@@ -1306,6 +1315,17 @@ config ARCH_HAS_ELFCORE_COMPAT
 
 config ARCH_HAS_PARANOID_L1D_FLUSH
 	bool
+
+config ARCH_HAVE_TRACE_MMIO_ACCESS
+	bool
+
+config ARCH_HAS_NONLEAF_PMD_YOUNG
+	bool
+	help
+	  Architectures that select this option are capable of setting the
+	  accessed bit in non-leaf PMD entries when using them as part of linear
+	  address translations. Page table walkers that clear the accessed bit
+	  may use this capability to reduce their search space.
 
 source "kernel/gcov/Kconfig"
 

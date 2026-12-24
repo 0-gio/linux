@@ -348,6 +348,22 @@ static netdev_tx_t veth_xmit(struct sk_buff *skb, struct net_device *dev)
 
 	skb_tx_timestamp(skb);
 	if (likely(veth_forward_skb(rcv, skb, rq, use_napi) == NET_RX_SUCCESS)) {
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#if defined(CONFIG_BCM_KF_NETDEV_EXT)
+		if (!is_netdev_bcm_hook_skip(dev))
+#endif
+		{
+			blog_link(IF_DEVICE, blog_ptr(skb),
+				  (void *)dev, DIR_TX, skb->len + ETH_HLEN);
+		}
+#if defined(CONFIG_BCM_KF_NETDEV_EXT)
+		else if (!is_netdev_bcm_hook_skip(rcv))
+#endif
+		{
+			blog_link(IF_DEVICE, blog_ptr(skb),
+				  (void *)rcv, DIR_RX, skb->len + ETH_HLEN);
+		}
+#endif
 		if (!use_napi)
 			dev_lstats_add(dev, length);
 	} else {
@@ -1388,6 +1404,9 @@ static netdev_features_t veth_fix_features(struct net_device *dev,
 		if (peer_priv->_xdp_prog)
 			features &= ~NETIF_F_GSO_SOFTWARE;
 	}
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	features |= NETIF_F_EXTSTATS;
+#endif
 
 	return features;
 }
@@ -1569,6 +1588,10 @@ static void veth_setup(struct net_device *dev)
 	dev->hw_features = VETH_FEATURES;
 	dev->hw_enc_features = VETH_FEATURES;
 	dev->mpls_features = NETIF_F_HW_CSUM | NETIF_F_GSO_SOFTWARE;
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	bcm_netdev_ext_field_set(dev, blog_stats_flags, BLOG_DEV_STAT_FLAG_INCLUDE_ALL);
+#endif
 }
 
 /*

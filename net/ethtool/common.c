@@ -74,6 +74,9 @@ const char netdev_features_strings[NETDEV_FEATURE_COUNT][ETH_GSTRING_LEN] = {
 	[NETIF_F_HW_HSR_TAG_RM_BIT] =	 "hsr-tag-rm-offload",
 	[NETIF_F_HW_HSR_FWD_BIT] =	 "hsr-fwd-offload",
 	[NETIF_F_HW_HSR_DUP_BIT] =	 "hsr-dup-offload",
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	[NETIF_F_EXTSTATS_BIT] =         "extended-stats",
+#endif
 };
 
 const char

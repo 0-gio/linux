@@ -202,6 +202,9 @@ enum ovs_packet_attr {
 	OVS_PACKET_ATTR_MRU,	    /* Maximum received IP fragment size. */
 	OVS_PACKET_ATTR_LEN,	    /* Packet size before truncation. */
 	OVS_PACKET_ATTR_HASH,	    /* Packet hash. */
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS_MCAST)
+	OVS_PACKET_ATTR_BCM_PKTMETADATA,
+#endif
 	__OVS_PACKET_ATTR_MAX
 };
 

@@ -1209,6 +1209,19 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 				goto skipped_data_phase;
 			}
 		}
+
+		/* == 20171214 == AVM/VGJ detect read error faster, skip 30s timeout == */
+		if (result == USB_STOR_XFER_SHORT &&
+				srb->sc_data_direction == DMA_FROM_DEVICE &&
+				(transfer_length > 512) &&
+				((transfer_length % 512) == 0)) {
+			printk(KERN_ERR "%s(): Storage READ Error len=%u , res=%u \n", __func__, transfer_length , scsi_get_resid(srb));
+			/* == 20180604 == AVM/VGJ Reset only if CSW was already received == */
+			if (((scsi_get_resid(srb) + US_BULK_CS_WRAP_LEN) % 512) == 0) {
+				printk(KERN_ERR "%s(): triggering reset\n", __func__);
+				return USB_STOR_TRANSPORT_ERROR;
+			}
+		}
 	}
 
 	/*

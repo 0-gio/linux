@@ -132,6 +132,14 @@ struct vlan_pcpu_stats {
 	struct u64_stats_sync	syncp;
 	u32			rx_errors;
 	u32			tx_dropped;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+ // https://cwmp-data-models.broadband-forum.org/tr-181-2-11-0.html
+	u64			tx_multicast_packets;
+	u64			tx_broadcast_packets;
+	u64			rx_broadcast_packets;
+	u64			tx_multicast_bytes;
+	u64			rx_multicast_bytes;
+#endif
 };
 
 #if defined(CONFIG_VLAN_8021Q) || defined(CONFIG_VLAN_8021Q_MODULE)

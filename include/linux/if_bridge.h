@@ -59,6 +59,10 @@ struct br_ip_list {
 #define BR_MRP_LOST_IN_CONT	BIT(19)
 #define BR_TX_FWD_OFFLOAD	BIT(20)
 
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+#define BR_TO_BE_DELETED	BIT(30)
+#endif
+
 #define BR_DEFAULT_AGEING_TIME	(300 * HZ)
 
 struct net_bridge;

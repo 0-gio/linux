@@ -46,6 +46,9 @@
 #include "openvswitch_trace.h"
 #include "vport-internal_dev.h"
 #include "vport-netdev.h"
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+#include "ovs_bcm_blog.h"
+#endif
 
 unsigned int ovs_net_id __read_mostly;
 
@@ -266,6 +269,10 @@ void ovs_dp_process_packet(struct sk_buff *skb, struct sw_flow_key *key)
 		goto out;
 	}
 
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+	ovs_bcm_blog_match(skb, flow);
+#endif
+
 	ovs_flow_stats_update(flow, key->tp.flags, skb);
 	sf_acts = rcu_dereference(flow->sf_acts);
 	error = ovs_execute_actions(dp, skb, sf_acts, key);
@@ -284,10 +291,17 @@ out:
 	u64_stats_update_end(&stats->syncp);
 }
 
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS_MCAST)
+int ovs_dp_upcall(struct datapath *dp, struct sk_buff *skb,
+		  const struct sw_flow_key *key,
+		  struct dp_upcall_info *upcall_info,
+		  uint32_t cutlen)
+#else
 int ovs_dp_upcall(struct datapath *dp, struct sk_buff *skb,
 		  const struct sw_flow_key *key,
 		  const struct dp_upcall_info *upcall_info,
 		  uint32_t cutlen)
+#endif
 {
 	struct dp_stats_percpu *stats;
 	int err;
@@ -299,6 +313,14 @@ int ovs_dp_upcall(struct datapath *dp, struct sk_buff *skb,
 		err = -ENOTCONN;
 		goto err;
 	}
+
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS_MCAST)
+	upcall_info->bcm_pktmetadata.to_acceldev_ifi = -1;
+	if (skbuff_bcm_ext_indev_get(skb)) {
+		upcall_info->bcm_pktmetadata.to_acceldev_ifi =
+			skbuff_bcm_ext_indev_get(skb)->ifindex;
+	}
+#endif
 
 	if (!skb_is_gso(skb))
 		err = queue_userspace_packet(dp, skb, key, upcall_info, cutlen);
@@ -390,6 +412,12 @@ static size_t upcall_msg_size(const struct dp_upcall_info *upcall_info,
 	/* OVS_PACKET_ATTR_MRU */
 	if (upcall_info->mru)
 		size += nla_total_size(sizeof(upcall_info->mru));
+
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS_MCAST)
+	/* OVS_PACKET_ATTR_BCM_PKTMETADATA */
+	if (upcall_info->bcm_pktmetadata.to_acceldev_ifi != -1)
+		size += nla_total_size(sizeof(upcall_info->bcm_pktmetadata));
+#endif
 
 	return size;
 }
@@ -534,6 +562,20 @@ static int queue_userspace_packet(struct datapath *dp, struct sk_buff *skb,
 		err = -ENOBUFS;
 		goto out;
 	}
+
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS_MCAST)
+	/* Add OVS_PACKET_ATTR_BCM_PKTMETADATA if to_acceldev_ifidx is set */
+	if (upcall_info->bcm_pktmetadata.to_acceldev_ifi != -1) {
+		if (nla_put(user_skb,
+			    OVS_PACKET_ATTR_BCM_PKTMETADATA,
+			    sizeof(upcall_info->bcm_pktmetadata),
+			    &upcall_info->bcm_pktmetadata)) {
+			err = -ENOBUFS;
+			goto out;
+		}
+		pad_packet(dp, user_skb);
+	}
+#endif
 
 	/* Only reserve room for attribute header, packet data is added
 	 * in skb_zerocopy() */
@@ -952,6 +994,10 @@ static int ovs_flow_cmd_new(struct sk_buff *skb, struct genl_info *info)
 	u32 ufid_flags = ovs_nla_get_ufid_flags(a[OVS_FLOW_ATTR_UFID_FLAGS]);
 	int error;
 	bool log = !a[OVS_FLOW_ATTR_PROBE];
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+	bool blog_match = false;
+	struct vport *input_vport;
+#endif
 
 	/* Must have key and actions. */
 	error = -EINVAL;
@@ -981,8 +1027,13 @@ static int ovs_flow_cmd_new(struct sk_buff *skb, struct genl_info *info)
 	}
 
 	ovs_match_init(&match, key, false, &mask);
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+	error = ovs_nla_get_match(net, &match, a[OVS_FLOW_ATTR_KEY],
+				  a[OVS_FLOW_ATTR_MASK], log, &blog_match);
+#else
 	error = ovs_nla_get_match(net, &match, a[OVS_FLOW_ATTR_KEY],
 				  a[OVS_FLOW_ATTR_MASK], log);
+#endif
 	if (error)
 		goto err_kfree_key;
 
@@ -1022,6 +1073,15 @@ static int ovs_flow_cmd_new(struct sk_buff *skb, struct genl_info *info)
 	if (!flow)
 		flow = ovs_flow_tbl_lookup(&dp->table, key);
 	if (likely(!flow)) {
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+		new_flow->sf_ext.output_count =
+			ovs_bcm_blog_output_ports(acts->actions, acts->actions_len);
+		new_flow->sf_ext.blog_match = blog_match;
+
+		input_vport = ovs_vport_ovsl_rcu(dp, key->phy.in_port);
+		if (input_vport && netif_is_gretap(input_vport->dev))
+			new_flow->sf_ext.is_gretap = true;
+#endif
 		rcu_assign_pointer(new_flow->sf_acts, acts);
 
 		/* Put flow in bucket. */
@@ -1069,6 +1129,12 @@ static int ovs_flow_cmd_new(struct sk_buff *skb, struct genl_info *info)
 				goto err_unlock_ovs;
 			}
 		}
+
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+		flow->sf_ext.output_count =
+			ovs_bcm_blog_output_ports(acts->actions, acts->actions_len);
+#endif
+
 		/* Update actions. */
 		old_acts = ovsl_dereference(flow->sf_acts);
 		rcu_assign_pointer(flow->sf_acts, acts);
@@ -1090,6 +1156,14 @@ static int ovs_flow_cmd_new(struct sk_buff *skb, struct genl_info *info)
 
 	if (reply)
 		ovs_notify(&dp_flow_genl_family, reply, info);
+
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+	/**
+	 * Evict and relearn if an accelerated flow already exists
+	 * since actions have been modified
+	 */
+	ovs_bcm_blog_notify(flow);
+#endif
 
 	kfree(key);
 	return 0;
@@ -1143,6 +1217,15 @@ struct sw_flow_actions *get_flow_actions(struct net *net,
  * we should not to return match object with dangling reference
  * to mask.
  * */
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+static noinline_for_stack int
+ovs_nla_init_match_and_action(struct net *net,
+			      struct sw_flow_match *match,
+			      struct sw_flow_key *key,
+			      struct nlattr **a,
+			      struct sw_flow_actions **acts,
+			      bool log, bool *blog_match)
+#else
 static noinline_for_stack int
 ovs_nla_init_match_and_action(struct net *net,
 			      struct sw_flow_match *match,
@@ -1150,14 +1233,20 @@ ovs_nla_init_match_and_action(struct net *net,
 			      struct nlattr **a,
 			      struct sw_flow_actions **acts,
 			      bool log)
+#endif
 {
 	struct sw_flow_mask mask;
 	int error = 0;
 
 	if (a[OVS_FLOW_ATTR_KEY]) {
 		ovs_match_init(match, key, true, &mask);
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+		error = ovs_nla_get_match(net, match, a[OVS_FLOW_ATTR_KEY],
+					  a[OVS_FLOW_ATTR_MASK], log, blog_match);
+#else
 		error = ovs_nla_get_match(net, match, a[OVS_FLOW_ATTR_KEY],
 					  a[OVS_FLOW_ATTR_MASK], log);
+#endif
 		if (error)
 			goto error;
 	}
@@ -1200,6 +1289,9 @@ static int ovs_flow_cmd_set(struct sk_buff *skb, struct genl_info *info)
 	int error = 0;
 	bool log = !a[OVS_FLOW_ATTR_PROBE];
 	bool ufid_present;
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+	bool blog_match = false;
+#endif
 
 	ufid_present = ovs_nla_get_ufid(&sfid, a[OVS_FLOW_ATTR_UFID], log);
 	if (!a[OVS_FLOW_ATTR_KEY] && !ufid_present) {
@@ -1208,8 +1300,13 @@ static int ovs_flow_cmd_set(struct sk_buff *skb, struct genl_info *info)
 		return -EINVAL;
 	}
 
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+	error = ovs_nla_init_match_and_action(net, &match, &key, a,
+					      &acts, log, &blog_match);
+#else
 	error = ovs_nla_init_match_and_action(net, &match, &key, a,
 					      &acts, log);
+#endif
 	if (error)
 		goto error;
 
@@ -1241,6 +1338,11 @@ static int ovs_flow_cmd_set(struct sk_buff *skb, struct genl_info *info)
 
 	/* Update actions, if present. */
 	if (likely(acts)) {
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+		flow->sf_ext.output_count =
+			ovs_bcm_blog_output_ports(acts->actions, acts->actions_len);
+		flow->sf_ext.blog_match = blog_match;
+#endif
 		old_acts = ovsl_dereference(flow->sf_acts);
 		rcu_assign_pointer(flow->sf_acts, acts);
 
@@ -1275,6 +1377,20 @@ static int ovs_flow_cmd_set(struct sk_buff *skb, struct genl_info *info)
 	if (old_acts)
 		ovs_nla_free_flow_actions_rcu(old_acts);
 
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS) && \
+	defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	/* Unicast: Evict the accelerated flow(s).
+	 * Multicast: Evict the accelerated flow(s) only if all the egress ports
+	 *   have been removed from the mulitcast group. Probably there is nothing
+	 *   to remove.
+	 */
+	if (skb->blog_p) {
+		if (!skb->blog_p->rx.multicast ||
+		    (skb->blog_p->rx.multicast && flow->sf_ext.output_count == 0))
+			ovs_bcm_blog_notify(flow);
+	}
+#endif
+
 	return 0;
 
 err_unlock_ovs:
@@ -1305,8 +1421,13 @@ static int ovs_flow_cmd_get(struct sk_buff *skb, struct genl_info *info)
 	ufid_present = ovs_nla_get_ufid(&ufid, a[OVS_FLOW_ATTR_UFID], log);
 	if (a[OVS_FLOW_ATTR_KEY]) {
 		ovs_match_init(&match, &key, true, NULL);
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+		err = ovs_nla_get_match(net, &match, a[OVS_FLOW_ATTR_KEY], NULL,
+					log, NULL);
+#else
 		err = ovs_nla_get_match(net, &match, a[OVS_FLOW_ATTR_KEY], NULL,
 					log);
+#endif
 	} else if (!ufid_present) {
 		OVS_NLERR(log,
 			  "Flow get message rejected, Key attribute missing.");
@@ -1364,8 +1485,13 @@ static int ovs_flow_cmd_del(struct sk_buff *skb, struct genl_info *info)
 	ufid_present = ovs_nla_get_ufid(&ufid, a[OVS_FLOW_ATTR_UFID], log);
 	if (a[OVS_FLOW_ATTR_KEY]) {
 		ovs_match_init(&match, &key, true, NULL);
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+		err = ovs_nla_get_match(net, &match, a[OVS_FLOW_ATTR_KEY],
+					NULL, log, NULL);
+#else
 		err = ovs_nla_get_match(net, &match, a[OVS_FLOW_ATTR_KEY],
 					NULL, log);
+#endif
 		if (unlikely(err))
 			return err;
 	}
@@ -2661,6 +2787,10 @@ static int __init dp_init(void)
 
 	pr_info("Open vSwitch switching datapath\n");
 
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+	ovs_bcm_blog_init();
+#endif
+
 	err = action_fifos_init();
 	if (err)
 		goto error;
@@ -2710,11 +2840,17 @@ error_unreg_rtnl_link:
 error_action_fifos_exit:
 	action_fifos_exit();
 error:
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+	ovs_bcm_blog_exit();
+#endif
 	return err;
 }
 
 static void dp_cleanup(void)
 {
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+	ovs_bcm_blog_exit();
+#endif
 	dp_unregister_genl(ARRAY_SIZE(dp_genl_families));
 	ovs_netdev_exit();
 	unregister_netdevice_notifier(&ovs_dp_device_notifier);

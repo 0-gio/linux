@@ -26,6 +26,9 @@
 #include <linux/panic_notifier.h>
 #include <linux/sched.h>
 #include <linux/sysrq.h>
+#ifdef CONFIG_BCM_KF_TINY_KCORE_SUPPORT
+#include <linux/tiny_kcore.h>
+#endif
 #include <linux/init.h>
 #include <linux/nmi.h>
 #include <linux/console.h>
@@ -34,6 +37,13 @@
 #include <linux/debugfs.h>
 #include <linux/sysfs.h>
 #include <asm/sections.h>
+
+#if defined(CONFIG_AVM_FASTIRQ)
+#include <avm/rte/avm_gic.h>
+#include <avm/rte/avm_gic_fiq.h>
+#endif /* CONFIG_AVM FASTIRQ */
+#include <avm/rte/avm_crash_handling.h>
+#include <avm/enh/reboot_status.h>
 
 #define PANIC_TIMER_STEP 100
 #define PANIC_BLINK_SPD 18
@@ -250,6 +260,32 @@ void panic(const char *fmt, ...)
 	int state = 0;
 	int old_cpu, this_cpu;
 	bool _crash_kexec_post_notifiers = crash_kexec_post_notifiers;
+#if defined(CONFIG_AVM_FASTIRQ)
+	struct pt_regs *pregs = NULL;
+#endif
+
+	avm_set_reset_status(RS_PANIC);
+
+#if defined(CONFIG_AVM_FASTIRQ)
+	if (avm_is_rte_crash_handling_enabled()) {
+		va_start(args, fmt);
+		vsnprintf(buf, sizeof(buf), fmt, args);
+		va_end(args);
+		switch (avm_rte_panic(buf)) {
+		case AVM_RTE_DIE_CALL_DIE:
+			pregs = collect_pregs();
+			die(buf, pregs, 0);
+			break;
+		case AVM_RTE_DIE_TRIGGER_WD:
+			__set_ICDISPR(get_wdt_int(), 1, 0);
+			while (1)
+				;
+			break;
+		case AVM_RTE_DIE_CONTINUE:
+			break;
+		}
+	}
+#endif /* CONFIG_AVM_FASTIRQ */
 
 	if (panic_on_warn) {
 		/*
@@ -288,9 +324,15 @@ void panic(const char *fmt, ...)
 	this_cpu = raw_smp_processor_id();
 	old_cpu  = atomic_cmpxchg(&panic_cpu, PANIC_CPU_INVALID, this_cpu);
 
+#ifdef CONFIG_BCM_KF_TINY_KCORE_SUPPORT
+	if (old_cpu != PANIC_CPU_INVALID && old_cpu != this_cpu) {
+		tkcore_save_cpu_state(NULL, this_cpu);
+		panic_smp_self_stop();
+	}
+#else
 	if (old_cpu != PANIC_CPU_INVALID && old_cpu != this_cpu)
 		panic_smp_self_stop();
-
+#endif
 	console_verbose();
 	bust_spinlocks(1);
 	va_start(args, fmt);
@@ -758,6 +800,9 @@ device_initcall(register_warn_debugfs);
 __visible noinstr void __stack_chk_fail(void)
 {
 	instrumentation_begin();
+#ifdef CONFIG_CC_STACKPROTECTOR_BUG_ON_FAIL
+	BUG();
+#endif
 	panic("stack-protector: Kernel stack is corrupted in: %pB",
 		__builtin_return_address(0));
 	instrumentation_end();

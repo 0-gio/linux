@@ -58,7 +58,6 @@ static int vlan_dev_hard_header(struct sk_buff *skb, struct net_device *dev,
 		vlan_tci = vlan->vlan_id;
 		vlan_tci |= vlan_dev_get_egress_qos_mask(dev, skb->priority);
 		vhdr->h_vlan_TCI = htons(vlan_tci);
-
 		/*
 		 *  Set the protocol type. For a packet of type ETH_P_802_3/2 we
 		 *  put the length in here instead.
@@ -102,6 +101,16 @@ static netdev_tx_t vlan_dev_hard_start_xmit(struct sk_buff *skb,
 	struct vlan_ethhdr *veth = (struct vlan_ethhdr *)(skb->data);
 	unsigned int len;
 	int ret;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	bool is_bcast = false, is_mcast = false;
+
+	if (unlikely(is_multicast_ether_addr(veth->h_dest))) {
+		if (is_broadcast_ether_addr(veth->h_dest))
+			is_bcast = true;
+		else
+			is_mcast = true;
+	}
+#endif
 
 	/* Handle non-VLAN frames if they are sent to us, for example by DHCP.
 	 *
@@ -118,6 +127,10 @@ static netdev_tx_t vlan_dev_hard_start_xmit(struct sk_buff *skb,
 
 	skb->dev = vlan->real_dev;
 	len = skb->len;
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_link(IF_DEVICE, blog_ptr(skb), (void *)dev, DIR_TX, skb->len);
+#endif
 	if (unlikely(netpoll_tx_running(dev)))
 		return vlan_netpoll_send_skb(vlan, skb);
 
@@ -130,6 +143,14 @@ static netdev_tx_t vlan_dev_hard_start_xmit(struct sk_buff *skb,
 		u64_stats_update_begin(&stats->syncp);
 		stats->tx_packets++;
 		stats->tx_bytes += len;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+		if (unlikely(is_bcast)) {
+			stats->tx_broadcast_packets++;
+		} else if (unlikely(is_mcast)) {
+			stats->tx_multicast_packets++;
+			stats->tx_multicast_bytes += len;
+		}
+#endif
 		u64_stats_update_end(&stats->syncp);
 	} else {
 		this_cpu_inc(vlan->vlan_pcpu_stats->tx_dropped);
@@ -665,6 +686,9 @@ static netdev_features_t vlan_dev_fix_features(struct net_device *dev,
 	features = netdev_intersect_features(features, lower_features);
 	features |= old_features & (NETIF_F_SOFT_FEATURES | NETIF_F_GSO_SOFTWARE);
 	features |= NETIF_F_LLTX;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	features |= NETIF_F_EXTSTATS;
+#endif
 
 	return features;
 }
@@ -714,6 +738,9 @@ static void vlan_dev_get_stats64(struct net_device *dev,
 
 	for_each_possible_cpu(i) {
 		u64 rxpackets, rxbytes, rxmulticast, txpackets, txbytes;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+		u64 txmulticast, txbroadcast, rxbroadcast, txmulticastbytes, rxmulticastbytes;
+#endif
 		unsigned int start;
 
 		p = per_cpu_ptr(vlan_dev_priv(dev)->vlan_pcpu_stats, i);
@@ -724,6 +751,13 @@ static void vlan_dev_get_stats64(struct net_device *dev,
 			rxmulticast	= p->rx_multicast;
 			txpackets	= p->tx_packets;
 			txbytes		= p->tx_bytes;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+			txmulticast = p->tx_multicast_packets;
+			txbroadcast = p->tx_broadcast_packets;
+			txmulticastbytes = p->tx_multicast_bytes;
+			rxbroadcast = p->rx_broadcast_packets;
+			rxmulticastbytes = p->rx_multicast_bytes;
+#endif
 		} while (u64_stats_fetch_retry_irq(&p->syncp, start));
 
 		stats->rx_packets	+= rxpackets;
@@ -731,6 +765,13 @@ static void vlan_dev_get_stats64(struct net_device *dev,
 		stats->multicast	+= rxmulticast;
 		stats->tx_packets	+= txpackets;
 		stats->tx_bytes		+= txbytes;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+		stats->tx_multicast_packets += txmulticast;
+		stats->tx_broadcast_packets += txbroadcast;
+		stats->tx_multicast_bytes += txmulticastbytes;
+		stats->rx_broadcast_packets += rxbroadcast;
+		stats->rx_multicast_bytes += rxmulticastbytes;
+#endif
 		/* rx_errors & tx_dropped are u32 */
 		rx_errors	+= p->rx_errors;
 		tx_dropped	+= p->tx_dropped;

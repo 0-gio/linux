@@ -49,6 +49,9 @@ struct lb_stats_info {
 	struct lb_stats stats;
 	struct lb_stats last_stats;
 	struct team_option_inst_info *opt_inst_info;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	struct lb_stats base_stats;
+#endif
 };
 
 struct lb_port_mapping {
@@ -228,6 +231,12 @@ static bool lb_transmit(struct team *team, struct sk_buff *skb)
 	unsigned int tx_bytes = skb->len;
 
 	hash = lb_get_skb_hash(lb_priv, skb);
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	if (skb->blog_p)
+		blog_set_lag_hash(blog_ptr(skb), hash);
+#endif
+
 	select_tx_port_func = rcu_dereference_bh(lb_priv->select_tx_port_func);
 	port = select_tx_port_func(team, lb_priv, skb, hash);
 	if (unlikely(!port))
@@ -395,6 +404,11 @@ static int lb_tx_hash_to_port_mapping_set(struct team *team,
 		    team_port_enabled(port)) {
 			rcu_assign_pointer(LB_HTPM_PORT_BY_HASH(lb_priv, hash),
 					   port);
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+			/* Update flow-cache that egress device was changed */
+			blog_update_lag_hash_port((void *)port->dev, hash);
+			netdev_dbg(port->dev, "LAG hash %d updated egress device\n", hash);
+#endif
 			return 0;
 		}
 	}
@@ -426,6 +440,12 @@ static int lb_port_stats_init(struct team *team,
 {
 	struct team_port *port = info->port;
 	struct lb_port_priv *lb_port_priv = get_lb_port_priv(port);
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	struct rtnl_link_stats64 temp;
+
+	dev_get_stats(port->dev, &temp);
+	lb_port_priv->stats_info.base_stats.tx_bytes = temp.tx_bytes;
+#endif
 
 	lb_port_priv->stats_info.opt_inst_info = info;
 	return 0;
@@ -484,6 +504,11 @@ static void lb_stats_refresh(struct work_struct *work)
 	bool changed = false;
 	int i;
 	int j;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	u64 fc_tx_bytes = 0;
+	struct rtnl_link_stats64 *port_dev_stats;
+	struct rtnl_link_stats64 temp;
+#endif
 
 	lb_priv_ex = container_of(work, struct lb_priv_ex,
 				  stats.refresh_dw.work);
@@ -505,6 +530,11 @@ static void lb_stats_refresh(struct work_struct *work)
 			__lb_one_cpu_stats_add(&s_info->stats, stats,
 					       &pcpu_stats->syncp);
 		}
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+		blog_get_dev_lag_hash_stats(team->dev, &fc_tx_bytes, j);
+		s_info->stats.tx_bytes += fc_tx_bytes;
+#endif
+
 		changed |= __lb_stats_info_refresh_check(s_info, team);
 	}
 
@@ -519,6 +549,12 @@ static void lb_stats_refresh(struct work_struct *work)
 			__lb_one_cpu_stats_add(&s_info->stats, stats,
 					       &pcpu_stats->syncp);
 		}
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+		port_dev_stats = dev_get_stats(port->dev, &temp);
+		s_info->stats.tx_bytes =
+			port_dev_stats->tx_bytes - s_info->base_stats.tx_bytes;
+#endif
 		changed |= __lb_stats_info_refresh_check(s_info, team);
 	}
 

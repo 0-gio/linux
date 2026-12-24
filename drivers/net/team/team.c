@@ -753,6 +753,9 @@ static rx_handler_result_t team_handle_frame(struct sk_buff **pskb)
 		u64_stats_update_end(&pcpu_stats->syncp);
 
 		skb->dev = team->dev;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+		blog_link(IF_DEVICE, blog_ptr(skb), (void *)skb->dev, DIR_RX, skb->len);
+#endif /* defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG) */
 	} else if (res == RX_HANDLER_EXACT) {
 		this_cpu_inc(team->pcpu_stats->rx_nohandler);
 	} else {
@@ -1722,6 +1725,13 @@ static netdev_tx_t team_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct team *team = netdev_priv(dev);
 	bool tx_success;
 	unsigned int len = skb->len;
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	if (team->mode->lag_tx_type != NETDEV_LAG_TX_TYPE_HASH)
+		blog_skip(skb, blog_skip_reason_bond);
+	else
+		blog_link(IF_DEVICE, blog_ptr(skb), (void *)dev, DIR_TX, skb->len);
+#endif
 
 	tx_success = team_queue_override_transmit(team, skb);
 	if (!tx_success)

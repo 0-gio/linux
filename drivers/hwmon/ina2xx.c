@@ -99,7 +99,11 @@ static struct regmap_config ina2xx_regmap_config = {
 	.val_bits = 16,
 };
 
+#ifdef CONFIG_BCM_KF_INA236
+enum ina2xx_ids { ina219, ina226, ina236 };
+#else
 enum ina2xx_ids { ina219, ina226 };
+#endif
 
 struct ina2xx_config {
 	u16 config_default;
@@ -142,6 +146,17 @@ static const struct ina2xx_config ina2xx_config[] = {
 		.bus_voltage_lsb = 1250,
 		.power_lsb_factor = 25,
 	},
+#ifdef CONFIG_BCM_KF_INA236
+	[ina236] = {
+		.config_default = INA226_CONFIG_DEFAULT,
+		.calibration_value = 2048,
+		.registers = INA226_REGISTERS,
+		.shunt_div = 400,
+		.bus_voltage_shift = 0,
+		.bus_voltage_lsb = 1600,
+		.power_lsb_factor = 32,
+	},
+#endif
 };
 
 /*
@@ -663,7 +678,11 @@ static int ina2xx_probe(struct i2c_client *client)
 	}
 
 	data->groups[group++] = &ina2xx_group;
+#ifdef CONFIG_BCM_KF_INA236
+	if (chip == ina226 || chip == ina236)
+#else
 	if (chip == ina226)
+#endif
 		data->groups[group++] = &ina226_group;
 
 	hwmon_dev = devm_hwmon_device_register_with_groups(dev, client->name,
@@ -683,6 +702,9 @@ static const struct i2c_device_id ina2xx_id[] = {
 	{ "ina226", ina226 },
 	{ "ina230", ina226 },
 	{ "ina231", ina226 },
+#ifdef CONFIG_BCM_KF_INA236
+	{ "ina236", ina236 },
+#endif
 	{ }
 };
 MODULE_DEVICE_TABLE(i2c, ina2xx_id);
@@ -708,6 +730,12 @@ static const struct of_device_id __maybe_unused ina2xx_of_match[] = {
 		.compatible = "ti,ina231",
 		.data = (void *)ina226
 	},
+#ifdef CONFIG_BCM_KF_INA236
+	{
+		.compatible = "ti,ina236",
+		.data = (void *)ina236
+	},
+#endif
 	{ },
 };
 MODULE_DEVICE_TABLE(of, ina2xx_of_match);

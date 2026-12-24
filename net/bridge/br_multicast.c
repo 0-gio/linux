@@ -32,6 +32,8 @@
 #include <net/addrconf.h>
 #endif
 
+#include <avm/pa/avm_pa.h>
+
 #include "br_private.h"
 #include "br_private_mcast_eht.h"
 
@@ -701,6 +703,12 @@ void br_multicast_del_pg(struct net_bridge_mdb_entry *mp,
 
 	if (!mp->ports && !mp->host_joined && netif_running(br->dev))
 		mod_timer(&mp->timer, jiffies);
+
+	/* Must re-learn multicast sessions because of removed port
+	 * group, otherwise avm_pa continues to forward to that port.
+	 */
+	if (pg->key.addr.proto == htons(ETH_P_IP))
+		avm_pa_flush_multicast_sessions_for_group(pg->key.addr.dst.ip4);
 }
 
 static void br_multicast_find_del_pg(struct net_bridge *br,
@@ -1389,6 +1397,12 @@ __br_multicast_add_group(struct net_bridge_mcast *brmctx,
 	rcu_assign_pointer(*pp, p);
 	if (blocked)
 		p->flags |= MDB_PG_FLAGS_BLOCKED;
+	/* Must re-learn multicast sessions because of newly added port group,
+	 * otherwise avm_pa continues to forward only to existing egress ports
+	 * and not this one.
+	 */
+	if (group->proto == htons(ETH_P_IP))
+		avm_pa_flush_multicast_sessions_for_group(group->dst.ip4);
 	br_mdb_notify(brmctx->br->dev, mp, p, RTM_NEWMDB);
 
 found:
@@ -4186,6 +4200,8 @@ void br_multicast_dev_del(struct net_bridge *br)
 	struct net_bridge_mdb_entry *mp;
 	HLIST_HEAD(deleted_head);
 	struct hlist_node *tmp;
+
+	avm_pa_flush_multicast_sessions();
 
 	spin_lock_bh(&br->multicast_lock);
 	hlist_for_each_entry_safe(mp, tmp, &br->mdb_list, mdb_node)

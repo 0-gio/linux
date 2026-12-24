@@ -22,6 +22,9 @@
 #include <net/ip_tunnels.h>
 #include <net/dst_metadata.h>
 #include <net/nsh.h>
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+#include <linux/blog_ovs.h>
+#endif
 
 struct sk_buff;
 
@@ -217,6 +220,9 @@ struct sw_flow {
 	struct sw_flow_id id;
 	struct cpumask cpu_used_mask;
 	struct sw_flow_mask *mask;
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+	struct sw_flow_ext sf_ext;
+#endif
 	struct sw_flow_actions __rcu *sf_acts;
 	struct sw_flow_stats __rcu *stats[]; /* One for each CPU.  First one
 					   * is allocated at flow creation time,

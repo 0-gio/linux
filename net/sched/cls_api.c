@@ -3586,6 +3586,14 @@ int tc_setup_flow_action(struct flow_action *flow_action,
 			entry->id = FLOW_ACTION_DROP;
 		} else if (is_tcf_gact_trap(act)) {
 			entry->id = FLOW_ACTION_TRAP;
+#if defined(CONFIG_BCM_KF_TC)
+		} else if (is_tcf_gact_rtrap(act)) {
+			entry->id = FLOW_ACTION_TRAP;
+			entry->rtrap.reason = tcf_gact_rtrap_reason(act);
+		} else if (is_tcf_gact_iq_prio(act)) {
+			entry->id = FLOW_ACTION_IQ_PRIO;
+			entry->iq_prio.priority = tcf_gact_iq_prio_priority(act);
+#endif
 		} else if (is_tcf_gact_goto_chain(act)) {
 			entry->id = FLOW_ACTION_GOTO;
 			entry->chain_index = tcf_gact_goto_chain_index(act);
@@ -3666,6 +3674,10 @@ int tc_setup_flow_action(struct flow_action *flow_action,
 			entry->police.burst = tcf_police_burst(act);
 			entry->police.rate_bytes_ps =
 				tcf_police_rate_bytes_ps(act);
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+			entry->police.peakrate_bytes_ps = tcf_police_peakrate_bytes_ps(act);
+			entry->police.overhead = tcf_police_rate_overhead(act);
+#endif
 			entry->police.burst_pkt = tcf_police_burst_pkt(act);
 			entry->police.rate_pkt_ps =
 				tcf_police_rate_pkt_ps(act);

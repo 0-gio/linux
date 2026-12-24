@@ -12,7 +12,11 @@ include $(srctree)/scripts/Kbuild.include
 
 # The filename Kbuild has precedence over Makefile
 kbuild-dir := $(if $(filter /%,$(src)),$(src),$(srctree)/$(src))
+ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
+-include $(if $(wildcard $(kbuild-dir)/Kbuild), $(kbuild-dir)/Kbuild, $(kbuild-dir)/Makefile)
+else # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 include $(if $(wildcard $(kbuild-dir)/Kbuild), $(kbuild-dir)/Kbuild, $(kbuild-dir)/Makefile)
+endif # BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 
 # Figure out what we need to build from the various variables
 # ==========================================================================

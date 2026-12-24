@@ -711,4 +711,9 @@ static inline int mtd_is_bitflip_or_eccerr(int err) {
 
 unsigned mtd_mmap_capabilities(struct mtd_info *mtd);
 
+
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+#define MTD_NAND_NOP1		0x10000000	/* SLC NAND that only supports single page write (NOP=1) */
+#endif
+
 #endif /* __MTD_MTD_H__ */

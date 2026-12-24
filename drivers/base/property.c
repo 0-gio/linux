@@ -18,19 +18,12 @@
 #include <linux/etherdevice.h>
 #include <linux/phy.h>
 
-struct fwnode_handle *__dev_fwnode(struct device *dev)
+struct fwnode_handle *dev_fwnode(struct device *dev)
 {
 	return IS_ENABLED(CONFIG_OF) && dev->of_node ?
 		of_fwnode_handle(dev->of_node) : dev->fwnode;
 }
-EXPORT_SYMBOL_GPL(__dev_fwnode);
-
-const struct fwnode_handle *__dev_fwnode_const(const struct device *dev)
-{
-	return IS_ENABLED(CONFIG_OF) && dev->of_node ?
-		of_fwnode_handle(dev->of_node) : dev->fwnode;
-}
-EXPORT_SYMBOL_GPL(__dev_fwnode_const);
+EXPORT_SYMBOL_GPL(dev_fwnode);
 
 /**
  * device_property_present - check if a property of a device is present
@@ -1067,35 +1060,6 @@ void __iomem *fwnode_iomap(struct fwnode_handle *fwnode, int index)
 EXPORT_SYMBOL(fwnode_iomap);
 
 /**
- * fwnode_irq_get_byname - Get IRQ from a fwnode using its name
- * @fwnode:	Pointer to the firmware node
- * @name:	IRQ name
- *
- * Description:
- * Find a match to the string @name in the 'interrupt-names' string array
- * in _DSD for ACPI, or of_node for Device Tree. Then get the Linux IRQ
- * number of the IRQ resource corresponding to the index of the matched
- * string.
- *
- * Return:
- * Linux IRQ number on success, or negative errno otherwise.
- */
-int fwnode_irq_get_byname(const struct fwnode_handle *fwnode, const char *name)
-{
-	int index;
-
-	if (!name)
-		return -EINVAL;
-
-	index = fwnode_property_match_string(fwnode, "interrupt-names",  name);
-	if (index < 0)
-		return index;
-
-	return fwnode_irq_get(fwnode, index);
-}
-EXPORT_SYMBOL(fwnode_irq_get_byname);
-
-/**
  * fwnode_graph_get_next_endpoint - Get next endpoint firmware node
  * @fwnode: Pointer to the parent firmware node
  * @prev: Previous endpoint node or %NULL to get the first
@@ -1333,7 +1297,7 @@ int fwnode_graph_parse_endpoint(const struct fwnode_handle *fwnode,
 }
 EXPORT_SYMBOL(fwnode_graph_parse_endpoint);
 
-const void *device_get_match_data(const struct device *dev)
+const void *device_get_match_data(struct device *dev)
 {
 	return fwnode_call_ptr_op(dev_fwnode(dev), device_get_match_data, dev);
 }

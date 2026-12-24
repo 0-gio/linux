@@ -16,17 +16,36 @@
 #include <linux/if_vlan.h>
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#include <linux/blog.h>
+#endif
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+#include "net/bcm_bridge.h"
+#endif
 
+#include <avm/pa/avm_pa.h>
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+int should_deliver(const struct net_bridge_port *p,
+		   const struct sk_buff *skb)
+#else
 /* Don't forward packets to originating port or forwarding disabled */
 static inline int should_deliver(const struct net_bridge_port *p,
 				 const struct sk_buff *skb)
+#endif
 {
 	struct net_bridge_vlan_group *vg;
 
 	vg = nbp_vlan_group_rcu(p);
 	return ((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+		br_allowed_egress(vg, skb) && bcm_br_hook_should_deliver(skb, p) &&
+		/* The RUNNER cannot flood to a WAN port so we allow flood to it */
+		(nbp_switchdev_allowed_egress(p, skb) || is_netdev_wan(p->dev)) &&
+#else
 		p->state == BR_STATE_FORWARDING && br_allowed_egress(vg, skb) &&
 		nbp_switchdev_allowed_egress(p, skb) &&
+#endif
 		!br_skb_isolated(p, skb);
 }
 
@@ -124,7 +143,7 @@ static int deliver_clone(const struct net_bridge_port *prev,
 
 	skb = skb_clone(skb, GFP_ATOMIC);
 	if (!skb) {
-		DEV_STATS_INC(dev, tx_dropped);
+		dev->stats.tx_dropped++;
 		return -ENOMEM;
 	}
 
@@ -202,6 +221,17 @@ void br_flood(struct net_bridge *br, struct sk_buff *skb,
 	struct net_bridge_port *prev = NULL;
 	struct net_bridge_port *p;
 
+	if (!local_orig && !br_flood_rl(br, skb, skb->dev))
+		goto out;
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	if (local_orig && pkt_type == BR_PKT_UNICAST)
+		blog_skip(skb, blog_skip_reason_br_flood);
+
+	bcm_br_hook_br_flood(skb, br);
+#endif
+	avm_pa_do_not_accelerate(skb);
+
 	list_for_each_entry_rcu(p, &br->port_list, list) {
 		/* Do not flood unicast traffic to ports that turn it off, nor
 		 * other traffic if flood off, except for traffic we originate
@@ -222,11 +252,24 @@ void br_flood(struct net_bridge *br, struct sk_buff *skb,
 		}
 
 		/* Do not flood to ports that enable proxy ARP */
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+		/* These cases are not handled for unknown ucast */
+		if (p->flags & BR_PROXYARP) {
+			blog_skip(skb, blog_skip_reason_br_flood);
+			continue;
+		}
+		if ((p->flags & (BR_PROXYARP_WIFI | BR_NEIGH_SUPPRESS)) &&
+		    BR_INPUT_SKB_CB(skb)->proxyarp_replied) {
+			blog_skip(skb, blog_skip_reason_br_flood);
+			continue;
+		}
+#else
 		if (p->flags & BR_PROXYARP)
 			continue;
 		if ((p->flags & (BR_PROXYARP_WIFI | BR_NEIGH_SUPPRESS)) &&
 		    BR_INPUT_SKB_CB(skb)->proxyarp_replied)
 			continue;
+#endif
 
 		prev = maybe_deliver(prev, p, skb, local_orig);
 		if (IS_ERR(prev))
@@ -266,7 +309,7 @@ static void maybe_deliver_addr(struct net_bridge_port *p, struct sk_buff *skb,
 	nskb = pskb_copy(skb, GFP_ATOMIC);
 	__skb_pull(skb, ETH_HLEN);
 	if (!nskb) {
-		DEV_STATS_INC(dev, tx_dropped);
+		dev->stats.tx_dropped++;
 		return;
 	}
 

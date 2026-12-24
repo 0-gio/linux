@@ -43,8 +43,6 @@ static asmlinkage void (*sdei_firmware_call)(unsigned long function_id,
 /* entry point from firmware to arch asm code */
 static unsigned long sdei_entry_point;
 
-static int sdei_hp_state;
-
 struct sdei_event {
 	/* These three are protected by the sdei_list_lock */
 	struct list_head	list;
@@ -85,6 +83,11 @@ struct sdei_crosscall_args {
 		arg.first_error = 0;		\
 		atomic_set(&arg.errors, 0);	\
 	} while (0)
+
+#ifdef CONFIG_BCM_KF_ARM64_BCM963XX
+/* Enable debugging of SMC calls */
+#define ARM_SDEI_SMC_DEBUG			0
+#endif /* CONFIG_BCM_KF_ARM64_BCM963XX */
 
 static inline int sdei_do_local_call(smp_call_func_t fn,
 				     struct sdei_event *event)
@@ -303,6 +306,8 @@ int sdei_mask_local_cpu(void)
 {
 	int err;
 
+	WARN_ON_ONCE(preemptible());
+
 	err = invoke_sdei_fn(SDEI_1_0_FN_SDEI_PE_MASK, 0, 0, 0, 0, 0, NULL);
 	if (err && err != -EIO) {
 		pr_warn_once("failed to mask CPU[%u]: %d\n",
@@ -315,13 +320,14 @@ int sdei_mask_local_cpu(void)
 
 static void _ipi_mask_cpu(void *ignored)
 {
-	WARN_ON_ONCE(preemptible());
 	sdei_mask_local_cpu();
 }
 
 int sdei_unmask_local_cpu(void)
 {
 	int err;
+
+	WARN_ON_ONCE(preemptible());
 
 	err = invoke_sdei_fn(SDEI_1_0_FN_SDEI_PE_UNMASK, 0, 0, 0, 0, 0, NULL);
 	if (err && err != -EIO) {
@@ -335,15 +341,12 @@ int sdei_unmask_local_cpu(void)
 
 static void _ipi_unmask_cpu(void *ignored)
 {
-	WARN_ON_ONCE(preemptible());
 	sdei_unmask_local_cpu();
 }
 
 static void _ipi_private_reset(void *ignored)
 {
 	int err;
-
-	WARN_ON_ONCE(preemptible());
 
 	err = invoke_sdei_fn(SDEI_1_0_FN_SDEI_PRIVATE_RESET, 0, 0, 0, 0, 0,
 			     NULL);
@@ -390,6 +393,8 @@ static void _local_event_enable(void *data)
 {
 	int err;
 	struct sdei_crosscall_args *arg = data;
+
+	WARN_ON_ONCE(preemptible());
 
 	err = sdei_api_event_enable(arg->event->event_num);
 
@@ -479,6 +484,8 @@ static void _local_event_unregister(void *data)
 	int err;
 	struct sdei_crosscall_args *arg = data;
 
+	WARN_ON_ONCE(preemptible());
+
 	err = sdei_api_event_unregister(arg->event->event_num);
 
 	sdei_cross_call_return(arg, err);
@@ -559,6 +566,8 @@ static void _local_event_register(void *data)
 	struct sdei_registered_event *reg;
 	struct sdei_crosscall_args *arg = data;
 
+	WARN_ON(preemptible());
+
 	reg = per_cpu_ptr(arg->event->private_registered, smp_processor_id());
 	err = sdei_api_event_register(arg->event->event_num, sdei_entry_point,
 				      reg, 0, 0);
@@ -579,7 +588,6 @@ int sdei_event_register(u32 event_num, sdei_event_callback *cb, void *arg)
 		err = -EBUSY;
 		goto unlock;
 	}
-
 	event = sdei_event_create(event_num, cb, arg);
 	if (IS_ERR(event)) {
 		err = PTR_ERR(event);
@@ -614,6 +622,55 @@ unlock:
 	mutex_unlock(&sdei_events_lock);
 	return err;
 }
+
+#ifdef CONFIG_BCM_KF_ARM64_BCM963XX
+/* Below function will return an "event id" against the interrupt that we want to bind with SDEI.
+ * Client must call "sdei_event_register()" to register that event along with the callback
+ * function. The IRQ passed is the hw IRQ number corresponding to the specific GIC interrupt line
+ * When the IRQ is active, the event is generated and  SDEI will call the callback function
+ *  example:
+ *  int event_callback(u32 event, struct pt_regs *regs, void *arg)
+ *  {
+ *       ... handle your event ....
+ *       return 0;
+ *  }
+ *  ev_id = sdei_bind_interrupt(48);
+ *  sdei_event_register(ev_id, event_callback, NULL);
+ *  sdei_event_enable(ev_id);
+ *  When interrupt 48 fires, SDEI will call registered event_callback() function;
+ */
+static int sdei_bind_interrupt(unsigned long intr_id)
+{
+	struct arm_smccc_res res;
+
+	sdei_firmware_call(SDEI_1_0_FN_SDEI_INTERRUPT_BIND, intr_id, 0, 0, 0, 0, &res);
+	return res.a0;
+}
+
+int sdei_register_irq(unsigned long irq, sdei_event_callback *cb, void *cb_arg)
+{
+	int err = 0;
+	u32 event_num;
+
+	if (!sdei_firmware_call)
+		return -EAGAIN;
+
+	event_num = sdei_bind_interrupt(irq);
+
+	err = (event_num < 0) ? event_num : 0;
+
+	if (!err)
+		err = sdei_event_register(event_num, cb, cb_arg);
+
+	if (!err)
+		err = sdei_event_enable(event_num);
+	else
+		pr_err("%d event registration & enabling failed!! ret:%d\n", event_num, err);
+
+	return err;
+}
+EXPORT_SYMBOL(sdei_register_irq);
+#endif /* CONFIG_BCM_KF_ARM64_BCM963XX */
 
 static int sdei_reregister_shared(void)
 {
@@ -713,8 +770,6 @@ static int sdei_pm_notifier(struct notifier_block *nb, unsigned long action,
 {
 	int rv;
 
-	WARN_ON_ONCE(preemptible());
-
 	switch (action) {
 	case CPU_PM_ENTER:
 		rv = sdei_mask_local_cpu();
@@ -763,7 +818,7 @@ static int sdei_device_freeze(struct device *dev)
 	int err;
 
 	/* unregister private events */
-	cpuhp_remove_state(sdei_hp_state);
+	cpuhp_remove_state(CPUHP_AP_ARM_SDEI_STARTING);
 
 	err = sdei_unregister_shared();
 	if (err)
@@ -784,15 +839,12 @@ static int sdei_device_thaw(struct device *dev)
 		return err;
 	}
 
-	err = cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "SDEI",
+	err = cpuhp_setup_state(CPUHP_AP_ARM_SDEI_STARTING, "SDEI",
 				&sdei_cpuhp_up, &sdei_cpuhp_down);
-	if (err < 0) {
+	if (err)
 		pr_warn("Failed to re-register CPU hotplug notifier...\n");
-		return err;
-	}
 
-	sdei_hp_state = err;
-	return 0;
+	return err;
 }
 
 static int sdei_device_restore(struct device *dev)
@@ -824,7 +876,7 @@ static int sdei_reboot_notifier(struct notifier_block *nb, unsigned long action,
 	 * We are going to reset the interface, after this there is no point
 	 * doing work when we take CPUs offline.
 	 */
-	cpuhp_remove_state(sdei_hp_state);
+	cpuhp_remove_state(CPUHP_AP_ARM_SDEI_STARTING);
 
 	sdei_platform_reset();
 
@@ -840,7 +892,20 @@ static void sdei_smccc_smc(unsigned long function_id,
 			   unsigned long arg2, unsigned long arg3,
 			   unsigned long arg4, struct arm_smccc_res *res)
 {
+#ifdef CONFIG_BCM_KF_ARM64_BCM963XX
+#if ARM_SDEI_SMC_DEBUG
+	pr_info(":%s: SMC call id:0x%lx arg0:0x%lx arg1:0x%lx\n", __func__, function_id,
+		arg0, arg1);
+	pr_info(":%s: SMC call arg2:0x%lx arg3:0x%lx\n arg4:0x%lx", __func__, arg2, arg3,
+		arg4);
+#endif
+#endif
 	arm_smccc_smc(function_id, arg0, arg1, arg2, arg3, arg4, 0, 0, res);
+#ifdef CONFIG_BCM_KF_ARM64_BCM963XX
+#if ARM_SDEI_SMC_DEBUG
+	pr_info(":%s: SMC returned 0x%lx\n", __func__, res->a0);
+#endif
+#endif
 }
 NOKPROBE_SYMBOL(sdei_smccc_smc);
 
@@ -951,6 +1016,9 @@ static int sdei_get_conduit(struct platform_device *pdev)
 		}
 	}
 
+#ifdef CONFIG_BCM_KF_ARM64_BCM963XX
+	pr_warn("Failed to retrieve sdei conduit...\n");
+#endif /* CONFIG_BCM_KF_ARM64_BCM963XX */
 	return SMCCC_CONDUIT_NONE;
 }
 
@@ -959,6 +1027,12 @@ static int sdei_probe(struct platform_device *pdev)
 	int err;
 	u64 ver = 0;
 	int conduit;
+
+#ifdef CONFIG_BCM_KF_ARM64_BCM963XX
+	/* Check if we have already been probed */
+	if (sdei_firmware_call)
+		return 0;
+#endif /* CONFIG_BCM_KF_ARM64_BCM963XX */
 
 	conduit = sdei_get_conduit(pdev);
 	if (!sdei_firmware_call)
@@ -987,6 +1061,9 @@ static int sdei_probe(struct platform_device *pdev)
 
 	sdei_entry_point = sdei_arch_get_entry_point(conduit);
 	if (!sdei_entry_point) {
+#ifdef CONFIG_BCM_KF_ARM64_BCM963XX
+		pr_warn("Failed to retrieve sdei entry point...\n");
+#endif /* CONFIG_BCM_KF_ARM64_BCM963XX */
 		/* Not supported due to hardware or boot configuration */
 		sdei_mark_interface_broken();
 		return 0;
@@ -1004,14 +1081,12 @@ static int sdei_probe(struct platform_device *pdev)
 		goto remove_cpupm;
 	}
 
-	err = cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "SDEI",
+	err = cpuhp_setup_state(CPUHP_AP_ARM_SDEI_STARTING, "SDEI",
 				&sdei_cpuhp_up, &sdei_cpuhp_down);
-	if (err < 0) {
+	if (err) {
 		pr_warn("Failed to register CPU hotplug notifier...\n");
 		goto remove_reboot;
 	}
-
-	sdei_hp_state = err;
 
 	return 0;
 
@@ -1062,6 +1137,35 @@ static bool __init sdei_present_acpi(void)
 	return true;
 }
 
+#ifdef CONFIG_BCM_KF_ARM64_BCM963XX
+int __init sdei_init(void)
+{
+	struct platform_device *pdev;
+	int ret;
+
+	/* Check if we have already been initialized */
+	if (sdei_firmware_call)
+		return 0;
+
+	ret = platform_driver_register(&sdei_driver);
+	if (ret)
+		return -1;
+
+	if (IS_ENABLED(CONFIG_ACPI) && !sdei_present_acpi())
+		return -1;
+
+	pdev = platform_device_register_simple(sdei_driver.driver.name,
+					       0, NULL, 0);
+	if (IS_ERR(pdev)) {
+		ret = PTR_ERR(pdev);
+		platform_driver_unregister(&sdei_driver);
+		pr_info("Failed to register ACPI:SDEI platform device %d\n",
+			ret);
+		return -1;
+	}
+	return 0;
+}
+#else
 void __init sdei_init(void)
 {
 	struct platform_device *pdev;
@@ -1080,6 +1184,7 @@ void __init sdei_init(void)
 			ret);
 	}
 }
+#endif /* CONFIG_BCM_KF_ARM64_BCM963XX */
 
 int sdei_event_handler(struct pt_regs *regs,
 		       struct sdei_registered_event *arg)
@@ -1114,3 +1219,4 @@ void sdei_handler_abort(void)
 	        __this_cpu_write(sdei_active_normal_event, NULL);
 	}
 }
+

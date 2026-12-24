@@ -39,6 +39,9 @@
 #include <net/erspan.h>
 
 #include "flow_netlink.h"
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+#include "ovs_bcm_blog.h"
+#endif
 
 struct ovs_len_tbl {
 	int len;
@@ -1773,10 +1776,17 @@ static void mask_set_nlattr(struct nlattr *attr, u8 val)
  * probing for feature compatibility this should be passed in as false to
  * suppress unnecessary error logging.
  */
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+int ovs_nla_get_match(struct net *net, struct sw_flow_match *match,
+		      const struct nlattr *nla_key,
+		      const struct nlattr *nla_mask,
+		      bool log, bool *blog_match)
+#else
 int ovs_nla_get_match(struct net *net, struct sw_flow_match *match,
 		      const struct nlattr *nla_key,
 		      const struct nlattr *nla_mask,
 		      bool log)
+#endif
 {
 	const struct nlattr *a[OVS_KEY_ATTR_MAX + 1];
 	struct nlattr *newmask = NULL;
@@ -1846,6 +1856,11 @@ int ovs_nla_get_match(struct net *net, struct sw_flow_match *match,
 
 	if (!match_validate(match, key_attrs, mask_attrs, log))
 		err = -EINVAL;
+
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+	if (blog_match)
+		*blog_match = ovs_bcm_blog_match_validate(match, key_attrs, mask_attrs);
+#endif
 
 free_newmask:
 	kfree(newmask);

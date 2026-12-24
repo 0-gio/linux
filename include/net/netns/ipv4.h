@@ -10,6 +10,7 @@
 #include <net/inet_frag.h>
 #include <linux/rcupdate.h>
 #include <linux/siphash.h>
+#include <linux/android_kabi.h>
 
 struct ctl_table_header;
 struct ipv4_devconf;
@@ -74,6 +75,7 @@ struct netns_ipv4 {
 	struct sock		*mc_autojoin_sk;
 
 	struct inet_peer_base	*peers;
+	struct sock  * __percpu	*tcp_sk;
 	struct fqdir		*fqdir;
 
 	u8 sysctl_icmp_echo_ignore_all;
@@ -98,9 +100,6 @@ struct netns_ipv4 {
 	/* Shall we try to damage output packets if routing dev changes? */
 	u8 sysctl_ip_dynaddr;
 	u8 sysctl_ip_early_demux;
-#ifdef CONFIG_NET_L3_MASTER_DEV
-	u8 sysctl_raw_l3mdev_accept;
-#endif
 	u8 sysctl_tcp_early_demux;
 	u8 sysctl_udp_early_demux;
 
@@ -108,9 +107,6 @@ struct netns_ipv4 {
 
 	u8 sysctl_fwmark_reflect;
 	u8 sysctl_tcp_fwmark_accept;
-#ifdef CONFIG_NET_L3_MASTER_DEV
-	u8 sysctl_tcp_l3mdev_accept;
-#endif
 	u8 sysctl_tcp_mtu_probing;
 	int sysctl_tcp_mtu_probe_floor;
 	int sysctl_tcp_base_mss;
@@ -126,6 +122,18 @@ struct netns_ipv4 {
 	u8 sysctl_tcp_synack_retries;
 	u8 sysctl_tcp_syncookies;
 	u8 sysctl_tcp_migrate_req;
+#ifdef CONFIG_NET_L3_MASTER_DEV
+	/*
+	 * These fields are moved here to avoid a KMI break
+	 * by using an alignment padding hole in the original
+	 * struct netns_ipv4
+	 */
+#ifndef __GENKSYMS__
+	u8 sysctl_tcp_l3mdev_accept;
+	u8 sysctl_udp_l3mdev_accept;
+	u8 sysctl_raw_l3mdev_accept;
+#endif
+#endif
 	int sysctl_tcp_reordering;
 	u8 sysctl_tcp_retries1;
 	u8 sysctl_tcp_retries2;
@@ -182,10 +190,6 @@ struct netns_ipv4 {
 
 	u8 sysctl_fib_notify_on_flag_change;
 
-#ifdef CONFIG_NET_L3_MASTER_DEV
-	u8 sysctl_udp_l3mdev_accept;
-#endif
-
 	u8 sysctl_igmp_llm_reports;
 	int sysctl_igmp_max_memberships;
 	int sysctl_igmp_max_msf;
@@ -197,6 +201,7 @@ struct netns_ipv4 {
 
 #ifdef CONFIG_SYSCTL
 	unsigned long *sysctl_local_reserved_ports;
+	unsigned long *sysctl_local_unbindable_ports;
 	int sysctl_ip_prot_sock;
 #endif
 
@@ -214,6 +219,10 @@ struct netns_ipv4 {
 	u8 sysctl_fib_multipath_hash_policy;
 #endif
 
+#if defined(CONFIG_BCM_KF_TCP_NO_TSQ)
+	u8 sysctl_tcp_no_tsq;
+#endif
+
 	struct fib_notifier_ops	*notifier_ops;
 	unsigned int	fib_seq;	/* protected by rtnl_mutex */
 
@@ -222,5 +231,7 @@ struct netns_ipv4 {
 
 	atomic_t	rt_genid;
 	siphash_key_t	ip_id_key;
+
+	ANDROID_KABI_RESERVE(1);
 };
 #endif

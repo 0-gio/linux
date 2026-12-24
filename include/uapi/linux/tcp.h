@@ -129,6 +129,10 @@ enum {
 
 #define TCP_TX_DELAY		37	/* delay outgoing packets by XX usec */
 
+#if defined(CONFIG_BCM_KF_BLOG) || !defined(CONFIG_BCM_IN_KERNEL)
+#define TCP_DISCARD			40 /* data discarded by application */
+#endif
+
 
 #define TCP_REPAIR_ON		1
 #define TCP_REPAIR_OFF		0

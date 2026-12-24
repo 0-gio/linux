@@ -32,6 +32,9 @@ obj-$(CONFIG_NET_IFE_SKBTCINDEX)	+= act_meta_skbtcindex.o
 obj-$(CONFIG_NET_ACT_TUNNEL_KEY)+= act_tunnel_key.o
 obj-$(CONFIG_NET_ACT_CT)	+= act_ct.o
 obj-$(CONFIG_NET_ACT_GATE)	+= act_gate.o
+ifdef BCM_KF # defined(CONFIG_BCM_KF_LOOPDETECT)
+obj-$(CONFIG_NET_ACT_LOOPDETECT)	+= act_loopdetect.o
+endif # BCM_KF
 obj-$(CONFIG_NET_SCH_FIFO)	+= sch_fifo.o
 obj-$(CONFIG_NET_SCH_HTB)	+= sch_htb.o
 obj-$(CONFIG_NET_SCH_HFSC)	+= sch_hfsc.o
@@ -58,6 +61,12 @@ obj-$(CONFIG_NET_SCH_CAKE)	+= sch_cake.o
 obj-$(CONFIG_NET_SCH_FQ)	+= sch_fq.o
 obj-$(CONFIG_NET_SCH_HHF)	+= sch_hhf.o
 obj-$(CONFIG_NET_SCH_PIE)	+= sch_pie.o
+ifdef BCM_KF # defined(CONFIG_BCM_KF_QDISC_PON)
+obj-$(CONFIG_NET_SCH_PON)	+= sch_pon.o
+endif # BCM_KF
+ifdef BCM_KF # defined(CONFIG_BCM_KF_QDISC_DUALPI2)
+obj-$(CONFIG_NET_SCH_DUALPI2)   += sch_dualpi2.o
+endif # BCM_KF
 obj-$(CONFIG_NET_SCH_FQ_PIE)	+= sch_fq_pie.o
 obj-$(CONFIG_NET_SCH_CBS)	+= sch_cbs.o
 obj-$(CONFIG_NET_SCH_ETF)	+= sch_etf.o

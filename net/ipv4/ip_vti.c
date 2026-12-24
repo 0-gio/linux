@@ -63,6 +63,13 @@ static int vti_input(struct sk_buff *skb, int nexthdr, __be32 spi,
 		if (update_skb_dev)
 			skb->dev = tunnel->dev;
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+		if (blog_ptr(skb)) {
+			blog_lock();
+			blog_link(IF_DEVICE, blog_ptr(skb), (void *)tunnel->dev, DIR_RX, skb->len);
+			blog_unlock();
+		}
+#endif
 		return xfrm_input(skb, nexthdr, spi, encap_type);
 	}
 
@@ -258,6 +265,13 @@ xmit:
 	skb_dst_set(skb, dst);
 	skb->dev = skb_dst(skb)->dev;
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	if (blog_ptr(skb)) {
+		blog_lock();
+		blog_link(IF_DEVICE, blog_ptr(skb), (void *)dev, DIR_TX, skb->len);
+		blog_unlock();
+	}
+#endif
 	err = dst_output(tunnel->net, skb->sk, skb);
 	if (net_xmit_eval(err) == 0)
 		err = pkt_len;
@@ -418,6 +432,9 @@ static void vti_tunnel_setup(struct net_device *dev)
 	dev->header_ops		= &ip_tunnel_header_ops;
 	dev->type		= ARPHRD_TUNNEL;
 	ip_tunnel_setup(dev, vti_net_id);
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	bcm_netdev_ext_field_set(dev, blog_stats_flags, BLOG_DEV_STAT_FLAG_INCLUDE_ALL);
+#endif
 }
 
 static int vti_tunnel_init(struct net_device *dev)

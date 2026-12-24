@@ -801,7 +801,7 @@ static bool __inet_csk_reqsk_queue_drop(struct sock *sk,
 {
 	bool unlinked = reqsk_queue_unlink(req);
 
-	if (!from_timer && timer_delete_sync(&req->rsk_timer))
+	if (!from_timer && del_timer_sync(&req->rsk_timer))
 		reqsk_put(req);
 
 	if (unlinked) {
@@ -899,9 +899,12 @@ static void reqsk_timer_handler(struct timer_list *t)
 	    (!resend ||
 	     !inet_rtx_syn_ack(sk_listener, req) ||
 	     inet_rsk(req)->acked)) {
+		unsigned long timeo;
+
 		if (req->num_timeout++ == 0)
 			atomic_dec(&queue->young);
-		mod_timer(&req->rsk_timer, jiffies + reqsk_timeout(req, TCP_RTO_MAX));
+		timeo = min(TCP_TIMEOUT_INIT << req->num_timeout, TCP_RTO_MAX);
+		mod_timer(&req->rsk_timer, jiffies + timeo);
 
 		if (!nreq)
 			return;
@@ -938,34 +941,25 @@ drop:
 	reqsk_put(oreq);
 }
 
-static bool reqsk_queue_hash_req(struct request_sock *req,
+static void reqsk_queue_hash_req(struct request_sock *req,
 				 unsigned long timeout)
 {
-	bool found_dup_sk = false;
-
-	if (!inet_ehash_insert(req_to_sk(req), NULL, &found_dup_sk))
-		return false;
-
-	/* The timer needs to be setup after a successful insertion. */
 	timer_setup(&req->rsk_timer, reqsk_timer_handler, TIMER_PINNED);
 	mod_timer(&req->rsk_timer, jiffies + timeout);
 
+	inet_ehash_insert(req_to_sk(req), NULL, NULL);
 	/* before letting lookups find us, make sure all req fields
 	 * are committed to memory and refcnt initialized.
 	 */
 	smp_wmb();
 	refcount_set(&req->rsk_refcnt, 2 + 1);
-	return true;
 }
 
-bool inet_csk_reqsk_queue_hash_add(struct sock *sk, struct request_sock *req,
+void inet_csk_reqsk_queue_hash_add(struct sock *sk, struct request_sock *req,
 				   unsigned long timeout)
 {
-	if (!reqsk_queue_hash_req(req, timeout))
-		return false;
-
+	reqsk_queue_hash_req(req, timeout);
 	inet_csk_reqsk_queue_added(sk);
-	return true;
 }
 EXPORT_SYMBOL_GPL(inet_csk_reqsk_queue_hash_add);
 
@@ -998,7 +992,6 @@ struct sock *inet_csk_clone_lock(const struct sock *sk,
 	if (newsk) {
 		struct inet_connection_sock *newicsk = inet_csk(newsk);
 
-		newsk->sk_wait_pending = 0;
 		inet_sk_set_state(newsk, TCP_SYN_RECV);
 		newicsk->icsk_bind_hash = NULL;
 

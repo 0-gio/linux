@@ -48,6 +48,15 @@ void flow_rule_match_basic(const struct flow_rule *rule,
 }
 EXPORT_SYMBOL(flow_rule_match_basic);
 
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+void flow_rule_match_mark(const struct flow_rule *rule,
+			  struct flow_match_mark *out)
+{
+	FLOW_DISSECTOR_MATCH(rule, FLOW_DISSECTOR_KEY_MARK, out);
+}
+EXPORT_SYMBOL(flow_rule_match_mark);
+#endif
+
 void flow_rule_match_control(const struct flow_rule *rule,
 			     struct flow_match_control *out)
 {

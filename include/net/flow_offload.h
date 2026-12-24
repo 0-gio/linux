@@ -20,6 +20,12 @@ struct flow_match_basic {
 	struct flow_dissector_key_basic *key, *mask;
 };
 
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+struct flow_match_mark {
+	struct flow_dissector_key_mark *key, *mask;
+};
+#endif
+
 struct flow_match_control {
 	struct flow_dissector_key_control *key, *mask;
 };
@@ -116,11 +122,18 @@ void flow_rule_match_enc_opts(const struct flow_rule *rule,
 			      struct flow_match_enc_opts *out);
 void flow_rule_match_ct(const struct flow_rule *rule,
 			struct flow_match_ct *out);
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+void flow_rule_match_mark(const struct flow_rule *rule,
+			  struct flow_match_mark *out);
+#endif
 
 enum flow_action_id {
 	FLOW_ACTION_ACCEPT		= 0,
 	FLOW_ACTION_DROP,
 	FLOW_ACTION_TRAP,
+#if defined(CONFIG_BCM_KF_TC)
+	FLOW_ACTION_IQ_PRIO,
+#endif
 	FLOW_ACTION_GOTO,
 	FLOW_ACTION_REDIRECT,
 	FLOW_ACTION_MIRRED,
@@ -203,6 +216,14 @@ struct flow_action_entry {
 	union {
 		u32			chain_index;	/* FLOW_ACTION_GOTO */
 		struct net_device	*dev;		/* FLOW_ACTION_REDIRECT */
+#if defined(CONFIG_BCM_KF_TC)
+		struct {
+			u8		reason;
+		} rtrap;
+		struct {
+			u8		priority;
+		} iq_prio;
+#endif
 		struct {				/* FLOW_ACTION_VLAN */
 			u16		vid;
 			__be16		proto;
@@ -235,6 +256,11 @@ struct flow_action_entry {
 			u32			index;
 			u32			burst;
 			u64			rate_bytes_ps;
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+			u64			peakrate_bytes_ps;
+			u32			avrate;
+			u16			overhead;
+#endif
 			u64			burst_pkt;
 			u64			rate_pkt_ps;
 			u32			mtu;

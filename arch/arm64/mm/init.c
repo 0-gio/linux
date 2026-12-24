@@ -46,6 +46,10 @@
 #include <asm/alternative.h>
 #include <asm/xen/swiotlb-xen.h>
 
+#ifdef CONFIG_BRCMSTB_MEMORY_API
+#include <linux/brcmstb/memory_api.h>
+#endif
+
 /*
  * We need to be able to catch inadvertent references to memstart_addr
  * that occur (potentially in generic code) before arm64_memblock_init()
@@ -89,6 +93,12 @@ phys_addr_t __ro_after_init arm64_dma_phys_limit;
 #else
 phys_addr_t __ro_after_init arm64_dma_phys_limit = PHYS_MASK + 1;
 #endif
+
+/*
+ * Provide a run-time mean of disabling ZONE_DMA32 if it is enabled via
+ * CONFIG_ZONE_DMA32.
+ */
+static bool disable_dma32 __ro_after_init;
 
 #ifdef CONFIG_KEXEC_CORE
 /*
@@ -157,6 +167,14 @@ static phys_addr_t __init max_zone_phys(unsigned int zone_bits)
 	else if (phys_start > zone_mask)
 		zone_mask = U32_MAX;
 
+#if defined(CONFIG_BCM_KF_ARM64_BCM963XX) && defined(CONFIG_BCM94908) && defined(CONFIG_BCM_HND_EAP)
+	/* Using ZONE_DMA to work around a 4908 Ethernet packet transmission
+	 * performance issue when packet buffer is located at address
+	 * larger than 1GB. */
+	zone_mask = (1ULL << 30);
+#endif
+
+
 	return min(zone_mask, memblock_end_of_DRAM() - 1) + 1;
 }
 
@@ -175,7 +193,7 @@ static void __init zone_sizes_init(unsigned long min, unsigned long max)
 	max_zone_pfns[ZONE_DMA] = PFN_DOWN(arm64_dma_phys_limit);
 #endif
 #ifdef CONFIG_ZONE_DMA32
-	max_zone_pfns[ZONE_DMA32] = PFN_DOWN(dma32_phys_limit);
+	max_zone_pfns[ZONE_DMA32] = disable_dma32 ? 0 : PFN_DOWN(dma32_phys_limit);
 	if (!arm64_dma_phys_limit)
 		arm64_dma_phys_limit = dma32_phys_limit;
 #endif
@@ -183,6 +201,18 @@ static void __init zone_sizes_init(unsigned long min, unsigned long max)
 
 	free_area_init(max_zone_pfns);
 }
+
+static int __init early_disable_dma32(char *buf)
+{
+	if (!buf)
+		return -EINVAL;
+
+	if (!strcmp(buf, "on"))
+		disable_dma32 = true;
+
+	return 0;
+}
+early_param("disable_dma32", early_disable_dma32);
 
 int pfn_is_map_memory(unsigned long pfn)
 {
@@ -341,6 +371,10 @@ void __init arm64_memblock_init(void)
 
 	if (!IS_ENABLED(CONFIG_ZONE_DMA) && !IS_ENABLED(CONFIG_ZONE_DMA32))
 		reserve_crashkernel();
+
+#ifdef CONFIG_BRCMSTB_MEMORY_API
+	brcmstb_memory_init();
+#endif
 
 	high_memory = __va(memblock_end_of_DRAM() - 1) + 1;
 }

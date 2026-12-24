@@ -168,6 +168,15 @@ struct gpio_desc;
  */
 #define NAND_USES_DMA		BIT(20)
 
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+/* For Hynix MLC flashes, the BI are written to last and (last-2) pages. */
+#define NAND_SCAN_BI_3RD_PAGE   0x10000000
+
+/* NOP=1 NAND SLC device */
+#define NAND_PAGE_NOP1          0x20000000
+#endif
+
+
 /*
  * In case your controller is implementing ->legacy.cmd_ctrl() and is relying
  * on the default ->cmdfunc() implementation, you may want to let the core
@@ -996,6 +1005,18 @@ struct nand_op_parser {
 			     sizeof(struct nand_op_parser_pattern),				\
 	}
 
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+/**
+ * struct nand_operation - NAND operation descriptor
+ * @cs: the CS line to select for this NAND operation
+ * @deassert_wp: set to true when the operation requires the WP pin to be
+ *		 de-asserted (ERASE, PROG, ...)
+ * @instrs: array of instructions to execute
+ * @ninstrs: length of the @instrs array
+ *
+ * The actual operation structure that will be passed to chip->exec_op().
+ */
+#else
 /**
  * struct nand_operation - NAND operation descriptor
  * @cs: the CS line to select for this NAND operation
@@ -1004,8 +1025,12 @@ struct nand_op_parser {
  *
  * The actual operation structure that will be passed to chip->exec_op().
  */
+#endif
 struct nand_operation {
 	unsigned int cs;
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	bool deassert_wp;
+#endif
 	const struct nand_op_instr *instrs;
 	unsigned int ninstrs;
 };
@@ -1016,6 +1041,15 @@ struct nand_operation {
 		.instrs = _instrs,				\
 		.ninstrs = ARRAY_SIZE(_instrs),			\
 	}
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+#define NAND_DESTRUCTIVE_OPERATION(_cs, _instrs)		\
+	{							\
+		.cs = _cs,					\
+		.deassert_wp = true,				\
+		.instrs = _instrs,				\
+		.ninstrs = ARRAY_SIZE(_instrs),			\
+	}
+#endif
 
 int nand_op_parser_exec_op(struct nand_chip *chip,
 			   const struct nand_op_parser *parser,
@@ -1094,10 +1128,16 @@ struct nand_controller_ops {
  *
  * @lock:		lock used to serialize accesses to the NAND controller
  * @ops:		NAND controller operations.
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+ * @controller_wp:	controller responsible for NAND write protect.
+#endif
  */
 struct nand_controller {
 	struct mutex lock;
 	const struct nand_controller_ops *ops;
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	bool controller_wp;
+#endif
 };
 
 static inline void nand_controller_init(struct nand_controller *nfc)
@@ -1269,6 +1309,13 @@ struct nand_chip {
 	/* Bad block information */
 	unsigned int bbt_erase_shift;
 	unsigned int bbt_options;
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	/* Before ONFI auto timing adjustment in kernel, add Broadcom specific timing
+	* parameters for better performnace.
+	*/
+	uint32_t timing_1;
+	uint32_t timing_2;
+#endif
 	unsigned int badblockpos;
 	unsigned int badblockbits;
 	struct nand_bbt_descr *bbt_td;
@@ -1432,6 +1479,13 @@ struct nand_flash_dev {
 		uint16_t strength_ds;
 		uint16_t step_ds;
 	} ecc;
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	/* before ONFI auto timing adjustment in kernel, add Broadcom specific timing
+	 * * parameters for better performnace.
+	 *                   */
+	uint32_t timing_1;
+	uint32_t timing_2;
+#endif
 };
 
 int nand_create_bbt(struct nand_chip *chip);

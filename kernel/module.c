@@ -59,9 +59,21 @@
 #include <linux/audit.h>
 #include <uapi/linux/module.h>
 #include "module-internal.h"
+#if defined(CONFIG_AVM_FASTIRQ)
+#include <avm/rte/avm_fiq_os.h>
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+#if defined(CONFIG_BUG_EXTRA_INFO)
+#include <asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_BUG_EXTRA_INFO) ---*/
+
+#include <avm/enh/module_mem.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/module.h>
+
+#undef CREATE_TRACE_POINTS
+#include <trace/hooks/module.h>
+#include <trace/hooks/memory.h>
 
 #ifndef ARCH_SHF_SMALL
 #define ARCH_SHF_SMALL 0
@@ -267,7 +279,7 @@ static void module_assert_mutex_or_preempt(void)
 #endif
 }
 
-#ifdef CONFIG_MODULE_SIG
+#if defined(CONFIG_MODULE_SIG) && !defined(CONFIG_MODULE_SIG_PROTECT)
 static bool sig_enforce = IS_ENABLED(CONFIG_MODULE_SIG_FORCE);
 module_param(sig_enforce, bool_enable_only, 0644);
 
@@ -335,14 +347,14 @@ static inline void add_taint_module(struct module *mod, unsigned flag,
 
 /*
  * A thread that wants to hold a reference to a module only while it
- * is running can call this to safely exit.
+ * is running can call this to safely exit.  nfsd and lockd use this.
  */
-void __noreturn __module_put_and_kthread_exit(struct module *mod, long code)
+void __noreturn __module_put_and_exit(struct module *mod, long code)
 {
 	module_put(mod);
-	kthread_exit(code);
+	do_exit(code);
 }
-EXPORT_SYMBOL(__module_put_and_kthread_exit);
+EXPORT_SYMBOL(__module_put_and_exit);
 
 /* Find a module section: 0 means not found. */
 static unsigned int find_sec(const struct load_info *info, const char *name)
@@ -634,7 +646,11 @@ bool __is_module_percpu_address(unsigned long addr, unsigned long *can_addr)
 {
 	struct module *mod;
 	unsigned int cpu;
-
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return false;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	preempt_disable();
 
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -743,6 +759,7 @@ static struct module_attribute modinfo_##field = {                    \
 
 MODINFO_ATTR(version);
 MODINFO_ATTR(srcversion);
+MODINFO_ATTR(scmversion);
 
 static char last_unloaded_module[MODULE_NAME_LEN+1];
 
@@ -1206,6 +1223,7 @@ static struct module_attribute *modinfo_attrs[] = {
 	&module_uevent,
 	&modinfo_version,
 	&modinfo_srcversion,
+	&modinfo_scmversion,
 	&modinfo_initstate,
 	&modinfo_coresize,
 	&modinfo_initsize,
@@ -1373,20 +1391,20 @@ static int verify_namespace_is_imported(const struct load_info *info,
 	return 0;
 }
 
-static bool inherit_taint(struct module *mod, struct module *owner)
+static bool inherit_taint(struct module *mod, struct module *owner, const char *name)
 {
 	if (!owner || !test_bit(TAINT_PROPRIETARY_MODULE, &owner->taints))
 		return true;
 
 	if (mod->using_gplonly_symbols) {
-		pr_err("%s: module using GPL-only symbols uses symbols from proprietary module %s.\n",
-			mod->name, owner->name);
+		pr_err("%s: module using GPL-only symbols uses symbols %s from proprietary module %s.\n",
+			mod->name, name, owner->name);
 		return false;
 	}
 
 	if (!test_bit(TAINT_PROPRIETARY_MODULE, &mod->taints)) {
-		pr_warn("%s: module uses symbols from proprietary module %s, inheriting taint.\n",
-			mod->name, owner->name);
+		pr_warn("%s: module uses symbols %s from proprietary module %s, inheriting taint.\n",
+			mod->name, name, owner->name);
 		set_bit(TAINT_PROPRIETARY_MODULE, &mod->taints);
 	}
 	return true;
@@ -1418,7 +1436,7 @@ static const struct kernel_symbol *resolve_symbol(struct module *mod,
 	if (fsa.license == GPL_ONLY)
 		mod->using_gplonly_symbols = true;
 
-	if (!inherit_taint(mod, fsa.owner)) {
+	if (!inherit_taint(mod, fsa.owner, name)) {
 		fsa.sym = NULL;
 		goto getname;
 	}
@@ -2200,7 +2218,11 @@ static void free_module(struct module *mod)
 
 	/* This may be empty, but that's OK */
 	module_arch_freeing_init(mod);
-	module_memfree(mod->init_layout.base);
+	trace_android_vh_set_memory_rw((unsigned long)mod->init_layout.base,
+		(mod->init_layout.size)>>PAGE_SHIFT);
+	trace_android_vh_set_memory_nx((unsigned long)mod->init_layout.base,
+		(mod->init_layout.size)>>PAGE_SHIFT);
+	avm_module_mem_free(mod->init_layout.base);
 	kfree(mod->args);
 	percpu_modfree(mod);
 
@@ -2208,7 +2230,11 @@ static void free_module(struct module *mod)
 	lockdep_free_key_range(mod->core_layout.base, mod->core_layout.size);
 
 	/* Finally, free the core (containing the module structure) */
-	module_memfree(mod->core_layout.base);
+	trace_android_vh_set_memory_rw((unsigned long)mod->core_layout.base,
+		(mod->core_layout.size)>>PAGE_SHIFT);
+	trace_android_vh_set_memory_nx((unsigned long)mod->core_layout.base,
+		(mod->core_layout.size)>>PAGE_SHIFT);
+	avm_module_mem_free(mod->core_layout.base);
 }
 
 void *__symbol_get(const char *symbol)
@@ -2261,6 +2287,14 @@ static int verify_exported_symbols(struct module *mod)
 				.name	= kernel_symbol_name(s),
 				.gplok	= true,
 			};
+
+			if (!mod->sig_ok && gki_is_module_exported_symbol(
+						    kernel_symbol_name(s))) {
+				pr_err("%s: exporting protected symbol(%s)\n",
+				       mod->name, kernel_symbol_name(s));
+				return -EACCES;
+			}
+
 			if (find_symbol(&fsa)) {
 				pr_err("%s: exports duplicate symbol %s"
 				       " (owned by %s)\n",
@@ -2328,6 +2362,13 @@ static int simplify_symbols(struct module *mod, const struct load_info *info)
 			break;
 
 		case SHN_UNDEF:
+			if (!mod->sig_ok &&
+			    gki_is_module_protected_symbol(name)) {
+				pr_err("%s: is not an Android GKI signed module. It can not access protected symbol: %s\n",
+				       mod->name, name);
+				return -EACCES;
+			}
+
 			ksym = resolve_symbol_wait(mod, info, name);
 			/* Ok if resolved.  */
 			if (ksym && !IS_ERR(ksym)) {
@@ -2939,7 +2980,15 @@ static int module_sig_check(struct load_info *info, int flags)
 		return -EKEYREJECTED;
 	}
 
+/*
+ * ANDROID: GKI: Do not prevent loading of unsigned modules;
+ * as all modules except GKI modules are not signed.
+ */
+#ifndef CONFIG_MODULE_SIG_PROTECT
 	return security_locked_down(LOCKDOWN_MODULE_SIGNATURE);
+#else
+	return 0;
+#endif
 }
 #else /* !CONFIG_MODULE_SIG */
 static int module_sig_check(struct load_info *info, int flags)
@@ -3430,7 +3479,8 @@ static int move_module(struct module *mod, struct load_info *info)
 	void *ptr;
 
 	/* Do the allocs. */
-	ptr = module_alloc(mod->core_layout.size);
+	ptr = avm_module_mem_alloc(mod, mod->core_layout.size,
+				   avm_module_mem_type_core);
 	/*
 	 * The pointer to this block is stored in the module structure
 	 * which is inside the block. Just mark it as not being a
@@ -3444,7 +3494,8 @@ static int move_module(struct module *mod, struct load_info *info)
 	mod->core_layout.base = ptr;
 
 	if (mod->init_layout.size) {
-		ptr = module_alloc(mod->init_layout.size);
+		ptr = avm_module_mem_alloc(mod, mod->init_layout.size,
+					   avm_module_mem_type_init);
 		/*
 		 * The pointer to this block is stored in the module structure
 		 * which is inside the block. This block doesn't need to be
@@ -3453,7 +3504,7 @@ static int move_module(struct module *mod, struct load_info *info)
 		 */
 		kmemleak_ignore(ptr);
 		if (!ptr) {
-			module_memfree(mod->core_layout.base);
+			avm_module_mem_free(mod->core_layout.base);
 			return -ENOMEM;
 		}
 		memset(ptr, 0, mod->init_layout.size);
@@ -3632,8 +3683,16 @@ static void module_deallocate(struct module *mod, struct load_info *info)
 {
 	percpu_modfree(mod);
 	module_arch_freeing_init(mod);
-	module_memfree(mod->init_layout.base);
-	module_memfree(mod->core_layout.base);
+	trace_android_vh_set_memory_rw((unsigned long)mod->init_layout.base,
+		(mod->init_layout.size)>>PAGE_SHIFT);
+	trace_android_vh_set_memory_nx((unsigned long)mod->init_layout.base,
+		(mod->init_layout.size)>>PAGE_SHIFT);
+	avm_module_mem_free(mod->init_layout.base);
+	trace_android_vh_set_memory_rw((unsigned long)mod->core_layout.base,
+		(mod->core_layout.size)>>PAGE_SHIFT);
+	trace_android_vh_set_memory_nx((unsigned long)mod->core_layout.base,
+		(mod->core_layout.size)>>PAGE_SHIFT);
+	avm_module_mem_free(mod->core_layout.base);
 }
 
 int __weak module_finalize(const Elf_Ehdr *hdr,
@@ -3708,7 +3767,7 @@ static void do_free_init(struct work_struct *w)
 
 	llist_for_each_safe(pos, n, list) {
 		initfree = container_of(pos, struct mod_initfree, node);
-		module_memfree(initfree->module_init);
+		avm_module_mem_free(initfree->module_init);
 		kfree(initfree);
 	}
 }
@@ -3787,8 +3846,13 @@ static noinline int do_init_module(struct module *mod)
 	rcu_assign_pointer(mod->kallsyms, &mod->core_kallsyms);
 #endif
 	module_enable_ro(mod, true);
+	trace_android_vh_set_module_permit_after_init(mod);
 	mod_tree_remove_init(mod);
 	module_arch_freeing_init(mod);
+	trace_android_vh_set_memory_rw((unsigned long)mod->init_layout.base,
+		(mod->init_layout.size)>>PAGE_SHIFT);
+	trace_android_vh_set_memory_nx((unsigned long)mod->init_layout.base,
+		(mod->init_layout.size)>>PAGE_SHIFT);
 	mod->init_layout.base = NULL;
 	mod->init_layout.size = 0;
 	mod->init_layout.ro_size = 0;
@@ -3914,6 +3978,7 @@ static int complete_formation(struct module *mod, struct load_info *info)
 	module_enable_ro(mod, false);
 	module_enable_nx(mod);
 	module_enable_x(mod);
+	trace_android_vh_set_module_permit_before_init(mod);
 
 	/*
 	 * Mark state as coming so strong_try_module_get() ignores us,
@@ -4053,6 +4118,8 @@ static int load_module(struct load_info *info, const char __user *uargs,
 			       "kernel\n", mod->name);
 		add_taint_module(mod, TAINT_UNSIGNED_MODULE, LOCKDEP_STILL_OK);
 	}
+#else
+	mod->sig_ok = 0;
 #endif
 
 	/* To avoid stressing percpu allocator, do this once we're unique. */
@@ -4349,6 +4416,12 @@ const char *module_address_lookup(unsigned long addr,
 	const char *ret = NULL;
 	struct module *mod;
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return NULL;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+
 	preempt_disable();
 	mod = __module_address(addr);
 	if (mod) {
@@ -4378,6 +4451,12 @@ int lookup_module_symbol_name(unsigned long addr, char *symname)
 {
 	struct module *mod;
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return -ERANGE;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
 		if (mod->state == MODULE_STATE_UNFORMED)
@@ -4403,6 +4482,11 @@ int lookup_module_symbol_attrs(unsigned long addr, unsigned long *size,
 			unsigned long *offset, char *modname, char *name)
 {
 	struct module *mod;
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return -ERANGE;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -4431,6 +4515,12 @@ int module_get_kallsym(unsigned int symnum, unsigned long *value, char *type,
 			char *name, char *module_name, int *exported)
 {
 	struct module *mod;
+
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return -ERANGE;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -4479,6 +4569,11 @@ unsigned long module_kallsyms_lookup_name(const char *name)
 	char *colon;
 	unsigned long ret = 0;
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return ret;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	/* Don't lock: we're in enough trouble already. */
 	preempt_disable();
 	if ((colon = strnchr(name, MODULE_NAME_LEN, ':')) != NULL) {
@@ -4692,6 +4787,11 @@ const struct exception_table_entry *search_module_extables(unsigned long addr)
 {
 	const struct exception_table_entry *e = NULL;
 	struct module *mod;
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return e;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	mod = __module_address(addr);
@@ -4725,6 +4825,11 @@ bool is_module_address(unsigned long addr)
 {
 	bool ret;
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return false;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	preempt_disable();
 	ret = __module_address(addr) != NULL;
 	preempt_enable();
@@ -4768,7 +4873,11 @@ struct module *__module_address(unsigned long addr)
 bool is_module_text_address(unsigned long addr)
 {
 	bool ret;
-
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return false;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	preempt_disable();
 	ret = __module_text_address(addr) != NULL;
 	preempt_enable();
@@ -4801,6 +4910,12 @@ void print_modules(void)
 	struct module *mod;
 	char buf[MODULE_FLAGS_BUF_SIZE];
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(firq_is_avm_rte_restricted_mem_access()) {
+        return;
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+
 	printk(KERN_DEFAULT "Modules linked in:");
 	/* Most callers should already have preempt disabled, but make sure */
 	preempt_disable();
@@ -4814,6 +4929,22 @@ void print_modules(void)
 		pr_cont(" [last unloaded: %s]", last_unloaded_module);
 	pr_cont("\n");
 }
+
+#ifdef CONFIG_ANDROID_DEBUG_SYMBOLS
+void android_debug_for_each_module(int (*fn)(const char *mod_name, void *mod_addr, void *data),
+	void *data)
+{
+	struct module *module;
+	preempt_disable();
+	list_for_each_entry_rcu(module, &modules, list) {
+		if (fn(module->name, module->core_layout.base, data))
+			goto out;
+	}
+out:
+	preempt_enable();
+}
+EXPORT_SYMBOL_NS_GPL(android_debug_for_each_module, MINIDUMP);
+#endif
 
 #ifdef CONFIG_MODVERSIONS
 /*

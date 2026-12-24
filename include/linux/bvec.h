@@ -30,7 +30,18 @@ struct page;
  * This holds because page_is_mergeable() checks the above property.
  */
 struct bio_vec {
+#if defined(CONFIG_BCM_KF_WL_SPC_V2)
+	/*
+	 * page_address() is expensive to retrieve SPC frags in the
+	 * datapath on release. Use a raw data pointer instead.
+	 */
+	union {
+		struct page	*bv_page;
+		void		*data;
+	};
+#else
 	struct page	*bv_page;
+#endif
 	unsigned int	bv_len;
 	unsigned int	bv_offset;
 };

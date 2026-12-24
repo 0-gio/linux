@@ -1024,6 +1024,9 @@ static const struct nla_policy htb_policy[TCA_HTB_MAX + 1] = {
 	[TCA_HTB_RATE64] = { .type = NLA_U64 },
 	[TCA_HTB_CEIL64] = { .type = NLA_U64 },
 	[TCA_HTB_OFFLOAD] = { .type = NLA_FLAG },
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	[TCA_HTB_PHYS_ID] = { .type = NLA_U32 },
+#endif
 };
 
 static void htb_work_func(struct work_struct *work)
@@ -1085,8 +1088,10 @@ static int htb_init(struct Qdisc *sch, struct nlattr *opt,
 	offload = nla_get_flag(tb[TCA_HTB_OFFLOAD]);
 
 	if (offload) {
+#if !defined(CONFIG_BCM_KF_QDISC_ENC)
 		if (sch->parent != TC_H_ROOT)
 			return -EOPNOTSUPP;
+#endif
 
 		if (!tc_can_offload(dev) || !dev->netdev_ops->ndo_setup_tc)
 			return -EOPNOTSUPP;
@@ -1134,11 +1139,15 @@ static int htb_init(struct Qdisc *sch, struct nlattr *opt,
 	}
 
 	sch->flags |= TCQ_F_MQROOT;
-
 	offload_opt = (struct tc_htb_qopt_offload) {
 		.command = TC_HTB_CREATE,
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+		.parent_classid = sch->parent,
+		.classid = sch->handle,
+#else
 		.parent_classid = TC_H_MAJ(sch->handle) >> 16,
 		.classid = TC_H_MIN(q->defcls),
+#endif
 		.extack = extack,
 	};
 	err = htb_offload(dev, &offload_opt);
@@ -1149,6 +1158,9 @@ static int htb_init(struct Qdisc *sch, struct nlattr *opt,
 	 * parts (especially calling ndo_setup_tc) on errors.
 	 */
 	q->offload = true;
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	sch->flags |= TCQ_F_CAN_BYPASS;
+#endif
 
 	return 0;
 
@@ -1257,6 +1269,29 @@ nla_put_failure:
 	return -1;
 }
 
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+static int htb_get_phys_queue_id(struct Qdisc *sch, struct htb_class *cl, u32 *qid)
+{
+	struct net_device *dev = qdisc_dev(sch);
+	struct tc_htb_qopt_offload offload_opt;
+	struct htb_sched *q = qdisc_priv(sch);
+
+	if (!q->offload)
+		return -EINVAL;
+
+	offload_opt = (struct tc_htb_qopt_offload) {
+		.command = TC_HTB_LEAF_QUERY_QUEUE,
+		.classid = cl->common.classid,
+		.parent_classid = sch->handle,
+	};
+	if (!htb_offload(dev, &offload_opt)) {
+		*qid = offload_opt.qid;
+		return 0;
+	}
+	return -EINVAL;
+}
+#endif
+
 static int htb_dump_class(struct Qdisc *sch, unsigned long arg,
 			  struct sk_buff *skb, struct tcmsg *tcm)
 {
@@ -1264,6 +1299,9 @@ static int htb_dump_class(struct Qdisc *sch, unsigned long arg,
 	struct htb_sched *q = qdisc_priv(sch);
 	struct nlattr *nest;
 	struct tc_htb_opt opt;
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	u32 qid;
+#endif
 
 	/* Its safe to not acquire qdisc lock. As we hold RTNL,
 	 * no change can happen on the class parameters.
@@ -1290,6 +1328,12 @@ static int htb_dump_class(struct Qdisc *sch, unsigned long arg,
 		goto nla_put_failure;
 	if (q->offload && nla_put_flag(skb, TCA_HTB_OFFLOAD))
 		goto nla_put_failure;
+
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	if (q->offload && !htb_get_phys_queue_id(sch, cl, &qid))
+		nla_put_u32(skb, TCA_HTB_PHYS_ID, qid);
+#endif
+
 	if ((cl->rate.rate_bytes_ps >= (1ULL << 32)) &&
 	    nla_put_u64_64bit(skb, TCA_HTB_RATE64, cl->rate.rate_bytes_ps,
 			      TCA_HTB_PAD))
@@ -1462,7 +1506,9 @@ static int htb_graft(struct Qdisc *sch, unsigned long arg, struct Qdisc *new,
 	struct netdev_queue *dev_queue = sch->dev_queue;
 	struct htb_class *cl = (struct htb_class *)arg;
 	struct htb_sched *q = qdisc_priv(sch);
+#if !defined(CONFIG_BCM_KF_QDISC_ENC)
 	struct Qdisc *old_q;
+#endif
 
 	if (cl->level)
 		return -EINVAL;
@@ -1477,6 +1523,9 @@ static int htb_graft(struct Qdisc *sch, unsigned long arg, struct Qdisc *new,
 			return -ENOBUFS;
 	}
 
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	*old = qdisc_replace(sch, new, &cl->leaf.q);
+#else
 	if (q->offload) {
 		htb_set_lockdep_class_child(new);
 		/* One ref for cl->leaf.q, the other for dev_queue->qdisc. */
@@ -1490,7 +1539,7 @@ static int htb_graft(struct Qdisc *sch, unsigned long arg, struct Qdisc *new,
 		WARN_ON(old_q != *old);
 		qdisc_put(old_q);
 	}
-
+#endif
 	return 0;
 }
 
@@ -1537,8 +1586,10 @@ static void htb_parent_to_leaf(struct Qdisc *sch, struct htb_class *cl,
 	parent->ctokens = parent->cbuffer;
 	parent->t_c = ktime_get_ns();
 	parent->cmode = HTB_CAN_SEND;
+#if !defined(CONFIG_BCM_KF_QDISC_ENC)
 	if (q->offload)
 		parent->leaf.offload_queue = cl->leaf.offload_queue;
+#endif
 }
 
 static void htb_parent_to_leaf_offload(struct Qdisc *sch,
@@ -1696,6 +1747,10 @@ static void htb_destroy(struct Qdisc *sch)
 
 	offload_opt = (struct tc_htb_qopt_offload) {
 		.command = TC_HTB_DESTROY,
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+		.parent_classid = sch->parent,
+		.classid = sch->handle,
+#endif
 	};
 	htb_offload(dev, &offload_opt);
 
@@ -1914,9 +1969,13 @@ static int htb_change_class(struct Qdisc *sch, u32 classid,
 			offload_opt = (struct tc_htb_qopt_offload) {
 				.command = TC_HTB_LEAF_ALLOC_QUEUE,
 				.classid = cl->common.classid,
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+				.parent_classid = parentid,
+#else
 				.parent_classid = parent ?
 					TC_H_MIN(parent->common.classid) :
 					TC_HTB_CLASSID_ROOT,
+#endif
 				.rate = max_t(u64, hopt->rate.rate, rate64),
 				.ceil = max_t(u64, hopt->ceil.rate, ceil64),
 				.extack = extack,
@@ -1929,6 +1988,23 @@ static int htb_change_class(struct Qdisc *sch, u32 classid,
 			}
 			dev_queue = netdev_get_tx_queue(dev, offload_opt.qid);
 		} else { /* First child. */
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+			offload_opt = (struct tc_htb_qopt_offload) {
+				.command = TC_HTB_LEAF_TO_INNER,
+				.classid = cl->common.classid,
+				.parent_classid = parentid,
+				.rate = max_t(u64, hopt->rate.rate, rate64),
+				.ceil = max_t(u64, hopt->ceil.rate, ceil64),
+				.extack = extack,
+			};
+			err = htb_offload(dev, &offload_opt);
+			if (err) {
+				pr_err("htb: TC_HTB_LEAF_TO_INNER failed with err = %d\n",
+				       err);
+				htb_graft_helper(dev_queue, old_q);
+				goto err_kill_estimator;
+			}
+#else
 			dev_queue = htb_offload_get_queue(parent);
 			old_q = htb_graft_helper(dev_queue, NULL);
 			WARN_ON(old_q != parent->leaf.q);
@@ -1965,6 +2041,7 @@ static int htb_change_class(struct Qdisc *sch, u32 classid,
 			old_q = htb_graft_helper(dev_queue, new_q);
 			/* No qdisc_put needed. */
 			WARN_ON(!(old_q->flags & TCQ_F_BUILTIN));
+#endif
 		}
 		sch_tree_lock(sch);
 		if (parent && !parent->level) {

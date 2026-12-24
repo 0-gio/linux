@@ -723,6 +723,10 @@ static int watchpoint_fault_on_uaccess(struct pt_regs *regs,
 	return !user_mode(regs) && info->ctrl.privilege == ARM_BREAKPOINT_USER;
 }
 
+#if IS_ENABLED(CONFIG_AVM_WP)
+extern int avm_wp_handler(unsigned long addr, unsigned int fsr, struct pt_regs *regs);
+#endif
+
 static void watchpoint_handler(unsigned long addr, unsigned int fsr,
 			       struct pt_regs *regs)
 {
@@ -734,6 +738,10 @@ static void watchpoint_handler(unsigned long addr, unsigned int fsr,
 	struct arch_hw_breakpoint_ctrl ctrl;
 
 	slots = this_cpu_ptr(wp_on_reg);
+
+#if IS_ENABLED(CONFIG_AVM_WP)
+	if (!avm_wp_handler(addr, fsr, regs)) return;
+#endif
 
 	/*
 	 * Find all watchpoints that match the reported address. If no exact

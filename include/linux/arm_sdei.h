@@ -16,6 +16,9 @@
 #define sdei_arch_get_entry_point(conduit)	(0)
 #endif
 
+#ifdef CONFIG_BCM_KF_ARM64_BCM963XX
+#define ARM_SDE_BROADCAST_EVENT	0x0
+#endif
 /*
  * When an event occurs sdei_event_handler() will call a user-provided callback
  * like this in NMI context on the CPU that received the event.
@@ -37,6 +40,10 @@ int sdei_event_unregister(u32 event_num);
 int sdei_event_enable(u32 event_num);
 int sdei_event_disable(u32 event_num);
 
+#ifdef CONFIG_BCM_KF_ARM64_BCM963XX
+/* IRQ register/unregister helpers */
+int sdei_register_irq(unsigned long irq, sdei_event_callback *cb, void *cb_arg);
+#endif
 /* GHES register/unregister helpers */
 int sdei_register_ghes(struct ghes *ghes, sdei_event_callback *normal_cb,
 		       sdei_event_callback *critical_cb);
@@ -46,7 +53,11 @@ int sdei_unregister_ghes(struct ghes *ghes);
 /* For use by arch code when CPU hotplug notifiers are not appropriate. */
 int sdei_mask_local_cpu(void);
 int sdei_unmask_local_cpu(void);
+#ifdef CONFIG_BCM_KF_ARM64_BCM963XX
+int __init sdei_init(void);
+#else
 void __init sdei_init(void);
+#endif
 void sdei_handler_abort(void);
 #else
 static inline int sdei_mask_local_cpu(void) { return 0; }

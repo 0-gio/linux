@@ -124,6 +124,16 @@ struct ovs_skb_cb {
 };
 #define OVS_CB(skb) ((struct ovs_skb_cb *)(skb)->cb)
 
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS_MCAST)
+/**
+ * Broadcom specific pkt info that is needed to be passed from
+ * ovs datapath to userspace for pkt handling.
+ */
+struct ovs_bcm_pktmetadata {
+	u32 to_acceldev_ifi;
+};
+#endif
+
 /**
  * struct dp_upcall - metadata to include with a packet to send to userspace
  * @cmd: One of %OVS_PACKET_CMD_*.
@@ -143,6 +153,9 @@ struct dp_upcall_info {
 	u32 portid;
 	u8 cmd;
 	u16 mru;
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS_MCAST)
+	struct ovs_bcm_pktmetadata bcm_pktmetadata;
+#endif
 };
 
 /**
@@ -257,9 +270,15 @@ DECLARE_STATIC_KEY_FALSE(tc_recirc_sharing_support);
 
 void ovs_dp_process_packet(struct sk_buff *skb, struct sw_flow_key *key);
 void ovs_dp_detach_port(struct vport *);
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS_MCAST)
+int ovs_dp_upcall(struct datapath *, struct sk_buff *,
+		  const struct sw_flow_key *, struct dp_upcall_info *,
+		  uint32_t cutlen);
+#else
 int ovs_dp_upcall(struct datapath *, struct sk_buff *,
 		  const struct sw_flow_key *, const struct dp_upcall_info *,
 		  uint32_t cutlen);
+#endif
 
 u32 ovs_dp_get_upcall_portid(const struct datapath *dp, uint32_t cpu_id);
 

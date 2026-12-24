@@ -33,6 +33,10 @@
 #include <net/ip.h>
 #include <net/ipv6.h>
 #include <net/ndisc.h>
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+#include "ovs_bcm_blog.h"
+#endif
+
 
 #define TBL_MIN_BUCKETS		1024
 #define MASK_ARRAY_SIZE_MIN	16
@@ -107,6 +111,11 @@ int ovs_flow_tbl_count(const struct flow_table *table)
 static void flow_free(struct sw_flow *flow)
 {
 	int cpu;
+
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+	/* Notify fcache of ovs flow eviction */
+	ovs_bcm_blog_notify(flow);
+#endif
 
 	if (ovs_identifier_is_key(&flow->id))
 		kfree(flow->id.unmasked_key);

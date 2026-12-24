@@ -101,12 +101,28 @@ static int __xfrm_replay_overflow(struct xfrm_state *x, struct sk_buff *skb)
 	struct net *net = xs_net(x);
 
 	if (x->type->flags & XFRM_TYPE_REPLAY_PROT) {
+#if defined(CONFIG_BCM_KF_BLOG) && (IS_ENABLED(CONFIG_BCM_SPU) || \
+		defined(CONFIG_BLOG_ESP_EP)) && defined(CONFIG_BLOG)
+		if (skb) {
+			XFRM_SKB_CB(skb)->seq.output.low = ++x->replay.oseq;
+			XFRM_SKB_CB(skb)->seq.output.hi = 0;
+		} else {
+			++x->replay.oseq;
+		}
+#else
 		XFRM_SKB_CB(skb)->seq.output.low = ++x->replay.oseq;
 		XFRM_SKB_CB(skb)->seq.output.hi = 0;
+#endif
 		if (unlikely(x->replay.oseq == 0) &&
 		    !(x->props.extra_flags & XFRM_SA_XFLAG_OSEQ_MAY_WRAP)) {
 			x->replay.oseq--;
+#if defined(CONFIG_BCM_KF_BLOG) && (IS_ENABLED(CONFIG_BCM_SPU) || \
+		defined(CONFIG_BLOG_ESP_EP)) && defined(CONFIG_BLOG)
+			if (skb)
+				xfrm_audit_state_replay_overflow(x, skb);
+#else
 			xfrm_audit_state_replay_overflow(x, skb);
+#endif
 			err = -EOVERFLOW;
 
 			return err;
@@ -146,7 +162,13 @@ static int xfrm_replay_check_legacy(struct xfrm_state *x,
 	return 0;
 
 err:
+#if defined(CONFIG_BCM_KF_BLOG) && (IS_ENABLED(CONFIG_BCM_SPU) || \
+		defined(CONFIG_BLOG_ESP_EP)) && defined(CONFIG_BLOG)
+	if (skb)
+		xfrm_audit_state_replay(x, skb, net_seq);
+#else
 	xfrm_audit_state_replay(x, skb, net_seq);
+#endif
 	return -EINVAL;
 }
 
@@ -193,12 +215,28 @@ static int xfrm_replay_overflow_bmp(struct xfrm_state *x, struct sk_buff *skb)
 	struct net *net = xs_net(x);
 
 	if (x->type->flags & XFRM_TYPE_REPLAY_PROT) {
+#if defined(CONFIG_BCM_KF_BLOG) && (IS_ENABLED(CONFIG_BCM_SPU) || \
+		defined(CONFIG_BLOG_ESP_EP)) && defined(CONFIG_BLOG)
+		if (skb) {
+			XFRM_SKB_CB(skb)->seq.output.low = ++replay_esn->oseq;
+			XFRM_SKB_CB(skb)->seq.output.hi = 0;
+		} else {
+			++replay_esn->oseq;
+		}
+#else
 		XFRM_SKB_CB(skb)->seq.output.low = ++replay_esn->oseq;
 		XFRM_SKB_CB(skb)->seq.output.hi = 0;
+#endif
 		if (unlikely(replay_esn->oseq == 0) &&
 		    !(x->props.extra_flags & XFRM_SA_XFLAG_OSEQ_MAY_WRAP)) {
 			replay_esn->oseq--;
+#if defined(CONFIG_BCM_KF_BLOG) && (IS_ENABLED(CONFIG_BCM_SPU) || \
+		defined(CONFIG_BLOG_ESP_EP)) && defined(CONFIG_BLOG)
+			if (skb)
+				xfrm_audit_state_replay_overflow(x, skb);
+#else
 			xfrm_audit_state_replay_overflow(x, skb);
+#endif
 			err = -EOVERFLOW;
 
 			return err;
@@ -250,7 +288,13 @@ static int xfrm_replay_check_bmp(struct xfrm_state *x,
 err_replay:
 	x->stats.replay++;
 err:
+#if defined(CONFIG_BCM_KF_BLOG) && (IS_ENABLED(CONFIG_BCM_SPU) || \
+		defined(CONFIG_BLOG_ESP_EP)) && defined(CONFIG_BLOG)
+	if (skb)
+		xfrm_audit_state_replay(x, skb, net_seq);
+#else
 	xfrm_audit_state_replay(x, skb, net_seq);
+#endif
 	return -EINVAL;
 }
 
@@ -426,6 +470,37 @@ static int xfrm_replay_overflow_esn(struct xfrm_state *x, struct sk_buff *skb)
 	struct net *net = xs_net(x);
 
 	if (x->type->flags & XFRM_TYPE_REPLAY_PROT) {
+#if defined(CONFIG_BCM_KF_BLOG) && (IS_ENABLED(CONFIG_BCM_SPU) || \
+		defined(CONFIG_BLOG_ESP_EP)) && defined(CONFIG_BLOG)
+		if (skb) {
+			XFRM_SKB_CB(skb)->seq.output.low = ++replay_esn->oseq;
+			XFRM_SKB_CB(skb)->seq.output.hi = replay_esn->oseq_hi;
+
+			if (unlikely(replay_esn->oseq == 0)) {
+				XFRM_SKB_CB(skb)->seq.output.hi = ++replay_esn->oseq_hi;
+
+				if (replay_esn->oseq_hi == 0) {
+					replay_esn->oseq--;
+					replay_esn->oseq_hi--;
+					xfrm_audit_state_replay_overflow(x, skb);
+					err = -EOVERFLOW;
+
+					return err;
+				}
+			}
+		} else {
+			++replay_esn->oseq;
+			if (unlikely(replay_esn->oseq == 0)) {
+				++replay_esn->oseq_hi;
+				if (replay_esn->oseq_hi == 0) {
+					replay_esn->oseq--;
+					replay_esn->oseq_hi--;
+					err = -EOVERFLOW;
+					return err;
+				}
+			}
+		}
+#else
 		XFRM_SKB_CB(skb)->seq.output.low = ++replay_esn->oseq;
 		XFRM_SKB_CB(skb)->seq.output.hi = replay_esn->oseq_hi;
 
@@ -441,6 +516,7 @@ static int xfrm_replay_overflow_esn(struct xfrm_state *x, struct sk_buff *skb)
 				return err;
 			}
 		}
+#endif
 		if (xfrm_aevent_is_on(net))
 			xfrm_replay_notify(x, XFRM_REPLAY_UPDATE);
 	}
@@ -503,7 +579,13 @@ static int xfrm_replay_check_esn(struct xfrm_state *x,
 err_replay:
 	x->stats.replay++;
 err:
+#if defined(CONFIG_BCM_KF_BLOG) && (IS_ENABLED(CONFIG_BCM_SPU) || \
+		defined(CONFIG_BLOG_ESP_EP)) && defined(CONFIG_BLOG)
+	if (skb)
+		xfrm_audit_state_replay(x, skb, net_seq);
+#else
 	xfrm_audit_state_replay(x, skb, net_seq);
+#endif
 	return -EINVAL;
 }
 
@@ -789,3 +871,9 @@ int xfrm_init_replay(struct xfrm_state *x)
 	return 0;
 }
 EXPORT_SYMBOL(xfrm_init_replay);
+#if defined(CONFIG_BCM_KF_BLOG) && (IS_ENABLED(CONFIG_BCM_SPU) || \
+		defined(CONFIG_BLOG_ESP_EP)) && defined(CONFIG_BLOG)
+EXPORT_SYMBOL(xfrm_replay_overflow);
+EXPORT_SYMBOL(xfrm_replay_check);
+EXPORT_SYMBOL(xfrm_replay_advance);
+#endif

@@ -2,6 +2,9 @@
 #ifndef _IPCONNTRACK_NETLINK_H
 #define _IPCONNTRACK_NETLINK_H
 #include <linux/netfilter/nfnetlink.h>
+#if defined(CONFIG_BCM_KF_NETFILTER) || !defined(CONFIG_BCM_IN_KERNEL)
+#include <linux/netfilter/bcm_nfnetlink_conntrack.h>
+#endif
 
 enum cntl_msg_types {
 	IPCTNL_MSG_CT_NEW,
@@ -57,6 +60,10 @@ enum ctattr_type {
 	CTA_SYNPROXY,
 	CTA_FILTER,
 	CTA_STATUS_MASK,
+#if defined(CONFIG_BCM_KF_NETFILTER) || !defined(CONFIG_BCM_IN_KERNEL)
+	CTA_BROADCOM,
+#endif
+
 	__CTA_MAX
 };
 #define CTA_MAX (__CTA_MAX - 1)
@@ -91,6 +98,10 @@ enum ctattr_l4proto {
 	CTA_PROTO_ICMPV6_ID,
 	CTA_PROTO_ICMPV6_TYPE,
 	CTA_PROTO_ICMPV6_CODE,
+#if defined(CONFIG_BCM_KF_PROTO_ESP) || !defined(CONFIG_BCM_IN_KERNEL)
+	CTA_PROTO_SRC_ESP_SPI,
+	CTA_PROTO_DST_ESP_SPI,
+#endif
 	__CTA_PROTO_MAX
 };
 #define CTA_PROTO_MAX (__CTA_PROTO_MAX - 1)

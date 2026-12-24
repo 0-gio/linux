@@ -91,6 +91,13 @@ print_tuple(struct seq_file *s, const struct nf_conntrack_tuple *tuple,
 			   ntohs(tuple->src.u.gre.key),
 			   ntohs(tuple->dst.u.gre.key));
 		break;
+#if defined(CONFIG_BCM_KF_PROTO_ESP) && IS_ENABLED(CONFIG_NF_CT_PROTO_ESP)
+	case IPPROTO_ESP:
+		seq_printf(s, "srcspi=0x%x dstspi=0x%x ",
+			   ntohs(tuple->src.u.esp.spi),
+			   ntohs(tuple->dst.u.esp.spi));
+		break;
+#endif
 	default:
 		break;
 	}
@@ -286,9 +293,29 @@ seq_print_acct(struct seq_file *s, const struct nf_conn *ct, int dir)
 		return 0;
 
 	counter = acct->counter;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	{
+		u64 pkts;
+		u64 bytes;
+		BlogFcStats_t fast_stats;
+
+		pkts = (u64)atomic64_read(&counter[dir].packets);
+		bytes = (u64)atomic64_read(&counter[dir].bytes);
+
+		fast_stats.rx_packets = 0;
+		fast_stats.rx_bytes = 0;
+
+		blog_ct_get_stats(ct, ct->bcm_ext.blog_key[dir], dir, &fast_stats);
+
+		seq_printf(s, "packets=%llu bytes=%llu ",
+				(unsigned long long)(pkts + fast_stats.rx_packets),
+				(unsigned long long)(bytes + fast_stats.rx_bytes));
+	}
+#else
 	seq_printf(s, "packets=%llu bytes=%llu ",
 		   (unsigned long long)atomic64_read(&counter[dir].packets),
 		   (unsigned long long)atomic64_read(&counter[dir].bytes));
+#endif
 
 	return 0;
 }
@@ -370,6 +397,10 @@ static int ct_seq_show(struct seq_file *s, void *v)
 	ct_show_zone(s, ct, NF_CT_DEFAULT_ZONE_DIR);
 	ct_show_delta_time(s, ct);
 
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	if (ct_show_bcm_ext(s, ct))
+		goto release;
+#endif
 	seq_printf(s, "use=%u\n", refcount_read(&ct->ct_general.use));
 
 	if (seq_has_overflowed(s))

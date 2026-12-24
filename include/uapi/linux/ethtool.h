@@ -1887,6 +1887,7 @@ static inline int ethtool_validate_duplex(__u8 duplex)
 
 #define	RX_CLS_FLOW_DISC	0xffffffffffffffffULL
 #define RX_CLS_FLOW_WAKE	0xfffffffffffffffeULL
+#define RX_CLS_FLOW_OFFLOAD	0xfffffffffffffffdULL
 
 /* Special RX classification rule insert location values */
 #define RX_CLS_LOC_SPECIAL	0x80000000	/* flag */

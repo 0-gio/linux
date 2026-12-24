@@ -1968,7 +1968,11 @@ int smb2_tree_connect(struct ksmbd_work *work)
 
 	WORK_BUFFERS(work, req, rsp);
 
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+	treename = smb_strndup_from_utf16((char *)req + le16_to_cpu(req->PathOffset),
+#else
 	treename = smb_strndup_from_utf16(req->Buffer,
+#endif
 					  le16_to_cpu(req->PathLength), true,
 					  conn->local_nls);
 	if (IS_ERR(treename)) {
@@ -2715,7 +2719,11 @@ int smb2_open(struct ksmbd_work *work)
 			goto err_out2;
 		}
 
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+		name = smb2_get_name((char *)req + le16_to_cpu(req->NameOffset),
+#else
 		name = smb2_get_name(req->Buffer,
+#endif
 				     le16_to_cpu(req->NameLength),
 				     work->conn->local_nls);
 		if (IS_ERR(name)) {
@@ -4087,7 +4095,11 @@ int smb2_query_dir(struct ksmbd_work *work)
 	}
 
 	srch_flag = req->Flags;
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+	srch_ptr = smb_strndup_from_utf16((char *)req + le16_to_cpu(req->FileNameOffset),
+#else
 	srch_ptr = smb_strndup_from_utf16(req->Buffer,
+#endif
 					  le16_to_cpu(req->FileNameLength), 1,
 					  conn->local_nls);
 	if (IS_ERR(srch_ptr)) {
@@ -4347,7 +4359,12 @@ static int smb2_get_ea(struct ksmbd_work *work, struct ksmbd_file *fp,
 		    sizeof(struct smb2_ea_info_req))
 			return -EINVAL;
 
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+		ea_req = (struct smb2_ea_info_req *)((char *)req +
+						     le16_to_cpu(req->InputBufferOffset));
+#else
 		ea_req = (struct smb2_ea_info_req *)req->Buffer;
+#endif
 	} else {
 		/* need to send all EAs, if no specific EA is requested*/
 		if (le32_to_cpu(req->Flags) & SL_RETURN_SINGLE_ENTRY)
@@ -5953,14 +5970,20 @@ static int smb2_set_info_file(struct ksmbd_work *work, struct ksmbd_file *fp,
 			      struct ksmbd_share_config *share)
 {
 	unsigned int buf_len = le32_to_cpu(req->BufferLength);
-
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+	char *buffer = (char *)req + le16_to_cpu(req->BufferOffset);
+#endif
 	switch (req->FileInfoClass) {
 	case FILE_BASIC_INFORMATION:
 	{
 		if (buf_len < sizeof(struct smb2_file_basic_info))
 			return -EINVAL;
 
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+		return set_file_basic_info(fp, (struct smb2_file_basic_info *)buffer, share);
+#else
 		return set_file_basic_info(fp, (struct smb2_file_basic_info *)req->Buffer, share);
+#endif
 	}
 	case FILE_ALLOCATION_INFORMATION:
 	{
@@ -5968,7 +5991,11 @@ static int smb2_set_info_file(struct ksmbd_work *work, struct ksmbd_file *fp,
 			return -EINVAL;
 
 		return set_file_allocation_info(work, fp,
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+						(struct smb2_file_alloc_info *)buffer);
+#else
 						(struct smb2_file_alloc_info *)req->Buffer);
+#endif
 	}
 	case FILE_END_OF_FILE_INFORMATION:
 	{
@@ -5976,7 +6003,11 @@ static int smb2_set_info_file(struct ksmbd_work *work, struct ksmbd_file *fp,
 			return -EINVAL;
 
 		return set_end_of_file_info(work, fp,
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+					    (struct smb2_file_eof_info *)buffer);
+#else
 					    (struct smb2_file_eof_info *)req->Buffer);
+#endif
 	}
 	case FILE_RENAME_INFORMATION:
 	{
@@ -5984,7 +6015,11 @@ static int smb2_set_info_file(struct ksmbd_work *work, struct ksmbd_file *fp,
 			return -EINVAL;
 
 		return set_rename_info(work, fp,
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+				       (struct smb2_file_rename_info *)buffer,
+#else
 				       (struct smb2_file_rename_info *)req->Buffer,
+#endif
 				       buf_len);
 	}
 	case FILE_LINK_INFORMATION:
@@ -5993,7 +6028,11 @@ static int smb2_set_info_file(struct ksmbd_work *work, struct ksmbd_file *fp,
 			return -EINVAL;
 
 		return smb2_create_link(work, work->tcon->share_conf,
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+					(struct smb2_file_link_info *)buffer,
+#else
 					(struct smb2_file_link_info *)req->Buffer,
+#endif
 					buf_len, fp->filp,
 					work->conn->local_nls);
 	}
@@ -6003,7 +6042,11 @@ static int smb2_set_info_file(struct ksmbd_work *work, struct ksmbd_file *fp,
 			return -EINVAL;
 
 		return set_file_disposition_info(fp,
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+						 (struct smb2_file_disposition_info *)buffer);
+#else
 						 (struct smb2_file_disposition_info *)req->Buffer);
+#endif
 	}
 	case FILE_FULL_EA_INFORMATION:
 	{
@@ -6016,7 +6059,11 @@ static int smb2_set_info_file(struct ksmbd_work *work, struct ksmbd_file *fp,
 		if (buf_len < sizeof(struct smb2_ea_info))
 			return -EINVAL;
 
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+		return smb2_set_ea((struct smb2_ea_info *)buffer,
+#else
 		return smb2_set_ea((struct smb2_ea_info *)req->Buffer,
+#endif
 				   buf_len, &fp->filp->f_path, true);
 	}
 	case FILE_POSITION_INFORMATION:
@@ -6024,14 +6071,22 @@ static int smb2_set_info_file(struct ksmbd_work *work, struct ksmbd_file *fp,
 		if (buf_len < sizeof(struct smb2_file_pos_info))
 			return -EINVAL;
 
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+		return set_file_position_info(fp, (struct smb2_file_pos_info *)buffer);
+#else
 		return set_file_position_info(fp, (struct smb2_file_pos_info *)req->Buffer);
+#endif
 	}
 	case FILE_MODE_INFORMATION:
 	{
 		if (buf_len < sizeof(struct smb2_file_mode_info))
 			return -EINVAL;
 
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+		return set_file_mode_info(fp, (struct smb2_file_mode_info *)buffer);
+#else
 		return set_file_mode_info(fp, (struct smb2_file_mode_info *)req->Buffer);
+#endif
 	}
 	}
 
@@ -6112,7 +6167,11 @@ int smb2_set_info(struct ksmbd_work *work)
 		}
 		rc = smb2_set_info_sec(fp,
 				       le32_to_cpu(req->AdditionalInformation),
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+				       (char *)req + le16_to_cpu(req->BufferOffset),
+#else
 				       req->Buffer,
+#endif
 				       le32_to_cpu(req->BufferLength));
 		ksmbd_revert_fsids(work);
 		break;
@@ -7564,7 +7623,11 @@ static int fsctl_pipe_transceive(struct ksmbd_work *work, u64 id,
 				 struct smb2_ioctl_rsp *rsp)
 {
 	struct ksmbd_rpc_command *rpc_resp;
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+	char *data_buf = (char *)req + le32_to_cpu(req->InputOffset);
+#else
 	char *data_buf = (char *)&req->Buffer[0];
+#endif
 	int nbytes = 0;
 
 	rpc_resp = ksmbd_rpc_ioctl(work->sess, id, data_buf,
@@ -7677,6 +7740,9 @@ int smb2_ioctl(struct ksmbd_work *work)
 	u64 id = KSMBD_NO_FID;
 	struct ksmbd_conn *conn = work->conn;
 	int ret = 0;
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+	char *buffer;
+#endif
 
 	if (work->next_smb2_rcv_hdr_off) {
 		req = ksmbd_req_buf_next(work);
@@ -7699,6 +7765,10 @@ int smb2_ioctl(struct ksmbd_work *work)
 		goto out;
 	}
 
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+	buffer = (char *)req + le32_to_cpu(req->InputOffset);
+
+#endif
 	cnt_code = le32_to_cpu(req->CntCode);
 	ret = smb2_calc_max_out_buf_len(work, 48,
 					le32_to_cpu(req->MaxOutputResponse));
@@ -7756,7 +7826,11 @@ int smb2_ioctl(struct ksmbd_work *work)
 		}
 
 		ret = fsctl_validate_negotiate_info(conn,
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+			(struct validate_negotiate_info_req *)buffer,
+#else
 			(struct validate_negotiate_info_req *)&req->Buffer[0],
+#endif
 			(struct validate_negotiate_info_rsp *)&rsp->Buffer[0],
 			in_buf_len);
 		if (ret < 0)
@@ -7809,7 +7883,11 @@ int smb2_ioctl(struct ksmbd_work *work)
 		rsp->VolatileFileId = req->VolatileFileId;
 		rsp->PersistentFileId = req->PersistentFileId;
 		fsctl_copychunk(work,
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+				(struct copychunk_ioctl_req *)buffer,
+#else
 				(struct copychunk_ioctl_req *)&req->Buffer[0],
+#endif
 				le32_to_cpu(req->CntCode),
 				le32_to_cpu(req->InputCount),
 				req->VolatileFileId,
@@ -7822,8 +7900,12 @@ int smb2_ioctl(struct ksmbd_work *work)
 			goto out;
 		}
 
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+		ret = fsctl_set_sparse(work, id, (struct file_sparse *)buffer);
+#else
 		ret = fsctl_set_sparse(work, id,
 				       (struct file_sparse *)&req->Buffer[0]);
+#endif
 		if (ret < 0)
 			goto out;
 		break;
@@ -7846,7 +7928,11 @@ int smb2_ioctl(struct ksmbd_work *work)
 		}
 
 		zero_data =
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+			(struct file_zero_data_information *)buffer;
+#else
 			(struct file_zero_data_information *)&req->Buffer[0];
+#endif
 
 		off = le64_to_cpu(zero_data->FileOffset);
 		bfz = le64_to_cpu(zero_data->BeyondFinalZero);
@@ -7877,7 +7963,11 @@ int smb2_ioctl(struct ksmbd_work *work)
 		}
 
 		ret = fsctl_query_allocated_ranges(work, id,
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+			(struct file_allocated_range_buffer *)buffer,
+#else
 			(struct file_allocated_range_buffer *)&req->Buffer[0],
+#endif
 			(struct file_allocated_range_buffer *)&rsp->Buffer[0],
 			out_buf_len /
 			sizeof(struct file_allocated_range_buffer), &nbytes);
@@ -7921,7 +8011,11 @@ int smb2_ioctl(struct ksmbd_work *work)
 			goto out;
 		}
 
+#ifdef CONFIG_BCM_KF_CVE_BACKPORTS
+		dup_ext = (struct duplicate_extents_to_file *)buffer;
+#else
 		dup_ext = (struct duplicate_extents_to_file *)&req->Buffer[0];
+#endif
 
 		fp_in = ksmbd_lookup_fd_slow(work, dup_ext->VolatileFileHandle,
 					     dup_ext->PersistentFileHandle);

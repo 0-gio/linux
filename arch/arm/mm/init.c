@@ -39,6 +39,10 @@
 #include <asm/mach/arch.h>
 #include <asm/mach/map.h>
 
+#ifdef CONFIG_BRCMSTB_MEMORY_API
+#include <linux/brcmstb/memory_api.h>
+#endif
+
 #include "mm.h"
 
 #ifdef CONFIG_CPU_CP15_MMU
@@ -234,7 +238,13 @@ void __init arm_memblock_init(const struct machine_desc *mdesc)
 	if (mdesc->reserve)
 		mdesc->reserve();
 
+	avm_mtdram_mem_reserve();
+
 	early_init_fdt_scan_reserved_mem();
+
+#ifdef CONFIG_BRCMSTB_MEMORY_API
+	brcmstb_memory_init();
+#endif
 
 	/* reserve memory for DMA contiguous allocations */
 	dma_contiguous_reserve(arm_dma_limit);
@@ -510,8 +520,12 @@ void mark_rodata_ro(void)
 static inline void fix_kernmem_perms(void) { }
 #endif /* CONFIG_STRICT_KERNEL_RWX */
 
-void free_initmem(void)
+void __init avm_mtd_cleanup(void) __weak;
+void __init avm_mtd_cleanup(void) {}
+
+void __ref free_initmem(void)
 {
+	avm_mtd_cleanup();
 	fix_kernmem_perms();
 
 	poison_init_mem(__init_begin, __init_end - __init_begin);

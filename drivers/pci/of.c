@@ -627,3 +627,35 @@ int of_pci_get_max_link_speed(struct device_node *node)
 	return max_link_speed;
 }
 EXPORT_SYMBOL_GPL(of_pci_get_max_link_speed);
+
+/**
+ * of_pci_get_max_link_width - Find the maximum link width of
+ * the given device node.
+ * @node: Device tree node with the maximum link width
+ *      information.
+ *
+ * This function will try to find the limitation of link width
+ * (i.e. number of PCIe lanes) by finding a property called
+ * "max-link-width" of the given device node.
+ *
+ * Return:
+ * * > 0	- On success, a maximum link width.
+ * * -EINVAL	- Invalid "max-link-width" property value, or
+ *		  failure to access the property of the device
+ *		  tree node.
+ *
+ * Returns the associated max link width from DT, or a negative
+ * value if the required property is not found or is invalid.
+ */
+int of_pci_get_max_link_width(struct device_node *node)
+{
+	u32 max_link_width;
+
+	if (of_property_read_u32(node, "max-link-width", &max_link_width) ||
+	    max_link_width == 0 || max_link_width > 32 ||
+	    !is_power_of_2(max_link_width))
+		return -EINVAL;
+
+	return max_link_width;
+}
+EXPORT_SYMBOL_GPL(of_pci_get_max_link_width);

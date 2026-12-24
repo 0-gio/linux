@@ -31,6 +31,9 @@
 
 #include "xfrm_hash.h"
 
+#if defined(CONFIG_BCM_KF_SPU) && defined(CONFIG_BCM_LOG)
+#include <linux/bcm_log.h>
+#endif
 #define xfrm_state_deref_prot(table, net) \
 	rcu_dereference_protected((table), lockdep_is_held(&(net)->xfrm.xfrm_state_lock))
 
@@ -682,6 +685,22 @@ int __xfrm_state_delete(struct xfrm_state *x)
 
 	if (x->km.state != XFRM_STATE_DEAD) {
 		x->km.state = XFRM_STATE_DEAD;
+#if defined(CONFIG_BCM_KF_SPU) && (defined (CONFIG_BCM_LOG) && defined(CONFIG_BCM_SPU_HW_OFFLOAD))
+		{
+			bcmFun_t *bcm_spuoffload_stats_update = bcmFun_get(BCM_FUN_ID_SPUOFFLOAD_STATS_UPDATE);
+			if (bcm_spuoffload_stats_update != NULL) {
+				bcm_spuoffload_stats_update((void *)x);
+			}
+		}
+#endif
+#if defined(CONFIG_BCM_KF_SPU) && defined(CONFIG_BCM_LOG)
+		{
+			bcmFun_t *bcm_spu_session_del = bcmFun_get(BCM_FUN_ID_SPU_SESSION_DELETE);
+
+			if (bcm_spu_session_del)
+				bcm_spu_session_del((void *)x);
+		}
+#endif
 		spin_lock(&net->xfrm.xfrm_state_lock);
 		list_del(&x->km.all);
 		hlist_del_rcu(&x->bydst);
@@ -750,7 +769,7 @@ xfrm_dev_state_flush_secctx_check(struct net *net, struct net_device *dev, bool 
 
 	for (i = 0; i <= net->xfrm.state_hmask; i++) {
 		struct xfrm_state *x;
-		struct xfrm_dev_offload *xso;
+		struct xfrm_state_offload *xso;
 
 		hlist_for_each_entry(x, net->xfrm.state_bydst+i, bydst) {
 			xso = &x->xso;
@@ -834,7 +853,7 @@ int xfrm_dev_state_flush(struct net *net, struct net_device *dev, bool task_vali
 	err = -ESRCH;
 	for (i = 0; i <= net->xfrm.state_hmask; i++) {
 		struct xfrm_state *x;
-		struct xfrm_dev_offload *xso;
+		struct xfrm_state_offload *xso;
 restart:
 		hlist_for_each_entry(x, net->xfrm.state_bydst+i, bydst) {
 			xso = &x->xso;
@@ -1326,6 +1345,14 @@ static void __xfrm_state_bump_genids(struct xfrm_state *xnew)
 		    xfrm_addr_equal(&x->id.daddr, &xnew->id.daddr, family) &&
 		    xfrm_addr_equal(&x->props.saddr, &xnew->props.saddr, family))
 			x->genid++;
+#if defined(CONFIG_BCM_KF_SPU) && (defined (CONFIG_BCM_LOG) && defined(CONFIG_BCM_SPU_HW_OFFLOAD))
+		if (x->genid) {
+			bcmFun_t *bcm_spuoffload_stats_update = bcmFun_get(BCM_FUN_ID_SPUOFFLOAD_STATS_UPDATE);
+			if (bcm_spuoffload_stats_update != NULL) {
+				bcm_spuoffload_stats_update((void *)x);
+			}
+		}
+#endif
 	}
 }
 
@@ -2441,19 +2468,22 @@ int xfrm_user_policy(struct sock *sk, int optname, sockptr_t optval, int optlen)
 	if (IS_ERR(data))
 		return PTR_ERR(data);
 
-	if (in_compat_syscall()) {
-		struct xfrm_translator *xtr = xfrm_get_translator();
+	/* Use the 64-bit / untranslated format on Android, even for compat */
+	if (!IS_ENABLED(CONFIG_ANDROID) || IS_ENABLED(CONFIG_XFRM_USER_COMPAT)) {
+		if (in_compat_syscall()) {
+			struct xfrm_translator *xtr = xfrm_get_translator();
 
-		if (!xtr) {
-			kfree(data);
-			return -EOPNOTSUPP;
-		}
+			if (!xtr) {
+				kfree(data);
+				return -EOPNOTSUPP;
+			}
 
-		err = xtr->xlate_user_policy_sockptr(&data, optlen);
-		xfrm_put_translator(xtr);
-		if (err) {
-			kfree(data);
-			return err;
+			err = xtr->xlate_user_policy_sockptr(&data, optlen);
+			xfrm_put_translator(xtr);
+			if (err) {
+				kfree(data);
+				return err;
+			}
 		}
 	}
 

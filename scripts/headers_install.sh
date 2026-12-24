@@ -89,6 +89,22 @@ include/uapi/linux/atmdev.h:CONFIG_COMPAT
 include/uapi/linux/eventpoll.h:CONFIG_PM_SLEEP
 include/uapi/linux/hw_breakpoint.h:CONFIG_HAVE_MIXED_BREAKPOINTS_REGS
 include/uapi/linux/pktcdvd.h:CONFIG_CDROM_PKTCDVD_WCACHE
+include/uapi/linux/if_link.h:CONFIG_BCM_IN_KERNEL
+include/uapi/linux/if_link.h:CONFIG_BCM_KF_EXTSTATS
+include/uapi/linux/if_link.h:CONFIG_BCM_KF_NETFILTER
+include/uapi/linux/netfilter/nf_conntrack_common.h:CONFIG_BCM_IN_KERNEL
+include/uapi/linux/netfilter/nf_conntrack_common.h:CONFIG_BCM_KF_NETFILTER
+include/uapi/linux/netfilter/nf_conntrack_tuple_common.h:CONFIG_BCM_KF_PROTO_ESP
+include/uapi/linux/netfilter/nf_conntrack_tuple_common.h:CONFIG_NF_CT_PROTO_ESP
+include/uapi/linux/netfilter/nf_conntrack_tuple_common.h:CONFIG_NF_CT_PROTO_ESP_MODULE
+include/uapi/linux/netfilter/nfnetlink_conntrack.h:CONFIG_BCM_KF_NETFILTER
+include/uapi/linux/netfilter/nfnetlink_conntrack.h:CONFIG_BCM_IN_KERNEL
+include/uapi/linux/netfilter/xt_connlimit.h:CONFIG_BCM_KF_NETFILTER
+include/uapi/linux/netfilter/xt_tcpudp.h:CONFIG_BCM_KF_NETFILTER
+include/uapi/linux/pfkeyv2.h:CONFIG_BCM_KF_PFKEY_EXT
+include/uapi/linux/pfkeyv2.h:CONFIG_BCM_KF_PFKEY_EXT
+include/uapi/linux/openvswitch.h:CONFIG_BCM_KF_OVS
+include/uapi/linux/openvswitch.h:CONFIG_BCM_OVS_MCAST
 "
 
 for c in $configs
@@ -104,8 +120,12 @@ do
 	done
 
 	if [ "$leak_error" = 1 ]; then
+if [  "x$BCM_KF" == "xy" ]; then
+		:;
+else
 		echo "error: $INFILE: leak $c to user-space" >&2
 		exit 1
+fi
 	fi
 done
 

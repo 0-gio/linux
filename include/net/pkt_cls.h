@@ -817,13 +817,31 @@ struct tc_htb_qopt_offload {
 	struct netlink_ext_ack *extack;
 	enum tc_htb_command command;
 	u32 parent_classid;
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	u32 classid;
+	u32 qid;
+#else
 	u16 classid;
 	u16 qid;
+#endif
 	u64 rate;
 	u64 ceil;
 };
 
 #define TC_HTB_CLASSID_ROOT U32_MAX
+
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+enum tc_pie_command {
+	TC_PIE_REPLACE,
+	TC_PIE_DESTROY,
+};
+
+struct tc_pie_qopt_offload {
+	enum tc_pie_command command;
+	u32 handle;
+	u32 parent;
+};
+#endif
 
 enum tc_red_command {
 	TC_RED_REPLACE,
@@ -946,6 +964,10 @@ enum tc_ets_command {
 	TC_ETS_REPLACE,
 	TC_ETS_DESTROY,
 	TC_ETS_STATS,
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	TC_ETS_CLASS_STATS,
+	TC_ETS_CLASS_PHYS_ID,
+#endif
 	TC_ETS_GRAFT,
 };
 
@@ -970,9 +992,42 @@ struct tc_ets_qopt_offload {
 		struct tc_ets_qopt_offload_replace_params replace_params;
 		struct tc_qopt_offload_stats stats;
 		struct tc_ets_qopt_offload_graft_params graft_params;
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+		u32 phys_id;
+#endif
 	};
 };
 
+#if defined(CONFIG_BCM_KF_QDISC_PON)
+enum tc_pon_command {
+	TC_PON_REPLACE,
+	TC_PON_DESTROY,
+};
+
+struct tc_pon_qopt_offload {
+	enum tc_pon_command command;
+	u32 handle;
+	u32 parent;
+	u8 control;
+};
+
+struct tc_pon_qopt {
+	u8 control;	/* if control pon */
+};
+#endif
+
+#if defined(CONFIG_BCM_KF_QDISC_DUALPI2)
+enum tc_dualpi2_command {
+	TC_DUALPI2_REPLACE,
+	TC_DUALPI2_DESTROY,
+};
+
+struct tc_dualp2_qopt_offload {
+	enum tc_dualpi2_command command;
+	u32 handle;
+	u32 parent;
+};
+#endif
 enum tc_tbf_command {
 	TC_TBF_REPLACE,
 	TC_TBF_DESTROY,

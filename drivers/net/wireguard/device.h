@@ -18,6 +18,22 @@
 #include <linux/net.h>
 #include <linux/ptr_ring.h>
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#include <linux/blog.h>
+#include <linux/nbuff.h>
+
+enum {
+	WG_BLOG_DIR_US, // upstream xmit encrypt
+	WG_BLOG_DIR_DS  // downstream recv decrypt
+};
+
+void wg_blog_emit(struct sk_buff *skb, int dir);
+int wg_blog_dev_xmit_args(pNBuff_t pnbuf, struct net_device *dev,
+		BlogFcArgs_t *args);
+#endif
+
+#include <avm/pa/avm_pa.h>
+
 struct wg_device;
 
 struct multicore_worker {
@@ -54,6 +70,7 @@ struct wg_device {
 	unsigned int num_peers, device_update_gen;
 	u32 fwmark;
 	u16 incoming_port;
+	struct avm_pa_dev_info pa_pid;
 };
 
 int wg_device_init(void);

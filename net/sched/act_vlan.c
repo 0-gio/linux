@@ -19,6 +19,87 @@
 static unsigned int vlan_net_id;
 static struct tc_action_ops act_vlan_ops;
 
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+static int get_inner_priority(const struct sk_buff *skb, u16 *prio)
+{
+	struct vlan_ethhdr *veth = (struct vlan_ethhdr *)skb->data;
+	u16 vlan_tci;
+
+	if (unlikely(skb_headlen(skb) <= VLAN_ETH_HLEN))
+		return -ENOMEM;
+
+	if (unlikely(!eth_type_vlan(veth->h_vlan_proto)))
+		return -EINVAL;
+
+	vlan_tci = ntohs(veth->h_vlan_TCI);
+	*prio = vlan_tci & VLAN_PRIO_MASK;
+	return 0;
+}
+
+static int get_vlan(struct sk_buff *skb, struct vlan_hdr *vhdr)
+{
+	if (likely(skb_vlan_tag_present(skb))) {
+		vhdr->h_vlan_TCI = skb_vlan_tag_get(skb);
+		vhdr->h_vlan_encapsulated_proto = ntohs(skb->protocol);
+	} else {
+		if (unlikely(!eth_type_vlan(skb->protocol)))
+			return -EINVAL;
+
+		memcpy(vhdr, skb->data, sizeof(*vhdr));
+		vhdr->h_vlan_TCI = ntohs(vhdr->h_vlan_TCI);
+	}
+	return 0;
+}
+
+static int get_num_vlans(struct sk_buff *skb, struct vlan_hdr *vhdr)
+{
+	int i;
+	int  vlanNum = 0;
+	u16  *temp_ptr;
+	u16  nextProto;
+
+	if (likely(skb_vlan_tag_present(skb))) {
+		vhdr[vlanNum].h_vlan_TCI = skb_vlan_tag_get(skb);
+		vhdr[vlanNum].h_vlan_encapsulated_proto = ntohs(skb->protocol);
+
+		vlanNum = 1;
+		/* except the first vlan, other vlan information stored in skb->data */
+		for (i = 0; i < SKB_VLAN_MAX_TAGS - 1; i++) {
+			temp_ptr = (u16 *)(skb->data + (2 * ETH_ALEN) + (i * VLAN_HLEN));
+			if (unlikely(!eth_type_vlan(*temp_ptr)))
+				break;
+
+			memcpy((void *)&vhdr[vlanNum], temp_ptr + 1, sizeof(struct vlan_hdr));
+			vhdr[vlanNum].h_vlan_TCI = ntohs(vhdr[vlanNum].h_vlan_TCI);
+			vhdr[vlanNum].h_vlan_encapsulated_proto =
+				ntohs(vhdr[vlanNum].h_vlan_encapsulated_proto);
+
+			vlanNum++;
+		}
+	} else {
+		if (unlikely(!eth_type_vlan(skb->protocol)))
+			return -EINVAL;
+
+		for (i = 0; i < SKB_VLAN_MAX_TAGS; i++) {
+			temp_ptr = (u16 *)(skb->data + (i * VLAN_HLEN));
+
+			memcpy((void *)&vhdr[i], temp_ptr, VLAN_HLEN);
+			nextProto = vhdr[i].h_vlan_encapsulated_proto;
+			vhdr[i].h_vlan_TCI = ntohs(vhdr[i].h_vlan_TCI);
+			vhdr[i].h_vlan_encapsulated_proto =
+				ntohs(vhdr[i].h_vlan_encapsulated_proto);
+
+			vlanNum++;
+
+			if (unlikely(!eth_type_vlan(nextProto)))
+				break;
+		}
+	}
+
+	return vlanNum;
+}
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
+
 static int tcf_vlan_act(struct sk_buff *skb, const struct tc_action *a,
 			struct tcf_result *res)
 {
@@ -47,13 +128,110 @@ static int tcf_vlan_act(struct sk_buff *skb, const struct tc_action *a,
 		if (err)
 			goto drop;
 		break;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	case TCA_VLAN_ACT_POP_SAVE: {
+		struct vlan_hdr vhdr;
+		int i;
+
+		skbuff_bcm_ext_vlan_get(skb, vlan_count) = 0;
+		while (!get_vlan(skb, &vhdr)) {
+			if (!skbuff_bcm_ext_vlan_get(skb, vlan_count))
+				skbuff_bcm_ext_vlan_get(skb, vlan_tpid) = ntohs(skb->vlan_proto);
+
+			err = skb_vlan_pop(skb);
+			if (err)
+				goto drop;
+
+			i = skbuff_bcm_ext_vlan_get(skb, vlan_count);
+			if (i >= SKB_VLAN_MAX_TAGS)
+				goto drop;
+
+			skbuff_bcm_ext_vlan_get(skb, vlan_count)++;
+			skbuff_bcm_ext_vlan_get(skb, vlan_header)[i] =
+				vhdr.h_vlan_TCI << 16 | vhdr.h_vlan_encapsulated_proto;
+		}
+		break;
+	}
+	case TCA_VLAN_ACT_PUSH_RESTORE: {
+		u16 proto, tci;
+		int i;
+
+		for (i = skbuff_bcm_ext_vlan_get(skb, vlan_count) - 1; i >= 0; i--) {
+			if (i == 0) {
+				proto = skbuff_bcm_ext_vlan_get(skb, vlan_tpid);
+				tci = skbuff_bcm_ext_vlan_get(skb, vlan_header)[0] >> 16;
+			} else {
+				proto = skbuff_bcm_ext_vlan_get(skb, vlan_header)[i - 1] & 0xFFFF;
+				tci = skbuff_bcm_ext_vlan_get(skb, vlan_header)[i] >> 16;
+			}
+
+			err = skb_vlan_push(skb, htons(proto), tci);
+			if (err)
+				goto drop;
+		}
+
+		skbuff_bcm_ext_vlan_get(skb, vlan_count) = 0;
+		break;
+	}
+	case TCA_VLAN_ACT_SAVE: {
+		struct vlan_hdr vhdr[SKB_VLAN_MAX_TAGS];
+		int i;
+		int vlanNum;
+
+		vlanNum = get_num_vlans(skb, vhdr);
+		if (vlanNum >= SKB_VLAN_MAX_TAGS)
+			goto drop;
+
+		skbuff_bcm_ext_vlan_get(skb, vlan_count) = vlanNum;
+
+		for (i = 0; i < vlanNum; i++) {
+			skbuff_bcm_ext_vlan_get(skb, vlan_header)[i] =
+				vhdr[i].h_vlan_TCI << 16 | vhdr[i].h_vlan_encapsulated_proto;
+		}
+
+		break;
+	}
+	case TCA_VLAN_ACT_PUSH: {
+		u16 prio;
+		__be16 push_proto;
+
+		if (p->tcfv_push_prio != TCA_VLAN_PRIORITY_COPY) {
+			prio = p->tcfv_push_prio << VLAN_PRIO_SHIFT;
+			goto push;
+		}
+
+		if (!skb_vlan_tagged(skb)) {
+			err = -ERANGE;
+			goto drop;
+		}
+
+		if (skb_vlan_tag_present(skb)) {
+			prio = skb_vlan_tag_get_prio(skb) << VLAN_PRIO_SHIFT;
+		} else {
+			err = get_inner_priority(skb, &prio);
+			if (err)
+				goto drop;
+		}
+
+push:
+		push_proto = p->tcfv_push_proto ? p->tcfv_push_proto : htons(ETH_P_8021Q);
+		err = skb_vlan_push(skb, push_proto, p->tcfv_push_vid | prio);
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 	case TCA_VLAN_ACT_PUSH:
 		err = skb_vlan_push(skb, p->tcfv_push_proto, p->tcfv_push_vid |
 				    (p->tcfv_push_prio << VLAN_PRIO_SHIFT));
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 		if (err)
 			goto drop;
 		break;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	}
+	case TCA_VLAN_ACT_MODIFY: {
+		u16 prio;
+		__be16 push_proto;
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 	case TCA_VLAN_ACT_MODIFY:
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 		/* No-op if no vlan tag (either hw-accel or in-payload) */
 		if (!skb_vlan_tagged(skb))
 			goto out;
@@ -68,15 +246,40 @@ static int tcf_vlan_act(struct sk_buff *skb, const struct tc_action *a,
 				goto drop;
 		}
 		/* replace the vid */
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+		if (p->tcfv_vlan_id_exists)
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 		tci = (tci & ~VLAN_VID_MASK) | p->tcfv_push_vid;
 		/* replace prio bits, if tcfv_push_prio specified */
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+		if (p->tcfv_push_prio == TCA_VLAN_PRIORITY_COPY) {
+			err = get_inner_priority(skb, &prio);
+			if (err)
+				goto drop;
+		} else {
+			prio = p->tcfv_push_prio << VLAN_PRIO_SHIFT;
+		}
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 		if (p->tcfv_push_prio_exists) {
 			tci &= ~VLAN_PRIO_MASK;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+			tci |= prio;
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 			tci |= p->tcfv_push_prio << VLAN_PRIO_SHIFT;
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 		}
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+		push_proto = p->tcfv_push_proto ? p->tcfv_push_proto : skb->vlan_proto;
+		/* put updated tci as hwaccel tag */
+		__vlan_hwaccel_put_tag(skb, push_proto, tci);
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 		/* put updated tci as hwaccel tag */
 		__vlan_hwaccel_put_tag(skb, p->tcfv_push_proto, tci);
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 		break;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	}
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	case TCA_VLAN_ACT_POP_ETH:
 		err = skb_eth_pop(skb);
 		if (err)
@@ -95,6 +298,9 @@ out:
 	if (skb_at_tc_ingress(skb))
 		skb_pull_rcsum(skb, skb->mac_len);
 
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	skb_reset_mac_len(skb);
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	return action;
 
 drop:
@@ -120,6 +326,9 @@ static int tcf_vlan_init(struct net *net, struct nlattr *nla,
 	struct tc_action_net *tn = net_generic(net, vlan_net_id);
 	bool bind = flags & TCA_ACT_FLAGS_BIND;
 	struct nlattr *tb[TCA_VLAN_MAX + 1];
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	bool vid_exists = false;
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	struct tcf_chain *goto_ch = NULL;
 	bool push_prio_exists = false;
 	struct tcf_vlan_params *p;
@@ -153,10 +362,20 @@ static int tcf_vlan_init(struct net *net, struct nlattr *nla,
 		return 0;
 
 	switch (parm->v_action) {
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	case TCA_VLAN_ACT_POP_SAVE:
+		break;
+	case TCA_VLAN_ACT_PUSH_RESTORE:
+		break;
+	case TCA_VLAN_ACT_SAVE:
+		break;
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	case TCA_VLAN_ACT_POP:
 		break;
 	case TCA_VLAN_ACT_PUSH:
 	case TCA_VLAN_ACT_MODIFY:
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 		if (!tb[TCA_VLAN_PUSH_VLAN_ID]) {
 			if (exists)
 				tcf_idr_release(*a, bind);
@@ -164,7 +383,13 @@ static int tcf_vlan_init(struct net *net, struct nlattr *nla,
 				tcf_idr_cleanup(tn, index);
 			return -EINVAL;
 		}
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+		vid_exists = !!tb[TCA_VLAN_PUSH_VLAN_ID];
+		push_vid = vid_exists ? nla_get_u16(tb[TCA_VLAN_PUSH_VLAN_ID]) : 0;
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 		push_vid = nla_get_u16(tb[TCA_VLAN_PUSH_VLAN_ID]);
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 		if (push_vid >= VLAN_VID_MASK) {
 			if (exists)
 				tcf_idr_release(*a, bind);
@@ -186,8 +411,10 @@ static int tcf_vlan_init(struct net *net, struct nlattr *nla,
 					tcf_idr_cleanup(tn, index);
 				return -EPROTONOSUPPORT;
 			}
+#ifndef CONFIG_BCM_KF_ENHANCED_TC
 		} else {
 			push_proto = htons(ETH_P_8021Q);
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 		}
 
 		push_prio_exists = !!tb[TCA_VLAN_PUSH_VLAN_PRIORITY];
@@ -243,7 +470,12 @@ static int tcf_vlan_init(struct net *net, struct nlattr *nla,
 	p->tcfv_action = action;
 	p->tcfv_push_vid = push_vid;
 	p->tcfv_push_prio = push_prio;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	p->tcfv_push_prio_exists = push_prio_exists;
+	p->tcfv_vlan_id_exists = vid_exists;
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 	p->tcfv_push_prio_exists = push_prio_exists || action == TCA_VLAN_ACT_PUSH;
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	p->tcfv_push_proto = push_proto;
 
 	if (action == TCA_VLAN_ACT_PUSH_ETH) {
@@ -304,11 +536,20 @@ static int tcf_vlan_dump(struct sk_buff *skb, struct tc_action *a,
 
 	if ((p->tcfv_action == TCA_VLAN_ACT_PUSH ||
 	     p->tcfv_action == TCA_VLAN_ACT_MODIFY) &&
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	    ((p->tcfv_vlan_id_exists &&
+	    nla_put_u16(skb, TCA_VLAN_PUSH_VLAN_ID, p->tcfv_push_vid)) ||
+		(p->tcfv_push_proto &&
+		nla_put_be16(skb, TCA_VLAN_PUSH_VLAN_PROTOCOL, p->tcfv_push_proto)) ||
+		(p->tcfv_push_prio_exists &&
+		nla_put_u8(skb, TCA_VLAN_PUSH_VLAN_PRIORITY, p->tcfv_push_prio))))
+#else /* CONFIG_BCM_KF_ENHANCED_TC */
 	    (nla_put_u16(skb, TCA_VLAN_PUSH_VLAN_ID, p->tcfv_push_vid) ||
 	     nla_put_be16(skb, TCA_VLAN_PUSH_VLAN_PROTOCOL,
 			  p->tcfv_push_proto) ||
 	     (p->tcfv_push_prio_exists &&
 	      nla_put_u8(skb, TCA_VLAN_PUSH_VLAN_PRIORITY, p->tcfv_push_prio))))
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 		goto nla_put_failure;
 
 	if (p->tcfv_action == TCA_VLAN_ACT_PUSH_ETH) {

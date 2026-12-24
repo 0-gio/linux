@@ -1222,7 +1222,21 @@ int nf_conntrack_tcp_packet(struct nf_conn *ct,
 		timeout = timeouts[TCP_CONNTRACK_RETRANS];
 	else if (unlikely(index == TCP_RST_SET))
 		timeout = timeouts[TCP_CONNTRACK_CLOSE];
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+		/* when connection is/was accelerated, we cannot
+		 * determine IP_CT_TCP_FLAG_DATA_UNACKNOWLEDGED properly, so just use the
+		 * new state timeout value
+		 *
+		 * Worst case scenario when connection drops with out any RST/FIN, this conntrack
+		 * will be present for 5 days(Established timeout). But with reagrdless drop
+		 * we will drop this connection if table is full, so essentially we are not
+		 * blocking any resources for this conntrack when they are needed
+		 */
+	else if (!ct->bcm_ext.blog_learned &&
+		 (ct->proto.tcp.seen[0].flags | ct->proto.tcp.seen[1].flags) &
+#else
 	else if ((ct->proto.tcp.seen[0].flags | ct->proto.tcp.seen[1].flags) &
+#endif
 		 IP_CT_TCP_FLAG_DATA_UNACKNOWLEDGED &&
 		 timeouts[new_state] > timeouts[TCP_CONNTRACK_UNACK])
 		timeout = timeouts[TCP_CONNTRACK_UNACK];

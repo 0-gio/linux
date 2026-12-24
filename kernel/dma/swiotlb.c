@@ -36,6 +36,12 @@
 #include <linux/scatterlist.h>
 #include <linux/mem_encrypt.h>
 #include <linux/set_memory.h>
+
+#if defined CONFIG_BCM_KF_ARM64_BCM963XX && defined(CONFIG_BCM94908) && defined(CONFIG_BCM_HND_EAP)
+#include <linux/memblock.h>
+#endif
+
+
 #ifdef CONFIG_DEBUG_FS
 #include <linux/debugfs.h>
 #endif
@@ -237,6 +243,27 @@ swiotlb_init(int verbose)
 
 	if (swiotlb_force == SWIOTLB_NO_FORCE)
 		return;
+
+
+#if defined CONFIG_BCM_KF_ARM64_BCM963XX
+#if defined(CONFIG_BCM94908) && defined(CONFIG_BCM_HND_EAP)
+	/*
+	 * ZONE_DMA is restricted to 1GB due to a runner HW limitation. We
+	 * still don't need swiotlb in this case though so check against the
+	 * 4GB boundary here rather than zone_dma.
+	 */
+	if (!swiotlb_force &&
+		(max_pfn <= ((min((memblock_start_of_DRAM() & GENMASK_ULL(63, 32))
+				  + (1ULL << 32),
+				memblock_end_of_DRAM())) >> PAGE_SHIFT)))
+		return;
+#elif defined CONFIG_ARM64
+	if(!swiotlb_force && (max_pfn <= (arm64_dma_phys_limit >> PAGE_SHIFT)))
+		return;
+#endif
+#endif
+
+
 
 	/* Get IO TLB memory from the low pages */
 	tlb = memblock_alloc_low(bytes, PAGE_SIZE);
@@ -591,14 +618,9 @@ phys_addr_t swiotlb_tbl_map_single(struct device *dev, phys_addr_t orig_addr,
 	for (i = 0; i < nr_slots(alloc_size + offset); i++)
 		mem->slots[index + i].orig_addr = slot_addr(orig_addr, i);
 	tlb_addr = slot_addr(mem->start, index) + offset;
-	/*
-	 * When dir == DMA_FROM_DEVICE we could omit the copy from the orig
-	 * to the tlb buffer, if we knew for sure the device will
-	 * overwirte the entire current content. But we don't. Thus
-	 * unconditional bounce may prevent leaking swiotlb content (i.e.
-	 * kernel memory) to user-space.
-	 */
-	swiotlb_bounce(dev, tlb_addr, mapping_size, DMA_TO_DEVICE);
+
+	if (dir == DMA_TO_DEVICE)
+		swiotlb_bounce(dev, tlb_addr, mapping_size, DMA_TO_DEVICE);
 	return tlb_addr;
 }
 
@@ -815,6 +837,11 @@ static int rmem_swiotlb_device_init(struct reserved_mem *rmem,
 	struct io_tlb_mem *mem = rmem->priv;
 	unsigned long nslabs = rmem->size >> IO_TLB_SHIFT;
 
+	if (PageHighMem(pfn_to_page(PHYS_PFN(rmem->base)))) {
+		dev_err(dev, "Restricted DMA pool must be accessible within the linear mapping.");
+		return -EINVAL;
+	}
+
 	/*
 	 * Since multiple devices can share the same pool, the private data,
 	 * io_tlb_mem struct, will be initialized by the first device attached
@@ -863,16 +890,10 @@ static int __init rmem_swiotlb_setup(struct reserved_mem *rmem)
 {
 	unsigned long node = rmem->fdt_node;
 
-	if (of_get_flat_dt_prop(node, "reusable", NULL) ||
-	    of_get_flat_dt_prop(node, "linux,cma-default", NULL) ||
+	if (of_get_flat_dt_prop(node, "linux,cma-default", NULL) ||
 	    of_get_flat_dt_prop(node, "linux,dma-default", NULL) ||
 	    of_get_flat_dt_prop(node, "no-map", NULL))
 		return -EINVAL;
-
-	if (PageHighMem(pfn_to_page(PHYS_PFN(rmem->base)))) {
-		pr_err("Restricted DMA pool must be accessible within the linear mapping.");
-		return -EINVAL;
-	}
 
 	rmem->ops = &rmem_swiotlb_ops;
 	pr_info("Reserved memory: created restricted DMA pool at %pa, size %ld MiB\n",

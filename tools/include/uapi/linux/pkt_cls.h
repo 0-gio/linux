@@ -61,7 +61,13 @@ enum {
 
 #define TC_ACT_JUMP __TC_ACT_EXT(1)
 #define TC_ACT_GOTO_CHAIN __TC_ACT_EXT(2)
+#if defined(CONFIG_BCM_KF_TC)
+#define TC_ACT_RTRAP __TC_ACT_EXT(3)
+#define TC_ACT_IQ_PRIO __TC_ACT_EXT(4)
+#define TC_ACT_EXT_OPCODE_MAX	TC_ACT_IQ_PRIO
+#else
 #define TC_ACT_EXT_OPCODE_MAX	TC_ACT_GOTO_CHAIN
+#endif
 
 /* Action type identifiers*/
 enum {

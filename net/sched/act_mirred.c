@@ -279,6 +279,10 @@ static int tcf_mirred_act(struct sk_buff *skb, const struct tc_action *a,
 		skb2 = skb_clone(skb, GFP_ATOMIC);
 		if (!skb2)
 			goto out;
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+		skb2->redirected = 1;
+		skb2->from_ingress = skb->tc_at_ingress;
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	}
 
 	want_ingress = tcf_mirred_act_wants_ingress(m_eaction);

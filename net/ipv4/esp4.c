@@ -23,6 +23,10 @@
 
 #include <linux/highmem.h>
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#include <linux/blog.h>
+#endif
+
 struct esp_skb_cb {
 	struct xfrm_skb_cb xfrm;
 	void *tmp;
@@ -276,7 +280,7 @@ static void esp_output_done(struct crypto_async_request *base, int err)
 		    x->encap && x->encap->encap_type == TCP_ENCAP_ESPINTCP)
 			esp_output_tail_tcp(x, skb);
 		else
-			xfrm_output_resume(skb->sk, skb, err);
+			xfrm_output_resume(skb, err);
 	}
 }
 
@@ -623,6 +627,15 @@ int esp_output_tail(struct xfrm_state *x, struct sk_buff *skb, struct esp_info *
 	       min(ivlen, 8));
 
 	ESP_SKB_CB(skb)->tmp = tmp;
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#if defined(CONFIG_BCM_KF_SPU) && IS_ENABLED(CONFIG_BCM_SPU)
+	if (crypto_aead_tfm(aead)->__crt_alg->cra_flags & CRYPTO_ALG_BLOG)
+		req->base.flags |= CRYPTO_TFM_REQ_MAY_BLOG;
+#elif defined(CONFIG_BLOG_ESP_EP)
+	if (blog_esp_endpoint)
+		blog_esp_emit_aead_us(skb, esp);
+#endif
+#endif
 	err = crypto_aead_encrypt(req);
 
 	switch (err) {
@@ -669,6 +682,17 @@ static int esp_output(struct xfrm_state *x, struct sk_buff *skb)
 	aead = x->data;
 	alen = crypto_aead_authsize(aead);
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#if defined(CONFIG_BCM_KF_SPU) && IS_ENABLED(CONFIG_BCM_SPU)
+	if (!(crypto_aead_tfm(aead)->__crt_alg->cra_flags & CRYPTO_ALG_BLOG))
+		blog_skip(skb, blog_skip_reason_esp4_crypto_algo);
+#elif defined(CONFIG_BLOG_ESP_EP)
+	if (!blog_esp_endpoint)
+		blog_skip(skb, blog_skip_reason_blog_esp_ep);
+#else
+	blog_skip(skb, blog_skip_reason_esp4_spu_disabled);
+#endif
+#endif
 	esp.tfclen = 0;
 	if (x->tfcpad) {
 		struct xfrm_dst *dst = (struct xfrm_dst *)skb_dst(skb);
@@ -762,6 +786,11 @@ int esp_input_done2(struct sk_buff *skb, int err)
 
 	if (unlikely(err))
 		goto out;
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG_ESP_EP)
+	if (blog_esp_endpoint)
+		blog_esp_emit_aead_ds(skb);
+#endif
 
 	err = esp_remove_trailer(skb);
 	if (unlikely(err < 0))
@@ -897,6 +926,18 @@ static int esp_input(struct xfrm_state *x, struct sk_buff *skb)
 	struct scatterlist *sg;
 	int err = -EINVAL;
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#if defined(CONFIG_BCM_KF_SPU) && IS_ENABLED(CONFIG_BCM_SPU)
+	if (!(crypto_aead_tfm(aead)->__crt_alg->cra_flags & CRYPTO_ALG_BLOG))
+		blog_skip(skb, blog_skip_reason_esp4_crypto_algo);
+#elif defined(CONFIG_BLOG_ESP_EP)
+	if (!blog_esp_endpoint)
+		blog_skip(skb, blog_skip_reason_blog_esp_ep);
+#else
+	blog_skip(skb, blog_skip_reason_esp4_spu_disabled);
+#endif
+#endif
+
 	if (!pskb_may_pull(skb, sizeof(struct ip_esp_hdr) + ivlen))
 		goto out;
 
@@ -957,6 +998,14 @@ skip_cow:
 		aead_request_set_callback(req, 0, esp_input_done_esn, skb);
 	else
 		aead_request_set_callback(req, 0, esp_input_done, skb);
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#if defined(CONFIG_BCM_KF_SPU) && IS_ENABLED(CONFIG_BCM_SPU)
+	if (crypto_aead_tfm(aead)->__crt_alg->cra_flags & CRYPTO_ALG_BLOG)
+		req->base.flags |= CRYPTO_TFM_REQ_MAY_BLOG;
+#endif
+#endif
+
 
 	aead_request_set_crypt(req, sg, sg, elen + ivlen, iv);
 	aead_request_set_ad(req, assoclen);

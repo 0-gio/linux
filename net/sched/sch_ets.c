@@ -60,6 +60,9 @@ static const struct nla_policy ets_policy[TCA_ETS_MAX + 1] = {
 	[TCA_ETS_NSTRICT] = { .type = NLA_U8 },
 	[TCA_ETS_QUANTA] = { .type = NLA_NESTED },
 	[TCA_ETS_PRIOMAP] = { .type = NLA_NESTED },
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	[TCA_ETS_PHYS_ID] = { .type = NLA_NESTED },
+#endif
 };
 
 static const struct nla_policy ets_priomap_policy[TCA_ETS_MAX + 1] = {
@@ -99,7 +102,11 @@ static u32 ets_class_id(struct Qdisc *sch, const struct ets_class *cl)
 	struct ets_sched *q = qdisc_priv(sch);
 	int band = cl - q->classes;
 
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	return TC_H_MAKE(sch->handle, band);
+#else
 	return TC_H_MAKE(sch->handle, band + 1);
+#endif
 }
 
 static void ets_offload_change(struct Qdisc *sch)
@@ -141,6 +148,9 @@ static void ets_offload_change(struct Qdisc *sch)
 	}
 
 	dev->netdev_ops->ndo_setup_tc(dev, TC_SETUP_QDISC_ETS, &qopt);
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	sch->flags |= TCQ_F_CAN_BYPASS;
+#endif
 }
 
 static void ets_offload_destroy(struct Qdisc *sch)
@@ -186,6 +196,39 @@ static int ets_offload_dump(struct Qdisc *sch)
 
 	return qdisc_offload_dump_helper(sch, TC_SETUP_QDISC_ETS, &qopt);
 }
+
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+static int ets_offload_class_stat_dump(struct Qdisc *par, struct Qdisc *sch)
+{
+	struct tc_ets_qopt_offload qopt;
+
+	qopt.command = TC_ETS_CLASS_STATS;
+	qopt.handle = sch->parent;
+	qopt.parent = par->handle;
+	qopt.stats.bstats = &sch->bstats;
+	qopt.stats.qstats = &sch->qstats;
+
+	return qdisc_offload_dump_helper(sch, TC_SETUP_QDISC_ETS, &qopt);
+}
+
+static int ets_offload_class_physid_dump(struct Qdisc *par, struct Qdisc *sch, u32 *phys_id)
+{
+	struct tc_ets_qopt_offload qopt;
+	int ret = -1;
+
+	if (!tc_can_offload(qdisc_dev(sch)) || !qdisc_dev(sch)->netdev_ops->ndo_setup_tc)
+		return ret;
+
+	qopt.command = TC_ETS_CLASS_PHYS_ID;
+	qopt.handle = sch->parent;
+	qopt.parent = par->handle;
+
+	ret = qdisc_offload_dump_helper(sch, TC_SETUP_QDISC_ETS, &qopt);
+	*phys_id = qopt.phys_id;
+
+	return ret;
+}
+#endif
 
 static bool ets_class_is_strict(struct ets_sched *q, const struct ets_class *cl)
 {
@@ -276,9 +319,15 @@ static unsigned long ets_class_find(struct Qdisc *sch, u32 classid)
 	unsigned long band = TC_H_MIN(classid);
 	struct ets_sched *q = qdisc_priv(sch);
 
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	if (band >= q->nbands)
+		return 0;
+	return band + 1;
+#else
 	if (band - 1 >= q->nbands)
 		return 0;
 	return band;
+#endif
 }
 
 static void ets_class_qlen_notify(struct Qdisc *sch, unsigned long arg)
@@ -300,6 +349,9 @@ static int ets_class_dump(struct Qdisc *sch, unsigned long arg,
 	struct ets_class *cl = ets_class_from_arg(sch, arg);
 	struct ets_sched *q = qdisc_priv(sch);
 	struct nlattr *nest;
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	static u32 phys_id;
+#endif
 
 	tcm->tcm_parent = TC_H_ROOT;
 	tcm->tcm_handle = ets_class_id(sch, cl);
@@ -312,6 +364,12 @@ static int ets_class_dump(struct Qdisc *sch, unsigned long arg,
 		if (nla_put_u32(skb, TCA_ETS_QUANTA_BAND, cl->quantum))
 			goto nla_put_failure;
 	}
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	if (!ets_offload_class_physid_dump(sch, cl->qdisc, &phys_id)) {
+		if (nla_put_u32(skb, TCA_ETS_PHYS_ID_BAND, phys_id))
+			goto nla_put_failure;
+	}
+#endif
 	return nla_nest_end(skb, nest);
 
 nla_put_failure:
@@ -324,6 +382,10 @@ static int ets_class_dump_stats(struct Qdisc *sch, unsigned long arg,
 {
 	struct ets_class *cl = ets_class_from_arg(sch, arg);
 	struct Qdisc *cl_q = cl->qdisc;
+
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	ets_offload_class_stat_dump(sch, cl->qdisc);
+#endif
 
 	if (gnet_stats_copy_basic(qdisc_root_sleeping_running(sch),
 				  d, NULL, &cl_q->bstats) < 0 ||

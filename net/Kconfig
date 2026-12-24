@@ -60,6 +60,7 @@ config SKB_EXTENSIONS
 
 menu "Networking options"
 
+source "net/avm_pa/Kconfig"
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/tls/Kconfig"
@@ -67,6 +68,30 @@ source "net/xfrm/Kconfig"
 source "net/iucv/Kconfig"
 source "net/smc/Kconfig"
 source "net/xdp/Kconfig"
+
+config AVM_RECV_HOOKS
+	bool "Module hooks in for received packets (AVM)"
+	default y
+	help
+	  This option enables the receive and early receive hooks for incoming
+	  packets (in netif_receive_skb()). These are required for kdsldsmod to
+	  do anything useful.
+
+config AVM_SKB_MARK
+	bool "Additional field in sk_buff to mark packets (AVM)"
+	default y
+	help
+          This adds a member to the struct sk_buff to be used for marking
+          packets on their way through the linux datapath by the means of
+          netfilter hooks. kdsldmod uses this to implement access control.
+
+config AVM_SKB_RECYCLER
+	bool "Recycling mechanism for skbs (AVM)"
+	default n
+	help
+	  This options adds a mechanism, which allows to recycle skbs. Recycling
+	  skbs can be much more efficient than allocating and freeing skbs over
+	  and over again, leading to higher network througput rates.
 
 config INET
 	bool "TCP/IP networking"
@@ -452,5 +477,16 @@ config ETHTOOL_NETLINK
 	  An alternative userspace interface for ethtool based on generic
 	  netlink. It provides better extensibility and some new features,
 	  e.g. notification messages.
+
+config AVM_SK_TC_INDEX
+	bool "Store tc_index in struct sock"
+	depends on NET_SCHED
+	default y
+	help
+	  This allows application to store a tc_index in the socket via
+	  SIOCSET_TC_INDEX. Packets arriving on this socket will inherit this.
+	  We need this to automatically give voice traffic better priority.
+
+	  Say y
 
 endif   # if NET

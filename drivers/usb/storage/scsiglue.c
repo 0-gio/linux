@@ -393,6 +393,7 @@ static int queuecommand_lck(struct scsi_cmnd *srb,
 	}
 
 	/* enqueue the command and wake up the control thread */
+	srb->scsi_done = done;
 	us->srb = srb;
 	complete(&us->cmnd_ready);
 
@@ -640,6 +641,10 @@ static const struct scsi_host_template usb_stor_host_template = {
 	.sg_tablesize =			SG_MAX_SEGMENTS,
 
 
+#if defined(CONFIG_AVM_KERNEL)
+	/* limit the total size of a transfer to 1024 KB */
+	.max_sectors =                  2048,
+#else
 	/*
 	 * Limit the total size of a transfer to 120 KB.
 	 *
@@ -658,6 +663,7 @@ static const struct scsi_host_template usb_stor_host_template = {
 	 * and 2048 for USB3 devices.
 	 */
 	.max_sectors =                  240,
+#endif
 
 	/* emulated HBA */
 	.emulated =			1,

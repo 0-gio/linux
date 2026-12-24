@@ -49,6 +49,8 @@
 
 #include <linux/uaccess.h>
 
+#include <trace/hooks/mmc.h>
+
 #include "queue.h"
 #include "block.h"
 #include "core.h"
@@ -1038,8 +1040,10 @@ static int mmc_blk_reset(struct mmc_blk_data *md, struct mmc_host *host,
 	 * in that case.
 	 */
 	main_md->part_curr = err ? MMC_BLK_PART_INVALID : main_md->part_type;
-	if (err)
+	if (err) {
+		trace_android_vh_mmc_blk_reset(host, err);
 		return err;
+	}
 	/* Ensure we switch back to the correct partition */
 	if (mmc_blk_part_switch(host->card, md->part_type))
 		/*
@@ -1541,7 +1545,7 @@ void mmc_blk_cqe_recovery(struct mmc_queue *mq)
 	pr_debug("%s: CQE recovery start\n", mmc_hostname(host));
 
 	err = mmc_cqe_recovery(host);
-	if (err)
+	if (err || host->cqe_recovery_reset_always)
 		mmc_blk_reset(mq->blkdata, host, MMC_BLK_CQE_RECOVERY);
 	mmc_blk_reset_success(mq->blkdata, MMC_BLK_CQE_RECOVERY);
 
@@ -1900,6 +1904,7 @@ static void mmc_blk_mq_rw_recovery(struct mmc_queue *mq, struct request *req)
 	    err && mmc_blk_reset(md, card->host, type)) {
 		pr_err("%s: recovery failed!\n", req->rq_disk->disk_name);
 		mqrq->retries = MMC_NO_RETRIES;
+		trace_android_vh_mmc_blk_mq_rw_recovery(card);
 		return;
 	}
 
@@ -3105,6 +3110,35 @@ static int mmc_blk_resume(struct device *dev)
 	return 0;
 }
 #endif
+
+#if defined(CONFIG_BCM_KF_MMC_OOPS)
+#if IS_ENABLED(CONFIG_MMC_OOPS)
+struct mmc_card *mmc_blk_dev_to_card(const char *pathname)
+{
+	struct block_device *bdev;
+	struct mmc_blk_data *md;
+	struct mmc_card *card;
+
+
+	bdev = blkdev_get_by_path(pathname,
+				  FMODE_READ | FMODE_WRITE,
+				  NULL);
+	if (IS_ERR(bdev))
+		return NULL;
+	/* bdev->bd_disk is null if device is not mounted */
+	if (!bdev->bd_disk)
+		return NULL;
+	md = mmc_blk_get(bdev->bd_disk);
+	if (!md)
+		return NULL;
+	card = md->queue.card;
+	if (IS_ERR(card))
+		return NULL;
+	return card;
+}
+EXPORT_SYMBOL(mmc_blk_dev_to_card);
+#endif
+#endif /* CONFIG_BCM_KF_MMC_OOPS */
 
 static SIMPLE_DEV_PM_OPS(mmc_blk_pm_ops, mmc_blk_suspend, mmc_blk_resume);
 

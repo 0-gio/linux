@@ -31,12 +31,7 @@ enum dev_dma_attr {
 	DEV_DMA_COHERENT,
 };
 
-const struct fwnode_handle *__dev_fwnode_const(const struct device *dev);
-struct fwnode_handle *__dev_fwnode(struct device *dev);
-#define dev_fwnode(dev)							\
-	_Generic((dev),							\
-		 const struct device *: __dev_fwnode_const,	\
-		 struct device *: __dev_fwnode)(dev)
+struct fwnode_handle *dev_fwnode(struct device *dev);
 
 bool device_property_present(struct device *dev, const char *propname);
 int device_property_read_u8_array(struct device *dev, const char *propname,
@@ -125,7 +120,6 @@ struct fwnode_handle *fwnode_handle_get(struct fwnode_handle *fwnode);
 void fwnode_handle_put(struct fwnode_handle *fwnode);
 
 int fwnode_irq_get(const struct fwnode_handle *fwnode, unsigned int index);
-int fwnode_irq_get_byname(const struct fwnode_handle *fwnode, const char *name);
 
 void __iomem *fwnode_iomap(struct fwnode_handle *fwnode, int index);
 
@@ -393,7 +387,7 @@ bool device_dma_supported(struct device *dev);
 
 enum dev_dma_attr device_get_dma_attr(struct device *dev);
 
-const void *device_get_match_data(const struct device *dev);
+const void *device_get_match_data(struct device *dev);
 
 int device_get_phy_mode(struct device *dev);
 

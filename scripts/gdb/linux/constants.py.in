@@ -1,3 +1,4 @@
+/* IGNORE_BCM_KF_EXCEPTION */
 /*
  * gdb helper commands and functions for Linux kernel debugging
  *
@@ -12,12 +13,18 @@
  *
  */
 
+
+
 #include <linux/clk-provider.h>
 #include <linux/fs.h>
 #include <linux/hrtimer.h>
 #include <linux/mount.h>
 #include <linux/of_fdt.h>
 #include <linux/threads.h>
+
+/* replace this macro to prevent 1ULL popping up in output */
+#undef BIT
+#define BIT(nr)                 ((1) << (nr))
 
 /* We need to stringify expanded macros so that they can be parsed */
 

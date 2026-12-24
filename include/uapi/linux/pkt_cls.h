@@ -89,7 +89,13 @@ enum {
 
 #define TC_ACT_JUMP __TC_ACT_EXT(1)
 #define TC_ACT_GOTO_CHAIN __TC_ACT_EXT(2)
+#if defined(CONFIG_BCM_KF_TC)
+#define TC_ACT_RTRAP __TC_ACT_EXT(3)
+#define TC_ACT_IQ_PRIO __TC_ACT_EXT(4)
+#define TC_ACT_EXT_OPCODE_MAX	TC_ACT_IQ_PRIO
+#else
 #define TC_ACT_EXT_OPCODE_MAX	TC_ACT_GOTO_CHAIN
+#endif
 
 /* These macros are put here for binary compatibility with userspace apps that
  * make use of them. For kernel code and new userspace apps, use the TCA_ID_*
@@ -584,6 +590,13 @@ enum {
 	TCA_FLOWER_KEY_HASH,		/* u32 */
 	TCA_FLOWER_KEY_HASH_MASK,	/* u32 */
 
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	TCA_FLOWER_KEY_NUM_OF_VLANS,	/* u8 */
+	TCA_FLOWER_KEY_VLAN_DEI,	/* u8 */
+	TCA_FLOWER_KEY_CVLAN_DEI,	/* u8 */
+	TCA_FLOWER_KEY_MARK,	        /* u32 */
+	TCA_FLOWER_KEY_MARK_MASK,	/* u32 */
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 	__TCA_FLOWER_MAX,
 };
 

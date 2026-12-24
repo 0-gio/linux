@@ -260,6 +260,11 @@ struct spinand_manufacturer {
 };
 
 /* SPI NAND manufacturers */
+#ifdef CONFIG_BCM_KF_MTD_BCMSPINAND
+extern const struct spinand_manufacturer esmt_spinand_manufacturer;
+extern const struct spinand_manufacturer etron_spinand_manufacturer;
+extern const struct spinand_manufacturer fm_spinand_manufacturer;
+#endif
 extern const struct spinand_manufacturer gigadevice_spinand_manufacturer;
 extern const struct spinand_manufacturer macronix_spinand_manufacturer;
 extern const struct spinand_manufacturer micron_spinand_manufacturer;

@@ -37,6 +37,7 @@ config ARM_SCPI_POWER_DOMAIN
 	  This enables support for the SCPI power domains which can be
 	  enabled or disabled via the SCP firmware
 
+if !BCM_KF_ARM64_BCM963XX
 config ARM_SDE_INTERFACE
 	bool "ARM Software Delegated Exception Interface (SDEI)"
 	depends on ARM64
@@ -45,6 +46,18 @@ config ARM_SDE_INTERFACE
 	  The Software Delegated Exception Interface (SDEI) is an ARM
 	  standard for registering callbacks from the platform firmware
 	  into the OS. This is typically used to implement RAS notifications.
+endif
+
+if BCM_KF_ARM64_BCM963XX
+config ARM_SDE_INTERFACE
+	bool "ARM Software Delegated Exception Interface (SDEI)"
+	depends on ARM64
+	help
+	  The Software Delegated Exception Interface (SDEI) is an ARM
+	  standard for registering callbacks from the platform firmware
+	  into the OS. This is typically used to implement RAS notifications.
+	  BCM enhancments allow firmware to trigger events tied to HW IRQs.
+endif
 
 config EDD
 	tristate "BIOS Enhanced Disk Drive calls determine boot disk"

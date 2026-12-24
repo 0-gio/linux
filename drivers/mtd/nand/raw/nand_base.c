@@ -366,6 +366,11 @@ static int nand_check_wp(struct nand_chip *chip)
 	if (chip->options & NAND_BROKEN_XD)
 		return 0;
 
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	/* controller responsible for NAND write protect */
+	if (chip->controller->controller_wp)
+		return 0;
+#endif
 	/* Check the WP bit */
 	ret = nand_status_op(chip, &status);
 	if (ret)
@@ -1427,7 +1432,12 @@ static int nand_exec_prog_page_op(struct nand_chip *chip, unsigned int page,
 			    NAND_COMMON_TIMING_NS(conf, tWB_max)),
 		NAND_OP_WAIT_RDY(NAND_COMMON_TIMING_MS(conf, tPROG_max), 0),
 	};
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	struct nand_operation op = NAND_DESTRUCTIVE_OPERATION(chip->cur_cs,
+							      instrs);
+#else
 	struct nand_operation op = NAND_OPERATION(chip->cur_cs, instrs);
+#endif
 	int naddrs = nand_fill_column_cycles(chip, addrs, offset_in_page);
 
 	if (naddrs < 0)
@@ -1849,7 +1859,12 @@ int nand_erase_op(struct nand_chip *chip, unsigned int eraseblock)
 			NAND_OP_WAIT_RDY(NAND_COMMON_TIMING_MS(conf, tBERS_max),
 					 0),
 		};
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+		struct nand_operation op = NAND_DESTRUCTIVE_OPERATION(chip->cur_cs,
+								      instrs);
+#else
 		struct nand_operation op = NAND_OPERATION(chip->cur_cs, instrs);
+#endif
 
 		if (chip->options & NAND_ROW_ADDR_3)
 			instrs[1].ctx.addr.naddrs++;
@@ -4917,6 +4932,11 @@ static bool find_full_id_nand(struct nand_chip *chip,
 		requirements.step_size = NAND_ECC_STEP(type);
 		nanddev_set_ecc_requirements(base, &requirements);
 
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+		chip->timing_1 = type->timing_1;
+		chip->timing_2 = type->timing_2;
+#endif
+
 		chip->parameters.model = kstrdup(type->name, GFP_KERNEL);
 		if (!chip->parameters.model)
 			return false;
@@ -6290,6 +6310,10 @@ static int nand_scan_tail(struct nand_chip *chip)
 		mtd->flags = MTD_CAP_ROM;
 
 	/* Fill in remaining MTD driver data */
+#if defined(CONFIG_BCM_KF_MTD_BCMNAND)
+	if (chip->options & NAND_PAGE_NOP1)
+		mtd->flags |= MTD_NAND_NOP1;
+#endif
 	mtd->_erase = nand_erase;
 	mtd->_point = NULL;
 	mtd->_unpoint = NULL;

@@ -32,6 +32,7 @@
 #include <linux/mm.h>
 #include <linux/nsproxy.h>
 #include <linux/rculist_nulls.h>
+#include <trace/hooks/net.h>
 
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_l4proto.h>
@@ -51,6 +52,15 @@
 #include <net/netfilter/nf_nat_helper.h>
 #include <net/netns/hash.h>
 #include <net/ip.h>
+
+
+#if defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP)
+#include <linux/bcm_nf_regardlessdrop.h>
+#endif
+
+#if defined(CONFIG_BCM_KF_NETFILTER)
+#include <linux/bcm_nf_conntrack.h>
+#endif
 
 #include "nf_internals.h"
 
@@ -331,6 +341,10 @@ nf_ct_get_tuple(const struct sk_buff *skb,
 	case IPPROTO_GRE:
 		return gre_pkt_to_tuple(skb, dataoff, net, tuple);
 #endif
+#if defined(CONFIG_BCM_KF_PROTO_ESP) && IS_ENABLED(CONFIG_NF_CT_PROTO_ESP)
+	case IPPROTO_ESP:
+		return esp_pkt_to_tuple(skb, dataoff, net, tuple);
+#endif
 	case IPPROTO_TCP:
 	case IPPROTO_UDP: /* fallthrough */
 		return nf_ct_get_tuple_ports(skb, dataoff, tuple);
@@ -475,6 +489,10 @@ nf_ct_invert_tuple(struct nf_conntrack_tuple *inverse,
 	case IPPROTO_ICMPV6:
 		return nf_conntrack_invert_icmpv6_tuple(inverse, orig);
 #endif
+#if defined(CONFIG_BCM_KF_PROTO_ESP) && IS_ENABLED(CONFIG_NF_CT_PROTO_ESP)
+	case IPPROTO_ESP:
+		return nf_conntrack_invert_esp_tuple(inverse, orig);
+#endif
 	}
 
 	inverse->src.u.all = orig->dst.u.all;
@@ -516,6 +534,13 @@ u32 nf_ct_get_id(const struct nf_conn *ct)
 #endif
 }
 EXPORT_SYMBOL_GPL(nf_ct_get_id);
+
+#if defined(CONFIG_BCM_KF_PROTO_ESP) && IS_ENABLED(CONFIG_NF_CT_PROTO_ESP)
+static void destroy_esp_conntrack(struct nf_conn *ct)
+{
+	destroy_esp_conntrack_entry(ct);
+}
+#endif
 
 static void
 clean_from_lists(struct nf_conn *ct)
@@ -643,6 +668,11 @@ void nf_ct_destroy(struct nf_conntrack *nfct)
 	if (unlikely(nf_ct_protonum(ct) == IPPROTO_GRE))
 		destroy_gre_conntrack(ct);
 
+#if defined(CONFIG_BCM_KF_PROTO_ESP) && IS_ENABLED(CONFIG_NF_CT_PROTO_ESP)
+	if (unlikely(nf_ct_protonum(ct) == IPPROTO_ESP))
+		destroy_esp_conntrack(ct);
+#endif
+
 	local_bh_disable();
 	/* Expectations will have been removed in clean_from_lists,
 	 * except TFTP can create an expectation on the first packet,
@@ -654,6 +684,10 @@ void nf_ct_destroy(struct nf_conntrack *nfct)
 	nf_ct_del_from_dying_or_unconfirmed_list(ct);
 
 	local_bh_enable();
+
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	bcm_nf_ct_destroy(ct);
+#endif
 
 	if (ct->master)
 		nf_ct_put(ct->master);
@@ -686,6 +720,10 @@ static void nf_ct_delete_from_lists(struct nf_conn *ct)
 	nf_conntrack_double_unlock(hash, reply_hash);
 
 	nf_ct_add_to_dying_list(ct);
+
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	bcm_nf_ct_delete_from_lists(ct);
+#endif
 
 	local_bh_enable();
 }
@@ -1165,8 +1203,22 @@ __nf_conntrack_confirm(struct sk_buff *skb)
 	   ICMP/TCP RST packets in other direction.  Actual packet
 	   which created connection will be IP_CT_NEW or for an
 	   expected connection, IP_CT_RELATED. */
+#if defined(CONFIG_BCM_KF_NETFILTER)
+    /* reply confirm event is called after all nft rules are applied in
+     * reply direction, this is needed for score
+     */
+	if (CTINFO2DIR(ctinfo) != IP_CT_DIR_ORIGINAL) {
+		/* Call reply confirm callback for reply packets before return */
+		if (!ct->bcm_ext.reply_confirmed) {
+			bcm_nf_ct_reply_confirm(ct, skb);
+			ct->bcm_ext.reply_confirmed = 1;
+		}
+		return NF_ACCEPT;
+	}
+#else
 	if (CTINFO2DIR(ctinfo) != IP_CT_DIR_ORIGINAL)
 		return NF_ACCEPT;
+#endif
 
 	zone = nf_ct_zone(ct);
 	local_bh_disable();
@@ -1259,6 +1311,10 @@ chaintoolong:
 	if (help && help->helper)
 		nf_conntrack_event_cache(IPCT_HELPER, ct);
 
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	bcm_nf_ct_confirm(ct, skb);
+#endif
+
 	nf_conntrack_event_cache(master_ct(ct) ?
 				 IPCT_RELATED : IPCT_NEW, ct);
 	return NF_ACCEPT;
@@ -1341,6 +1397,7 @@ EXPORT_SYMBOL_GPL(nf_conntrack_tuple_taken);
 
 #define NF_CT_EVICTION_RANGE	8
 
+#if !defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP)
 /* There's a small race here where we may free a just-assured
    connection.  Too bad: we're in trouble anyway. */
 static unsigned int early_drop_list(struct net *net,
@@ -1414,6 +1471,7 @@ static noinline int early_drop(struct net *net, unsigned int hash)
 
 	return false;
 }
+#endif
 
 static bool gc_worker_skip_ct(const struct nf_conn *ct)
 {
@@ -1433,6 +1491,17 @@ static bool gc_worker_can_early_drop(const struct nf_conn *ct)
 
 	return false;
 }
+
+#if defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP)
+void nf_ct_offload_timeout(struct nf_conn *ct)
+{
+	if (nf_ct_expires(ct) < NF_CT_DAY / 2)
+		WRITE_ONCE(ct->timeout, nfct_time_stamp + NF_CT_DAY);
+
+	ct_safe_list_move_tail(ct);
+}
+EXPORT_SYMBOL(nf_ct_offload_timeout);
+#endif
 
 static void gc_worker(struct work_struct *work)
 {
@@ -1580,12 +1649,25 @@ static void conntrack_gc_work_init(struct conntrack_gc_work *gc_work)
 	gc_work->exiting = false;
 }
 
+#if defined(CONFIG_BCM_KF_NETFILTER)
+/*passing skb to alloc, to get information like iq_prio */
+static struct nf_conn *
+__nf_conntrack_alloc(struct net *net,
+		     struct sk_buff *skb,
+		     const struct nf_conntrack_zone *zone,
+		     const struct nf_conntrack_tuple *orig,
+		     const struct nf_conntrack_tuple *repl,
+		     gfp_t gfp, u32 hash)
+
+#else
+
 static struct nf_conn *
 __nf_conntrack_alloc(struct net *net,
 		     const struct nf_conntrack_zone *zone,
 		     const struct nf_conntrack_tuple *orig,
 		     const struct nf_conntrack_tuple *repl,
 		     gfp_t gfp, u32 hash)
+#endif
 {
 	struct nf_conntrack_net *cnet = nf_ct_pernet(net);
 	unsigned int ct_count;
@@ -1595,6 +1677,15 @@ __nf_conntrack_alloc(struct net *net,
 	ct_count = atomic_inc_return(&cnet->count);
 
 	if (nf_conntrack_max && unlikely(ct_count > nf_conntrack_max)) {
+#if defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP)
+		/* Sorry, we have to kick LRU out regardlessly. */
+		if (!bcm_regardless_drop(net)) {
+			atomic_dec(&cnet->count);
+			net_warn_ratelimited("nf_conntrack: table full, dropping packet\n");
+			return ERR_PTR(-ENOMEM);
+		}
+#else //defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP)
+
 		if (!early_drop(net, hash)) {
 			if (!conntrack_gc_work.early_drop)
 				conntrack_gc_work.early_drop = true;
@@ -1602,6 +1693,7 @@ __nf_conntrack_alloc(struct net *net,
 			net_warn_ratelimited("nf_conntrack: table full, dropping packet\n");
 			return ERR_PTR(-ENOMEM);
 		}
+#endif //defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP)
 	}
 
 	/*
@@ -1627,6 +1719,11 @@ __nf_conntrack_alloc(struct net *net,
 
 	nf_ct_zone_add(ct, zone);
 
+	trace_android_rvh_nf_conn_alloc(ct);
+
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	bcm_nf_ct_alloc(ct, skb);
+#endif
 	/* Because we use RCU lookups, we set ct_general.use to zero before
 	 * this is inserted in any list.
 	 */
@@ -1643,7 +1740,11 @@ struct nf_conn *nf_conntrack_alloc(struct net *net,
 				   const struct nf_conntrack_tuple *repl,
 				   gfp_t gfp)
 {
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	return __nf_conntrack_alloc(net, NULL, zone, orig, repl, gfp, 0);
+#else
 	return __nf_conntrack_alloc(net, zone, orig, repl, gfp, 0);
+#endif
 }
 EXPORT_SYMBOL_GPL(nf_conntrack_alloc);
 
@@ -1657,11 +1758,16 @@ void nf_conntrack_free(struct nf_conn *ct)
 	 */
 	WARN_ON(refcount_read(&ct->ct_general.use) != 0);
 
+#if defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP)
+	ct_safe_list_del(ct);
+#endif
+
 	nf_ct_ext_destroy(ct);
 	kmem_cache_free(nf_conntrack_cachep, ct);
 	cnet = nf_ct_pernet(net);
 
 	smp_mb__before_atomic();
+	trace_android_rvh_nf_conn_free(ct);
 	atomic_dec(&cnet->count);
 }
 EXPORT_SYMBOL_GPL(nf_conntrack_free);
@@ -1691,8 +1797,13 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 	}
 
 	zone = nf_ct_zone_tmpl(tmpl, skb, &tmp);
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	ct = __nf_conntrack_alloc(net, skb, zone, tuple, &repl_tuple, GFP_ATOMIC,
+				  hash);
+#else
 	ct = __nf_conntrack_alloc(net, zone, tuple, &repl_tuple, GFP_ATOMIC,
 				  hash);
+#endif
 	if (IS_ERR(ct))
 		return (struct nf_conntrack_tuple_hash *)ct;
 
@@ -1750,6 +1861,13 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 	/* Now it is inserted into the unconfirmed list, set refcount to 1. */
 	refcount_set(&ct->ct_general.use, 1);
 	nf_ct_add_to_unconfirmed_list(ct);
+
+#if defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP)
+	ct_safe_list_add_tail(ct);
+#endif
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	bcm_nf_ct_init(ct);
+#endif
 
 	local_bh_enable();
 
@@ -1828,6 +1946,9 @@ resolve_normal_ct(struct nf_conn *tmpl,
 		}
 	}
 	nf_ct_set(skb, ct, ctinfo);
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	bcm_nf_blog_link_ct(ct, ctinfo, skb, state->pf, protonum);
+#endif
 	return 0;
 }
 
@@ -1914,6 +2035,11 @@ static int nf_conntrack_handle_packet(struct nf_conn *ct,
 		return nf_conntrack_gre_packet(ct, skb, dataoff,
 					       ctinfo, state);
 #endif
+#if defined(CONFIG_BCM_KF_PROTO_ESP) && IS_ENABLED(CONFIG_NF_CT_PROTO_ESP)
+	case IPPROTO_ESP:
+		return nf_conntrack_esp_packet(ct, skb, dataoff,
+					       ctinfo, state);
+#endif
 	}
 
 	return generic_packet(ct, skb, ctinfo);
@@ -1997,8 +2123,19 @@ repeat:
 	}
 
 	if (ctinfo == IP_CT_ESTABLISHED_REPLY &&
+#if defined(CONFIG_BCM_KF_NETFILTER)
+		!test_and_set_bit(IPS_SEEN_REPLY_BIT, &ct->status)) {
+		bcm_nf_ct_seenreply(ct, skb);
+		nf_conntrack_event_cache(IPCT_REPLY, ct);
+	}
+#else
 	    !test_and_set_bit(IPS_SEEN_REPLY_BIT, &ct->status))
 		nf_conntrack_event_cache(IPCT_REPLY, ct);
+#endif
+
+#if defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP)
+	ct_safe_list_move_tail(ct);
+#endif
 out:
 	if (tmpl)
 		nf_ct_put(tmpl);
@@ -2041,6 +2178,10 @@ void __nf_ct_refresh_acct(struct nf_conn *ct,
 	if (test_bit(IPS_FIXED_TIMEOUT_BIT, &ct->status))
 		goto acct;
 
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	extra_jiffies = bcm_nf_ct_refresh(ct, extra_jiffies);
+#endif
+
 	/* If not in hash table, timer will not be active yet */
 	if (nf_ct_is_confirmed(ct))
 		extra_jiffies += nfct_time_stamp;
@@ -2048,6 +2189,9 @@ void __nf_ct_refresh_acct(struct nf_conn *ct,
 	if (READ_ONCE(ct->timeout) != extra_jiffies)
 		WRITE_ONCE(ct->timeout, extra_jiffies);
 acct:
+#if defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP)
+	ct_safe_list_move_tail(ct);
+#endif
 	if (do_acct)
 		nf_ct_acct_update(ct, CTINFO2DIR(ctinfo), skb->len);
 }
@@ -2520,8 +2664,24 @@ void nf_conntrack_cleanup_start(void)
 	conntrack_gc_work.exiting = true;
 }
 
+#if defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP) && defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+static struct notifier_block ct_blog_flowevent_notifier = {
+    .notifier_call = ct_blog_flowevent_notify,
+};
+#endif
+
+
 void nf_conntrack_cleanup_end(void)
 {
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	bcm_conntrack_cleanup_end();
+#endif
+
+#if defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP) && defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_flowevent_unregister_notifier(&ct_blog_flowevent_notifier);
+#endif
+
+
 	RCU_INIT_POINTER(nf_ct_hook, NULL);
 	cancel_delayed_work_sync(&conntrack_gc_work.dwork);
 	kvfree(nf_conntrack_hash);
@@ -2744,7 +2904,11 @@ int nf_conntrack_init_start(void)
 			nf_conntrack_htable_size = 262144;
 		else if (nr_pages > (1024 * 1024 * 1024 / PAGE_SIZE))
 			nf_conntrack_htable_size = 65536;
-
+#if defined(CONFIG_BCM_KF_NETFILTER)
+		else
+			nf_conntrack_htable_size = 4 * roundup(nf_conntrack_htable_size,
+							PAGE_SIZE / sizeof(struct hlist_head));
+#endif
 		if (nf_conntrack_htable_size < 1024)
 			nf_conntrack_htable_size = 1024;
 		/* Use a max. factor of one by default to keep the average
@@ -2855,6 +3019,13 @@ static const struct nf_ct_hook nf_conntrack_hook = {
 
 void nf_conntrack_init_end(void)
 {
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	bcm_conntrack_init_end();
+#endif
+
+#if defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP) && defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_flowevent_register_notifier(&ct_blog_flowevent_notifier);
+#endif
 	RCU_INIT_POINTER(nf_ct_hook, &nf_conntrack_hook);
 }
 

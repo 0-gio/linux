@@ -16,6 +16,8 @@
 #include <linux/udp.h>
 #include <net/ip_tunnels.h>
 
+#include <avm/pa/avm_pa.h>
+
 /* Must be called with bh disabled. */
 static void update_rx_stats(struct wg_peer *peer, size_t len)
 {
@@ -272,6 +274,9 @@ static bool decrypt_packet(struct sk_buff *skb, struct noise_keypair *keypair)
 	 */
 	offset = skb->data - skb_network_header(skb);
 	skb_push(skb, offset);
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	wg_blog_emit(skb, WG_BLOG_DIR_DS);
+#endif
 	num_frags = skb_cow_data(skb, 0, &trailer);
 	offset += sizeof(struct message_data);
 	skb_pull(skb, offset);
@@ -371,6 +376,13 @@ static void wg_packet_consume_data_done(struct wg_peer *peer,
 
 	wg_timers_data_received(peer);
 
+	len = skb->len;
+	if (avm_pa_dev_pid_receive(&peer->device->pa_pid, skb) == AVM_PA_RX_ACCELERATED) {
+		update_rx_stats(peer, message_data_len(len));
+		wg_peer_put(routed_peer);
+		return;
+	}
+
 	if (unlikely(skb_network_header(skb) < skb->head))
 		goto dishonest_packet_size;
 	if (unlikely(!(pskb_network_may_pull(skb, sizeof(struct iphdr)) &&
@@ -423,20 +435,20 @@ dishonest_packet_peer:
 	net_dbg_skb_ratelimited("%s: Packet has unallowed src IP (%pISc) from peer %llu (%pISpfsc)\n",
 				dev->name, skb, peer->internal_id,
 				&peer->endpoint.addr);
-	DEV_STATS_INC(dev, rx_errors);
-	DEV_STATS_INC(dev, rx_frame_errors);
+	++dev->stats.rx_errors;
+	++dev->stats.rx_frame_errors;
 	goto packet_processed;
 dishonest_packet_type:
 	net_dbg_ratelimited("%s: Packet is neither ipv4 nor ipv6 from peer %llu (%pISpfsc)\n",
 			    dev->name, peer->internal_id, &peer->endpoint.addr);
-	DEV_STATS_INC(dev, rx_errors);
-	DEV_STATS_INC(dev, rx_frame_errors);
+	++dev->stats.rx_errors;
+	++dev->stats.rx_frame_errors;
 	goto packet_processed;
 dishonest_packet_size:
 	net_dbg_ratelimited("%s: Packet has incorrect size from peer %llu (%pISpfsc)\n",
 			    dev->name, peer->internal_id, &peer->endpoint.addr);
-	DEV_STATS_INC(dev, rx_errors);
-	DEV_STATS_INC(dev, rx_length_errors);
+	++dev->stats.rx_errors;
+	++dev->stats.rx_length_errors;
 	goto packet_processed;
 packet_processed:
 	dev_kfree_skb(skb);

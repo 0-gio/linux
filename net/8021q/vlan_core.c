@@ -60,13 +60,27 @@ bool vlan_do_receive(struct sk_buff **skbp)
 	skb->priority = vlan_get_ingress_priority(vlan_dev, skb->vlan_tci);
 	__vlan_hwaccel_clear_tag(skb);
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	blog_link(IF_DEVICE, blog_ptr(skb), (void *)vlan_dev, DIR_RX, skb->len);
+#endif
+
 	rx_stats = this_cpu_ptr(vlan_dev_priv(vlan_dev)->vlan_pcpu_stats);
 
 	u64_stats_update_begin(&rx_stats->syncp);
 	rx_stats->rx_packets++;
 	rx_stats->rx_bytes += skb->len;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	if (skb->pkt_type == PACKET_MULTICAST) {
+		rx_stats->rx_multicast_bytes += skb->len;
+		rx_stats->rx_multicast++;
+	} else {
+		if (skb->pkt_type == PACKET_BROADCAST)
+			rx_stats->rx_broadcast_packets++;
+	}
+#else
 	if (skb->pkt_type == PACKET_MULTICAST)
 		rx_stats->rx_multicast++;
+#endif
 	u64_stats_update_end(&rx_stats->syncp);
 
 	return true;

@@ -335,18 +335,6 @@ const struct spi_device_id *spi_get_device_id(const struct spi_device *sdev)
 }
 EXPORT_SYMBOL_GPL(spi_get_device_id);
 
-const void *spi_get_device_match_data(const struct spi_device *sdev)
-{
-	const void *match;
-
-	match = device_get_match_data(&sdev->dev);
-	if (match)
-		return match;
-
-	return (const void *)spi_get_device_id(sdev)->driver_data;
-}
-EXPORT_SYMBOL_GPL(spi_get_device_match_data);
-
 static int spi_match_device(struct device *dev, struct device_driver *drv)
 {
 	const struct spi_device	*spi = to_spi_device(dev);
@@ -1840,6 +1828,11 @@ void spi_finalize_current_message(struct spi_controller *ctlr)
 	unsigned long flags;
 	int ret;
 
+#ifdef CONFIG_BCM_KF_SPI
+	if (oops_in_progress)
+		return;
+#endif
+
 	spin_lock_irqsave(&ctlr->queue_lock, flags);
 	mesg = ctlr->cur_msg;
 	spin_unlock_irqrestore(&ctlr->queue_lock, flags);
@@ -2798,6 +2791,22 @@ static int spi_get_gpio_descs(struct spi_controller *ctlr)
 
 static int spi_controller_check_ops(struct spi_controller *ctlr)
 {
+#if defined(CONFIG_BCM_KF_SPI)
+	/*
+	 * The controller may implement only the high-level SPI-memory like
+	 * operations if it does not support regular SPI transfers, and this is
+	 * valid use case.
+	 * If ->mem_ops or ->mem_ops->exec_op is NULL(this is the case for 63XX_HSSPI
+	 * where we don't have exec_op and use default spi transfer function), we
+	 * request that at least one of the ->transfer_xxx() method be implemented.
+	 */
+	if (!ctlr->mem_ops || (ctlr->mem_ops && !ctlr->mem_ops->exec_op)) {
+		if (!ctlr->transfer && !ctlr->transfer_one &&
+		   !ctlr->transfer_one_message) {
+			return -EINVAL;
+		}
+	}
+#else
 	/*
 	 * The controller may implement only the high-level SPI-memory like
 	 * operations if it does not support regular SPI transfers, and this is
@@ -2812,6 +2821,7 @@ static int spi_controller_check_ops(struct spi_controller *ctlr)
 		   !ctlr->transfer_one_message) {
 		return -EINVAL;
 	}
+#endif
 
 	return 0;
 }
@@ -4101,6 +4111,13 @@ int spi_bus_unlock(struct spi_controller *ctlr)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(spi_bus_unlock);
+
+#ifdef CONFIG_BCM_KF_SPI
+int spi_validate(struct spi_device *spi, struct spi_message *message)
+{
+	return __spi_validate(spi, message);
+}
+#endif
 
 /* portable code must never pass more than 32 bytes */
 #define	SPI_BUFSIZ	max(32, SMP_CACHE_BYTES)

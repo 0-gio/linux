@@ -435,6 +435,9 @@ enum {
 	TCA_HTB_CEIL64,
 	TCA_HTB_PAD,
 	TCA_HTB_OFFLOAD,
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	TCA_HTB_PHYS_ID,
+#endif
 	__TCA_HTB_MAX,
 };
 
@@ -1089,6 +1092,8 @@ enum {
 	TCA_CAKE_MPU,
 	TCA_CAKE_INGRESS,
 	TCA_CAKE_ACK_FILTER,
+#define TCA_CAKE_HAVE_ACK_CLFY_PARAMS
+	TCA_CAKE_ACK_CLFY_PARAMS,
 	TCA_CAKE_SPLIT_GSO,
 	TCA_CAKE_FWMARK,
 	__TCA_CAKE_MAX
@@ -1165,6 +1170,8 @@ enum {
 	CAKE_DIFFSERV_DIFFSERV3 = 0,
 	CAKE_DIFFSERV_DIFFSERV4,
 	CAKE_DIFFSERV_DIFFSERV8,
+#define TCA_CAKE_HAVE_FRITZSERV8
+	CAKE_DIFFSERV_FRITZSERV8,
 	CAKE_DIFFSERV_BESTEFFORT,
 	CAKE_DIFFSERV_PRECEDENCE,
 	CAKE_DIFFSERV_MAX
@@ -1184,6 +1191,12 @@ enum {
 	CAKE_ATM_MAX
 };
 
+struct tc_cake_qopt {
+	int ack_clfy;
+	unsigned int ack_thresh;
+	unsigned int ack_clfy_pkts;
+	__u8 priomap[3];
+};
 
 /* TAPRIO */
 enum {
@@ -1260,9 +1273,48 @@ enum {
 	TCA_ETS_QUANTA_BAND,	/* u32 */
 	TCA_ETS_PRIOMAP,	/* nested TCA_ETS_PRIOMAP_BAND */
 	TCA_ETS_PRIOMAP_BAND,	/* u8 */
+#if defined(CONFIG_BCM_KF_QDISC_ENC)
+	TCA_ETS_PHYS_ID,	/* nested TCA_ETS_PHYS_ID_BAND */
+	TCA_ETS_PHYS_ID_BAND,	/* u32 */
+#endif
 	__TCA_ETS_MAX,
 };
 
 #define TCA_ETS_MAX (__TCA_ETS_MAX - 1)
 
+#if defined(CONFIG_BCM_KF_QDISC_DUALPI2)
+/* DUALPI2 */
+enum {
+	TCA_DUALPI2_UNSPEC,
+	TCA_DUALPI2_LIMIT,		/* Packets */
+	TCA_DUALPI2_TARGET,		/* us */
+	TCA_DUALPI2_TUPDATE,		/* us */
+	TCA_DUALPI2_ALPHA,		/* Hz scaled up by 256 */
+	TCA_DUALPI2_BETA,		/* HZ scaled up by 256 */
+	TCA_DUALPI2_STEP_THRESH,	/* Packets or us */
+	TCA_DUALPI2_STEP_PACKETS,	/* Whether STEP_THRESH is in packets */
+	TCA_DUALPI2_COUPLING,		/* Coupling factor between queues */
+	TCA_DUALPI2_DROP_OVERLOAD,	/* Whether to drop on overload */
+	TCA_DUALPI2_DROP_EARLY,		/* Whether to drop on enqueue */
+	TCA_DUALPI2_C_PROTECTION,	/* Percentage */
+	TCA_DUALPI2_ECN_MASK,		/* L4S queue classification mask */
+	TCA_DUALPI2_SPLIT_GSO,		/* Split GSO packets at enqueue */
+	TCA_DUALPI2_PAD,
+	__TCA_DUALPI2_MAX
+};
+
+#define TCA_DUALPI2_MAX   (__TCA_DUALPI2_MAX - 1)
+
+struct tc_dualpi2_xstats {
+	__u32 prob;		/* current probability */
+	__u32 delay_c;		/* current delay in C queue */
+	__u32 delay_l;		/* current delay in L queue */
+	__s32 credit;		/* current c_protection credit */
+	__u32 packets_in_c;	/* number of packets enqueued in C queue */
+	__u32 packets_in_l;	/* number of packets enqueued in L queue */
+	__u32 maxq;		/* maximum queue size */
+	__u32 ecn_mark;		/* packets marked with ecn*/
+	__u32 step_marks;	/* ECN marks due to the step AQM */
+};
+#endif /* CONFIG_BCM_KF_QDISC_DUALPI2 */
 #endif

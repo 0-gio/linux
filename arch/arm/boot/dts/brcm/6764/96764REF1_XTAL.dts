@@ -1,0 +1,11 @@
+#include "96764REF1.dts"
+
+&phy_cascade1 {
+    /delete-property/ shared-ref-clk-mhz;
+};
+
+&mdiosf2 {
+    clock-divider = <49>; // 250Mhz/100=2.5MHz
+    clock-divider-fast = <49>;
+};
+

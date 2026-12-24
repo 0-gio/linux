@@ -413,6 +413,11 @@ config TELCLOCK
 
 source "drivers/s390/char/Kconfig"
 
+source "drivers/char/avm_power/Kconfig"
+source "drivers/char/avm_net_trace/Kconfig"
+source "drivers/char/avm_new/Kconfig"
+source "drivers/char/tffs/Kconfig"
+
 source "drivers/char/xillybus/Kconfig"
 
 config ADI
@@ -426,6 +431,25 @@ config ADI
 	  This feature is also known as MCD (Memory Corruption Detection)
 	  and SSM (Silicon Secured Memory).  Intended consumers of this
 	  driver include crash and makedumpfile.
+
+config BRCM_MOCA
+	tristate "Broadcom MoCA character driver"
+	depends on ARCH_BRCMSTB || BMIPS_GENERIC
+	default y
+	help
+	  Say Y to build the MoCA control path driver.  This is a simple
+	  character driver that allows the MoCA daemon (mocad) to
+	  initialize and configure the MoCA interface.
+
+	  If your chipset supports power management, disabling this driver
+	  will keep the device permanently powered down.
+
+config BRCM_BCM6802
+	tristate "Support for BCM6802 MoCA-to-Ethernet chips"
+	default y
+	depends on BRCMSTB_BBSI && BRCM_MOCA
+	help
+	  Support for BCM6802 and BCM6803 external MoCA chips over BBSI
 
 config RANDOM_TRUST_CPU
 	bool "Initialize RNG using CPU RNG instructions"

@@ -19,6 +19,9 @@
 #include <linux/string.h>
 #include <linux/spi/spi.h>
 #include <linux/spi/spi-mem.h>
+#ifdef CONFIG_BCM_KF_MTD_BCMSPINAND
+#include <linux/delay.h>
+#endif
 
 static int spinand_read_reg_op(struct spinand_device *spinand, u8 reg, u8 *val)
 {
@@ -592,7 +595,11 @@ static int spinand_read_page(struct spinand_device *spinand,
 }
 
 static int spinand_write_page(struct spinand_device *spinand,
+#ifdef CONFIG_BCM_KF_MTD_BCMSPINAND
+			      const struct nand_page_io_req *req, int panic)
+#else
 			      const struct nand_page_io_req *req)
+#endif
 {
 	struct nand_device *nand = spinand_to_nand(spinand);
 	u8 status;
@@ -614,10 +621,23 @@ static int spinand_write_page(struct spinand_device *spinand,
 	if (ret)
 		return ret;
 
+#ifdef CONFIG_BCM_KF_MTD_BCMSPINAND
+	if (!panic)
+		ret = spinand_wait(spinand,
+				   SPINAND_WRITE_INITIAL_DELAY_US,
+				   SPINAND_WRITE_POLL_DELAY_US,
+				   &status);
+	else
+		do {
+			ret = spinand_read_status(spinand, &status);
+		} while (status & STATUS_BUSY);
+#else
 	ret = spinand_wait(spinand,
 			   SPINAND_WRITE_INITIAL_DELAY_US,
 			   SPINAND_WRITE_POLL_DELAY_US,
 			   &status);
+#endif
+
 	if (!ret && (status & STATUS_PROG_FAILED))
 		return -EIO;
 
@@ -691,8 +711,11 @@ static int spinand_mtd_write(struct mtd_info *mtd, loff_t to,
 		ret = spinand_select_target(spinand, iter.req.pos.target);
 		if (ret)
 			break;
-
+#ifdef CONFIG_BCM_KF_MTD_BCMSPINAND
+		ret = spinand_write_page(spinand, &iter.req, 0);
+#else
 		ret = spinand_write_page(spinand, &iter.req);
+#endif
 		if (ret)
 			break;
 
@@ -719,12 +742,92 @@ static bool spinand_isbad(struct nand_device *nand, const struct nand_pos *pos)
 
 	spinand_select_target(spinand, pos->target);
 	spinand_read_page(spinand, &req);
+#ifdef CONFIG_BCM_KF_MTD_BCMSPINAND
+	if (hweight8(marker[0]) < 4)
+#else
 	if (marker[0] != 0xff || marker[1] != 0xff)
+#endif
 		return true;
 
 	return false;
 }
 
+#ifdef CONFIG_BCM_KF_MTD_BCMSPINAND
+/**
+ * panic_spinand_wait - [GENERIC] wait until the command is done
+ * @spinand: NAND chip structure
+ * @timeo: timeout
+ *
+ * Wait for command done. This is a helper wait function used when
+ * we are in interrupt context. May happen when in panic and trying to write
+ * an oops through mtdoops.
+ */
+void panic_spinand_wait(struct spinand_device *spinand, unsigned long timeo)
+{
+	int i;
+	struct device *dev = &spinand->spimem->spi->dev;
+
+	for (i = 0; i < timeo; i++) {
+		int ret;
+		u8 status;
+
+		ret = spinand_read_status(spinand, &status);
+
+		if (ret)
+			return;
+
+		if (!(status & STATUS_BUSY))
+			break;
+
+		mdelay(1);
+	}
+
+	if (i == timeo)
+		dev_err(dev, "Error, panic wait timed out(%dms)\n", i);
+}
+
+/**
+ * panic_spinand_write - [MTD Interface] SPINAND write with ECC
+ * @mtd: MTD device structure
+ * @to: offset to write to
+ * @len: number of bytes to write
+ * @retlen: pointer to variable to store the number of written bytes
+ * @buf: the data to write
+ *
+ * SPINAND write with ECC. Used when performing writes in interrupt context, this
+ * may for example be called by mtdoops when writing an oops while in panic.
+ */
+static int panic_spinand_write(struct mtd_info *mtd, loff_t to, size_t len,
+			       size_t *retlen, const uint8_t *buf)
+{
+	struct spinand_device *spinand = mtd_to_spinand(mtd);
+	struct nand_device *nand = mtd_to_nanddev(mtd);
+	struct nand_io_iter iter;
+	int ret = 0;
+	struct mtd_oob_ops ops;
+	*retlen = 0;
+
+	memset(&ops, 0, sizeof(ops));
+	ops.mode = MTD_OPS_AUTO_OOB;
+	ops.datbuf = (uint8_t *)buf;
+	ops.len = len;
+	nanddev_io_for_each_page(nand, NAND_PAGE_WRITE, to, &ops, &iter) {
+		ret = spinand_select_target(spinand, iter.req.pos.target);
+		if (ret)
+			break;
+
+		/* Wait for the device to get ready */
+		panic_spinand_wait(spinand, 400);
+
+		ret = spinand_write_page(spinand, &iter.req, 1);
+		if (ret)
+			break;
+
+		*retlen += iter.req.datalen;
+	}
+	return ret;
+}
+#endif
 static int spinand_mtd_block_isbad(struct mtd_info *mtd, loff_t offs)
 {
 	struct nand_device *nand = mtd_to_nanddev(mtd);
@@ -761,7 +864,11 @@ static int spinand_markbad(struct nand_device *nand, const struct nand_pos *pos)
 	if (ret)
 		return ret;
 
+#ifdef CONFIG_BCM_KF_MTD_BCMSPINAND
+	return spinand_write_page(spinand, &req, 0);
+#else
 	return spinand_write_page(spinand, &req);
+#endif
 }
 
 static int spinand_mtd_block_markbad(struct mtd_info *mtd, loff_t offs)
@@ -896,6 +1003,11 @@ static const struct nand_ops spinand_ops = {
 };
 
 static const struct spinand_manufacturer *spinand_manufacturers[] = {
+#ifdef CONFIG_BCM_KF_MTD_BCMSPINAND
+	&esmt_spinand_manufacturer,
+	&etron_spinand_manufacturer,
+	&fm_spinand_manufacturer,
+#endif
 	&gigadevice_spinand_manufacturer,
 	&macronix_spinand_manufacturer,
 	&micron_spinand_manufacturer,
@@ -1250,6 +1362,9 @@ static int spinand_init(struct spinand_device *spinand)
 	mtd->ecc_strength = nanddev_get_ecc_conf(nand)->strength;
 	mtd->ecc_step_size = nanddev_get_ecc_conf(nand)->step_size;
 
+#ifdef CONFIG_BCM_KF_MTD_BCMSPINAND
+	mtd->_panic_write = panic_spinand_write;
+#endif
 	return 0;
 
 err_cleanup_ecc_engine:

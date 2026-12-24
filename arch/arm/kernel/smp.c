@@ -27,6 +27,10 @@
 #include <linux/cpufreq.h>
 #include <linux/irq_work.h>
 #include <linux/kernel_stat.h>
+#ifdef CONFIG_BCM_KF_TINY_KCORE_SUPPORT
+#include <linux/tiny_kcore.h>
+#endif
+
 
 #include <linux/atomic.h>
 #include <asm/bugs.h>
@@ -48,8 +52,22 @@
 #include <asm/mach/arch.h>
 #include <asm/mpu.h>
 
+#ifdef CONFIG_BCM_KF_DYING_GASP
+#include "bcm_dgasp.h"
+#endif
+
 #define CREATE_TRACE_POINTS
 #include <trace/events/ipi.h>
+
+EXPORT_TRACEPOINT_SYMBOL_GPL(ipi_raise);
+EXPORT_TRACEPOINT_SYMBOL_GPL(ipi_entry);
+EXPORT_TRACEPOINT_SYMBOL_GPL(ipi_exit);
+
+#if defined(CONFIG_AVM_FASTIRQ)
+/* necessary for avm_trigger_all_cpu_backtrace */
+#include <avm/rte/avm_fiq.h>
+#include <avm/rte/ipi.h>
+#endif
 
 /*
  * as from 2.5, kernels no longer have an init_tasks structure
@@ -77,7 +95,11 @@ enum ipi_msg_type {
 	 * not be usable by the kernel. Please keep the above limited
 	 * to at most 8 entries.
 	 */
+#if IS_ENABLED(CONFIG_AVM_FASTIRQ)
+	MAX_IPI = 15
+#else
 	MAX_IPI
+#endif
 };
 
 static int ipi_irq_base __read_mostly;
@@ -549,6 +571,9 @@ void show_ipi_list(struct seq_file *p, int prec)
 
 		seq_printf(p, " %s\n", ipi_types[i]);
 	}
+#if defined(CONFIG_AVM_FASTIRQ)
+	avm_rte_ipi_show_list(p, prec, false);
+#endif
 }
 
 void arch_send_call_function_ipi_mask(const struct cpumask *mask)
@@ -591,12 +616,27 @@ static void ipi_cpu_stop(unsigned int cpu)
 	if (system_state <= SYSTEM_RUNNING) {
 		raw_spin_lock(&stop_lock);
 		pr_crit("CPU%u: stopping\n", cpu);
+#ifdef CONFIG_BCM_KF_DYING_GASP
+		/*
+		 * Skip cpu stop stack dump when DyingGasp is active.
+		 * DyingGasp may call this during system running state,
+		 * to quickly stop the secondary CPU's. Also stack dump
+		 * during DyingGasp is very costly as system has only
+		 * few milliseconds to execute DyingGasp handlers.
+		 */
+		if (kerSysIsDyingGaspTriggered() == 0)
+			dump_stack();
+#else
 		dump_stack();
+#endif
 		raw_spin_unlock(&stop_lock);
 	}
 
 	set_cpu_online(cpu, false);
 
+#ifdef CONFIG_BCM_KF_TINY_KCORE_SUPPORT
+	tkcore_save_cpu_state(get_irq_regs(), cpu);
+#endif
 	local_fiq_disable();
 	local_irq_disable();
 
@@ -668,8 +708,14 @@ static void do_handle_IPI(int ipinr)
 		break;
 
 	default:
+#if defined(CONFIG_AVM_FASTIRQ)
+		if (avm_rte_ipi_handle(ipinr, get_irq_regs()) != IRQ_HANDLED)
+			pr_crit("CPU%u: Unknown IPI message 0x%x\n",
+			        cpu, ipinr);
+#else
 		pr_crit("CPU%u: Unknown IPI message 0x%x\n",
 		        cpu, ipinr);
+#endif
 		break;
 	}
 
@@ -727,7 +773,12 @@ void __init set_smp_ipi_range(int ipi_base, int n)
 		WARN_ON(err);
 
 		ipi_desc[i] = irq_to_desc(ipi_base + i);
-		irq_set_status_flags(ipi_base + i, IRQ_HIDDEN);
+
+		if (i != IPI_RESCHEDULE)
+			irq_set_status_flags(ipi_base + i, IRQ_HIDDEN);
+		else
+			/* The recheduling IPI is special... */
+			irq_set_status_flags(ipi_base + i, IRQ_HIDDEN|IRQ_RAW);
 	}
 
 	ipi_irq_base = ipi_base;
@@ -841,12 +892,18 @@ core_initcall(register_cpufreq_notifier);
 
 #endif
 
+#if !defined(CONFIG_AVM_FASTIRQ)
 static void raise_nmi(cpumask_t *mask)
 {
 	__ipi_send_mask(ipi_desc[IPI_CPU_BACKTRACE], mask);
 }
+#endif
 
 void arch_trigger_cpumask_backtrace(const cpumask_t *mask, bool exclude_self)
 {
+#if defined(CONFIG_AVM_FASTIRQ)
+	(void)avm_trigger_all_cpu_backtrace(NULL, NULL);
+#else
 	nmi_trigger_cpumask_backtrace(mask, exclude_self, raise_nmi);
+#endif
 }

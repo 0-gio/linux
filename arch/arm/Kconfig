@@ -55,6 +55,7 @@ config ARM
 	select GENERIC_ATOMIC64 if CPU_V7M || CPU_V6 || !CPU_32v6K || !AEABI
 	select GENERIC_CLOCKEVENTS_BROADCAST if SMP
 	select GENERIC_IRQ_IPI if SMP
+	select ARCH_WANTS_IRQ_RAW if GENERIC_IRQ_IPI
 	select GENERIC_CPU_AUTOPROBE
 	select GENERIC_EARLY_IOREMAP
 	select GENERIC_IDLE_POLL_SETUP
@@ -70,8 +71,11 @@ config ARM
 	select HAVE_ARCH_AUDITSYSCALL if AEABI && !OABI_COMPAT
 	select HAVE_ARCH_BITREVERSE if (CPU_32v7M || CPU_32v7) && !CPU_32v6
 	select HAVE_ARCH_JUMP_LABEL if !XIP_KERNEL && !CPU_ENDIAN_BE32 && MMU
+	select HAVE_ARCH_KFENCE if MMU && !XIP_KERNEL
 	select HAVE_ARCH_KGDB if !CPU_ENDIAN_BE32 && MMU
 	select HAVE_ARCH_KASAN if MMU && !XIP_KERNEL
+	select HAVE_ARCH_KASAN_VMALLOC if HAVE_ARCH_KASAN
+	select ARCH_HAS_UBSAN_SANITIZE_ALL if BCM_KF_ARM_UBSAN
 	select HAVE_ARCH_MMAP_RND_BITS if MMU
 	select HAVE_ARCH_PFN_VALID
 	select HAVE_ARCH_SECCOMP
@@ -80,6 +84,7 @@ config ARM
 	select HAVE_ARCH_TRACEHOOK
 	select HAVE_ARCH_TRANSPARENT_HUGEPAGE if ARM_LPAE
 	select HAVE_ARM_SMCCC if CPU_V7
+	select HAVE_AVM_RTE
 	select HAVE_EBPF_JIT if !CPU_ENDIAN_BE32
 	select HAVE_CONTEXT_TRACKING
 	select HAVE_C_RECORDMCOUNT
@@ -506,6 +511,34 @@ config ARCH_OMAP1
 	  Support for older TI OMAP1 (omap7xx, omap15xx or omap16xx)
 
 endchoice
+
+if BCM_KF_ARM_BCM963XX
+
+config CPU_LITTLE_ENDIAN
+	bool "Build little-endian kernel"
+
+config CPU_BIG_ENDIAN
+	bool "Build big-endian kernel"
+
+config BUZZZ
+	bool "Broadcom BUZZZ Tool Framework"
+	default n
+	help
+	  Enable kernel tools framework: event/performance/function call tracing
+
+config BUZZZ_FUNC
+	bool "Broadcom BUZZZ Func Tool"
+	default n
+	help
+	  Enable Function tracing tool
+
+config BUZZZ_KEVT
+	bool "Broadcom BUZZZ Kernel Event Tracing Tool"
+	default n
+	help
+	  Enable Kernel Event Tracing tool
+endif
+
 
 menu "Multiple platform selection"
 	depends on ARCH_MULTIPLATFORM
@@ -1507,6 +1540,7 @@ config ARCH_WANT_GENERAL_HUGETLB
 config ARM_MODULE_PLTS
 	bool "Use PLTs to allow module memory to spill over into vmalloc area"
 	depends on MODULES
+	select KASAN_VMALLOC if KASAN
 	default y
 	help
 	  Allocate PLTs when loading modules so that jumps and calls whose
@@ -1615,6 +1649,41 @@ config STACKPROTECTOR_PER_TASK
 
 	  Enable this option to switch to a different method that uses a
 	  different canary value for each task.
+
+if AVM_RTE
+config AVM_FASTIRQ
+	def_bool y
+
+config AVM_FASTIRQ_ARCH_ARM_COMMON
+	bool "fastirq not arm machine dependent"
+	default n
+	help
+	   This option chooses the more generic arm architecture implementation instead
+	   of a certain arm plattform implementation
+
+config AVM_FASTIRQ_DEBUG
+	bool "protection checking"
+	default n
+	help
+	   Some protection checks by fastirq-usage versus linux-os
+
+config AVM_FASTIRQ_TZ
+	bool "trustzone"
+	default n
+	help
+	   Trustzone support
+
+config AVM_TZ_EXTENSIONS
+        bool
+
+config AVM_FASTIRQ_OPTEE
+	bool "trustzone optee"
+	depends on AVM_FASTIRQ_TZ
+	select AVM_TZ_EXTENSIONS
+	default n
+	help
+	   Trustzone OPTEE support
+endif
 
 endmenu
 

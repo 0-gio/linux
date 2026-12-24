@@ -23,6 +23,17 @@ config MTD_TESTS
 	  WARNING: some of the tests will ERASE entire MTD device which they
 	  test. Do not use these tests unless you really know what you do.
 
+config MTD_CMDLINE_PARTS_EXT
+	bool "Support for multiple command line partition table arguments"
+	default y
+	depends on MTD_CMDLINE_PARTS
+	help
+	  Support a variant of the "mtdparts" command line argument,
+	  "mtdparts_ext" which can be specified multiple times, supporting the
+	  same syntax as the original.  Multiple arguments are aggregated.
+
+	  This is an AVM extension.
+
 menu "Partition parsers"
 source "drivers/mtd/parsers/Kconfig"
 endmenu

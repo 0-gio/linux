@@ -36,6 +36,19 @@ struct rtnl_link_stats {
 	__u32	rx_compressed;
 	__u32	tx_compressed;
 
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	__u32   tx_multicast_packets;  /* multicast packets transmitted */
+	__u32   rx_multicast_bytes;  /* multicast bytes received */
+	__u32   tx_multicast_bytes;  /* multicast bytes transmitted */
+	__u32   rx_broadcast_packets;  /* broadcast packets received */
+	__u32   tx_broadcast_packets;  /* broadcast packets transmitted */
+	/* NOTE: Unicast packets are not counted but are instead calculated as needed
+	 * using total - (broadcast + multicast)
+	 */
+	__u32   rx_unknown_packets;  /* unknown protocol packets received */
+#endif
+
+
 	__u32	rx_nohandler;
 };
 
@@ -242,6 +255,18 @@ struct rtnl_link_stats64 {
 	/* for cslip etc */
 	__u64	rx_compressed;
 	__u64	tx_compressed;
+#if defined(CONFIG_BCM_KF_EXTSTATS)
+	__u64   tx_multicast_packets;  /* multicast packets transmitted */
+	__u64   rx_multicast_bytes;  /* multicast bytes received */
+	__u64   tx_multicast_bytes;  /* multicast bytes transmitted */
+	__u64   rx_broadcast_packets;  /* broadcast packets received */
+	__u64   tx_broadcast_packets;  /* broadcast packets transmitted */
+	/* NOTE: Unicast packets are not counted but are instead calculated as needed
+	 * using total - (broadcast + multicast)
+	 */
+	__u64   rx_unknown_packets;  /* unknown protocol packets received */
+#endif
+
 	__u64	rx_nohandler;
 };
 
@@ -348,6 +373,9 @@ enum {
 	IFLA_PARENT_DEV_NAME,
 	IFLA_PARENT_DEV_BUS_NAME,
 
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	IFLA_BCM_EXT,
+#endif
 	__IFLA_MAX
 };
 
@@ -368,6 +396,20 @@ enum {
 #define IFLA_RTA(r)  ((struct rtattr*)(((char*)(r)) + NLMSG_ALIGN(sizeof(struct ifinfomsg))))
 #define IFLA_PAYLOAD(n) NLMSG_PAYLOAD(n,sizeof(struct ifinfomsg))
 #endif
+
+#if defined(CONFIG_BCM_KF_NETFILTER) || !defined(CONFIG_BCM_IN_KERNEL)
+struct rtnl_link_bcm_ext {
+	__u32 lbe_flags;
+};
+
+enum {
+	IFLA_BCM_EXT_UNSPEC,
+	IFLA_BCM_EXT_FLAGS,
+	__IFLA_BCM_EXT_MAX,
+};
+
+#define IFLA_BCM_EXT_MAX (__IFLA_BCM_EXT_MAX - 1)
+#endif /* CONFIG_BCM_KF_NETFILTER */
 
 enum {
 	IFLA_INET_UNSPEC,
@@ -481,6 +523,8 @@ enum {
 	IFLA_BR_VLAN_STATS_PER_PORT,
 	IFLA_BR_MULTI_BOOLOPT,
 	IFLA_BR_MCAST_QUERIER_STATE,
+	IFLA_BR_FDB_N_LEARNED,
+	IFLA_BR_FDB_MAX_LEARNED,
 	__IFLA_BR_MAX,
 };
 

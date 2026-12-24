@@ -51,9 +51,14 @@
 #include <linux/syscalls.h>
 #include <linux/of.h>
 #include <linux/rcupdate.h>
+#if defined(CONFIG_BCM_KF_WDT)
+#include <linux/watchdog.h>
+#endif
 
 #include <asm/ptrace.h>
 #include <asm/irq_regs.h>
+
+#include <trace/hooks/sysrqcrash.h>
 
 /* Whether we react on sysrq keys or just ignore them */
 static int __read_mostly sysrq_enabled = CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE;
@@ -151,6 +156,8 @@ static void sysrq_handle_crash(int key)
 {
 	/* release the RCU read lock before crashing */
 	rcu_read_unlock();
+
+	trace_android_vh_sysrq_crash(current);
 
 	panic("sysrq triggered crash\n");
 }
@@ -445,6 +452,82 @@ static const struct sysrq_key_op sysrq_unrt_op = {
 	.enable_mask	= SYSRQ_ENABLE_RTNICE,
 };
 
+#ifdef CONFIG_BCM_KF_CHAR_SYSRQ
+
+/*
+ * This function is a "safe" function to call at anytime.  It should only
+ * read data that do not require a lock and will not cause exceptions,
+ * i.e. reading statistics but not dereferencing pointers.  It should not
+ * assume interrupts are working on any of the CPU's.
+ * The 'L' option is also good.
+ */
+static void sysrq_handle_cpu_summary(int key)
+{
+	int cpu;
+	cpumask_t available_cpus;
+
+        cpumask_copy(&available_cpus, cpu_present_mask);
+	pr_info("CPU summary invoked on cpu %d\n", smp_processor_id());
+	for_each_cpu(cpu, &available_cpus) {
+		if (cpu_online(cpu)) {
+			pr_info("  cpu %d is online.\n", cpu);
+		}
+		else {
+			pr_info("  WARNING: cpu %d is offline!\n", cpu);
+		}
+	}
+	pr_info("\n\n");
+	// dump interrupt statistics
+	// print other CPU info that does not require getting a lock or
+	// interrupts to be enabled on that CPU
+}
+
+static struct sysrq_key_op sysrq_cpu_summary_op = {
+	.handler	= sysrq_handle_cpu_summary,
+	.help_msg	= "BRCM: show summary status on all CPUs(A)",
+	.action_msg	= "CPU Summary Status",
+	.enable_mask	= 0x4000,   /* typically all flags will be enabled */
+};
+
+
+#include <linux/seq_file.h>
+#include <linux/interrupt.h>
+
+static char intrs_output_buf[1024];
+
+static void sysrq_handle_show_intrs(int key)
+{
+	struct seq_file intrs_seq_file;
+	loff_t pos=0;
+
+	// Just initialize the parts of seq_file that seq_printf needs
+	memset(&intrs_seq_file, 0, sizeof(intrs_seq_file));
+	intrs_seq_file.buf = intrs_output_buf;
+	intrs_seq_file.size = sizeof(intrs_output_buf);
+
+	/*
+	 * Leverage the show_interrupts() function in kernel/mips/irq.c to dump
+	 * to our buffer.
+	 */
+	while (pos <= NR_IRQS)
+	{
+		memset(intrs_output_buf, 0, sizeof(intrs_output_buf));
+		intrs_seq_file.count = 0;
+		show_interrupts(&intrs_seq_file, &pos);
+		printk("%s", intrs_output_buf);
+		pos++;
+	}
+}
+
+static struct sysrq_key_op sysrq_show_intrs_op = {
+	.handler	= sysrq_handle_show_intrs,
+	.help_msg	= "BRCM: show interrupt counts on all CPUs(Y)",
+	.action_msg	= "Interrupt Counts",
+	.enable_mask	= 0x4000,   /* typically all flags will be enabled */
+};
+
+#endif /* CONFIG_BCM_KF_CHAR_SYSRQ */
+
 /* Key Operations table and lock */
 static DEFINE_SPINLOCK(sysrq_key_table_lock);
 
@@ -460,11 +543,15 @@ static const struct sysrq_key_op *sysrq_key_table[62] = {
 	&sysrq_loglevel_op,		/* 8 */
 	&sysrq_loglevel_op,		/* 9 */
 
+#if defined(CONFIG_BCM_KF_CHAR_SYSRQ)
+	&sysrq_cpu_summary_op,		/* a*/
+#else
 	/*
 	 * a: Don't use for system provided sysrqs, it is handled specially on
 	 * sparc and will never arrive.
 	 */
 	NULL,				/* a */
+#endif
 	&sysrq_reboot_op,		/* b */
 	&sysrq_crash_op,		/* c */
 	&sysrq_showlocks_op,		/* d */
@@ -502,8 +589,12 @@ static const struct sysrq_key_op *sysrq_key_table[62] = {
 	/* x: May be registered on ppc/powerpc for xmon */
 	/* x: May be registered on sparc64 for global PMU dump */
 	NULL,				/* x */
+#if defined(CONFIG_BCM_KF_CHAR_SYSRQ)
+	&sysrq_show_intrs_op,		/* y */
+#else
 	/* y: May be registered on sparc64 for global register dump */
 	NULL,				/* y */
+#endif
 	&sysrq_ftrace_dump_op,		/* z */
 	NULL,				/* A */
 	NULL,				/* B */
@@ -582,8 +673,19 @@ void __handle_sysrq(int key, bool check_mask)
 	orig_suppress_printk = suppress_printk;
 	suppress_printk = 0;
 
+#if defined(CONFIG_BCM_KF_WDT)
+#if defined(CONFIG_WATCHDOG_CORE)
+	/* Kill the watchdog */
+	watchdog_force_disable();
+#endif
+#endif
+
 	rcu_sysrq_start();
 	rcu_read_lock();
+#if defined(CONFIG_BCM_KF_CHAR_SYSRQ)
+	pr_info("SysRq: intr handled on CPU %d\n", smp_processor_id());
+#endif
+
 	/*
 	 * Raise the apparent loglevel to maximum so that the sysrq header
 	 * is shown to provide the user with positive feedback.  We do not
@@ -623,6 +725,9 @@ void __handle_sysrq(int key, bool check_mask)
 			}
 		}
 		pr_cont("\n");
+#if defined(CONFIG_BCM_KF_CHAR_SYSRQ)
+		pr_info("All commands are case insensitive.\n");
+#endif
 		console_loglevel = orig_log_level;
 	}
 	rcu_read_unlock();

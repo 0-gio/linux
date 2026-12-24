@@ -41,6 +41,9 @@
 #include "flow.h"
 #include "flow_netlink.h"
 #include "vport.h"
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+#include "ovs_bcm_blog.h"
+#endif
 
 u64 ovs_flow_used_time(unsigned long flow_jiffies)
 {
@@ -138,10 +141,24 @@ void ovs_flow_stats_get(const struct sw_flow *flow,
 		struct sw_flow_stats *stats = rcu_dereference_ovsl(flow->stats[cpu]);
 
 		if (stats) {
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+			bool stats_updated = false;
+
+			/* get stats from flow cache only for CPU 0 */
+			if (cpu == 0) {
+				stats_updated =
+				    ovs_bcm_blog_mega_update_fast_stats((struct sw_flow *)flow,
+									ovs_stats);
+			}
+#endif
 			/* Local CPU may write on non-local stats, so we must
 			 * block bottom-halves here.
 			 */
 			spin_lock_bh(&stats->lock);
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+			if (stats_updated)
+				stats->used = jiffies;
+#endif
 			if (!*used || time_after(stats->used, *used))
 				*used = stats->used;
 			*tcp_flags |= stats->tcp_flags;
@@ -162,6 +179,11 @@ void ovs_flow_stats_clear(struct sw_flow *flow)
 		struct sw_flow_stats *stats = ovsl_dereference(flow->stats[cpu]);
 
 		if (stats) {
+#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
+			/* clear stats from flow cache only for CPU 0 */
+			if (cpu == 0)
+				ovs_bcm_blog_mega_clear_fast_stats(flow);
+#endif
 			spin_lock_bh(&stats->lock);
 			stats->used = 0;
 			stats->packet_count = 0;

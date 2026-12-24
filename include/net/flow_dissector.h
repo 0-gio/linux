@@ -253,6 +253,24 @@ struct flow_dissector_key_hash {
 	u32 hash;
 };
 
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+/**
+ * struct flow_dissector_key_num_of_vlans:
+ * @num_of_vlans: num_of_vlans value
+ */
+struct flow_dissector_key_num_of_vlans {
+	u8 num_of_vlans;
+};
+
+/**
+ * struct flow_dissector_key_mark:
+ * @mark: mark value
+ */
+struct flow_dissector_key_mark {
+	u32 mark;
+};
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
+
 enum flow_dissector_key_id {
 	FLOW_DISSECTOR_KEY_CONTROL, /* struct flow_dissector_key_control */
 	FLOW_DISSECTOR_KEY_BASIC, /* struct flow_dissector_key_basic */
@@ -282,6 +300,10 @@ enum flow_dissector_key_id {
 	FLOW_DISSECTOR_KEY_META, /* struct flow_dissector_key_meta */
 	FLOW_DISSECTOR_KEY_CT, /* struct flow_dissector_key_ct */
 	FLOW_DISSECTOR_KEY_HASH, /* struct flow_dissector_key_hash */
+#ifdef CONFIG_BCM_KF_ENHANCED_TC
+	FLOW_DISSECTOR_KEY_NUM_OF_VLANS, /* struct flow_dissector_key_num_of_vlans */
+	FLOW_DISSECTOR_KEY_MARK, /* struct flow_dissector_key_mark */
+#endif /* CONFIG_BCM_KF_ENHANCED_TC */
 
 	FLOW_DISSECTOR_KEY_MAX,
 };

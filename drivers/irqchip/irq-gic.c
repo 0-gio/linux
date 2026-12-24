@@ -17,6 +17,12 @@
  * As such, the enable set/clear, pending set/clear and active bit
  * registers are banked per-cpu for these sources.
  */
+
+#ifdef CONFIG_AVM_FASTIRQ
+#include <avm/rte/avm_fiq_groups.h>
+#define CLIENT_FIQ_PRIO FIQ_PRIO_WATCHDOG
+#endif
+
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/err.h>
@@ -35,15 +41,22 @@
 #include <linux/interrupt.h>
 #include <linux/percpu.h>
 #include <linux/slab.h>
+#include <linux/syscore_ops.h>
 #include <linux/irqchip.h>
 #include <linux/irqchip/chained_irq.h>
 #include <linux/irqchip/arm-gic.h>
+#include <trace/hooks/gic.h>
 
 #include <asm/cputype.h>
 #include <asm/irq.h>
 #include <asm/exception.h>
 #include <asm/smp_plat.h>
 #include <asm/virt.h>
+
+#include <avm/profile/profile.h>
+#include <avm/power/power.h>
+#include <avm/rte/rte.h>
+
 
 #include "irq-gic-common.h"
 
@@ -58,6 +71,13 @@ static void gic_check_cpu_features(void)
 }
 #else
 #define gic_check_cpu_features()	do { } while(0)
+#endif
+
+#if defined(CONFIG_AVM_FASTIRQ)
+#include <avm/rte/avm_gic_fiq.h>
+#include <avm/rte/avm_gic.h>
+#include <asm/mach_avm.h>
+#include <avm/rte/avm_fiq_os.h>
 #endif
 
 union gic_base {
@@ -87,15 +107,15 @@ struct gic_chip_data {
 
 #ifdef CONFIG_BL_SWITCHER
 
-static DEFINE_RAW_SPINLOCK(cpu_map_lock);
+DEFINE_RAW_SPINLOCK(cpu_map_lock);
 
 #define gic_lock_irqsave(f)		\
-	raw_spin_lock_irqsave(&cpu_map_lock, (f))
+	rte_raw_spin_lock_irqsave(&cpu_map_lock, (f))
 #define gic_unlock_irqrestore(f)	\
-	raw_spin_unlock_irqrestore(&cpu_map_lock, (f))
+	rte_raw_spin_unlock_irqrestore(&cpu_map_lock, (f))
 
-#define gic_lock()			raw_spin_lock(&cpu_map_lock)
-#define gic_unlock()			raw_spin_unlock(&cpu_map_lock)
+#define gic_lock()			rte_raw_spin_lock(&cpu_map_lock)
+#define gic_unlock()			rte_raw_spin_unlock(&cpu_map_lock)
 
 #else
 
@@ -149,6 +169,34 @@ static inline void __iomem *__get_base(union gic_base *base)
 #define enable_frankengic()	do { } while(0)
 #endif
 
+void __iomem * get_dist_base( unsigned int gic_nr )
+{
+	struct gic_chip_data *gic;
+
+	BUG_ON(gic_nr >= CONFIG_ARM_GIC_MAX_NR);
+
+	gic = &gic_data[gic_nr];
+
+	return(gic_data_dist_base(gic));
+}
+
+void __iomem * get_cpu_base( unsigned int gic_nr )
+{
+	struct gic_chip_data *gic;
+
+	BUG_ON(gic_nr >= CONFIG_ARM_GIC_MAX_NR);
+
+	gic = &gic_data[gic_nr];
+
+	return(gic_data_cpu_base(gic));
+}
+
+struct irq_domain *get_irq_domain( void )
+{
+	struct gic_chip_data *gic = &gic_data[0];
+	return( gic->domain );
+}
+
 static inline void __iomem *gic_dist_base(struct irq_data *d)
 {
 	struct gic_chip_data *gic_data = irq_data_get_irq_chip_data(d);
@@ -194,6 +242,9 @@ static int gic_peek_irq(struct irq_data *d, u32 offset)
 
 static void gic_mask_irq(struct irq_data *d)
 {
+#if defined(CONFIG_AVM_FASTIRQ)
+	BUG_ON(avm_gic_fiq_is(gic_irq(d)));
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	gic_poke_irq(d, GIC_DIST_ENABLE_CLEAR);
 }
 
@@ -344,11 +395,11 @@ static void __exception_irq_entry gic_handle_irq(struct pt_regs *regs)
 		irqnr = irqstat & GICC_IAR_INT_ID_MASK;
 
 		if (unlikely(irqnr >= 1020))
-			break;
+				break;
 
-		if (static_branch_likely(&supports_deactivate_key))
-			writel_relaxed(irqstat, cpu_base + GIC_CPU_EOI);
-		isb();
+			if (static_branch_likely(&supports_deactivate_key))
+				writel_relaxed(irqstat, cpu_base + GIC_CPU_EOI);
+			isb();
 
 		/*
 		 * Ensure any shared data written by the CPU sending the IPI
@@ -383,7 +434,9 @@ static void gic_handle_cascade_irq(struct irq_desc *desc)
 
 	chained_irq_enter(chip, desc);
 
+	_raw_spin_lock(&irq_controller_lock);
 	status = readl_relaxed(gic_data_cpu_base(chip_data) + GIC_CPU_INTACK);
+	_raw_spin_unlock(&irq_controller_lock);
 
 	gic_irq = (status & GICC_IAR_INT_ID_MASK);
 	if (gic_irq == GICC_INT_SPURIOUS)
@@ -396,6 +449,27 @@ static void gic_handle_cascade_irq(struct irq_desc *desc)
  out:
 	chained_irq_exit(chip, desc);
 }
+
+#ifdef CONFIG_PM
+void gic_v2_resume(void)
+{
+	trace_android_vh_gic_v2_resume(gic_data[0].domain, gic_data_dist_base(&gic_data[0]));
+}
+EXPORT_SYMBOL_GPL(gic_v2_resume);
+
+static struct syscore_ops gic_v2_syscore_ops = {
+	.resume = gic_v2_resume,
+};
+
+static void gic_v2_syscore_init(void)
+{
+	register_syscore_ops(&gic_v2_syscore_ops);
+}
+
+#else
+static inline void gic_v2_syscore_init(void) { }
+void gic_v2_resume(void) { }
+#endif
 
 static const struct irq_chip gic_chip = {
 	.irq_mask		= gic_mask_irq,
@@ -815,6 +889,8 @@ static int gic_set_affinity(struct irq_data *d, const struct cpumask *mask_val,
 		writeb_relaxed(gic_cpu_map[cpu], reg);
 	irq_data_update_effective_affinity(d, cpumask_of(cpu));
 
+	trace_android_vh_gic_set_affinity(d, mask_val, force, gic_cpu_map, reg);
+
 	return IRQ_SET_MASK_OK_DONE;
 }
 
@@ -843,7 +919,12 @@ static void gic_ipi_send_mask(struct irq_data *d, const struct cpumask *mask)
 	dmb(ishst);
 
 	/* this always happens on GIC0 */
+#ifdef CONFIG_AVM_FASTIRQ_TZ
+	// NSATT bit https://developer.arm.com/documentation/ddi0601/2024-12/External-Registers/GICD-SGIR--Software-Generated-Interrupt-Register?lang=en#fieldset_0-15_15
+	writel_relaxed(map << 16 | (1 << 15) | d->hwirq, gic_data_dist_base(&gic_data[0]) + GIC_DIST_SOFTINT);
+#else
 	writel_relaxed(map << 16 | d->hwirq, gic_data_dist_base(&gic_data[0]) + GIC_DIST_SOFTINT);
+#endif
 
 	gic_unlock_irqrestore(flags);
 }
@@ -861,18 +942,24 @@ static __init void gic_smp_init(void)
 		.param_count	= 1,
 	};
 	int base_sgi;
+#if IS_ENABLED(CONFIG_AVM_FASTIRQ)
+	int ipi_count = 16;
+#else
+	int ipi_count = 8;
+#endif
+
 
 	cpuhp_setup_state_nocalls(CPUHP_AP_IRQ_GIC_STARTING,
 				  "irqchip/arm/gic:starting",
 				  gic_starting_cpu, NULL);
 
-	base_sgi = __irq_domain_alloc_irqs(gic_data[0].domain, -1, 8,
+	base_sgi = __irq_domain_alloc_irqs(gic_data[0].domain, -1, ipi_count,
 					   NUMA_NO_NODE, &sgi_fwspec,
 					   false, NULL);
 	if (WARN_ON(base_sgi <= 0))
 		return;
 
-	set_smp_ipi_range(base_sgi, 8);
+	set_smp_ipi_range(base_sgi, ipi_count);
 }
 #else
 #define gic_smp_init()		do { } while(0)
@@ -1237,6 +1324,8 @@ static int gic_init_bases(struct gic_chip_data *gic,
 	ret = gic_pm_init(gic);
 	if (ret)
 		goto error;
+
+	gic_v2_syscore_init();
 
 	return 0;
 

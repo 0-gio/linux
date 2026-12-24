@@ -719,6 +719,8 @@ static const struct gpio_chip msm_gpio_template = {
 	.request          = gpiochip_generic_request,
 	.free             = gpiochip_generic_free,
 	.dbg_show         = msm_gpio_dbg_show,
+	.set_function	  = msm_gpio_set_mux,
+	.get_function	  = msm_gpio_get_func,
 };
 
 /* For dual-edge interrupts in software, since some hardware has no

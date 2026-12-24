@@ -486,4 +486,13 @@ config SPRD_IOMMU
 
 	  Say Y here if you want to use the multimedia devices listed above.
 
+config BRCMSTB_IOMMU
+	tristate "Broadcom SOC IOMMU driver"
+	depends on ARCH_BRCMSTB || ARCH_BCM2835
+	select IOMMU_API
+	default PCIE_BRCMSTB
+	help
+	  Support for the IOMMU API for iommu devices on Broadcom STB Chips.
+	  This driver may be used for PCIe as well as any other device
+	  that wants to access system memory in an STB SOC.
 endif # IOMMU_SUPPORT

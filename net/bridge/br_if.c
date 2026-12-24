@@ -331,6 +331,9 @@ static void del_nbp(struct net_bridge_port *p)
 	nbp_delete_promisc(p);
 
 	spin_lock_bh(&br->lock);
+#if defined(CONFIG_BCM_KF_BR_HOOKS)
+	p->flags |= BR_TO_BE_DELETED;
+#endif
 	br_stp_disable_port(p);
 	spin_unlock_bh(&br->lock);
 

@@ -53,6 +53,10 @@
 
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netfilter/nfnetlink_conntrack.h>
+#ifdef CONFIG_BCM_KF_NETFILTER
+#include <linux/netfilter/bcm_nfnetlink_conntrack.h>
+#endif
+
 
 #include "nf_internals.h"
 
@@ -244,6 +248,9 @@ nla_put_failure:
 
 static int
 dump_counters(struct sk_buff *skb, struct nf_conn_acct *acct,
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	      const struct nf_conn *ct,
+#endif
 	      enum ip_conntrack_dir dir, int type)
 {
 	enum ctattr_type attr = dir ? CTA_COUNTERS_REPLY: CTA_COUNTERS_ORIG;
@@ -258,6 +265,10 @@ dump_counters(struct sk_buff *skb, struct nf_conn_acct *acct,
 		pkts = atomic64_read(&counter[dir].packets);
 		bytes = atomic64_read(&counter[dir].bytes);
 	}
+
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	bcm_ctnetlink_dump_blog_counters(ct, dir, &pkts, &bytes);
+#endif
 
 	nest_count = nla_nest_start(skb, attr);
 	if (!nest_count)
@@ -285,10 +296,17 @@ ctnetlink_dump_acct(struct sk_buff *skb, const struct nf_conn *ct, int type)
 	if (!acct)
 		return 0;
 
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+	if (dump_counters(skb, acct, ct, IP_CT_DIR_ORIGINAL, type) < 0)
+		return -1;
+	if (dump_counters(skb, acct, ct, IP_CT_DIR_REPLY, type) < 0)
+		return -1;
+#else
 	if (dump_counters(skb, acct, IP_CT_DIR_ORIGINAL, type) < 0)
 		return -1;
 	if (dump_counters(skb, acct, IP_CT_DIR_REPLY, type) < 0)
 		return -1;
+#endif
 
 	return 0;
 }
@@ -603,6 +621,11 @@ ctnetlink_fill_info(struct sk_buff *skb, u32 portid, u32 seq, u32 type,
 	if (extinfo && ctnetlink_dump_extinfo(skb, ct, type) < 0)
 		goto nla_put_failure;
 
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	if (bcm_ctnetlink_dump(skb, ct, (1 << IPCT_BCM)) < 0)
+		goto nla_put_failure;
+#endif
+
 	nlmsg_end(skb, nlh);
 	return skb->len;
 
@@ -705,6 +728,9 @@ static size_t ctnetlink_nlmsg_size(const struct nf_conn *ct)
 #endif
 	       + ctnetlink_proto_size(ct)
 	       + ctnetlink_label_size(ct)
+#ifdef CONFIG_BCM_KF_NETFILTER
+	       + bcm_ctnetlink_size(ct)
+#endif
 	       ;
 }
 
@@ -824,6 +850,10 @@ ctnetlink_conntrack_event(unsigned int events, const struct nf_ct_event *item)
 
 #ifdef CONFIG_NF_CONNTRACK_MARK
 	if (ctnetlink_dump_mark(skb, ct, events & (1 << IPCT_MARK)))
+		goto nla_put_failure;
+#endif
+#ifdef CONFIG_BCM_KF_NETFILTER
+	if (bcm_ctnetlink_dump(skb, ct, events) < 0)
 		goto nla_put_failure;
 #endif
 	nlmsg_end(skb, nlh);
@@ -1410,6 +1440,19 @@ static const struct nla_policy tuple_nla_policy[CTA_TUPLE_MAX+1] = {
 	[CTA_TUPLE_ZONE]	= { .type = NLA_U16 },
 };
 
+#if defined(CONFIG_BCM_KF_PROTO_ESP) && IS_ENABLED(CONFIG_NF_CT_PROTO_ESP)
+#define CTA_FILTER_F_ALL_CTA_PROTO \
+	(CTA_FILTER_F_CTA_PROTO_SRC_PORT | \
+	CTA_FILTER_F_CTA_PROTO_DST_PORT | \
+	CTA_FILTER_F_CTA_PROTO_ICMP_TYPE | \
+	CTA_FILTER_F_CTA_PROTO_ICMP_CODE | \
+	CTA_FILTER_F_CTA_PROTO_ICMP_ID | \
+	CTA_FILTER_F_CTA_PROTO_ICMPV6_TYPE | \
+	CTA_FILTER_F_CTA_PROTO_ICMPV6_CODE | \
+	CTA_FILTER_F_CTA_PROTO_ICMPV6_ID | \
+	CTA_FILTER_F_CTA_PROTO_SRC_ESP_SPI | \
+	CTA_FILTER_F_CTA_PROTO_DST_ESP_SPI)
+#else
 #define CTA_FILTER_F_ALL_CTA_PROTO \
   (CTA_FILTER_F_CTA_PROTO_SRC_PORT | \
    CTA_FILTER_F_CTA_PROTO_DST_PORT | \
@@ -1419,6 +1462,7 @@ static const struct nla_policy tuple_nla_policy[CTA_TUPLE_MAX+1] = {
    CTA_FILTER_F_CTA_PROTO_ICMPV6_TYPE | \
    CTA_FILTER_F_CTA_PROTO_ICMPV6_CODE | \
    CTA_FILTER_F_CTA_PROTO_ICMPV6_ID)
+#endif
 
 static int
 ctnetlink_parse_tuple_filter(const struct nlattr * const cda[],
@@ -2232,6 +2276,12 @@ ctnetlink_change_conntrack(struct nf_conn *ct,
 			return err;
 	}
 
+#ifdef CONFIG_BCM_KF_NETFILTER
+	err = bcm_ctnetlink_change(ct, cda);
+	if (err < 0)
+		return err;
+#endif
+
 	return 0;
 }
 
@@ -2680,6 +2730,9 @@ ctnetlink_glue_build_size(const struct nf_conn *ct)
 	       + nla_total_size(sizeof(u_int16_t)) /* CTA_ZONE|CTA_TUPLE_ZONE */
 #endif
 	       + ctnetlink_proto_size(ct)
+#ifdef CONFIG_BCM_KF_NETFILTER
+	       + bcm_ctnetlink_size(ct)
+#endif
 	       ;
 }
 
@@ -2753,6 +2806,10 @@ static int __ctnetlink_glue_build(struct sk_buff *skb, struct nf_conn *ct)
 #endif
 	if (ctnetlink_dump_labels(skb, ct) < 0)
 		goto nla_put_failure;
+#ifdef CONFIG_BCM_KF_NETFILTER
+	if (bcm_ctnetlink_dump(skb, ct, (1 << IPCT_BCM)) < 0)
+		goto nla_put_failure;
+#endif
 	return 0;
 
 nla_put_failure:
