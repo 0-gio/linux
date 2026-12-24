@@ -272,7 +272,7 @@ static void flow_cache_flush_tasklet(unsigned long data)
 		complete(&info->completion);
 }
 
-static void flow_cache_flush_per_cpu(void *) __attribute__((__unused__));
+/*--- static void flow_cache_flush_per_cpu(void *) __attribute__((__unused__)); ---*/
 static void flow_cache_flush_per_cpu(void *data)
 {
 	struct flow_flush_info *info = data;

@@ -1142,16 +1142,21 @@ sd_spinup_disk(struct scsi_disk *sdkp)
 			 * doesn't have any media in it, don't bother
 			 * with any more polling.
 			 */
-			if (media_not_present(sdkp, &sshdr))
-				return;
+			/* 20110524 AVM/WK FIX: don't exit too early and give more retries */
+			//if (media_not_present(sdkp, &sshdr))
+			//	return;
 
 			if (the_result)
 				sense_valid = scsi_sense_valid(&sshdr);
 			retries++;
-		} while (retries < 3 && 
+		} while (retries < 25 && 
 			 (!scsi_status_is_good(the_result) ||
 			  ((driver_byte(the_result) & DRIVER_SENSE) &&
 			  sense_valid && sshdr.sense_key == UNIT_ATTENTION)));
+
+		/* 20110524 AVM/WK Moved: exit if media is still not present */
+		if (media_not_present(sdkp, &sshdr))
+			return;
 
 		if ((driver_byte(the_result) & DRIVER_SENSE) == 0) {
 			/* no sense, TUR either succeeded or failed

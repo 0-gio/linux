@@ -40,6 +40,7 @@ struct fat_mount_options {
 		 usefree:1,	  /* Use free_clusters for FAT32 */
 		 tz_utc:1,	  /* Filesystem timestamps are in UTC */
 		 rodir:1;	  /* allow ATTR_RO for directory */
+    signed int tz_minuteswest;  /* set per mount option */
 };
 
 #define FAT_HASH_BITS	8
