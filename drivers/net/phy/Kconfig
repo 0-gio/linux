@@ -12,6 +12,12 @@ menuconfig PHYLIB
 
 if PHYLIB
 
+config PHY_ID0_JZ_66791_PANIC
+	bool "Treat a PHY id of zero as mdio bus lockup"
+	help
+	  Workaround:
+	  Panic if a PHY id 0 occurs on an mdio bus.
+
 config SWPHY
 	bool
 
@@ -225,6 +231,11 @@ config DP83867_PHY
 	tristate "Texas Instruments DP83867 Gigabit PHY"
 	---help---
 	  Currently supports the DP83867 PHY.
+
+config LANTIQ_PHY
+	tristate "Driver for Lantiq PHYs"
+	---help---
+	  Supports the 11G and 22F PHYs.
 
 config FIXED_PHY
 	tristate "MDIO Bus/PHY emulation with fixed speed/link PHYs"
