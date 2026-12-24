@@ -1050,6 +1050,15 @@ config INTEL_SCU_IPC_UTIL
 	  low level access for debug work and updating the firmware. Say
 	  N unless you will be doing this on an Intel MID platform.
 
+config PUMA_ACPI
+	tristate "PUMA ACPI Driver"
+	depends on ACPI
+	depends on IOSF_MBI
+	depends on REGULATOR
+	default y
+	help
+	  This driver provides support for PUMA platform power management.
+
 endif # X86_PLATFORM_DEVICES
 
 config PMC_ATOM

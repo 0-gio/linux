@@ -44,6 +44,9 @@
 #ifdef CONFIG_BLOCK
 #include <linux/blkdev.h>
 #endif
+#if defined(CONFIG_AVM_ENHANCED)
+#include	<asm/avm_enh/avm_enh.h>
+#endif
 
 #include "../mm/internal.h"	/* For the trace_print_flags arrays */
 
@@ -1019,7 +1022,11 @@ char *symbol_string(char *buf, char *end, void *ptr,
 	else if (*fmt == 'S' && (fmt[1] == 'b' || (fmt[1] == 'R' && fmt[2] == 'b')))
 		sprint_symbol_build_id(sym, value);
 	else if (*fmt != 's')
+#if defined(CONFIG_AVM_ENHANCED)
+		print_memory_classifier(sym, sizeof(sym), value, 1);
+#else
 		sprint_symbol(sym, value);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	else
 		sprint_symbol_no_offset(sym, value);
 

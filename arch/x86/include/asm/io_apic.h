@@ -174,6 +174,12 @@ extern void clear_IO_APIC(void);
 extern void restore_boot_irq_mode(void);
 extern int IO_APIC_get_PCI_irq_vector(int bus, int devfn, int pin);
 extern void print_IO_APICs(void);
+
+#if IS_ENABLED(CONFIG_AVM_ENHANCED)
+extern int IO_APIC_enable_nmi(int irq, const cpumask_t *mask);
+extern int IO_APIC_disable_nmi(int irq);
+#endif /* IS_ENABLED(CONFIG_AVM_ENHANCED) */
+
 #else  /* !CONFIG_X86_IO_APIC */
 
 #define IO_APIC_IRQ(x)		0

@@ -27,6 +27,7 @@
 #include <linux/mount.h>
 #include <linux/resource_ext.h>
 #include <uapi/linux/magic.h>
+#include <linux/gpio.h>
 #include <asm/io.h>
 
 
@@ -127,11 +128,42 @@ static const struct seq_operations resource_op = {
 	.show	= r_show,
 };
 
+#if defined(CONFIG_AVM_ENHANCED)
+struct resource gpio_resource = {
+    .name   = "gpio",
+    .start  = 0,
+    .end    = ARCH_NR_GPIOS,
+	.flags	= IORESOURCE_IO
+};
+EXPORT_SYMBOL(gpio_resource);
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int iogpio_open(struct inode *inode, struct file *file)
+{
+	int res = seq_open(file, &resource_op);
+	if (!res) {
+		struct seq_file *m = file->private_data;
+		m->private = &gpio_resource;
+	}
+	return res;
+}
+
+static struct proc_ops proc_gpio_operations = {
+    .proc_open		= iogpio_open,
+    .proc_read		= seq_read,
+    .proc_lseek		= seq_lseek,
+    .proc_release	= seq_release,
+};
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
 static int __init ioresources_init(void)
 {
 	proc_create_seq_data("ioports", 0, NULL, &resource_op,
 			&ioport_resource);
 	proc_create_seq_data("iomem", 0, NULL, &resource_op, &iomem_resource);
+#if defined(CONFIG_AVM_ENHANCED)
+	proc_create("iogpio", 0, NULL, &proc_gpio_operations);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	return 0;
 }
 __initcall(ioresources_init);

@@ -23,6 +23,80 @@
 #include <linux/usb/hcd.h>
 #include <uapi/linux/usb/audio.h>
 #include "usb.h"
+/* == 20170828 AVM/VGJ - CHANGESET: AVM Power Meter  == */
+#ifdef CONFIG_AVM_POWERMETER
+#include <avm/power/power.h>
+#endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+
+#if defined (CONFIG_AVM_USB_PM)
+#include <linux/moduleparam.h>
+
+static struct avm_usb_pm_blacklist avm_usb_pm_blacklist_devs[AVM_USB_PM_MAX_BLACKLIST_SIZE];
+
+static unsigned int avm_usb_pm_blacklist_size = 0;
+module_param_named(suspend_blacklist_size, avm_usb_pm_blacklist_size, int, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(suspend_blacklist_size, "Count of blacklisted devices");
+
+int suspend_error_count = 0;
+module_param(suspend_error_count, int, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(suspend_error_count, "Count of failed suspends");
+
+
+/* == 20171115 AVM/VGJ - Checks whether a device is blacklisted for suspension == */
+int avm_usb_pm_is_blacklisted(struct usb_device *udev)
+{
+	int i;
+
+	if (avm_usb_pm_blacklist_size > AVM_USB_PM_MAX_BLACKLIST_SIZE) {
+		avm_usb_pm_blacklist_size = 0;
+		return 0;
+	}
+
+	for (i = 0; i < avm_usb_pm_blacklist_size; i++) {
+		if (udev->descriptor.idVendor != avm_usb_pm_blacklist_devs[i].idVendor) {
+			continue;
+		}
+		if (udev->descriptor.idProduct != avm_usb_pm_blacklist_devs[i].idProduct) {
+			continue;
+		}
+		if (udev->descriptor.bcdDevice != avm_usb_pm_blacklist_devs[i].bcdDevice) {
+			continue;
+		}
+
+		return 1;
+	}
+
+	return 0;
+}
+
+/* == 20171115 AVM/VGJ - Adds a device to the suspension blacklist == */
+void avm_usb_pm_add_to_blacklist(struct usb_device *udev)
+{
+	// Check whether device is already blacklisted
+	if (avm_usb_pm_is_blacklisted(udev)) {
+		return;
+	}
+
+	mutex_lock(&usb_bus_idr_lock);
+
+	// Add device to blacklist
+	if (avm_usb_pm_blacklist_size < AVM_USB_PM_MAX_BLACKLIST_SIZE) {
+		avm_usb_pm_blacklist_devs[avm_usb_pm_blacklist_size].idVendor  = udev->descriptor.idVendor;
+		avm_usb_pm_blacklist_devs[avm_usb_pm_blacklist_size].idProduct = udev->descriptor.idProduct;
+		avm_usb_pm_blacklist_devs[avm_usb_pm_blacklist_size].bcdDevice = udev->descriptor.bcdDevice;
+
+		avm_usb_pm_blacklist_size++;
+	}
+
+	mutex_unlock(&usb_bus_idr_lock);
+
+	printk (KERN_INFO "USB device %04x:%04x:%04x added to suspend blacklist\n",
+						le16_to_cpu(udev->descriptor.idVendor),
+						le16_to_cpu(udev->descriptor.idProduct),
+						le16_to_cpu(udev->descriptor.bcdDevice));
+}
+EXPORT_SYMBOL_GPL(avm_usb_pm_add_to_blacklist);
+#endif
 
 static inline const char *plural(int n)
 {
@@ -117,6 +191,31 @@ int usb_choose_configuration(struct usb_device *udev)
 			insufficient_power++;
 			continue;
 		}
+
+/* == 20170828 AVM/VGJ - CHANGESET: AVM Power Meter == */
+/* == 20220531 AVM/WKR - Order of powerdevices swapped for 6660 == */
+#if defined(CONFIG_AVM_POWERMETER)
+		if (udev->level == 1) {
+			unsigned nextmA;
+			unsigned avm_powerdevice;
+
+			if (udev->speed == USB_SPEED_SUPER) {
+				nextmA = (c->desc.bMaxPower * 8);
+				if (nextmA <= 150) {
+					nextmA = 150;
+				}
+			} else {
+				nextmA = (c->desc.bMaxPower * 2);
+				/* A device should display at least 100 mA in AVM_POWERMETER */
+				if (nextmA < 100) {
+					nextmA = 100;
+				}
+			}
+			avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host2 : powerdevice_usb_host;
+			printk (KERN_INFO "Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+			PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+		}
+#endif // CONFIG_AVM_POWERMETER
 
 		/*
 		 * Select first configuration as default for audio so that
@@ -232,6 +331,10 @@ int usb_generic_driver_probe(struct usb_device *udev)
 	 */
 	if (udev->authorized == 0)
 		dev_err(&udev->dev, "Device is not authorized for usage\n");
+#if 1 /* == 2016022 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
+	else if (udev->noprobe)
+		dev_err(&udev->dev, "Probing is disabled for this device\n");
+#endif
 	else {
 		c = usb_choose_configuration(udev);
 		if (c >= 0) {
@@ -282,11 +385,21 @@ int usb_generic_driver_suspend(struct usb_device *udev, pm_message_t msg)
 	else if ((msg.event == PM_EVENT_FREEZE || msg.event == PM_EVENT_PRETHAW)
 		 && (udev->speed < USB_SPEED_SUPER))
 		rc = 0;
-	else
+	else {
 		rc = usb_port_suspend(udev, msg);
+
+/* == 20171115 AVM/VGJ Some devices are disconnected while suspending == */
+#if defined (CONFIG_AVM_USB_PM)
+		if (udev->state == USB_STATE_NOTATTACHED) {
+			suspend_error_count++;
+			avm_usb_pm_add_to_blacklist(udev);
+		}
+#endif
+	}
 
 	if (rc == 0)
 		usbfs_notify_suspend(udev);
+
 	return rc;
 }
 
