@@ -448,7 +448,7 @@ static int ehci_hub_control (
 					ehci->reset_done [wIndex])) {
 			status |= 1 << USB_PORT_FEAT_C_RESET;
 			ehci->reset_done [wIndex] = 0;
-
+		
 			/* force reset to complete */
 			writel (temp & ~(PORT_RWC_BITS | PORT_RESET),
 					&ehci->regs->port_status [wIndex]);
@@ -464,6 +464,36 @@ static int ehci_hub_control (
 				goto error;
 			}
 
+#ifdef CONFIG_FUSIV_VX180
+			/* == AVM/WK 20090505 ==
+			* Workaround for Ikanos VX180. Phy reinit avoids PEC
+			* Will default to OHCI companion (PORT_OWNER flag)
+			*/
+			if (temp & PORT_PEC)
+			{
+				int val = *((int *)0xb90000dc);
+				
+				ehci_err (ehci, "AVM EHCI PEC Recovery for port %d\n",
+						wIndex + 1);
+				temp = readl (&ehci->regs->port_status [wIndex]);
+
+				/* clear PEC */
+				writel (PORT_PEC | (temp & ~PORT_RWC_BITS),
+						&ehci->regs->port_status [wIndex]);
+
+				/* Reinit Phy Port */
+				udelay(1000);
+				
+				val &= ~((wIndex == 0) ? 0x00000002: 0x00000004);
+				*((int *)0xb90000dc) = val;
+				udelay(1000);
+
+				val |= ((wIndex == 0) ?  0x00000002: 0x00000004);
+				*((int *)0xb90000dc) = val;
+				udelay(1000);
+
+			}
+#endif
 			/* see what we found out */
 			temp = check_reset_complete (ehci, wIndex,
 				readl (&ehci->regs->port_status [wIndex]));

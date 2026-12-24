@@ -118,6 +118,10 @@
 #include <linux/err.h>
 #include <linux/ctype.h>
 
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+#include "../../../fusiv_src/kernel/profiler/perftimer.h"
+#endif
+
 /*
  *	The list of packet types we will receive (as opposed to discard)
  *	and the routines to invoke.
@@ -149,6 +153,8 @@
 static DEFINE_SPINLOCK(ptype_lock);
 static struct list_head ptype_base[16];	/* 16 way hashed list */
 static struct list_head ptype_all;		/* Taps */
+static int (*avm_recvhook)(struct sk_buff *skb);
+static int (*avm_early_recvhook)(struct sk_buff *skb);
 
 #ifdef CONFIG_NET_DMA
 static struct dma_client *net_dma_client;
@@ -207,7 +213,7 @@ static RAW_NOTIFIER_HEAD(netdev_chain);
  *	Device drivers call our routines to queue packets here. We empty the
  *	queue in the local softnet handler.
  */
-DEFINE_PER_CPU(struct softnet_data, softnet_data) = { NULL };
+DEFINE_PER_CPU(struct softnet_data, softnet_data) = { .output_queue = NULL };
 
 #ifdef CONFIG_SYSFS
 extern int netdev_sysfs_init(void);
@@ -225,6 +231,20 @@ extern void netdev_unregister_sysfs(struct net_device *);
 		Protocol management and registration routines
 
 *******************************************************************************/
+
+void set_avm_recvhook(int (*recvhook)(struct sk_buff *skb))
+{
+	spin_lock_bh(&ptype_lock);
+	avm_recvhook = recvhook;
+	spin_unlock_bh(&ptype_lock);
+}
+
+void set_avm_early_recvhook(int (*recvhook)(struct sk_buff *skb))
+{
+	spin_lock_bh(&ptype_lock);
+	avm_early_recvhook = recvhook;
+	spin_unlock_bh(&ptype_lock);
+}
 
 /*
  *	For efficiency
@@ -1425,6 +1445,8 @@ int dev_queue_xmit(struct sk_buff *skb)
 	struct Qdisc *q;
 	int rc = -ENOMEM;
 
+	skb_trace(skb, 18);
+
 	/* GSO will handle the following emulations directly. */
 	if (netif_needs_gso(dev, skb))
 		goto gso;
@@ -1551,7 +1573,7 @@ int netdev_max_backlog = 1000;
 int netdev_budget = 300;
 int weight_p = 64;            /* old backlog weight */
 
-DEFINE_PER_CPU(struct netif_rx_stats, netdev_rx_stat) = { 0, };
+DEFINE_PER_CPU(struct netif_rx_stats, netdev_rx_stat) = { 0, 0, 0, 0 };
 
 
 /**
@@ -1576,6 +1598,8 @@ int netif_rx(struct sk_buff *skb)
 {
 	struct softnet_data *queue;
 	unsigned long flags;
+
+	skb_trace(skb, 10);
 
 	/* if netpoll wants it, pretend we never saw it */
 	if (netpoll_rx(skb))
@@ -1645,7 +1669,10 @@ static inline struct net_device *skb_bond(struct sk_buff *skb)
 static void net_tx_action(struct softirq_action *h)
 {
 	struct softnet_data *sd = &__get_cpu_var(softnet_data);
-
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+  int profileResult;
+	profileResult = loggerProfile(net_tx_action);
+#endif
 	if (sd->completion_queue) {
 		struct sk_buff *clist;
 
@@ -1686,6 +1713,10 @@ static void net_tx_action(struct softirq_action *h)
 			}
 		}
 	}
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+	if(profileResult == 0)
+		profileResult = loggerProfile(net_tx_action);
+#endif
 }
 
 static __inline__ int deliver_skb(struct sk_buff *skb,
@@ -1708,6 +1739,8 @@ static __inline__ int handle_bridge(struct sk_buff **pskb,
 				    struct net_device *orig_dev)
 {
 	struct net_bridge_port *port;
+
+	skb_trace(*pskb, 12);
 
 	if ((*pskb)->pkt_type == PACKET_LOOPBACK ||
 	    (port = rcu_dereference((*pskb)->dev->br_port)) == NULL)
@@ -1827,10 +1860,26 @@ int netif_receive_skb(struct sk_buff *skb)
 ncls:
 #endif
 
+	if (avm_early_recvhook && (*avm_early_recvhook)(skb)) {
+		/*
+		 * paket consumed by hook
+		 */
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
+
 	handle_diverter(skb);
 
 	if (handle_bridge(&skb, &pt_prev, &ret, orig_dev))
 		goto out;
+
+	if (avm_recvhook && (*avm_recvhook)(skb)) {
+		/*
+		 * paket consumed by hook
+		 */
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
 
 	type = skb->protocol;
 	list_for_each_entry_rcu(ptype, &ptype_base[ntohs(type)&15], list) {
@@ -1910,6 +1959,11 @@ static void net_rx_action(struct softirq_action *h)
 	unsigned long start_time = jiffies;
 	int budget = netdev_budget;
 	void *have;
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+  int profileResult;
+  profileResult = loggerProfile(net_rx_action);
+#endif
+
 
 	local_irq_disable();
 
@@ -1954,6 +2008,10 @@ out:
 	}
 #endif
 	local_irq_enable();
+#if defined(CONFIG_FUSIV_KERNEL_PROFILER_MODULE)
+	if(profileResult == 0)
+		profileResult = loggerProfile(net_rx_action);
+#endif
 	return;
 
 softnet_break:
@@ -2840,8 +2898,13 @@ static int dev_new_index(void)
 {
 	static int ifindex;
 	for (;;) {
+#ifdef CONFIG_MACH_IKAN_MIPS
+		if (++ifindex >= 256)
+			ifindex = 1;
+#else
 		if (++ifindex <= 0)
 			ifindex = 1;
+#endif
 		if (!__dev_get_by_index(ifindex))
 			return ifindex;
 	}
@@ -3598,3 +3661,6 @@ EXPORT_SYMBOL(dev_load);
 #endif
 
 EXPORT_PER_CPU_SYMBOL(softnet_data);
+
+EXPORT_SYMBOL(set_avm_recvhook);
+EXPORT_SYMBOL(set_avm_early_recvhook);

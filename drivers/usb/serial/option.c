@@ -42,6 +42,9 @@
 #include <linux/usb/serial.h>
 
 /* Function prototypes */
+
+	/* NEW: WK: 20081013: Patch for some UMTS Sticks */
+static int  option_probe(struct usb_serial *serial, const struct usb_device_id *id);
 static int  option_open(struct usb_serial_port *port, struct file *filp);
 static void option_close(struct usb_serial_port *port, struct file *filp);
 static int  option_startup(struct usb_serial *serial);
@@ -66,22 +69,39 @@ static int  option_tiocmset(struct usb_serial_port *port, struct file *file,
 				unsigned int set, unsigned int clear);
 static int  option_send_setup(struct usb_serial_port *port);
 
+
 /* Vendor and product IDs */
 #define OPTION_VENDOR_ID                0x0AF0
 #define HUAWEI_VENDOR_ID                0x12D1
 #define AUDIOVOX_VENDOR_ID              0x0F3D
 #define NOVATELWIRELESS_VENDOR_ID       0x1410
+#define SIERRAWIRELESS_VENDOR_ID        0x1199
 #define ANYDATA_VENDOR_ID               0x16d5
+#define FOUR_G_SYSTEMS_VENDOR_ID       	0x16d8
+#define ZTE_SYSTEMS_VENDOR_ID       	0x19d2
 
 #define OPTION_PRODUCT_OLD              0x5000
+#define OPTION_PRODUCT_ICON_225			0x6971
+#define OPTION_PRODUCT_ICON_7_2			0x6911
+#define OPTION_PRODUCT_ICON_HSUPA		0x7251
+#define OPTION_PRODUCT_ICON_401			0x7401
 #define OPTION_PRODUCT_FUSION           0x6000
 #define OPTION_PRODUCT_FUSION2          0x6300
 #define OPTION_PRODUCT_COBRA            0x6500
 #define OPTION_PRODUCT_COBRA2           0x6600
 #define HUAWEI_PRODUCT_E600             0x1001
+#define HUAWEI_PRODUCT_E220             0x1003
 #define AUDIOVOX_PRODUCT_AIRCARD        0x0112
 #define NOVATELWIRELESS_PRODUCT_U740    0x1400
+#define NOVATELWIRELESS_PRODUCT_CD  	0x5010
+#define NOVATELWIRELESS_PRODUCT_MC950D  0x4400
 #define ANYDATA_PRODUCT_ID              0x6501
+#define _4GSYSTEMS_PRODUCT_XSW12		0x628a
+#define _4GSYSTEMS_PRODUCT_XSW12_CD		0xF000
+#define SIERRAWIRELESS_PRODUCT_CD  		0x0FFF
+#define SIERRAWIRELESS_PRODUCT_C885		0x6880
+#define ZTE_SYSTEMS_PRODUCT_MF622      	0x0001
+#define ZTE_SYSTEMS_PRODUCT_CD       	0x2000
 
 static struct usb_device_id option_ids[] = {
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_OLD) },
@@ -90,9 +110,22 @@ static struct usb_device_id option_ids[] = {
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_COBRA) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_COBRA2) },
 	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E600) },
+	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E220) },
 	{ USB_DEVICE(AUDIOVOX_VENDOR_ID, AUDIOVOX_PRODUCT_AIRCARD) },
 	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_U740) },
+	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_CD) },
+	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_MC950D) },
+	{ USB_DEVICE(SIERRAWIRELESS_VENDOR_ID, SIERRAWIRELESS_PRODUCT_CD) },
+	{ USB_DEVICE(SIERRAWIRELESS_VENDOR_ID, SIERRAWIRELESS_PRODUCT_C885) },
 	{ USB_DEVICE(ANYDATA_VENDOR_ID, ANYDATA_PRODUCT_ID) },
+	{ USB_DEVICE(FOUR_G_SYSTEMS_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW12) },
+	{ USB_DEVICE(FOUR_G_SYSTEMS_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW12_CD) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_225) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_7_2) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_HSUPA) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_401) },
+	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_MF622) },
+	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_CD) },
 	{ } /* Terminating entry */
 };
 
@@ -103,9 +136,22 @@ static struct usb_device_id option_ids1[] = {
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_COBRA) },
 	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_COBRA2) },
 	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E600) },
+	{ USB_DEVICE(HUAWEI_VENDOR_ID, HUAWEI_PRODUCT_E220) },
 	{ USB_DEVICE(AUDIOVOX_VENDOR_ID, AUDIOVOX_PRODUCT_AIRCARD) },
 	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_U740) },
+	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_CD) },
+	{ USB_DEVICE(NOVATELWIRELESS_VENDOR_ID,NOVATELWIRELESS_PRODUCT_MC950D) },
+	{ USB_DEVICE(SIERRAWIRELESS_VENDOR_ID, SIERRAWIRELESS_PRODUCT_CD) },
+	{ USB_DEVICE(SIERRAWIRELESS_VENDOR_ID, SIERRAWIRELESS_PRODUCT_C885) },
 	{ USB_DEVICE(ANYDATA_VENDOR_ID, ANYDATA_PRODUCT_ID) },
+	{ USB_DEVICE(FOUR_G_SYSTEMS_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW12) },
+	{ USB_DEVICE(FOUR_G_SYSTEMS_VENDOR_ID, _4GSYSTEMS_PRODUCT_XSW12_CD) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_225) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_7_2) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_HSUPA) },
+	{ USB_DEVICE(OPTION_VENDOR_ID, OPTION_PRODUCT_ICON_401) },
+	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_MF622) },
+	{ USB_DEVICE(ZTE_SYSTEMS_VENDOR_ID, ZTE_SYSTEMS_PRODUCT_CD) },
 	{ } /* Terminating entry */
 };
 
@@ -134,6 +180,7 @@ static struct usb_serial_driver option_1port_device = {
 	.num_bulk_in       = NUM_DONT_CARE,
 	.num_bulk_out      = NUM_DONT_CARE,
 	.num_ports         = 1,
+	.probe             = option_probe,
 	.open              = option_open,
 	.close             = option_close,
 	.write             = option_write,
@@ -162,7 +209,7 @@ static int debug;
 #define N_IN_URB 4
 #define N_OUT_URB 1
 #define IN_BUFLEN 4096
-#define OUT_BUFLEN 128
+#define OUT_BUFLEN 4096
 
 struct option_port_private {
 	/* Input endpoints and buffer for this port */
@@ -473,6 +520,36 @@ static int option_chars_in_buffer(struct usb_serial_port *port)
 	}
 	dbg("%s: %d", __FUNCTION__, data_len);
 	return data_len;
+}
+
+/* NEW: WK: 20081013: Patch for some UMTS Sticks */
+static int option_probe(struct usb_serial *serial,
+			  const struct usb_device_id *id)
+{
+	struct usb_host_interface *iface_desc = serial->interface->cur_altsetting;
+	struct usb_endpoint_descriptor *endpoint;
+	int num_bulk_out=0;
+	int num_bulk_in=0;
+	int i;
+
+	for (i = 0; i < iface_desc->desc.bNumEndpoints; i++) {
+		endpoint = &iface_desc->endpoint[i].desc;
+		if ((endpoint->bmAttributes & 0x03) == 0x02) {
+			if (endpoint->bEndpointAddress & 0x80) {
+				++num_bulk_in;
+			} else {
+				++num_bulk_out;
+			}
+		}
+	}
+	
+	/* we need both directions */
+	if (num_bulk_out == 0 || num_bulk_in == 0) {
+		dbg("Invalid interface, discarding");
+		return -ENODEV;
+	}
+
+	return 0;
 }
 
 static int option_open(struct usb_serial_port *port, struct file *filp)

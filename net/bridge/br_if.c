@@ -24,7 +24,17 @@
 #include <net/sock.h>
 
 #include "br_private.h"
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+char (*get_apid_by_name_ptr)(char *name) = NULL;
+int (*apResetBridgePorts_ptr)(struct net_device *dev) = NULL;
+int (*apBridgeTable_ptr)( unsigned char, unsigned char, unsigned long) = NULL;
+#endif
 
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
+void (*br_dev_mcast_cleanup)(struct net_bridge* br, struct net_device* dev) =
+                                                                NULL;
+void (*br_mcast_cleanup)(struct net_bridge* br) = NULL;
+#endif
 /*
  * Determine initial path cost based on speed.
  * using recommendations from 802.1d standard
@@ -35,7 +45,7 @@
  */
 static int port_cost(struct net_device *dev)
 {
-	struct ethtool_cmd ecmd = { ETHTOOL_GSET };
+	struct ethtool_cmd ecmd = { .cmd = ETHTOOL_GSET };
 	struct ifreq ifr;
 	mm_segment_t old_fs;
 	int err;
@@ -126,6 +136,7 @@ static void destroy_nbp(struct net_bridge_port *p)
 	struct net_device *dev = p->dev;
 
 	p->br = NULL;
+	p->dev->br_port = NULL;
 	p->dev = NULL;
 	dev_put(dev);
 
@@ -185,6 +196,14 @@ static void del_br(struct net_bridge *br)
 	}
 
 	del_timer_sync(&br->gc_timer);
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
+        // For IGMP Snoop cleanup
+        if (br->mfdb)
+        {
+            if(br_mcast_cleanup)
+              br_mcast_cleanup(br);
+        }
+#endif
 
 	br_sysfs_delbr(br->dev);
  	unregister_netdevice(br->dev);
@@ -224,6 +243,12 @@ static struct net_device *new_bridge_dev(const char *name)
 	br->topology_change = 0;
 	br->topology_change_detected = 0;
 	br->ageing_time = 300 * HZ;
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
+        br->mfdb = NULL; //Init for IGMP Snoop
+#endif
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        br->bridgeVlanAddr = 0;
+#endif
 	INIT_LIST_HEAD(&br->age_list);
 
 	br_stp_timer_init(br);
@@ -401,11 +426,15 @@ void br_features_recompute(struct net_bridge *br)
 			    NETIF_F_GSO_ROBUST;
 }
 
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+short (*apAddNewBridgePort_ptr)( struct net_bridge_port* p) = NULL;
+#endif
 /* called with RTNL */
 int br_add_if(struct net_bridge *br, struct net_device *dev)
 {
 	struct net_bridge_port *p;
 	int err = 0;
+	int ret = 0;
 
 	if (dev->flags & IFF_LOOPBACK || dev->type != ARPHRD_ETHER)
 		return -EINVAL;
@@ -438,7 +467,16 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	list_add_rcu(&p->list, &br->port_list);
 
 	spin_lock_bh(&br->lock);
-	br_stp_recalculate_bridge_id(br);
+    if (!br->automatic_mac_disabled) {
+	   br_stp_recalculate_bridge_id(br);
+    } else {
+       /*
+	    * AVM: be sure that the bridge id is still in the fdb
+        * note the the port in the fdb-entry will not be overwritten with 0,
+	    * if the entry exists
+	    */
+       br_fdb_insert(br, 0, br->bridge_id.addr);
+    }
 	br_features_recompute(br);
 	schedule_delayed_work(&p->carrier_check, BR_PORT_DEBOUNCE);
 	spin_unlock_bh(&br->lock);
@@ -446,6 +484,10 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	dev_set_mtu(br->dev, br_min_mtu(br));
 	kobject_uevent(&p->kobj, KOBJ_ADD);
 
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        if(apAddNewBridgePort_ptr != NULL)
+                ret = (*apAddNewBridgePort_ptr)(p);
+#endif
 	return 0;
 err2:
 	br_fdb_delete_by_port(br, p, 1);
@@ -456,18 +498,73 @@ err0:
 	return err;
 }
 
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        EXPORT_SYMBOL(apAddNewBridgePort_ptr);
+#endif
+
 /* called with RTNL */
 int br_del_if(struct net_bridge *br, struct net_device *dev)
 {
 	struct net_bridge_port *p = dev->br_port;
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        char apId = -1;
+#endif
+
 	
 	if (!p || p->br != br) 
 		return -EINVAL;
 
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
+         // Cleaning for IGMP Snooping
+        if (br->mfdb)
+        {
+            if (br_dev_mcast_cleanup)
+               br_dev_mcast_cleanup(br , dev);
+        } 
+#endif
+
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        if(apResetBridgePorts_ptr != NULL)
+        {
+                (*apResetBridgePorts_ptr)(dev);
+        }
+        else
+                printk("\nap2ap module required\n");
+#endif
+
+
 	del_nbp(p);
 
 	spin_lock_bh(&br->lock);
-	br_stp_recalculate_bridge_id(br);
+    if (!br->automatic_mac_disabled) {
+	   br_stp_recalculate_bridge_id(br);
+    } else {
+       /*
+	    * AVM: be sure that the bridge id is still in the fdb
+        * note the the port in the fdb-entry will not be overwritten with 0,
+	    * if the entry exists
+	    */
+       br_fdb_insert(br, 0, br->bridge_id.addr);
+    }
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        if(get_apid_by_name_ptr != NULL)
+        {
+                apId = (*get_apid_by_name_ptr)(dev->name);
+        }
+        else
+                printk("\nbr_del_if: ap2ap_lkm not initialized properly...\n");
+
+        if(apId != -1)
+        {
+                if(apBridgeTable_ptr != NULL)
+                {
+                        (*apBridgeTable_ptr)(apId, 0xDD, 0xff);
+                }
+                else
+                        printk("\nbr_del_if: ap2ap_lkm not initialized properly. ..\n");
+        }
+        printk("br_del_if() : is called with apId %d\n",apId);
+#endif
 	br_features_recompute(br);
 	spin_unlock_bh(&br->lock);
 
@@ -487,3 +584,14 @@ void __exit br_cleanup_bridges(void)
 	rtnl_unlock();
 
 }
+
+#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
+EXPORT_SYMBOL(br_dev_mcast_cleanup);
+EXPORT_SYMBOL(br_mcast_cleanup);
+#endif
+
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+EXPORT_SYMBOL(apResetBridgePorts_ptr);
+EXPORT_SYMBOL(get_apid_by_name_ptr);
+EXPORT_SYMBOL(apBridgeTable_ptr);
+#endif
