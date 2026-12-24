@@ -591,6 +591,12 @@ config TILE_SROM
 	  device appear much like a simple EEPROM, and knows
 	  how to partition a single ROM for multiple purposes.
 
+source "drivers/char/tffs/Kconfig"
+
+source "drivers/char/avm_new/Kconfig"
+source "drivers/char/ubik2/Kconfig"
+source "drivers/char/avm_power/Kconfig"
+
 source "drivers/char/xillybus/Kconfig"
 
 endmenu

@@ -1592,7 +1592,7 @@ static inline int pci_block_cfg_access_in_atomic(struct pci_dev *dev)
 { return 0; }
 static inline void pci_unblock_cfg_access(struct pci_dev *dev) { }
 
-static inline struct pci_bus *pci_find_next_bus(const struct pci_bus *from)
+static inline struct pci_bus *pci_find_next_bus(const struct pci_bus *from __maybe_unused)
 { return NULL; }
 static inline struct pci_dev *pci_get_slot(struct pci_bus *bus,
 						unsigned int devfn)

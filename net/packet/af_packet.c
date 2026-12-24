@@ -52,6 +52,11 @@
  *
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
+ */
+
 #include <linux/types.h>
 #include <linux/mm.h>
 #include <linux/capability.h>
@@ -1841,6 +1846,41 @@ oom:
 	return 0;
 }
 
+/*
+*  Intel Extension:
+*   Pass information received in cmsg to the skb
+*/ 
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+static int packet_cmsg_send(struct sk_buff *skb, struct msghdr *msg){
+    struct cmsghdr *cmsg;
+
+    for (cmsg = CMSG_FIRSTHDR(msg); cmsg; cmsg = CMSG_NXTHDR(msg, cmsg)) {
+        if (!CMSG_OK(msg, cmsg))
+                return -EINVAL;
+        if (cmsg->cmsg_level != SOL_PACKET)
+                continue;
+        switch (cmsg->cmsg_type) {
+
+            case TI_AUXDATA:
+            {
+                struct ti_auxdata *ti_aux;
+                if (cmsg->cmsg_len != CMSG_LEN(sizeof(struct ti_auxdata)))
+                        return -EINVAL;
+                ti_aux = (struct ti_auxdata *)CMSG_DATA(cmsg);
+                /* Now copy supported TI auxilliary data to skb */
+#ifdef CONFIG_TI_META_DATA
+                skb->ti_meta_info = ti_aux->ti_meta_info;
+                skb->ti_meta_info2 = ti_aux->ti_meta_info2;
+#endif
+                break;
+            }
+        }
+    }
+
+    return 0;
+}
+#endif
+
 
 /*
  *	Output a raw packet to a device layer. This bypasses all the other
@@ -1954,6 +1994,14 @@ retry:
 	skb->dev = dev;
 	skb->priority = sk->sk_priority;
 	skb->mark = sk->sk_mark;
+
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+    if (pkt_sk(sk)->ti_auxdata) {
+        if((err = packet_cmsg_send(skb, msg))){
+            goto out_unlock;
+        }
+    }
+#endif
 
 	sock_tx_timestamp(sk, sockc.tsflags, &skb_shinfo(skb)->tx_flags);
 
@@ -2765,6 +2813,14 @@ tpacket_error:
 		__packet_set_status(po, ph, TP_STATUS_SENDING);
 		packet_inc_pending(&po->tx_ring);
 
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+        if (po->ti_auxdata) {
+            if ((err = packet_cmsg_send(skb, msg))) {
+                goto out_status;
+            }
+        }
+#endif
+
 		status = TP_STATUS_SEND_REQUEST;
 		err = po->xmit(skb);
 		if (unlikely(err > 0)) {
@@ -2966,6 +3022,14 @@ static int packet_snd(struct socket *sock, struct msghdr *msg, size_t len)
 
 	if (unlikely(extra_len == 4))
 		skb->no_fcs = 1;
+
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+    if (po->ti_auxdata) {
+        if ((err = packet_cmsg_send(skb, msg))) {
+            goto out_unlock;
+        }
+    }
+#endif
 
 	err = po->xmit(skb);
 	if (err > 0 && (err = net_xmit_errno(err)) != 0)
@@ -3424,6 +3488,21 @@ static int packet_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 		put_cmsg(msg, SOL_PACKET, PACKET_AUXDATA, sizeof(aux), &aux);
 	}
 
+/*
+* TI extension - Copy TI metadata and other desired layer 2 info 
+* into a cmsg that userspace can read 
+*/
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+    if (pkt_sk(sk)->ti_auxdata) {
+        struct ti_auxdata ti_aux;
+#ifdef CONFIG_TI_META_DATA
+        ti_aux.ti_meta_info = skb->ti_meta_info;
+        ti_aux.ti_meta_info2 = skb->ti_meta_info2;
+#endif
+        put_cmsg(msg, SOL_PACKET, TI_AUXDATA, sizeof(ti_aux), &ti_aux);
+    }
+#endif
+
 	/*
 	 *	Free or return the buffer as appropriate. Again this
 	 *	hides all the races and re-entrancy issues from us.
@@ -3787,6 +3866,20 @@ packet_setsockopt(struct socket *sock, int level, int optname, char __user *optv
 		release_sock(sk);
 		return 0;
 	}
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+    case TI_AUXDATA:
+    {
+        int val;
+
+		if (optlen < sizeof(val))
+			return -EINVAL;
+		if (copy_from_user(&val, optval, sizeof(val)))
+			return -EFAULT;
+
+        po->ti_auxdata = !!val;
+        return 0;
+    }
+#endif
 	case PACKET_ORIGDEV:
 	{
 		int val;
@@ -3929,6 +4022,11 @@ static int packet_getsockopt(struct socket *sock, int level, int optname,
 	case PACKET_AUXDATA:
 		val = po->auxdata;
 		break;
+#ifdef CONFIG_TI_AUXDATA_SOCKOPT
+    case TI_AUXDATA:
+        val = po->ti_auxdata;
+        break;
+#endif
 	case PACKET_ORIGDEV:
 		val = po->origdev;
 		break;
