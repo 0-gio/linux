@@ -67,6 +67,10 @@
 #include <asm/uaccess.h>
 #include <asm/system.h>
 
+#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
+unsigned char* (*ap_get_cluster_ptr)(struct sk_buff *skbuff, int size) = NULL;
+void   (*putCluster_ptr)(void *ulPtr) = NULL;
+#endif
 static kmem_cache_t *skbuff_head_cache __read_mostly;
 static kmem_cache_t *skbuff_fclone_cache __read_mostly;
 
@@ -86,10 +90,16 @@ static kmem_cache_t *skbuff_fclone_cache __read_mostly;
  */
 void skb_over_panic(struct sk_buff *skb, int sz, void *here)
 {
+    restore_printk();
 	printk(KERN_EMERG "skb_over_panic: text:%p len:%d put:%d head:%p "
 	                  "data:%p tail:%p end:%p dev:%s\n",
 	       here, skb->len, sz, skb->head, skb->data, skb->tail, skb->end,
 	       skb->dev ? skb->dev->name : "<NULL>");
+	/*== AVM/SKI 20081128 ==
+	 * Put extra dump stack in here because for unknown reason back trace 
+	 * is not complete using BUG only.
+	 */
+	dump_stack();
 	BUG();
 }
 
@@ -104,6 +114,7 @@ void skb_over_panic(struct sk_buff *skb, int sz, void *here)
 
 void skb_under_panic(struct sk_buff *skb, int sz, void *here)
 {
+    restore_printk();
 	printk(KERN_EMERG "skb_under_panic: text:%p len:%d put:%d head:%p "
 	                  "data:%p tail:%p end:%p dev:%s\n",
 	       here, skb->len, sz, skb->head, skb->data, skb->tail, skb->end,
@@ -113,11 +124,14 @@ void skb_under_panic(struct sk_buff *skb, int sz, void *here)
 
 void skb_truesize_bug(struct sk_buff *skb)
 {
+    restore_printk();
 	printk(KERN_ERR "SKB BUG: Invalid truesize (%u) "
 	       "len=%u, sizeof(sk_buff)=%Zd\n",
 	       skb->truesize, skb->len, sizeof(struct sk_buff));
 }
 EXPORT_SYMBOL(skb_truesize_bug);
+
+static unsigned int global_uniq_id = 1;
 
 /* 	Allocate a new skbuff. We do this ourselves so we can fill in a few
  *	'private' fields and also do memory statistics to find all the
@@ -168,6 +182,7 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 	skb->data = data;
 	skb->tail = data;
 	skb->end  = data + size;
+    skb->uniq_id = global_uniq_id++ & 0xffffff;
 	/* make sure we initialize shinfo sequentially */
 	shinfo = skb_shinfo(skb);
 	atomic_set(&shinfo->dataref, 1);
@@ -187,6 +202,9 @@ struct sk_buff *__alloc_skb(unsigned int size, gfp_t gfp_mask,
 
 		child->fclone = SKB_FCLONE_UNAVAILABLE;
 	}
+
+	skb_trace(skb, 0);
+
 out:
 	return skb;
 nodata:
@@ -214,7 +232,7 @@ struct sk_buff *alloc_skb_from_cache(kmem_cache_t *cp,
 				     gfp_t gfp_mask)
 {
 	struct sk_buff *skb;
-	u8 *data;
+	u8 *data = NULL;
 
 	/* Get the HEAD */
 	skb = kmem_cache_alloc(skbuff_head_cache,
@@ -224,17 +242,28 @@ struct sk_buff *alloc_skb_from_cache(kmem_cache_t *cp,
 
 	/* Get the DATA. */
 	size = SKB_DATA_ALIGN(size);
-	data = kmem_cache_alloc(cp, gfp_mask);
-	if (!data)
-		goto nodata;
+#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
+    if( ap_get_cluster_ptr != NULL )
+        data =  (u8*)(*ap_get_cluster_ptr)(skb,size + sizeof(struct skb_shared_info));
+    if(data == NULL)
+#endif
+        {
+	    data = kmem_cache_alloc(cp, gfp_mask);
+        if (!data)
+            goto nodata;
+        memset(skb, 0, offsetof(struct sk_buff, truesize));
+    }
 
-	memset(skb, 0, offsetof(struct sk_buff, truesize));
 	skb->truesize = size + sizeof(struct sk_buff);
 	atomic_set(&skb->users, 1);
+    skb->uniq_id = global_uniq_id++ & 0xffffff;
 	skb->head = data;
 	skb->data = data;
 	skb->tail = data;
 	skb->end  = data + size;
+#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
+    skb->apAllocAddr = NULL;
+#endif
 
 	atomic_set(&(skb_shinfo(skb)->dataref), 1);
 	skb_shinfo(skb)->nr_frags  = 0;
@@ -316,6 +345,23 @@ static void skb_release_data(struct sk_buff *skb)
 		if (skb_shinfo(skb)->frag_list)
 			skb_drop_fraglist(skb);
 
+#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
+                /* Below code is to free AP Cluster. We don't want to free
+                   the cluster if it is in Tx Path as it will be freed
+                   in AP. For Tx , the pointer will have the value 1 */
+
+                if( (skb->apAllocAddr != NULL) && (skb->apAllocAddr != 0x1)) {
+                        if(putCluster_ptr != NULL)
+                                (*putCluster_ptr)(skb->apAllocAddr);
+                        //else
+                        //      printk("\n skbuff1: fusivlib_lkm not initilizedproperly...\n");
+                        skb->apAllocAddr = NULL;
+                }
+                else if(skb->apAllocAddr == 0x1)
+                        skb->apAllocAddr = NULL;
+                else
+#endif
+
 		kfree(skb->head);
 	}
 }
@@ -365,15 +411,19 @@ void kfree_skbmem(struct sk_buff *skb)
  */
 
 void __kfree_skb(struct sk_buff *skb)
-{
+{   
+    WARN_ON(in_irq() || irqs_disabled());
+
+	if (skb->destructor) {
+        /* WARN_ON(in_irq()); */
+		skb->destructor(skb);
+	}
+
 	dst_release(skb->dst);
+	skb->dst = 0;
 #ifdef CONFIG_XFRM
 	secpath_put(skb->sp);
 #endif
-	if (skb->destructor) {
-		WARN_ON(in_irq());
-		skb->destructor(skb);
-	}
 #ifdef CONFIG_NETFILTER
 	nf_conntrack_put(skb->nfct);
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
@@ -391,7 +441,19 @@ void __kfree_skb(struct sk_buff *skb)
 #endif
 #endif
 
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+   memset(&skb->apFlowData, 0, sizeof(skb->apFlowData));
+#else
+#if defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS) || defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS_MODULE)
+	 memset(&skb->qosInfo, 0, sizeof(skb->qosInfo));
+#endif
+#endif
+
+
 	kfree_skbmem(skb);
+#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
+//        skb->apAllocAddr = NULL; //kfree_skbmem has already freed the skb.
+#endif
 }
 
 /**
@@ -403,6 +465,8 @@ void __kfree_skb(struct sk_buff *skb)
  */
 void kfree_skb(struct sk_buff *skb)
 {
+	skb_trace(skb, 30);
+
 	if (unlikely(!skb))
 		return;
 	if (likely(atomic_read(&skb->users) == 1))
@@ -449,6 +513,7 @@ struct sk_buff *skb_clone(struct sk_buff *skb, gfp_t gfp_mask)
 	n->sk = NULL;
 	C(tstamp);
 	C(dev);
+	C(input_dev);
 	C(h);
 	C(nh);
 	C(mac);
@@ -489,13 +554,16 @@ struct sk_buff *skb_clone(struct sk_buff *skb, gfp_t gfp_mask)
 #endif /*CONFIG_NETFILTER*/
 #ifdef CONFIG_NET_SCHED
 	C(tc_index);
+    C(uniq_id);
 #ifdef CONFIG_NET_CLS_ACT
 	n->tc_verd = SET_TC_VERD(skb->tc_verd,0);
 	n->tc_verd = CLR_TC_OK2MUNGE(n->tc_verd);
 	n->tc_verd = CLR_TC_MUNGED(n->tc_verd);
-	C(input_dev);
 #endif
 	skb_copy_secmark(n, skb);
+#endif
+#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
+        C(apAllocAddr);
 #endif
 	C(truesize);
 	atomic_set(&n->users, 1);
@@ -506,6 +574,13 @@ struct sk_buff *skb_clone(struct sk_buff *skb, gfp_t gfp_mask)
 
 	atomic_inc(&(skb_shinfo(skb)->dataref));
 	skb->cloned = 1;
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+  C(apFlowData);
+#else
+#if defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS) || defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS_MODULE)
+	C(qosInfo);
+#endif
+#endif
 
 	return n;
 }
@@ -558,6 +633,13 @@ static void copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
 	new->tc_index	= old->tc_index;
 #endif
 	skb_copy_secmark(new, old);
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+  memcpy(&new->apFlowData, &old->apFlowData, sizeof(old->apFlowData));
+#else
+#if defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS) || defined(CONFIG_FUSIV_KERNEL_HOST_IPQOS_MODULE)
+  memcpy(&new->qosInfo, &old->qosInfo, sizeof(old->qosInfo));
+#endif
+#endif
 	atomic_set(&new->users, 1);
 	skb_shinfo(new)->gso_size = skb_shinfo(old)->gso_size;
 	skb_shinfo(new)->gso_segs = skb_shinfo(old)->gso_segs;
@@ -639,7 +721,6 @@ struct sk_buff *pskb_copy(struct sk_buff *skb, gfp_t gfp_mask)
 	n->csum	     = skb->csum;
 	n->ip_summed = skb->ip_summed;
 
-	n->truesize += skb->data_len;
 	n->data_len  = skb->data_len;
 	n->len	     = skb->len;
 
@@ -719,6 +800,9 @@ int pskb_expand_head(struct sk_buff *skb, int nhead, int ntail,
 	skb->h.raw   += off;
 	skb->nh.raw  += off;
 	skb->cloned   = 0;
+#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
+        skb->apAllocAddr = NULL;
+#endif
 	skb->nohdr    = 0;
 	atomic_set(&skb_shinfo(skb)->dataref, 1);
 	return 0;
@@ -1947,7 +2031,7 @@ struct sk_buff *skb_segment(struct sk_buff *skb, int features)
 	do {
 		struct sk_buff *nskb;
 		skb_frag_t *frag;
-		int hsize;
+		int hsize, nsize;
 		int k;
 		int size;
 
@@ -1958,10 +2042,11 @@ struct sk_buff *skb_segment(struct sk_buff *skb, int features)
 		hsize = skb_headlen(skb) - offset;
 		if (hsize < 0)
 			hsize = 0;
-		if (hsize > len || !sg)
-			hsize = len;
+		nsize = hsize + doffset;
+		if (nsize > len + doffset || !sg)
+			nsize = len + doffset;
 
-		nskb = alloc_skb(hsize + doffset + headroom, GFP_ATOMIC);
+		nskb = alloc_skb(nsize + headroom, GFP_ATOMIC);
 		if (unlikely(!nskb))
 			goto err;
 
@@ -2056,6 +2141,41 @@ void __init skb_init(void)
 						SLAB_HWCACHE_ALIGN|SLAB_PANIC,
 						NULL, NULL);
 }
+#if defined(CONFIG_FUSIV_ENABLE_AP_MBUF) || defined(CONFIG_FUSIV_ENABLE_MBUF_AP)
+struct sk_buff *ap_get_skb(char *buf, unsigned int size)
+{
+  struct sk_buff *skb = NULL;
+  struct skb_shared_info *shinfo;
+  u8 *data;
+  size += 16;
+  /* Get the HEAD */
+  skb = kmem_cache_alloc(skbuff_head_cache, GFP_ATOMIC  & ~__GFP_DMA);
+  if (!skb)
+  {
+    printk("phm_devget : alloc_skb() Failed. \n");
+    return NULL;
+  }
+  /* Get the DATA. Size must match skb_add_mtu(). */
+  size = SKB_DATA_ALIGN(size);
+  data = buf;
+  memset(skb,0,offsetof(struct sk_buff, truesize));
+  skb->truesize = size + sizeof(struct sk_buff);
+  atomic_set(&skb->users, 1);
+  skb->head = data;
+  skb->end  = data + size;
+/* make sure we initialize shinfo sequentially */
+  shinfo = skb_shinfo(skb);
+  atomic_set(&shinfo->dataref, 1);
+  shinfo->nr_frags  = 0;
+  shinfo->gso_size = 0;
+  shinfo->gso_segs = 0;
+  shinfo->gso_type = 0;
+  shinfo->ip6_frag_id = 0;
+  shinfo->frag_list = NULL;
+  skb_reserve(skb, 16);
+  return skb;
+}
+#endif
 
 EXPORT_SYMBOL(___pskb_trim);
 EXPORT_SYMBOL(__kfree_skb);
@@ -2091,3 +2211,8 @@ EXPORT_SYMBOL(skb_seq_read);
 EXPORT_SYMBOL(skb_abort_seq_read);
 EXPORT_SYMBOL(skb_find_text);
 EXPORT_SYMBOL(skb_append_datato_frags);
+#if defined(CONFIG_FUSIV_ENABLE_MBUF_AP) || defined(CONFIG_FUSIV_ENABLE_AP_MBUF)
+EXPORT_SYMBOL(ap_get_cluster_ptr);
+EXPORT_SYMBOL(putCluster_ptr);
+EXPORT_SYMBOL(ap_get_skb);
+#endif

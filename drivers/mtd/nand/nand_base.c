@@ -47,6 +47,14 @@
 #include <linux/leds.h>
 #include <asm/io.h>
 
+#define NAND_USE_SEMAPHORE
+
+#if defined(NAND_USE_SEMAPHORE)
+#include <asm/semaphore.h>
+struct semaphore nand_device_sema;
+#endif /*--- #if defined(NAND_USE_SEMAPHORE) ---*/
+
+
 #ifdef CONFIG_MTD_PARTITIONS
 #include <linux/mtd/partitions.h>
 #endif
@@ -81,6 +89,20 @@ static struct nand_ecclayout nand_oob_64 = {
 		 .length = 38}}
 };
 
+static struct nand_ecclayout nand_oob_128 = {
+    .eccbytes = 48,
+    .eccpos = {
+            80,  81,  82,  83,  84,  85,  86,  87,
+            88,  89,  90,  91,  92,  93,  94,  95,
+            96,  97,  98,  99, 100, 101, 102, 103,
+            104, 105, 106, 107, 108, 109, 110, 111,
+            112, 113, 114, 115, 116, 117, 118, 119,
+            120, 121, 122, 123, 124, 125, 126, 127},
+    .oobfree = { 
+        { .offset = 2, 
+          .length = 78} }
+};
+
 static int nand_get_device(struct nand_chip *chip, struct mtd_info *mtd,
 			   int new_state);
 
@@ -91,7 +113,9 @@ static int nand_do_write_oob(struct mtd_info *mtd, loff_t to,
  * For devices which display every fart in the system on a seperate LED. Is
  * compiled away when LED support is disabled.
  */
+#if defined(CONFIG_NEW_LEDS)
 DEFINE_LED_TRIGGER(nand_led_trigger);
+#endif
 
 /**
  * nand_release_device - [GENERIC] release chip
@@ -102,6 +126,10 @@ DEFINE_LED_TRIGGER(nand_led_trigger);
 static void nand_release_device(struct mtd_info *mtd)
 {
 	struct nand_chip *chip = mtd->priv;
+#if defined(NAND_USE_SEMAPHORE)
+    up(&nand_device_sema);
+	chip->state = FL_READY;
+#else /*--- #if defined(NAND_USE_SEMAPHORE) ---*/
 
 	/* De-select the NAND device */
 	chip->select_chip(mtd, -1);
@@ -112,6 +140,7 @@ static void nand_release_device(struct mtd_info *mtd)
 	chip->state = FL_READY;
 	wake_up(&chip->controller->wq);
 	spin_unlock(&chip->controller->lock);
+#endif /*--- #else ---*/ /*--- #if defined(NAND_USE_SEMAPHORE) ---*/
 }
 
 /**
@@ -315,16 +344,14 @@ static int nand_block_bad(struct mtd_info *mtd, loff_t ofs, int getchip)
 		page = (int)ofs;
 
 	if (chip->options & NAND_BUSWIDTH_16) {
-		chip->cmdfunc(mtd, NAND_CMD_READOOB, chip->badblockpos & 0xFE,
-			      page & chip->pagemask);
+		chip->cmdfunc(mtd, NAND_CMD_READOOB, chip->badblockpos & 0xFE, page & chip->pagemask);
 		bad = cpu_to_le16(chip->read_word(mtd));
 		if (chip->badblockpos & 0x1)
 			bad >>= 8;
 		if ((bad & 0xFF) != 0xff)
 			res = 1;
 	} else {
-		chip->cmdfunc(mtd, NAND_CMD_READOOB, chip->badblockpos,
-			      page & chip->pagemask);
+		chip->cmdfunc(mtd, NAND_CMD_READOOB, chip->badblockpos, page & chip->pagemask);
 		if (chip->read_byte(mtd) != 0xff)
 			res = 1;
 	}
@@ -420,14 +447,19 @@ void nand_wait_ready(struct mtd_info *mtd)
 	struct nand_chip *chip = mtd->priv;
 	unsigned long timeo = jiffies + 2;
 
+#if defined(CONFIG_NEW_LEDS)
 	led_trigger_event(nand_led_trigger, LED_FULL);
+#endif
 	/* wait until command is processed or timeout occures */
 	do {
 		if (chip->dev_ready(mtd))
 			break;
 		touch_softlockup_watchdog();
 	} while (time_before(jiffies, timeo));
+#if defined(CONFIG_NEW_LEDS)
 	led_trigger_event(nand_led_trigger, LED_OFF);
+#endif
+
 }
 EXPORT_SYMBOL_GPL(nand_wait_ready);
 
@@ -498,20 +530,28 @@ static void nand_command(struct mtd_info *mtd, unsigned int command,
 	switch (command) {
 
 	case NAND_CMD_PAGEPROG:
+        DEBUG(MTD_DEBUG_LEVEL3, "NAND_CMD_PAGEPROG\n");
+        return;
 	case NAND_CMD_ERASE1:
+        DEBUG(MTD_DEBUG_LEVEL3, "NAND_CMD_ERASE1\n");
+        return;
 	case NAND_CMD_ERASE2:
+        DEBUG(MTD_DEBUG_LEVEL3, "NAND_CMD_ERASE2\n");
+        return;
 	case NAND_CMD_SEQIN:
+        DEBUG(MTD_DEBUG_LEVEL3, "NAND_CMD_SEQIN\n");
+        return;
 	case NAND_CMD_STATUS:
+        DEBUG(MTD_DEBUG_LEVEL3, "NAND_CMD_STATUS\n");
 		return;
 
 	case NAND_CMD_RESET:
+        DEBUG(MTD_DEBUG_LEVEL3, "NAND_CMD_RESET\n");
 		if (chip->dev_ready)
 			break;
 		udelay(chip->chip_delay);
-		chip->cmd_ctrl(mtd, NAND_CMD_STATUS,
-			       NAND_CTRL_CLE | NAND_CTRL_CHANGE);
-		chip->cmd_ctrl(mtd,
-			       NAND_CMD_NONE, NAND_NCE | NAND_CTRL_CHANGE);
+		chip->cmd_ctrl(mtd, NAND_CMD_STATUS, NAND_CTRL_CLE | NAND_CTRL_CHANGE);
+		chip->cmd_ctrl(mtd, NAND_CMD_NONE, NAND_NCE | NAND_CTRL_CHANGE);
 		while (!(chip->read_byte(mtd) & NAND_STATUS_READY)) ;
 		return;
 
@@ -530,7 +570,8 @@ static void nand_command(struct mtd_info *mtd, unsigned int command,
 	 * any case on any machine. */
 	ndelay(100);
 
-	nand_wait_ready(mtd);
+    if(command != NAND_CMD_READID)
+	    nand_wait_ready(mtd);
 }
 
 /**
@@ -666,6 +707,14 @@ static int
 nand_get_device(struct nand_chip *chip, struct mtd_info *mtd, int new_state)
 {
 	spinlock_t *lock = &chip->controller->lock;
+#if defined(NAND_USE_SEMAPHORE)
+    int ret;
+    ret = down_interruptible(&nand_device_sema);
+    if(ret == 0) {
+		chip->state = new_state;
+    }
+    return ret;
+#else /*--- #if defined(NAND_USE_SEMAPHORE) ---*/
 	wait_queue_head_t *wq = &chip->controller->wq;
 	DECLARE_WAITQUEUE(wait, current);
  retry:
@@ -691,6 +740,7 @@ nand_get_device(struct nand_chip *chip, struct mtd_info *mtd, int new_state)
 	schedule();
 	remove_wait_queue(wq, &wait);
 	goto retry;
+#endif /*--- #else ---*/ /*--- #if defined(NAND_USE_SEMAPHORE) ---*/
 }
 
 /**
@@ -713,7 +763,9 @@ static int nand_wait(struct mtd_info *mtd, struct nand_chip *chip)
 	else
 		timeo += (HZ * 20) / 1000;
 
+#if defined(CONFIG_NEW_LEDS)
 	led_trigger_event(nand_led_trigger, LED_FULL);
+#endif
 
 	/* Apply this short delay always to ensure that we do wait tWB in
 	 * any case on any machine. */
@@ -734,7 +786,9 @@ static int nand_wait(struct mtd_info *mtd, struct nand_chip *chip)
 		}
 		cond_resched();
 	}
+#if defined(CONFIG_NEW_LEDS)
 	led_trigger_event(nand_led_trigger, LED_OFF);
+#endif
 
 	status = (int)chip->read_byte(mtd);
 	return status;
@@ -1479,7 +1533,6 @@ static void nand_write_page_syndrome(struct mtd_info *mtd,
  * @buf:	the data to write
  * @page:	page number to write
  * @cached:	cached programming
- * @raw:	use _raw version of write_page
  */
 static int nand_write_page(struct mtd_info *mtd, struct nand_chip *chip,
 			   const uint8_t *buf, int page, int cached, int raw)
@@ -1518,12 +1571,14 @@ static int nand_write_page(struct mtd_info *mtd, struct nand_chip *chip,
 		status = chip->waitfunc(mtd, chip);
 	}
 
+#if 0
 #ifdef CONFIG_MTD_NAND_VERIFY_WRITE
 	/* Send command to read back the data */
 	chip->cmdfunc(mtd, NAND_CMD_READ0, 0, page);
 
 	if (chip->verify_buf(mtd, buf, mtd->writesize))
 		return -EIO;
+#endif
 #endif
 	return 0;
 }
@@ -1587,9 +1642,8 @@ static uint8_t *nand_fill_oob(struct nand_chip *chip, uint8_t *oob,
  *
  * NAND write with ECC
  */
-static int nand_do_write_ops(struct mtd_info *mtd, loff_t to,
-			     struct mtd_oob_ops *ops)
-{
+static int nand_do_write_ops(struct mtd_info *mtd, loff_t to, struct mtd_oob_ops *ops) {
+
 	int chipnr, realpage, page, blockmask;
 	struct nand_chip *chip = mtd->priv;
 	uint32_t writelen = ops->len;
@@ -1602,8 +1656,7 @@ static int nand_do_write_ops(struct mtd_info *mtd, loff_t to,
 
 	/* reject writes, which are not page aligned */
 	if (NOTALIGNED(to) || NOTALIGNED(ops->len)) {
-		printk(KERN_NOTICE "nand_write: "
-		       "Attempt to write not page aligned data\n");
+		printk(KERN_NOTICE "nand_write: Attempt to write not page aligned data\n");
 		return -EINVAL;
 	}
 
@@ -1634,8 +1687,7 @@ static int nand_do_write_ops(struct mtd_info *mtd, loff_t to,
 		if (unlikely(oob))
 			oob = nand_fill_oob(chip, oob, ops);
 
-		ret = chip->write_page(mtd, chip, buf, page, cached,
-				       (ops->mode == MTD_OOB_RAW));
+		ret = chip->write_page(mtd, chip, buf, page, cached, (ops->mode == MTD_OOB_RAW));
 		if (ret)
 			break;
 
@@ -1813,6 +1865,7 @@ static void single_erase_cmd(struct mtd_info *mtd, int page)
 {
 	struct nand_chip *chip = mtd->priv;
 	/* Send commands to erase a block */
+    /*--- printk(KERN_INFO "[singe_erase_cmd] page 0x%x\n", page); ---*/
 	chip->cmdfunc(mtd, NAND_CMD_ERASE1, -1, page);
 	chip->cmdfunc(mtd, NAND_CMD_ERASE2, -1, -1);
 }
@@ -1829,6 +1882,7 @@ static void multi_erase_cmd(struct mtd_info *mtd, int page)
 {
 	struct nand_chip *chip = mtd->priv;
 	/* Send commands to erase a block */
+    /*--- printk(KERN_INFO "[multi_erase_cmd] page 0x%x\n", page); ---*/
 	chip->cmdfunc(mtd, NAND_CMD_ERASE1, -1, page++);
 	chip->cmdfunc(mtd, NAND_CMD_ERASE1, -1, page++);
 	chip->cmdfunc(mtd, NAND_CMD_ERASE1, -1, page++);
@@ -1857,9 +1911,8 @@ static int nand_erase(struct mtd_info *mtd, struct erase_info *instr)
  *
  * Erase one ore more blocks
  */
-int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr,
-		    int allowbbt)
-{
+int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr, int allowbbt) {
+
 	int page, len, status, pages_per_block, ret, chipnr;
 	struct nand_chip *chip = mtd->priv;
 	int rewrite_bbt[NAND_MAX_CHIPS]={0};
@@ -1876,15 +1929,13 @@ int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr,
 
 	/* Length must align on block boundary */
 	if (instr->len & ((1 << chip->phys_erase_shift) - 1)) {
-		DEBUG(MTD_DEBUG_LEVEL0, "nand_erase: "
-		      "Length not block aligned\n");
+		DEBUG(MTD_DEBUG_LEVEL0, "nand_erase: Length not block aligned\n");
 		return -EINVAL;
 	}
 
 	/* Do not allow erase past end of device */
 	if ((instr->len + instr->addr) > mtd->size) {
-		DEBUG(MTD_DEBUG_LEVEL0, "nand_erase: "
-		      "Erase past end of device\n");
+		DEBUG(MTD_DEBUG_LEVEL0, "nand_erase: Erase past end of device\n");
 		return -EINVAL;
 	}
 
@@ -1905,8 +1956,7 @@ int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr,
 
 	/* Check, if it is write protected */
 	if (nand_check_wp(mtd)) {
-		DEBUG(MTD_DEBUG_LEVEL0, "nand_erase: "
-		      "Device is write protected!!!\n");
+		DEBUG(MTD_DEBUG_LEVEL0, "nand_erase: Device is write protected!!!\n");
 		instr->state = MTD_ERASE_FAILED;
 		goto erase_exit;
 	}
@@ -1929,10 +1979,8 @@ int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr,
 		/*
 		 * heck if we have a bad block, we do not erase bad blocks !
 		 */
-		if (nand_block_checkbad(mtd, ((loff_t) page) <<
-					chip->page_shift, 0, allowbbt)) {
-			printk(KERN_WARNING "nand_erase: attempt to erase a "
-			       "bad block at page 0x%08x\n", page);
+		if (nand_block_checkbad(mtd, ((loff_t) page) << chip->page_shift, 0, allowbbt)) {
+			printk(KERN_WARNING "nand_erase: attempt to erase a bad block at page 0x%08x\n", page);
 			instr->state = MTD_ERASE_FAILED;
 			goto erase_exit;
 		}
@@ -1959,8 +2007,7 @@ int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr,
 
 		/* See if block erase succeeded */
 		if (status & NAND_STATUS_FAIL) {
-			DEBUG(MTD_DEBUG_LEVEL0, "nand_erase: "
-			      "Failed erase, page 0x%08x\n", page);
+			DEBUG(MTD_DEBUG_LEVEL0, "nand_erase: Failed erase, page 0x%08x\n", page);
 			instr->state = MTD_ERASE_FAILED;
 			instr->fail_addr = (page << chip->page_shift);
 			goto erase_exit;
@@ -2169,13 +2216,33 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 	*maf_id = chip->read_byte(mtd);
 	dev_id = chip->read_byte(mtd);
 
+#if 0
+    if (*maf_id == NAND_MFR_SPANSION) {
+        char device_code, block_size, page_size, last;
+        device_code = chip->read_byte(mtd);
+        block_size = chip->read_byte(mtd);
+        page_size = chip->read_byte(mtd);
+        last = chip->read_byte(mtd);
+        printk("[nand_get_flash_type] id %d device_code 0x%x blocksize 0x%x page_size 0x%x last 0x%x\n", *maf_id, device_code, block_size, page_size, last);
+    }
+#endif
+
 	/* Lookup the flash id */
-	for (i = 0; nand_flash_ids[i].name != NULL; i++) {
-		if (dev_id == nand_flash_ids[i].id) {
-			type =  &nand_flash_ids[i];
-			break;
-		}
-	}
+    if (*maf_id == NAND_MFR_SPANSION) {
+        for (i = 0; nand_flash_spansion_ids[i].name != NULL; i++) {
+            if (dev_id == nand_flash_spansion_ids[i].id) {
+                type =  &nand_flash_spansion_ids[i];
+                break;
+            }
+        }
+    } else {
+        for (i = 0; nand_flash_ids[i].name != NULL; i++) {
+            if (dev_id == nand_flash_ids[i].id) {
+                type =  &nand_flash_ids[i];
+                break;
+            }
+        }
+    }
 
 	if (!type)
 		return ERR_PTR(-ENODEV);
@@ -2196,7 +2263,11 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 		mtd->writesize = 1024 << (extid & 0x3);
 		extid >>= 2;
 		/* Calc oobsize */
-		mtd->oobsize = (8 << (extid & 0x01)) * (mtd->writesize >> 9);
+        /*--- if (*maf_id == NAND_MFR_MICRON) { ---*/
+		    /*--- mtd->oobsize = (extid & 0x01) ? 218 : 0; ---*/
+        /*--- } else { ---*/
+		    mtd->oobsize = (8 << (extid & 0x01)) * (mtd->writesize >> 9);
+        /*--- } ---*/
 		extid >>= 2;
 		/* Calc blocksize. Blocksize is multiples of 64KiB */
 		mtd->erasesize = (64 * 1024) << (extid & 0x03);
@@ -2225,12 +2296,10 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 	 * chip correct !
 	 */
 	if (busw != (chip->options & NAND_BUSWIDTH_16)) {
-		printk(KERN_INFO "NAND device: Manufacturer ID:"
-		       " 0x%02x, Chip ID: 0x%02x (%s %s)\n", *maf_id,
-		       dev_id, nand_manuf_ids[maf_idx].name, mtd->name);
+		printk(KERN_INFO "NAND device: Manufacturer ID: 0x%02x, Chip ID: 0x%02x (%s %s)\n", 
+                *maf_id, dev_id, nand_manuf_ids[maf_idx].name, mtd->name);
 		printk(KERN_WARNING "NAND bus width %d instead %d bit\n",
-		       (chip->options & NAND_BUSWIDTH_16) ? 16 : 8,
-		       busw ? 16 : 8);
+		       (chip->options & NAND_BUSWIDTH_16) ? 16 : 8, busw ? 16 : 8);
 		return ERR_PTR(-EINVAL);
 	}
 
@@ -2239,8 +2308,7 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 	/* Convert chipsize to number of pages per chip -1. */
 	chip->pagemask = (chip->chipsize >> chip->page_shift) - 1;
 
-	chip->bbt_erase_shift = chip->phys_erase_shift =
-		ffs(mtd->erasesize) - 1;
+	chip->bbt_erase_shift = chip->phys_erase_shift = ffs(mtd->erasesize) - 1;
 	chip->chip_shift = ffs(chip->chipsize) - 1;
 
 	/* Set the bad block position */
@@ -2272,11 +2340,13 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 	if (mtd->writesize > 512 && chip->cmdfunc == nand_command)
 		chip->cmdfunc = nand_command_lp;
 
-	printk(KERN_INFO "NAND device: Manufacturer ID:"
-	       " 0x%02x, Chip ID: 0x%02x (%s %s)\n", *maf_id, dev_id,
-	       nand_manuf_ids[maf_idx].name, type->name);
+	printk(KERN_INFO "NAND device: Manufacturer ID: 0x%02x, Chip ID: 0x%02x (%s %s)\n", 
+            *maf_id, dev_id, nand_manuf_ids[maf_idx].name, type->name);
 
-	return type;
+    /*--- dump parameter ---*/
+    printk(KERN_INFO "NAND device: size write 0x%x oob 0x%x erase 0x%x\n", mtd->writesize, mtd->oobsize, mtd->erasesize);
+
+    return type;
 }
 
 /**
@@ -2365,6 +2435,12 @@ int nand_scan_tail(struct mtd_info *mtd)
 			break;
 		case 64:
 			chip->ecc.layout = &nand_oob_64;
+			break;
+		case 128:
+			chip->ecc.layout = &nand_oob_128;
+			break;
+		case 218:
+			chip->ecc.layout = &nand_oob_128;
 			break;
 		default:
 			printk(KERN_WARNING "No oob scheme defined for "
@@ -2458,6 +2534,7 @@ int nand_scan_tail(struct mtd_info *mtd)
 		chip->ecc.layout->oobavail +=
 			chip->ecc.layout->oobfree[i].length;
 
+    /*--- printk(KERN_INFO "[%s] oobavail %d\n", __FUNCTION__, chip->ecc.layout->oobavail); ---*/
 	/*
 	 * Set the number of read / write steps for one page depending on ECC
 	 * mode
@@ -2468,6 +2545,10 @@ int nand_scan_tail(struct mtd_info *mtd)
 		BUG();
 	}
 	chip->ecc.total = chip->ecc.steps * chip->ecc.bytes;
+
+    /*--- printk(KERN_ERR "KERN_INFO [%s] ecc_size = %d writesize = %d ecc_steps = %d ecc_total = %d ecc_bytes = %d\n", ---*/
+            /*--- __FUNCTION__, ---*/ 
+            /*--- chip->ecc.size, mtd->writesize, chip->ecc.steps, chip->ecc.total, chip->ecc.bytes); ---*/
 
 	/* Initialize state */
 	chip->state = FL_READY;
@@ -2574,13 +2655,20 @@ EXPORT_SYMBOL_GPL(nand_release);
 
 static int __init nand_base_init(void)
 {
+#if defined(NAND_USE_SEMAPHORE)
+    sema_init(&nand_device_sema, 1);
+#endif /*--- #if defined(NAND_USE_SEMAPHORE) ---*/ 
+#if defined(CONFIG_NEW_LEDS)
 	led_trigger_register_simple("nand-disk", &nand_led_trigger);
+#endif
 	return 0;
 }
 
 static void __exit nand_base_exit(void)
 {
+#if defined(CONFIG_NEW_LEDS)
 	led_trigger_unregister_simple(nand_led_trigger);
+#endif
 }
 
 module_init(nand_base_init);

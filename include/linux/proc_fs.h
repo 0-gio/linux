@@ -170,6 +170,19 @@ static inline struct proc_dir_entry *create_proc_read_entry(const char *name,
 	}
 	return res;
 }
+
+static inline struct proc_dir_entry *create_proc_write_entry(const char *name,
+	mode_t mode, struct proc_dir_entry *base, 
+	write_proc_t *write_proc, void * data)
+{
+	struct proc_dir_entry *res=create_proc_entry(name, mode, base);
+	if (res) {
+		res->write_proc = write_proc;
+		res->data=data;
+	}
+	return res;
+}
+ 
  
 static inline struct proc_dir_entry *create_proc_info_entry(const char *name,
 	mode_t mode, struct proc_dir_entry *base, get_info_t *get_info)
