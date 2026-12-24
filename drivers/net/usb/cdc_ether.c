@@ -160,7 +160,9 @@ int usbnet_generic_cdc_bind(struct usbnet *dev, struct usb_interface *intf)
 						"ACM capabilities %02x, "
 						"not really RNDIS?\n",
 						acm->bmCapabilities);
-					goto bad_desc;
+/* 20140313 AVM/WK: Fix for buggy ZTE rndis modems, ignore buggy descriptor
+**					goto bad_desc;
+*/
 				}
 			}
 			break;
@@ -468,6 +470,22 @@ static const struct usb_device_id	products [] = {
 	.bInterfaceClass	= USB_CLASS_COMM, \
 	.bInterfaceSubClass	= USB_CDC_SUBCLASS_ETHERNET, \
 	.bInterfaceProtocol	= USB_CDC_PROTO_NONE
+
+/* Altair LTE modem. uses the class, needs a custom driver; */
+{
+	.match_flags	=   USB_DEVICE_ID_MATCH_DEVICE,
+	.idVendor		= 0x216f,
+	.idProduct		= 0x0040,
+	.driver_info		= 0,
+},
+
+/* Altair LTE modem. uses the class, needs a custom driver; */
+{
+	.match_flags	=   USB_DEVICE_ID_MATCH_DEVICE,
+	.idVendor		= 0x216f,
+	.idProduct		= 0x0041,
+	.driver_info		= 0,
+},
 
 /* SA-1100 based Sharp Zaurus ("collie"), or compatible;
  * wire-incompatible with true CDC Ethernet implementations.

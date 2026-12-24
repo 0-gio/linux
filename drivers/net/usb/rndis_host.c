@@ -351,6 +351,19 @@ generic_rndis_bind(struct usbnet *dev, struct usb_interface *intf, int flags)
 			 dev->hard_mtu, tmp, net->mtu);
 	}
 
+	/* == 20140606 AVM/WK - FIX: Adjust Rx Buffer Size == */
+	if (tmp > dev->rx_urb_size) {
+		dev->rx_urb_size = 4096;
+		while (tmp > dev->rx_urb_size) {
+			dev->rx_urb_size += 4096;
+			if (dev->rx_urb_size >= (4*4096)) {
+				break;
+			}
+		}
+		dev_warn(&intf->dev, 
+			"dev needs rx_urb_size %d, adjusting to %d\n", tmp, dev->rx_urb_size);
+	}
+
 	/* REVISIT:  peripheral "alignment" request is ignored ... */
 	dev_dbg(&intf->dev,
 		"hard mtu %u (%u from dev), rx buflen %Zu, align %d\n",
