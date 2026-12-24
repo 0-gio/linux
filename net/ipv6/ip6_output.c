@@ -57,6 +57,10 @@
 #include <linux/mroute6.h>
 #include <net/l3mdev.h>
 
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
+
 static int ip6_finish_output2(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
 	struct dst_entry *dst = skb_dst(skb);
@@ -333,6 +337,9 @@ static inline int ip6_forward_finish(struct net *net, struct sock *sk,
 				     struct sk_buff *skb)
 {
 	skb_sender_cpu_clear(skb);
+#ifdef CONFIG_AVM_PA
+	avm_pa_mark_routed(skb);
+#endif
 	return dst_output(net, sk, skb);
 }
 
@@ -551,6 +558,9 @@ static void ip6_copy_metadata(struct sk_buff *to, struct sk_buff *from)
 
 #ifdef CONFIG_NET_SCHED
 	to->tc_index = from->tc_index;
+#endif
+#ifdef CONFIG_AVM_PA
+	memcpy(&to->avm_pa.pktinfo, &from->avm_pa.pktinfo, sizeof(from->avm_pa.pktinfo));
 #endif
 	nf_copy(to, from);
 	skb_copy_secmark(to, from);

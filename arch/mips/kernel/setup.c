@@ -9,6 +9,7 @@
  * Copyright (C) 1996 Stoned Elipot
  * Copyright (C) 1999 Silicon Graphics, Inc.
  * Copyright (C) 2000, 2001, 2002, 2007	 Maciej W. Rozycki
+ * Copyright (C) 2013 AVM GmbH
  */
 #include <linux/init.h>
 #include <linux/ioport.h>
@@ -24,6 +25,7 @@
 #include <linux/debugfs.h>
 #include <linux/kexec.h>
 #include <linux/sizes.h>
+#include <linux/avm_kernel_config.h>
 #include <linux/device.h>
 #include <linux/dma-contiguous.h>
 
@@ -38,6 +40,9 @@
 #include <asm/setup.h>
 #include <asm/smp-ops.h>
 #include <asm/prom.h>
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/avm_enh/avm_enh.h>
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #ifdef CONFIG_MIPS_ELF_APPENDED_DTB
 const char __section(.appended_dtb) __appended_dtb[0x100000];
@@ -171,6 +176,9 @@ static void __init print_memory_map(void)
 			break;
 		case BOOT_MEM_ROM_DATA:
 			printk(KERN_CONT "(ROM data)\n");
+			break;
+		case BOOT_MEM_BOOTLOADER:
+			printk(KERN_CONT "(bootloader)\n");
 			break;
 		case BOOT_MEM_RESERVED:
 			printk(KERN_CONT "(reserved)\n");
@@ -713,6 +721,7 @@ static void __init arch_mem_init(char **cmdline_p)
 
 static void __init resource_init(void)
 {
+	int avm_bootmem_init_done = 0;
 	int i;
 
 	if (UNCAC_BASE != IO_BASE)
@@ -741,6 +750,9 @@ static void __init resource_init(void)
 		case BOOT_MEM_ROM_DATA:
 			res->name = "System RAM";
 			break;
+		case BOOT_MEM_BOOTLOADER:
+			res->name = "bootloader";
+			break;
 		case BOOT_MEM_RESERVED:
 		default:
 			res->name = "reserved";
@@ -760,6 +772,13 @@ static void __init resource_init(void)
 		request_resource(res, &code_resource);
 		request_resource(res, &data_resource);
 		request_crashkernel(res);
+
+		if (!avm_bootmem_init_done) {
+#if defined(CONFIG_AVM_ENHANCED)
+            module_alloc_bootmem_init(res);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+			avm_bootmem_init_done = 1;
+		}
 	}
 }
 
@@ -784,11 +803,26 @@ static inline void prefill_possible_map(void) {}
 
 void __init setup_arch(char **cmdline_p)
 {
+    extern void plat_device_tree_setup(void);
+
+#if defined(CONFIG_EARLY_PRINTK) && defined(CONFIG_ATH79)
+    /* ATH79 earlyprintk can run without dt and prom */
+	setup_early_printk();
+#endif
+
 	cpu_probe();
+    /* ================================== *
+     * avm_kernel_config needs to be      *
+     * initilized before prom for devices *
+     * with env in kernel config (HW238)  *
+     * ================================== */
+	init_avm_kernel_config(); 
 	prom_init();
 
+    plat_device_tree_setup();
+
 	setup_early_fdc_console();
-#ifdef CONFIG_EARLY_PRINTK
+#if defined(CONFIG_EARLY_PRINTK) && !defined(CONFIG_ATH79)
 	setup_early_printk();
 #endif
 	cpu_report();

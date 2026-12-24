@@ -281,6 +281,12 @@ config EM_TIMER_STI
 config CLKSRC_QCOM
 	bool
 
+config QCOM_QTIMER
+	bool "Driver for QTimer"
+	help
+		Driver for QTimer within IPQ40xx
+
+
 config CLKSRC_VERSATILE
 	bool "ARM Versatile (Express) reference platforms clock source"
 	depends on PLAT_VERSATILE && GENERIC_SCHED_CLOCK && !ARCH_USES_GETTIMEOFFSET

@@ -1960,7 +1960,7 @@ static void xfrm_policy_queue_process(unsigned long arg)
 			continue;
 		}
 
-		nf_reset(skb);
+		nf_reset_no_generic_ct(skb);
 		skb_dst_drop(skb);
 		skb_dst_set(skb, dst);
 

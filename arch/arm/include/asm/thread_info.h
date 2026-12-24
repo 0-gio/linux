@@ -16,9 +16,22 @@
 #include <asm/fpstate.h>
 #include <asm/page.h>
 
+/* AVM: Changed to 16k kernel stack size. - AMY */
+#include <asm/page.h>
+#if 0
 #define THREAD_SIZE_ORDER	1
 #define THREAD_SIZE		(PAGE_SIZE << THREAD_SIZE_ORDER)
 #define THREAD_START_SP		(THREAD_SIZE - 8)
+#else
+/* PAGE_SIZE is 4k; shift 2 is 16k */
+#ifdef CONFIG_THREAD_SIZE_ORDER
+#define THREAD_SIZE_ORDER	CONFIG_THREAD_SIZE_ORDER
+#else
+#define THREAD_SIZE_ORDER	1
+#endif
+#define THREAD_SIZE		(PAGE_SIZE << THREAD_SIZE_ORDER)
+#define THREAD_START_SP		(THREAD_SIZE - 8)
+#endif
 
 #ifndef __ASSEMBLY__
 

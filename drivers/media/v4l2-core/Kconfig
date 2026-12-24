@@ -4,7 +4,7 @@
 
 # Enable the V4L2 core and API
 config VIDEO_V4L2
-	tristate
+	tristate "Video V4L2 needed ?"
 	depends on (I2C || I2C=n) && VIDEO_DEV
 	default (I2C || I2C=n) && VIDEO_DEV
 

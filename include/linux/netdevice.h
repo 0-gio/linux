@@ -52,6 +52,10 @@
 #include <uapi/linux/netdevice.h>
 #include <uapi/linux/if_bonding.h>
 
+#ifdef CONFIG_AVM_PA
+#include <linux/avm_pa.h>
+#endif
+
 struct netpoll_info;
 struct device;
 struct phy_device;
@@ -133,7 +137,7 @@ static inline bool dev_xmit_complete(int rc)
  */
 
 #if defined(CONFIG_WLAN) || IS_ENABLED(CONFIG_AX25)
-# if defined(CONFIG_MAC80211_MESH)
+# if 1 || defined(CONFIG_MAC80211_MESH)
 #  define LL_MAX_HEADER 128
 # else
 #  define LL_MAX_HEADER 96
@@ -179,7 +183,6 @@ struct net_device_stats {
 	unsigned long	rx_compressed;
 	unsigned long	tx_compressed;
 };
-
 
 #include <linux/cache.h>
 #include <linux/skbuff.h>
@@ -280,7 +283,6 @@ enum netdev_state_t {
 	__LINK_STATE_LINKWATCH_PENDING,
 	__LINK_STATE_DORMANT,
 };
-
 
 /*
  * This structure holds at boot time configured netdevice settings. They
@@ -777,6 +779,17 @@ static inline bool netdev_phys_item_id_same(struct netdev_phys_item_id *a,
 typedef u16 (*select_queue_fallback_t)(struct net_device *dev,
 				       struct sk_buff *skb);
 
+#ifdef CONFIG_RFS_ACCEL
+typedef int (*set_rfs_filter_callback_t)(struct net_device *dev,
+				     __be32 src,
+				     __be32 dst,
+				     __be16 sport,
+				     __be16 dport,
+				     u8 proto,
+				     u16 rxq_index,
+				     u32 action);
+#endif
+
 /*
  * This structure defines the management hooks for network devices.
  * The following hooks can be defined; unless noted otherwise, they are
@@ -948,6 +961,15 @@ typedef u16 (*select_queue_fallback_t)(struct net_device *dev,
  *	Set hardware filter for RFS.  rxq_index is the target queue index;
  *	flow_id is a flow ID to be passed to rps_may_expire_flow() later.
  *	Return the filter ID on success, or a negative error code.
+ * int (*ndo_register_rfs_filter(struct net_device *dev,
+ *			    set_rfs_filter_callback_t set_filter);
+ *	Register callback to handle commands for low layer RFS filter engine.
+ *	Return 0 on success, or a negative error code.
+ *
+ *	Get Default VLAN tag
+ * int (*ndo_get_default_vlan_tag)(struct net_device *net);
+ *	This api can be called by other modules to get
+ *	the default vlan tag
  *
  *	Slave management functions (for bridge, bonding, etc).
  * int (*ndo_add_slave)(struct net_device *dev, struct net_device *slave_dev);
@@ -1163,6 +1185,9 @@ struct net_device_ops {
 						     const struct sk_buff *skb,
 						     u16 rxq_index,
 						     u32 flow_id);
+	int	(*ndo_register_rfs_filter)(struct net_device *dev,
+					set_rfs_filter_callback_t set_filter);
+	int			(*ndo_get_default_vlan_tag)(struct net_device *net);
 #endif
 	int			(*ndo_add_slave)(struct net_device *dev,
 						 struct net_device *slave_dev);
@@ -1297,6 +1322,13 @@ enum netdev_priv_flags {
 	IFF_NO_QUEUE			= 1<<21,
 	IFF_OPENVSWITCH			= 1<<22,
 	IFF_L3MDEV_SLAVE		= 1<<23,
+	IFF_NO_IP_ALIGN			= 1<<24,
+	IFF_TUN_TAP			= 1<<25,
+	IFF_PPP_L2TPV2			= 1<<26,
+	IFF_PPP_L2TPV3			= 1<<27,
+	IFF_PPP_PPTP			= 1<<28,
+	IFF_GRE_V4_TAP			= 1<<29,
+	IFF_GRE_V6_TAP			= 1<<30,
 };
 
 #define IFF_802_1Q_VLAN			IFF_802_1Q_VLAN
@@ -1323,6 +1355,8 @@ enum netdev_priv_flags {
 #define IFF_NO_QUEUE			IFF_NO_QUEUE
 #define IFF_OPENVSWITCH			IFF_OPENVSWITCH
 #define IFF_L3MDEV_SLAVE		IFF_L3MDEV_SLAVE
+#define IFF_NO_IP_ALIGN			IFF_NO_IP_ALIGN
+#define IFF_TUN_TAP			IFF_TUN_TAP
 
 /**
  *	struct net_device - The DEVICE structure.
@@ -1603,6 +1637,11 @@ struct net_device {
 	const struct l3mdev_ops	*l3mdev_ops;
 #endif
 
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+	void (*eth_mangle_rx)(struct net_device *dev, struct sk_buff *skb);
+	struct sk_buff *(*eth_mangle_tx)(struct net_device *dev, struct sk_buff *skb);
+#endif
+
 	const struct header_ops *header_ops;
 
 	unsigned int		flags;
@@ -1639,12 +1678,13 @@ struct net_device {
 	struct netdev_hw_addr_list	mc;
 	struct netdev_hw_addr_list	dev_addrs;
 
+	unsigned char		local_addr_mask[MAX_ADDR_LEN];
+
 #ifdef CONFIG_SYSFS
 	struct kset		*queues_kset;
 #endif
 	unsigned int		promiscuity;
 	unsigned int		allmulti;
-
 
 	/* Protocol specific pointers */
 
@@ -1668,6 +1708,10 @@ struct net_device {
 	struct mpls_dev __rcu	*mpls_ptr;
 #endif
 
+#ifdef CONFIG_ETHERNET_PACKET_MANGLE
+	void			*phy_ptr; /* PHY device specific data */
+#endif
+
 /*
  * Cache lines mostly used on receive path (including eth_type_trans())
  */
@@ -1675,7 +1719,6 @@ struct net_device {
 
 	/* Interface address info used in eth_type_trans() */
 	unsigned char		*dev_addr;
-
 
 #ifdef CONFIG_SYSFS
 	struct netdev_rx_queue	*_rx;
@@ -1768,6 +1811,14 @@ struct net_device {
 		struct pcpu_dstats __percpu		*dstats;
 		struct pcpu_vstats __percpu		*vstats;
 	};
+
+#ifdef CONFIG_AVM_PA
+	union {
+		struct avm_pa_dev_info	devinfo;
+		u8			buf[32];
+	} avm_pa;
+#define AVM_PA_DEVINFO(dev)	(&(dev)->avm_pa.devinfo)
+#endif
 
 	struct garp_port __rcu	*garp_port;
 	struct mrp_port __rcu	*mrp_port;
@@ -2048,6 +2099,15 @@ struct packet_type {
 	bool			(*id_match)(struct packet_type *ptype,
 					    struct sock *sk);
 	void			*af_packet_priv;
+
+#ifdef CONFIG_AVM_PA
+	union {
+		struct avm_pa_dev_info	devinfo;
+		u8			buf[32];
+	} avm_pa;
+#define AVM_PA_PTYPE_DEVINFO(ptype)	(&(ptype)->avm_pa.devinfo)
+#endif
+
 	struct list_head	list;
 };
 
@@ -2160,6 +2220,8 @@ struct pcpu_sw_netstats {
 #define NETDEV_CHANGEINFODATA	0x0018
 #define NETDEV_BONDING_INFO	0x0019
 #define NETDEV_PRECHANGEUPPER	0x001A
+#define NETDEV_BR_JOIN		0x001B
+#define NETDEV_BR_LEAVE		0x001C
 
 int register_netdevice_notifier(struct notifier_block *nb);
 int unregister_netdevice_notifier(struct notifier_block *nb);
@@ -2193,7 +2255,6 @@ netdev_notifier_info_to_dev(const struct netdev_notifier_info *info)
 }
 
 int call_netdevice_notifiers(unsigned long val, struct net_device *dev);
-
 
 extern rwlock_t				dev_base_lock;		/* Device list lock */
 
@@ -3164,7 +3225,7 @@ void linkwatch_forget_dev(struct net_device *dev);
  */
 static inline bool netif_carrier_ok(const struct net_device *dev)
 {
-	return !test_bit(__LINK_STATE_NOCARRIER, &dev->state);
+	return !test_bit(__LINK_STATE_NOCARRIER, &dev->state) || !strcmp(dev->name, "plc");
 }
 
 unsigned long dev_trans_start(struct net_device *dev);
@@ -3216,7 +3277,6 @@ static inline bool netif_dormant(const struct net_device *dev)
 {
 	return test_bit(__LINK_STATE_DORMANT, &dev->state);
 }
-
 
 /**
  *	netif_oper_up - test if device is operational
