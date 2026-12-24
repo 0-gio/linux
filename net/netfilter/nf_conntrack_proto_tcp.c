@@ -11,6 +11,7 @@
 #include <linux/types.h>
 #include <linux/timer.h>
 #include <linux/module.h>
+#include <linux/inetdevice.h>
 #include <linux/in.h>
 #include <linux/tcp.h>
 #include <linux/spinlock.h>
@@ -19,6 +20,7 @@
 #include <net/ip6_checksum.h>
 #include <asm/unaligned.h>
 
+#include <net/ip.h>
 #include <net/tcp.h>
 
 #include <linux/netfilter.h>
@@ -32,6 +34,9 @@
 #include <net/netfilter/nf_log.h>
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
 #include <net/netfilter/ipv6/nf_conntrack_ipv6.h>
+
+/* Do not check the TCP window for incoming packets  */
+static int nf_ct_tcp_no_window_check __read_mostly = 1;
 
 /* "Be conservative in what you do,
     be liberal in what you accept from others."
@@ -49,6 +54,11 @@ static int nf_ct_tcp_max_retrans __read_mostly = 3;
 
   /* FIXME: Examine ipfilter's timeouts and conntrack transitions more
      closely.  They're more complex. --RR */
+
+#ifndef IPV4_DEVCONF_DFLT
+	#define IPV4_DEVCONF_DFLT(net, attr) \
+	IPV4_DEVCONF((*net->ipv4.devconf_dflt), attr)
+#endif
 
 static const char *const tcp_conntrack_names[] = {
 	"NONE",
@@ -318,6 +328,8 @@ static void tcp_print_conntrack(struct seq_file *s, struct nf_conn *ct)
 	spin_lock_bh(&ct->lock);
 	state = ct->proto.tcp.state;
 	spin_unlock_bh(&ct->lock);
+	if (test_bit(IPS_OFFLOAD_BIT, &ct->status))
+		return;
 
 	seq_printf(s, "%s ", tcp_conntrack_names[state]);
 }
@@ -519,6 +531,21 @@ static bool tcp_in_window(const struct nf_conn *ct,
 	s32 receiver_offset;
 	bool res, in_recv_win;
 
+       if (net) {
+               if ((net->ipv4.devconf_all && net->ipv4.devconf_dflt && net->ipv6.devconf_all) &&
+                   net->ipv6.devconf_dflt) {
+                       if ((IPV4_DEVCONF_DFLT(net, FORWARDING) ||
+                            IPV4_DEVCONF_ALL(net, FORWARDING)) ||
+                            (net->ipv6.devconf_all->forwarding ||
+                             net->ipv6.devconf_dflt->forwarding)) {
+                               return true;
+                       }
+               }
+       }
+
+	if (nf_ct_tcp_no_window_check)
+		return true;
+
 	/*
 	 * Get the required data from the packet.
 	 */
@@ -649,7 +676,7 @@ static bool tcp_in_window(const struct nf_conn *ct,
 		 (in_recv_win ? 1 : 0),
 		 before(sack, receiver->td_end + 1),
 		 after(sack, receiver->td_end - MAXACKWINDOW(sender) - 1));
-
+#if !defined(CONFIG_RA_NAT_HW)
 	if (before(seq, sender->td_maxend + 1) &&
 	    in_recv_win &&
 	    before(sack, receiver->td_end + 1) &&
@@ -728,7 +755,9 @@ static bool tcp_in_window(const struct nf_conn *ct,
 			: "SEQ is under the lower bound (already ACKed data retransmitted)"
 			: "SEQ is over the upper bound (over the window of the receiver)");
 	}
-
+#else
+	res = 1;
+#endif
 	pr_debug("tcp_in_window: res=%u sender end=%u maxend=%u maxwin=%u "
 		 "receiver end=%u maxend=%u maxwin=%u\n",
 		 res, sender->td_end, sender->td_maxend, sender->td_maxwin,
@@ -1484,6 +1513,13 @@ static struct ctl_table tcp_sysctl_table[] = {
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec,
+	},
+	{
+		.procname       = "nf_conntrack_tcp_no_window_check",
+		.data           = &nf_ct_tcp_no_window_check,
+		.maxlen         = sizeof(unsigned int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
 	},
 	{ }
 };

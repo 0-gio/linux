@@ -344,6 +344,7 @@ extern struct Qdisc_ops noop_qdisc_ops;
 extern struct Qdisc_ops pfifo_fast_ops;
 extern struct Qdisc_ops mq_qdisc_ops;
 extern struct Qdisc_ops noqueue_qdisc_ops;
+extern struct Qdisc_ops fq_codel_qdisc_ops;
 extern const struct Qdisc_ops *default_qdisc_ops;
 
 struct Qdisc_class_common {
@@ -514,6 +515,12 @@ static inline int qdisc_enqueue(struct sk_buff *skb, struct Qdisc *sch)
 {
 	qdisc_calculate_pkt_len(skb, sch);
 	return sch->enqueue(skb, sch);
+}
+
+static inline int qdisc_enqueue_root(struct sk_buff *skb, struct Qdisc *sch)
+{
+    qdisc_skb_cb(skb)->pkt_len = skb->len;
+    return qdisc_enqueue(skb, sch) & NET_XMIT_MASK;
 }
 
 static inline bool qdisc_is_percpu_stats(const struct Qdisc *q)

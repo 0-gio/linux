@@ -2251,7 +2251,11 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 static int xhci_setup_port_arrays(struct xhci_hcd *xhci, gfp_t flags)
 {
 	__le32 __iomem *addr, *tmp_addr;
+#if defined(ASUS_EXT)
+	u32 offset, tmp_offset, s1;
+#else
 	u32 offset, tmp_offset;
+#endif
 	unsigned int num_ports;
 	int i, j, port_index;
 	int cap_count = 0;
@@ -2388,10 +2392,25 @@ static int xhci_setup_port_arrays(struct xhci_hcd *xhci, gfp_t flags)
 				xhci->usb3_ports[port_index] =
 					&xhci->op_regs->port_status_base +
 					NUM_PORT_REGS*i;
+#if defined(ASUS_EXT)
+				if (u3intf) {
+					xhci_dbg_trace(xhci, trace_xhci_dbg_init,
+						"USB 3.0 port at index %u, "
+						"addr = %p", i,
+						xhci->usb3_ports[port_index]);
+				} else {
+					addr = xhci->usb3_ports[port_index];
+					s1 = readl(addr);
+					writel((s1 | PORT_PE) & ~(PORT_RESET | PORT_POWER), addr);
+					xhci_warn(xhci, "## USB3 port %d/%d addr(%p) s1(%08x) --> (%08x)\n",
+							port_index, i, addr, s1, readl(addr));
+				}
+#else
 				xhci_dbg_trace(xhci, trace_xhci_dbg_init,
 						"USB 3.0 port at index %u, "
 						"addr = %p", i,
 						xhci->usb3_ports[port_index]);
+#endif
 				port_index++;
 				if (port_index == xhci->num_usb3_ports)
 					break;

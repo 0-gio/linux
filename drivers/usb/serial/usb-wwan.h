@@ -36,6 +36,9 @@ struct usb_wwan_intf_private {
 	unsigned int suspended:1;
 	unsigned int use_send_setup:1;
 	int in_flight;
+#if defined(CONFIG_FIBOCOM_FG621)
+	int (*send_setup) (struct usb_serial_port *port);
+#endif
 	unsigned int open_ports;
 	void *private;
 };

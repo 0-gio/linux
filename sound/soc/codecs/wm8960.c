@@ -755,7 +755,6 @@ static int wm8960_hw_params(struct snd_pcm_substream *substream,
 	if (snd_soc_codec_get_bias_level(codec) == SND_SOC_BIAS_ON &&
 	    !wm8960->is_stream_in_use[!tx])
 		return wm8960_configure_clocking(codec);
-
 	return 0;
 }
 
@@ -855,6 +854,10 @@ static int wm8960_set_bias_level_out3(struct snd_soc_codec *codec,
 
 		/* Set VMID to 2x250k */
 		snd_soc_update_bits(codec, WM8960_POWER1, 0x180, 0x100);
+
+#ifdef CONFIG_SND_SOC_MT7622_WM8960
+		snd_soc_update_bits(codec, WM8960_POWER1, 0x1 << 1, 0x1 << 1);
+#endif
 		break;
 
 	case SND_SOC_BIAS_OFF:
