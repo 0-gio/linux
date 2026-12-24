@@ -901,6 +901,10 @@ config IO_MAPPING
 config SECRETMEM
 	def_bool ARCH_HAS_SET_DIRECT_MAP && !EMBEDDED
 
+config MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+	bool "Kernel dump per-process memory statistics on OOM killer conditions"
+	default n
+
 source "mm/damon/Kconfig"
 
 endmenu
