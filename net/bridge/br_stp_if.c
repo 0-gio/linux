@@ -15,6 +15,7 @@
 
 #include <linux/kernel.h>
 #include <linux/smp_lock.h>
+#include <linux/etherdevice.h>
 
 #include "br_private.h"
 #include "br_private_stp.h"
@@ -133,10 +134,10 @@ static void br_stp_change_bridge_id(struct net_bridge *br,
 	memcpy(br->dev->dev_addr, addr, ETH_ALEN);
 
 	list_for_each_entry(p, &br->port_list, list) {
-		if (!memcmp(p->designated_bridge.addr, oldaddr, ETH_ALEN))
+		if (!compare_ether_addr(p->designated_bridge.addr, oldaddr))
 			memcpy(p->designated_bridge.addr, addr, ETH_ALEN);
 
-		if (!memcmp(p->designated_root.addr, oldaddr, ETH_ALEN))
+		if (!compare_ether_addr(p->designated_root.addr, oldaddr))
 			memcpy(p->designated_root.addr, addr, ETH_ALEN);
 
 	}
@@ -145,6 +146,19 @@ static void br_stp_change_bridge_id(struct net_bridge *br,
 	br_port_state_selection(br);
 	if (br_is_root_bridge(br) && !wasroot)
 		br_become_root_bridge(br);
+}
+
+/* AVM */
+void br_stp_set_bridge_id(struct net_bridge *br, void *addr)
+{
+        if (memcmp(br->bridge_id.addr, addr, ETH_ALEN)) {
+                /* alte mac  aus der fdb loeschen, wenn sie nicht zu einem port der br. gehört */
+                br_fdb_delete_by_mac_if_local_without_port(br, br->bridge_id.addr);
+                /* hier wird im fdb entry der port nicht ueberschrieben, wenn die mac zu einem
+                port der bridge gehoert */
+                br_fdb_insert(br, 0/*no attached port*/, addr);
+                br_stp_change_bridge_id(br, addr);
+        }
 }
 
 static const unsigned char br_mac_zero[6];
@@ -157,13 +171,16 @@ void br_stp_recalculate_bridge_id(struct net_bridge *br)
 
 	list_for_each_entry(p, &br->port_list, list) {
 		if (addr == br_mac_zero ||
-		    memcmp(p->dev->dev_addr, addr, ETH_ALEN) < 0)
+		    compare_ether_addr(p->dev->dev_addr, addr) < 0)
 			addr = p->dev->dev_addr;
 
 	}
 
-	if (memcmp(br->bridge_id.addr, addr, ETH_ALEN))
+	if (compare_ether_addr(br->bridge_id.addr, addr)) {
+		/* alte mac  aus der fdb loeschen, wenn sie nicht zu einem port der br. gehört */
+        br_fdb_delete_by_mac_if_local_without_port(br, br->bridge_id.addr);
 		br_stp_change_bridge_id(br, addr);
+	}
 }
 
 /* called under bridge lock */

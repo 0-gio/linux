@@ -601,6 +601,9 @@ struct file {
 	/* needed for tty driver, and maybe others */
 	void			*private_data;
 
+	/* Estimated number of dirty pages (20060602 =OS=) */
+	unsigned		f_dirt;
+	
 #ifdef CONFIG_EPOLL
 	/* Used by fs/eventpoll.c to link all the hooks to this file */
 	struct list_head	f_ep_links;

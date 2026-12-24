@@ -15,6 +15,7 @@
  *  kernel subsystems and hints as to where to find out what things do.
  */
 
+#include <linux/config.h>
 #include <linux/mm.h>
 #include <linux/sched.h>
 #include <linux/swap.h>
@@ -41,6 +42,7 @@
  *    algorithm has been meticulously tuned to meet the principle
  *    of least surprise ... (be careful when you change it)
  */
+#if !defined(CONFIG_DISABLE_OOM_KILLER)
 
 unsigned long badness(struct task_struct *p, unsigned long uptime)
 {
@@ -293,3 +295,14 @@ retry:
 	__set_current_state(TASK_INTERRUPTIBLE);
 	schedule_timeout(1);
 }
+#else /*--- #if !defined(CONFIG_DISABLE_OOM_KILLER) ---*/
+
+void out_of_memory(unsigned int __nocast gfp_mask, int order) {
+    panic("[out_of_memory]\n");
+}
+
+unsigned long badness(struct task_struct *p, unsigned long uptime) {
+    return 0UL;
+}
+
+#endif /*--- #else ---*/ /*--- #if !defined(CONFIG_DISABLE_OOM_KILLER) ---*/

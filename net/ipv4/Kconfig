@@ -533,3 +533,8 @@ config TCP_CONG_BIC
 
 source "net/ipv4/ipvs/Kconfig"
 
+config IP_MULTICAST_FASTFORWARD
+	tristate "IP: fast multicasting forwarding (AVM)"
+	depends on IP_MULTICAST
+	help
+	  This code is for fast forwarding of UDP multicast streams.

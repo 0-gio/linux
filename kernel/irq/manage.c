@@ -13,6 +13,7 @@
 #include <linux/interrupt.h>
 
 #include "internals.h"
+#include <linux/kallsyms.h>
 
 #ifdef CONFIG_SMP
 
@@ -158,6 +159,10 @@ int setup_irq(unsigned int irq, struct irqaction * new)
 	unsigned long flags;
 	int shared = 0;
 
+    printk("[setup_irq]: irq %u irqaction->handler 0x%p (", irq, new->handler);
+	__print_symbol("%s ", (unsigned long)new->handler);
+    printk(")\n");
+
 	if (desc->handler == &no_irq_type)
 		return -ENOSYS;
 	/*
@@ -278,7 +283,7 @@ void free_irq(unsigned int irq, void *dev_id)
 			kfree(action);
 			return;
 		}
-		printk(KERN_ERR "Trying to free free IRQ%d\n",irq);
+		printk(KERN_ERR "Trying to free IRQ%d\n",irq);
 		spin_unlock_irqrestore(&desc->lock,flags);
 		return;
 	}

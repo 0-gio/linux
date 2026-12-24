@@ -60,6 +60,11 @@ static void __init fixrange_init (unsigned long start, unsigned long end,
 }
 #endif
 
+/*------------------------------------------------------------------------------------------*\
+ * noetig fuer GDB via BDI2000
+\*------------------------------------------------------------------------------------------*/
+void *swapper_pg_dir_pointer = &swapper_pg_dir;
+
 void __init pagetable_init(void)
 {
 #ifdef CONFIG_HIGHMEM
@@ -68,6 +73,7 @@ void __init pagetable_init(void)
 	pmd_t *pmd;
 	pte_t *pte;
 #endif
+
 
 	/* Initialize the entire pgd.  */
 	pgd_init((unsigned long)swapper_pg_dir);
@@ -95,3 +101,5 @@ void __init pagetable_init(void)
 	pkmap_page_table = pte;
 #endif
 }
+
+

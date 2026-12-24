@@ -27,6 +27,19 @@
 
 #include <asm/unistd.h>
 
+/*****************************************************************************
+ * <<<< 20060608 =OS= -- sync-on-demand
+ *****************************************************************************/
+
+#include <asm/atomic.h>
+#include <linux/writeback.h>
+
+extern int		file_io_controller(void);
+extern int		max_rest_dirty_pages;
+extern atomic_t		f_global_dirt;
+
+/*****************************************************************************/
+
 int vfs_statfs(struct super_block *sb, struct kstatfs *buf)
 {
 	int retval = -ENODEV;
@@ -790,6 +803,9 @@ struct file *dentry_open(struct dentry *dentry, struct vfsmount *mnt, int flags)
 			goto cleanup_file;
 	}
 
+	f->f_dirt = 0;		/* <<<< 20060608 =OS= */
+	file_io_controller();
+
 	f->f_mapping = inode->i_mapping;
 	f->f_dentry = dentry;
 	f->f_vfsmnt = mnt;
@@ -991,6 +1007,15 @@ int filp_close(struct file *filp, fl_owner_t id)
 		retval = filp->f_op->flush(filp);
 
 	dnotify_flush(filp, id);
+	
+	/* <<<< 20060608 =OS= */
+	atomic_add (filp->f_dirt, &f_global_dirt);
+	if (atomic_read (&f_global_dirt) > max_rest_dirty_pages) {
+		atomic_set (&f_global_dirt, 0);
+		wakeup_pdflush(0);
+	}
+	file_io_controller();
+
 	locks_remove_posix(filp, id);
 	fput(filp);
 	return retval;

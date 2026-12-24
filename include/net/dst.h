@@ -227,6 +227,8 @@ static inline int dst_output(struct sk_buff *skb)
 {
 	int err;
 
+	skb_trace(skb, 17);
+
 	for (;;) {
 		err = skb->dst->output(skb);
 
@@ -241,6 +243,8 @@ static inline int dst_output(struct sk_buff *skb)
 static inline int dst_input(struct sk_buff *skb)
 {
 	int err;
+
+	skb_trace(skb, 16);
 
 	for (;;) {
 		err = skb->dst->input(skb);

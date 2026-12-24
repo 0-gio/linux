@@ -188,7 +188,8 @@ illegal_syscall:
 	j	o32_syscall_exit
 	END(handle_sys)
 
-	LEAF(mips_atomic_set)
+	/*--- LEAF(mips_atomic_set) ---*/
+mips_atomic_set:
 	andi	v0, a1, 3			# must be word aligned
 	bnez	v0, bad_alignment
 
@@ -265,7 +266,7 @@ bad_address:
 bad_alignment:
 	li	v0, -EINVAL
 	jr	ra
-	END(mips_atomic_set)
+	/*--- END(mips_atomic_set) ---*/
 
 	LEAF(sys_sysmips)
 	beq	a0, MIPS_ATOMIC_SET, mips_atomic_set
@@ -623,6 +624,11 @@ einval:	li	v0, -EINVAL
 	sys	sys_add_key		5
 	sys	sys_request_key		4
 	sys	sys_keyctl		5
+#ifdef CONFIG_INOTIFY
+    sys sys_inotify_init	    0   /* 4283 */
+    sys sys_inotify_add_watch	3
+    sys sys_inotify_rm_watch	2
+#endif /*--- #ifdef CONFIG_INOTIFY ---*/
 
 	.endm
 

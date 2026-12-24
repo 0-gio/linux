@@ -41,6 +41,7 @@ extern int sysctl_icmp_ratemask;
 /* From igmp.c */
 extern int sysctl_igmp_max_memberships;
 extern int sysctl_igmp_max_msf;
+extern int sysctl_igmp_tos;
 
 /* From inetpeer.c */
 extern int inet_peer_threshold;
@@ -459,7 +460,14 @@ ctl_table ipv4_table[] = {
 		.mode		= 0644,
 		.proc_handler	= &proc_dointvec
 	},
-
+	{
+		.ctl_name	= NET_IPV4_IGMP_TOS,
+		.procname	= "igmp_tos",
+		.data		= &sysctl_igmp_tos,
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= &proc_dointvec
+	},
 #endif
 	{
 		.ctl_name	= NET_IPV4_IGMP_MAX_MSF,

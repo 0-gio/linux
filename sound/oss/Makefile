@@ -40,6 +40,10 @@ obj-$(CONFIG_SOUND_AD1889)	+= ad1889.o ac97_codec.o
 obj-$(CONFIG_SOUND_ACI_MIXER)	+= aci.o
 obj-$(CONFIG_SOUND_AWE32_SYNTH)	+= awe_wave.o
 
+subdir-$(CONFIG_SOUND_DAVINCI)	+= davinci
+subdir-$(CONFIG_SOUND_OMAP)        += davinci
+subdir-$(CONFIG_SOUND_OMAP_TSC2101)+= davinci
+
 obj-$(CONFIG_SOUND_VIA82CXXX)	+= via82cxxx_audio.o ac97_codec.o
 ifeq ($(CONFIG_MIDI_VIA82CXXX),y)
   obj-$(CONFIG_SOUND_VIA82CXXX) += sound.o uart401.o

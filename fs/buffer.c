@@ -328,6 +328,9 @@ int file_fsync(struct file *filp, struct dentry *dentry, int datasync)
 	err = sync_blockdev(sb->s_bdev);
 	if (!ret)
 		ret = err;
+
+	filp->f_dirt = 0;	/* <<<< 20060608 =OS= */
+
 	return ret;
 }
 
@@ -502,8 +505,9 @@ static void free_more_memory(void)
 
 	for_each_pgdat(pgdat) {
 		zones = pgdat->node_zonelists[GFP_NOFS&GFP_ZONEMASK].zones;
-		if (*zones)
+		if (*zones) {
 			try_to_free_pages(zones, GFP_NOFS);
+        }
 	}
 }
 

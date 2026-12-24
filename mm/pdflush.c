@@ -175,7 +175,13 @@ static int pdflush(void *dummy)
 	 * pdflush can spend a lot of time doing encryption via dm-crypt.  We
 	 * don't want to do that at keventd's priority.
 	 */
-	set_user_nice(current, 0);
+	
+	/* <<<< 20060608 =OS=
+	 *
+	 * set_user_nice(current, 0);
+	 *
+	 * ... because we do not use crypto filesystems.  :-)
+	 */
 	return __pdflush(&my_work);
 }
 

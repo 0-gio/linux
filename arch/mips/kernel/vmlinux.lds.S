@@ -24,6 +24,10 @@ SECTIONS
   . = 0xffffffff80300000;
 #endif
   . = LOADADDR;
+/*--- #if defined(CONFIG_MIPS_OHIO) ---*/
+/*---   _vectors = .; ---*/
+/*---   . = ALIGN(1024); ---*/
+/*--- #endif ---*//*--- #if defined(CONFIG_MIPS_OHIO) ---*/
   /* read-only */
   _text = .;			/* Text and read-only data */
   .text : {
@@ -99,6 +103,7 @@ SECTIONS
   .early_initcall.init : {
   __earlyinitcall_start = .;
 	*(.initcall.early1.init)
+	*(.initcall.early2.init)
   }
   __earlyinitcall_end = .;
 

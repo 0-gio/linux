@@ -21,6 +21,7 @@ const char *kallsyms_lookup(unsigned long addr,
 
 /* Replace "%s" in format with address, if found */
 extern void __print_symbol(const char *fmt, unsigned long address);
+extern void __sprint_symbol(char *buff, unsigned long address);
 
 #else /* !CONFIG_KALLSYMS */
 
@@ -39,6 +40,7 @@ static inline const char *kallsyms_lookup(unsigned long addr,
 
 /* Stupid that this does nothing, but I didn't create this mess. */
 #define __print_symbol(fmt, addr)
+#define __sprint_symbol(buff, addr)
 #endif /*CONFIG_KALLSYMS*/
 
 /* This macro allows us to keep printk typechecking */

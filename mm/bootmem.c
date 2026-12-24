@@ -279,6 +279,7 @@ static unsigned long __init free_all_bootmem_core(pg_data_t *pgdat)
 	idx = bdata->node_low_pfn - (bdata->node_boot_start >> PAGE_SHIFT);
 	map = bdata->node_bootmem_map;
 	/* Check physaddr is O(LOG2(BITS_PER_LONG)) page aligned */
+/*--- printk("map=0x%x idx=%u pfn=%u\n", map, idx, pfn); ---*/
 	if (bdata->node_boot_start == 0 ||
 	    ffs(bdata->node_boot_start) - PAGE_SHIFT > ffs(BITS_PER_LONG))
 		gofast = 1;
@@ -289,6 +290,7 @@ static unsigned long __init free_all_bootmem_core(pg_data_t *pgdat)
 			int j, order;
 
 			page = pfn_to_page(pfn);
+/*--- printk("pfn=%u page=%u\n", pfn, page); ---*/
 			count += BITS_PER_LONG;
 			__ClearPageReserved(page);
 			order = ffs(BITS_PER_LONG) - 1;

@@ -1297,7 +1297,7 @@ fail:
 	usb_set_device_state(udev, USB_STATE_NOTATTACHED);
 	return err;
 }
-
+EXPORT_SYMBOL(usb_new_device);	/* <<<< only for AHCI */
 
 static int hub_port_status(struct usb_hub *hub, int port1,
 			       u16 *status, u16 *change)

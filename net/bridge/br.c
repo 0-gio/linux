@@ -64,6 +64,9 @@ static void __exit br_deinit(void)
 
 EXPORT_SYMBOL(br_should_route_hook);
 
+EXPORT_SYMBOL(br_fdb_get);  /* AVM */
+
+
 module_init(br_init)
 module_exit(br_deinit)
 MODULE_LICENSE("GPL");

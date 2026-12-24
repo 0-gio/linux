@@ -23,6 +23,12 @@ config MTD_NAND_VERIFY_WRITE
 	  device thinks the write was successful, a bit could have been
 	  flipped accidentaly due to device wear or something else.
 
+config MTD_NAND_OHIO
+    tristate "Support for OHIO NAND-FLASH"
+    depends on MTD_NAND && MTD_OHIO 
+    help
+      This enables the driver for AVM Fritz!Radio
+      
 config MTD_NAND_AUTCPU12
 	tristate "SmartMediaCard on autronix autcpu12 board"
 	depends on ARM && MTD_NAND && ARCH_AUTCPU12
@@ -184,7 +190,7 @@ config MTD_NAND_DISKONCHIP_BBTWRITE
  	depends on MTD_NAND	&& ARCH_PXA
  
  config MTD_NAND_NANDSIM
- 	bool "Support for NAND Flash Simulator"
+ 	tristate"Support for NAND Flash Simulator"
  	depends on MTD_NAND && MTD_PARTITIONS
 
 	help
