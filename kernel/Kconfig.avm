@@ -1,0 +1,76 @@
+menuconfig AVM_KERNEL
+	bool "AVM kernel enhancements"
+if AVM_KERNEL
+
+config AVM_ENHANCED
+	bool "AVM collection of various enhanced kernel-features"
+	select BUG_EXTRA_INFO if MIPS
+	select AVM_PROM_ENVIRONMENT
+	select AVM_RTNETLINK_ENHANCEMENT
+	select AVM_NET_SKB_INPUT_DEV
+	help
+	  Be aware: For compatibility reasons AVM_ENHANCED currently selects a
+	  list of other (smaller) AVM kernel enhancements.
+
+config THREAD_SIZE_ORDER
+	int "Kernel stack size order (2^n)"
+	default 2
+	help
+	  Kernel stack size order (usually 1)
+	  On 4K page size:
+	    1 ==>  8K stack
+	    2 ==> 16K stack
+	    3 ==> 32K stack
+
+config AVM_PROM_ENVIRONMENT
+	bool "Enable AVM EVA prom environment support"
+	help
+	  Adds support to access AVM's EVA environment variables.
+
+config OF_AVM_DT
+	bool "AVM Device Tree support (avm_hw_config table conversion and dtb build)"
+	help
+	  This option enables the generation of the avm_hw_config_table out of
+	  the device tree and generation of AVM device tree blobs.
+
+config OF_AVM_DT_ENV
+	bool "prom_getenv reads environment from the chosen node of the device tree"
+	depends on OF_AVM_DT
+	default n
+	help
+	  This option enables the reading of the environment via prom_getenv from the
+	  device tree. This option may only be enabled if the environment is passed via
+	  the device tree. (e.g. 4080)
+
+config HAVE_NO_AVM_GPIO
+	bool "don't use AVM proprietary gpio config functions"
+	default y
+
+config AVM_WP
+	bool "AVM Watchpoint Handler"
+	default n
+	help
+	  Simple interface to configure ARM watchpoints
+
+config GPIOLIB_AVM_EXTENSION
+	bool
+
+config AVM_WAR_FIT_PHYS_OFS
+        hex "WAR FIT PHYS OFS"
+        default 0xc0000000
+        help
+         Simple workaround to adjust FIT addresses. Try not to use this.
+
+config PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU
+	int "Ask AVM ISDN-stack (ubik2) to bind itself to the given CPU"
+	range 0 NR_CPUS
+	default 1
+	help
+	  Specify the CPU to be used by the ISDN-Stack of ubik2.  Note that the
+	  range maximum specified here is one too big, due to kconfig
+	  constraints, and must not be given here as value for
+	  PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU.
+
+source "kernel/rte/Kconfig"
+
+endif # AVM_KERNEL
