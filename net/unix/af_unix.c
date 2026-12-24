@@ -1539,6 +1539,7 @@ static int unix_dgram_recvmsg(struct kiocb *iocb, struct socket *sock,
 	int noblock = flags & MSG_DONTWAIT;
 	struct sk_buff *skb;
 	int err;
+    int copied;
 
 	err = -EOPNOTSUPP;
 	if (flags&MSG_OOB)
@@ -1557,12 +1558,16 @@ static int unix_dgram_recvmsg(struct kiocb *iocb, struct socket *sock,
 	if (msg->msg_name)
 		unix_copy_addr(msg, skb->sk);
 
-	if (size > skb->len)
-		size = skb->len;
-	else if (size < skb->len)
+	copied = skb->len;
+	if (copied > size)
+	{
+		copied = size;
 		msg->msg_flags |= MSG_TRUNC;
+	}
+    if (copied < size)
+        copied = skb->len;
 
-	err = skb_copy_datagram_iovec(skb, 0, msg->msg_iov, size);
+	err = skb_copy_datagram_iovec(skb, 0, msg->msg_iov, copied);
 	if (err)
 		goto out_free;
 
@@ -1594,7 +1599,7 @@ static int unix_dgram_recvmsg(struct kiocb *iocb, struct socket *sock,
 		if (UNIXCB(skb).fp)
 			siocb->scm->fp = scm_fp_dup(UNIXCB(skb).fp);
 	}
-	err = size;
+	err = (flags & MSG_TRUNC) ? skb->len : copied;
 
 	scm_recv(sock, msg, siocb->scm, flags);
 

@@ -146,6 +146,7 @@
 static DEFINE_SPINLOCK(ptype_lock);
 static struct list_head ptype_base[16];	/* 16 way hashed list */
 static struct list_head ptype_all;		/* Taps */
+static int (*avm_recvhook)(struct sk_buff *skb);
 
 /*
  * The @dev_base list is protected by @dev_base_lock and the rtln
@@ -216,6 +217,13 @@ extern void netdev_unregister_sysfs(struct net_device *);
 		Protocol management and registration routines
 
 *******************************************************************************/
+
+void set_avm_recvhook(int (*recvhook)(struct sk_buff *skb))
+{
+	spin_lock_bh(&ptype_lock);
+	avm_recvhook = recvhook;
+	spin_unlock_bh(&ptype_lock);
+}
 
 /*
  *	For efficiency
@@ -1229,6 +1237,8 @@ int dev_queue_xmit(struct sk_buff *skb)
 	struct Qdisc *q;
 	int rc = -ENOMEM;
 
+    skb_trace(skb, 18);
+
 	if (skb_shinfo(skb)->frag_list &&
 	    !(dev->features & NETIF_F_FRAGLIST) &&
 	    __skb_linearize(skb, GFP_ATOMIC))
@@ -1375,6 +1385,8 @@ int netif_rx(struct sk_buff *skb)
 	struct softnet_data *queue;
 	unsigned long flags;
 
+	skb_trace(skb, 10);
+
 	/* if netpoll wants it, pretend we never saw it */
 	if (netpoll_rx(skb))
 		return NET_RX_DROP;
@@ -1505,10 +1517,12 @@ static __inline__ int handle_bridge(struct sk_buff **pskb,
 		return 0;
 
 	if (*pt_prev) {
+		skb_trace(*pskb, 11);
 		*ret = deliver_skb(*pskb, *pt_prev);
 		*pt_prev = NULL;
 	} 
 	
+    skb_trace(*pskb, 12);
 	return br_handle_frame_hook(port, pskb);
 }
 #else
@@ -1589,8 +1603,10 @@ int netif_receive_skb(struct sk_buff *skb)
 
 	list_for_each_entry_rcu(ptype, &ptype_all, list) {
 		if (!ptype->dev || ptype->dev == skb->dev) {
-			if (pt_prev) 
+			if (pt_prev) {
+	            skb_trace(skb, 11);
 				ret = deliver_skb(skb, pt_prev);
+			}
 			pt_prev = ptype;
 		}
 	}
@@ -1614,6 +1630,14 @@ int netif_receive_skb(struct sk_buff *skb)
 ncls:
 #endif
 
+	if (avm_recvhook && (*avm_recvhook)(skb)) {
+		/*
+		 * paket consumed by hook
+		 */
+		ret = NET_RX_SUCCESS;
+		goto out;
+	}
+
 	handle_diverter(skb);
 
 	if (handle_bridge(&skb, &pt_prev, &ret))
@@ -1623,13 +1647,16 @@ ncls:
 	list_for_each_entry_rcu(ptype, &ptype_base[ntohs(type)&15], list) {
 		if (ptype->type == type &&
 		    (!ptype->dev || ptype->dev == skb->dev)) {
-			if (pt_prev) 
+			if (pt_prev) {
+	            skb_trace(skb, 13);
 				ret = deliver_skb(skb, pt_prev);
+			}
 			pt_prev = ptype;
 		}
 	}
 
 	if (pt_prev) {
+		skb_trace(skb, 14);
 		ret = pt_prev->func(skb, skb->dev, pt_prev);
 	} else {
 		kfree_skb(skb);
@@ -3275,3 +3302,5 @@ EXPORT_SYMBOL(dev_load);
 #endif
 
 EXPORT_PER_CPU_SYMBOL(softnet_data);
+
+EXPORT_SYMBOL(set_avm_recvhook);

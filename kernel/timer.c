@@ -178,6 +178,9 @@ void fastcall init_timer(struct timer_list *timer)
 	timer->entry.next = NULL;
 	timer->base = &per_cpu(tvec_bases, raw_smp_processor_id()).t_base;
 	timer->magic = TIMER_MAGIC;
+#ifdef CONFIG_HIGH_RES_TIMERS
+    timer->arch_cycle_expires = 0;
+#endif /*--- #ifdef CONFIG_HIGH_RES_TIMERS ---*/
 }
 EXPORT_SYMBOL(init_timer);
 

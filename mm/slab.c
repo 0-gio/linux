@@ -1206,6 +1206,14 @@ kmem_cache_create (const char *name, size_t size, size_t align,
 {
 	size_t left_over, slab_size, ralign;
 	kmem_cache_t *cachep = NULL;
+#if 1 /* AVM */ 
+	unsigned current_slab_break_gfp_order = slab_break_gfp_order;
+
+	if (5440 == size && current_slab_break_gfp_order < 2) {
+		current_slab_break_gfp_order = 2;
+	}
+#endif
+	
 
 	/*
 	 * Sanity checks... these are all serious usage bugs.
@@ -1376,11 +1384,17 @@ cal_wastage:
 			 * Large num of objs is good, but v. large slabs are
 			 * currently bad for the gfp()s.
 			 */
-			if (cachep->gfporder >= slab_break_gfp_order)
+#if 1 /* AVM */
+			if (cachep->gfporder >= current_slab_break_gfp_order) {
+#else	
+			if (cachep->gfporder >= slab_break_gfp_order) {
+#endif
 				break;
-
-			if ((left_over*8) <= (PAGE_SIZE<<cachep->gfporder))
+			}
+		
+			if ((left_over*8) <= (PAGE_SIZE<<cachep->gfporder)) {
 				break;	/* Acceptable internal fragmentation. */
+			}
 next:
 			cachep->gfporder++;
 		} while (1);
