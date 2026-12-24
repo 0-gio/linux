@@ -32,6 +32,9 @@
 #include <linux/semaphore.h>
 #include <linux/spinlock.h>
 #include <linux/ftrace.h>
+#if defined(CONFIG_AVM_FASTIRQ)
+#include  <mach/avm_fiq_os.h>
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 static noinline void __down(struct semaphore *sem);
 static noinline int __down_interruptible(struct semaphore *sem);
@@ -141,6 +144,26 @@ int down_trylock(struct semaphore *sem)
 	return (count < 0);
 }
 EXPORT_SYMBOL(down_trylock);
+
+#if defined(CONFIG_AVM_FASTIRQ)
+/* 
+ * auch aus FASTIRQ-Kontext verwendbar 
+ */
+int firq_down_trylock(struct semaphore *sem)
+{
+	unsigned long flags;
+	int count;
+
+	firq_raw_spin_lock_irqsave(&sem->lock, flags);
+	count = sem->count - 1;
+	if (likely(count >= 0))
+		sem->count = count;
+	firq_raw_spin_unlock_irqrestore(&sem->lock, flags);
+
+	return (count < 0);
+}
+EXPORT_SYMBOL(firq_down_trylock);
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 /**
  * down_timeout - acquire the semaphore within a specified time
