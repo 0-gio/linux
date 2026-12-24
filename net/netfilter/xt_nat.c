@@ -14,6 +14,11 @@
 #include <linux/netfilter/x_tables.h>
 #include <net/netfilter/nf_nat_core.h>
 
+/* lq added for NAT-loopback from mtk_ApSoC_4120 svn 21038  2018-09-21 */
+#include <linux/ip.h>
+#include <linux/inetdevice.h> 
+/* end by lq */
+
 static int xt_nat_checkentry_v0(const struct xt_tgchk_param *par)
 {
 	const struct nf_nat_ipv4_multi_range_compat *mr = par->targinfo;
@@ -53,6 +58,22 @@ xt_snat_target_v0(struct sk_buff *skb, const struct xt_action_param *par)
 		      ctinfo == IP_CT_RELATED_REPLY));
 
 	xt_nat_convert_range(&range, &mr->range[0]);
+	if (par->out->name[0] == 'b' && par->out->name[1] == 'r')
+    	{
+		struct in_device *in_dev = __in_dev_get_rcu(par->out);
+		__be32 out_mask = in_dev->ifa_list->ifa_mask;
+		  /* we only care about the NAT-LoopBack: 
+		   * 1) out interface is br+
+		  *  2) src addr and dst addr are in the same subnet
+		   * 3) DNATed 
+		   */
+		  struct iphdr *iph = ip_hdr(skb);
+		  if ((iph->saddr & out_mask ) != (iph->daddr & out_mask) ||
+				 (!test_bit(IPS_DST_NAT_BIT, &ct->status) || !test_bit(IPS_DST_NAT_DONE_BIT, &ct->status)))
+		  {
+				 return XT_CONTINUE;
+		  }
+    	}
 	return nf_nat_setup_info(ct, &range, NF_NAT_MANIP_SRC);
 }
 

@@ -208,8 +208,11 @@ int nf_nat_icmp_reply_translation(struct sk_buff *skb,
 
 	inside = (void *)skb->data + hdrlen;
 	if (inside->icmp.type == ICMP_REDIRECT) {
+	/* Fix bug 196826. Send redirection for the first ping request. */
+#if 0
 		if ((ct->status & IPS_NAT_DONE_MASK) != IPS_NAT_DONE_MASK)
 			return 0;
+#endif
 		if (ct->status & IPS_NAT_MASK)
 			return 0;
 	}

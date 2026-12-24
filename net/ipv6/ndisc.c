@@ -1133,6 +1133,13 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 				(ra_msg->icmph.icmp6_addrconf_other ?
 					IF_RA_OTHERCONF : 0);
 
+	//added by csj for wan6_dynamic_autoOrSlaac 161018	  
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+	in6_dev->cnf.ndisc_mbit = ra_msg->icmph.icmp6_addrconf_managed ? 1 : 0;
+	in6_dev->cnf.ndisc_obit = ra_msg->icmph.icmp6_addrconf_other ? 1 : 0;
+#endif
+
+
 	if (!in6_dev->cnf.accept_ra_defrtr)
 		goto skip_defrtr;
 
@@ -1176,6 +1183,12 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 				  __func__);
 			return;
 		}
+#ifdef IPV6_EXPORT_DEFAULT_GATEWAY
+		else{
+			printk("%s get default gateway\n",skb->dev->name);
+			sprintf(in6_dev->cnf.default_gateway, "%pI6", &rt->rt6i_gateway);
+		}
+#endif
 
 		neigh = dst_neigh_lookup(&rt->dst, &ipv6_hdr(skb)->saddr);
 		if (neigh == NULL) {

@@ -46,6 +46,9 @@
 #include <linux/io.h>
 #include <linux/mtd/partitions.h>
 
+#if (defined (CONFIG_MTD_ANY_RALINK) && defined (CONFIG_RALINK_MT7621))
+#define CONFIG_MTK_MTD_NAND	1
+#endif
 /* Define default oob placement schemes for large and small page devices */
 static struct nand_ecclayout nand_oob_8 = {
 	.eccbytes = 3,
@@ -90,7 +93,16 @@ static struct nand_ecclayout nand_oob_128 = {
 		 .length = 78} }
 };
 
+#if defined (CONFIG_MTK_MTD_NAND)
+extern void nand_enable_clock(void);
+extern void nand_disable_clock(void);
+#endif
+
+#if defined (CONFIG_MTK_MTD_NAND)
+int nand_get_device(struct mtd_info *mtd, int new_state);
+#else
 static int nand_get_device(struct mtd_info *mtd, int new_state);
+#endif
 
 static int nand_do_write_oob(struct mtd_info *mtd, loff_t to,
 			     struct mtd_oob_ops *ops);
@@ -128,7 +140,11 @@ static int check_offs_len(struct mtd_info *mtd,
  *
  * Release chip lock and wake up anyone waiting on the device.
  */
+#if defined (CONFIG_MTK_MTD_NAND)
+void nand_release_device(struct mtd_info *mtd)
+#else
 static void nand_release_device(struct mtd_info *mtd)
+#endif
 {
 	struct nand_chip *chip = mtd->priv;
 
@@ -138,6 +154,9 @@ static void nand_release_device(struct mtd_info *mtd)
 	chip->state = FL_READY;
 	wake_up(&chip->controller->wq);
 	spin_unlock(&chip->controller->lock);
+#if defined (CONFIG_MTK_MTD_NAND)
+    nand_disable_clock();
+#endif
 }
 
 /**
@@ -453,10 +472,15 @@ static int nand_block_checkbad(struct mtd_info *mtd, loff_t ofs, int getchip,
 			       int allowbbt)
 {
 	struct nand_chip *chip = mtd->priv;
-
+	/* NOTICE: */
+	/* We use skip_bad_block in chip driver. So we should not use bbt directly here.*/
+#if 0
 	if (!chip->bbt)
 		return chip->block_bad(mtd, ofs, getchip);
-
+#else
+	if (chip->block_bad)
+		return chip->block_bad(mtd, ofs, getchip);
+#endif
 	/* Return info from the table */
 	return nand_isbad_bbt(mtd, ofs, allowbbt);
 }
@@ -739,7 +763,11 @@ static void panic_nand_get_device(struct nand_chip *chip,
  *
  * Get the device and lock it for exclusive access
  */
+#if defined (CONFIG_MTK_MTD_NAND)
+int
+#else
 static int
+#endif
 nand_get_device(struct mtd_info *mtd, int new_state)
 {
 	struct nand_chip *chip = mtd->priv;
@@ -756,6 +784,9 @@ retry:
 	if (chip->controller->active == chip && chip->state == FL_READY) {
 		chip->state = new_state;
 		spin_unlock(lock);
+#if defined (CONFIG_MTK_MTD_NAND)
+            nand_enable_clock();
+#endif
 		return 0;
 	}
 	if (new_state == FL_PM_SUSPENDED) {
@@ -1455,6 +1486,9 @@ static int nand_do_read_ops(struct mtd_info *mtd, loff_t from,
 		if (realpage != chip->pagebuf || oob) {
 			bufpoi = aligned ? buf : chip->buffers->databuf;
 
+#if defined (CONFIG_MTK_MTD_NAND)
+            ret = chip->read_page(mtd, chip, bufpoi, page);
+#else
 			chip->cmdfunc(mtd, NAND_CMD_READ0, 0x00, page);
 
 			/*
@@ -1472,6 +1506,7 @@ static int nand_do_read_ops(struct mtd_info *mtd, loff_t from,
 			else
 				ret = chip->ecc.read_page(mtd, chip, bufpoi,
 							  oob_required, page);
+#endif
 			if (ret < 0) {
 				if (!aligned)
 					/* Invalidate page cache */
@@ -1734,6 +1769,14 @@ static int nand_do_read_oob(struct mtd_info *mtd, loff_t from,
 	uint8_t *buf = ops->oobbuf;
 	int ret = 0;
 
+#if defined (CONFIG_MTK_MTD_NAND) && defined(MTK_NAND_BMT)
+	// variable we need for checksum
+	u8 oob_checksum = 0;
+	u8 i, j;
+	bool empty = true;
+	struct nand_oobfree *free_entry;
+#endif
+    
 	pr_debug("%s: from = 0x%08Lx, len = %i\n",
 			__func__, (unsigned long long)from, readlen);
 
@@ -1774,6 +1817,24 @@ static int nand_do_read_oob(struct mtd_info *mtd, loff_t from,
 
 		if (ret < 0)
 			break;
+#if defined (CONFIG_MTK_MTD_NAND) && defined(MTK_NAND_BMT)
+        oob_checksum = 0;
+        for (i = 0; 
+                i < MTD_MAX_OOBFREE_ENTRIES && chip->ecc.layout->oobfree[i].length;
+                i++)
+        {
+            free_entry = (struct nand_oobfree*)(chip->ecc.layout->oobfree) + i;
+            for (j = 0; j < free_entry->length; j++)
+            {
+                oob_checksum ^= chip->oob_poi[free_entry->offset + j];
+                if (chip->oob_poi[free_entry->offset + j] != 0xFF)
+                    empty = false;
+            }
+        }
+
+        if (!empty && (oob_checksum != chip->oob_poi[free_entry->offset + free_entry->length]))
+            return -EIO;
+#endif
 
 		len = min(len, readlen);
 		buf = nand_transfer_oob(chip, buf, ops, len);
@@ -2594,6 +2655,8 @@ int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr,
 
 	while (len) {
 		/* Check if we have a bad block, we do not erase bad blocks! */
+/* It will be checked by mtk_nand.c.*/
+#if 0
 		if (nand_block_checkbad(mtd, ((loff_t) page) <<
 					chip->page_shift, 0, allowbbt)) {
 			pr_warn("%s: attempt to erase a bad block at page 0x%08x\n",
@@ -2601,7 +2664,7 @@ int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr,
 			instr->state = MTD_ERASE_FAILED;
 			goto erase_exit;
 		}
-
+#endif
 		/*
 		 * Invalidate the page cache, if we erase the block which
 		 * contains the current cached page.
@@ -2610,10 +2673,13 @@ int nand_erase_nand(struct mtd_info *mtd, struct erase_info *instr,
 		    (page + pages_per_block))
 			chip->pagebuf = -1;
 
+#if defined (CONFIG_MTK_MTD_NAND)
+		status = chip->erase(mtd, page & chip->pagemask);
+#else
 		chip->erase_cmd(mtd, page & chip->pagemask);
 
 		status = chip->waitfunc(mtd, chip);
-
+#endif
 		/*
 		 * See if operation failed and additional status checks are
 		 * available
@@ -3087,6 +3153,20 @@ static void nand_decode_ext_id(struct mtd_info *mtd, struct nand_chip *chip,
 			mtd->erasesize = (64 * 1024) << tmp;
 		*busw = 0;
 	} else {
+#if defined (CONFIG_MTK_MTD_NAND)
+		/* Calc pagesize */
+		//mtd->writesize = 1024 << (extid & 0x03);
+		extid >>= 2;
+		/* Calc oobsize */
+		//mtd->oobsize = (8 << (extid & 0x01)) *
+		//	(mtd->writesize >> 9);
+		extid >>= 2;
+		/* Calc blocksize. Blocksize is multiples of 64KiB */
+		//mtd->erasesize = (64 * 1024) << (extid & 0x03);
+		extid >>= 2;
+		/* Get buswidth information */
+		*busw = (extid & 0x01) ? NAND_BUSWIDTH_16 : 0;
+#else		
 		/* Calc pagesize */
 		mtd->writesize = 1024 << (extid & 0x03);
 		extid >>= 2;
@@ -3099,6 +3179,7 @@ static void nand_decode_ext_id(struct mtd_info *mtd, struct nand_chip *chip,
 		extid >>= 2;
 		/* Get buswidth information */
 		*busw = (extid & 0x01) ? NAND_BUSWIDTH_16 : 0;
+#endif
 	}
 }
 
@@ -3778,6 +3859,11 @@ static void __exit nand_base_exit(void)
 {
 	led_trigger_unregister_simple(nand_led_trigger);
 }
+
+#if defined (CONFIG_MTD_ANY_RALINK)
+#undef CONFIG_MTK_MTD_NAND
+#endif
+
 
 module_init(nand_base_init);
 module_exit(nand_base_exit);

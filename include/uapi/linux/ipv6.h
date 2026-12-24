@@ -5,6 +5,20 @@
 #include <linux/in6.h>
 #include <asm/byteorder.h>
 
+
+//added by csj for wan6_dynamic_autoOrSlaac 161018
+#ifndef IPV6_EXPORT_NDISC_MOBIT
+#define IPV6_EXPORT_NDISC_MOBIT
+#endif
+
+#ifndef IPV6_EXPORT_DEFAULT_GATEWAY
+#define IPV6_EXPORT_DEFAULT_GATEWAY
+#endif
+
+#ifndef IPV6_EXPORT_ADDRCONF_SEND_RS
+#define IPV6_EXPORT_ADDRCONF_SEND_RS
+#endif
+
 /* The latest drafts declared increase in minimal mtu up to 1280. */
 
 #define IPV6_MIN_MTU	1280
@@ -160,6 +174,11 @@ enum {
 	DEVCONF_ACCEPT_DAD,
 	DEVCONF_FORCE_TLLAO,
 	DEVCONF_NDISC_NOTIFY,
+	//added by csj for wan6_dynamic_autoOrSlaac 161018	
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+	DEVCONF_NDISC_MBIT,
+	DEVCONF_NDISC_OBIT,
+#endif
 	DEVCONF_MAX
 };
 

@@ -177,6 +177,8 @@ static u_int32_t tcpmss_reverse_mtu(const struct sk_buff *skb,
 		struct flowi4 *fl4 = &fl.u.ip4;
 		memset(fl4, 0, sizeof(*fl4));
 		fl4->daddr = ip_hdr(skb)->saddr;
+        /* Try to skip route cache which may cause kernel panic [bug 207098] */
+        fl4->flowi4_flags = FLOWI_FLAG_KNOWN_NH;
 	} else {
 		struct flowi6 *fl6 = &fl.u.ip6;
 

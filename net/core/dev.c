@@ -129,7 +129,9 @@
 #include <linux/inetdevice.h>
 #include <linux/cpu_rmap.h>
 #include <linux/static_key.h>
-
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+#include <linux/imq.h>
+#endif
 #include "net-sysfs.h"
 
 /* Instead of increasing this, you should create a hash table. */
@@ -143,6 +145,9 @@ static DEFINE_SPINLOCK(offload_lock);
 struct list_head ptype_base[PTYPE_HASH_SIZE] __read_mostly;
 struct list_head ptype_all __read_mostly;	/* Taps */
 static struct list_head offload_base __read_mostly;
+
+int (*athrs_fast_nat_recv)(struct sk_buff *skb) __rcu __read_mostly;
+EXPORT_SYMBOL_GPL(athrs_fast_nat_recv);
 
 /*
  * The @dev_base_head list is protected by @dev_base_lock and the rtnl
@@ -2607,8 +2612,14 @@ int dev_hard_start_xmit(struct sk_buff *skb, struct net_device *dev,
 			}
 		}
 
-		if (!list_empty(&ptype_all))
-			dev_queue_xmit_nit(skb, dev);
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+		if (!list_empty(&ptype_all) &&
+					!(skb->imq_flags & IMQ_F_ENQUEUE))
+#else
+ 		if (!list_empty(&ptype_all))
+#endif
+ 			dev_queue_xmit_nit(skb, dev);
+ 
 
 		skb_len = skb->len;
 		rc = ops->ndo_start_xmit(skb, dev);
@@ -3469,6 +3480,7 @@ static int __netif_receive_skb_core(struct sk_buff *skb, bool pfmemalloc)
 	struct net_device *null_or_dev;
 	bool deliver_exact = false;
 	int ret = NET_RX_DROP;
+	int (*fast_recv)(struct sk_buff *skb);
 	__be16 type;
 
 	net_timestamp_check(!netdev_tstamp_prequeue, skb);
@@ -3498,6 +3510,12 @@ another_round:
 		skb = vlan_untag(skb);
 		if (unlikely(!skb))
 			goto out;
+	}
+
+	fast_recv = rcu_dereference(athrs_fast_nat_recv);
+	if (fast_recv && fast_recv(skb)) {
+		ret = NET_RX_SUCCESS;
+		goto out;
 	}
 
 #ifdef CONFIG_NET_CLS_ACT
