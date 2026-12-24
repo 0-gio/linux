@@ -212,6 +212,11 @@ void br_stp_recalculate_bridge_id(struct net_bridge *br)
 	const unsigned char *br_mac_zero =
 			(const unsigned char *)br_mac_zero_aligned;
 	const unsigned char *addr = br_mac_zero;
+
+	const unsigned char *ath0_addr = br_mac_zero;
+	const unsigned char *eth0_addr = br_mac_zero;
+	const unsigned char *eth1_addr = br_mac_zero;
+
 	struct net_bridge_port *p;
 
 	/* user has chosen a value so keep it */
@@ -219,11 +224,26 @@ void br_stp_recalculate_bridge_id(struct net_bridge *br)
 		return;
 
 	list_for_each_entry(p, &br->port_list, list) {
+		/* br0 use the max addr, so please make sure the max addr is the right lan addr */
+		if (!strcmp(p->dev->name, "ath0"))		/* record ath0's mac */
+			ath0_addr = p->dev->dev_addr;
+		else if (!strcmp(p->dev->name, "eth0"))	/* record eth0's mac */
+			eth0_addr = p->dev->dev_addr;
+		else if (!strcmp(p->dev->name, "eth0.1"))	/* record eth1's mac */
+			eth1_addr = p->dev->dev_addr;
+
 		if (addr == br_mac_zero ||
-		    memcmp(p->dev->dev_addr, addr, ETH_ALEN) < 0)
+		    memcmp(p->dev->dev_addr, addr, ETH_ALEN) /*<*/> 0)	/* record the max -- lsz 090304 */
 			addr = p->dev->dev_addr;
 
 	}
+	if (ath0_addr != br_mac_zero)		/* if ath0 exists, use ath0's mac */
+		addr = ath0_addr;
+	else if (eth0_addr != br_mac_zero)	/* no ath0, use eth0's mac */
+		addr = eth0_addr;
+	else if (eth1_addr != br_mac_zero)	/* no eth0, use eth1's mac */
+		addr = eth1_addr;
+	
 
 	if (compare_ether_addr(br->bridge_id.addr, addr))
 		br_stp_change_bridge_id(br, addr);

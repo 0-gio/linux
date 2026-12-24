@@ -10,6 +10,9 @@
 #define NDISC_NEIGHBOUR_SOLICITATION	135
 #define NDISC_NEIGHBOUR_ADVERTISEMENT	136
 #define NDISC_REDIRECT			137
+/* added by ZQQ, 07Nov12 this should be dangerous because different product use different WAN device*/
+#define WAN_INTERFACE_DEVICE 			"eth0.2"
+/* end by ZQQ, 22Dec13 */
 
 /*
  * Router type: cross-layer information from link-layer to

@@ -36,6 +36,50 @@
 
 #include <asm/uaccess.h>
 
+/* added by hejian 120913 */
+
+typedef void(*kd_callback_t)(void *);
+static kd_callback_t kd_registered_cb = NULL;
+void *kd_cb_arg = NULL;
+
+void register_kernel_debug_callback (void *callback, void *arg)
+{    
+	kd_registered_cb = (kd_callback_t) callback;    
+	kd_cb_arg = arg;
+}
+EXPORT_SYMBOL(register_kernel_debug_callback);
+
+void unregister_kernel_debug_callback (void)
+{    
+	kd_registered_cb = NULL;    
+	kd_cb_arg = NULL;
+}
+EXPORT_SYMBOL(unregister_kernel_debug_callback);
+
+void kernel_debug_callback(char *str, ...)
+{    
+	if (NULL == str)        
+	{
+		return;    
+	}
+
+	if (NULL == kd_registered_cb)        
+	{
+		return;        
+	}
+
+	char tmpbuf[512];   
+	va_list vaList;       
+	va_start (vaList, str);   
+	vsprintf (tmpbuf, str, vaList);    
+	va_end (vaList);       
+
+	return kd_registered_cb((char *)tmpbuf);
+}
+EXPORT_SYMBOL(kernel_debug_callback);
+/* end adding by hejian, 120913 */
+
+
 /*
  * Architectures can override it:
  */
@@ -572,7 +616,25 @@ static int have_callable_console(void)
  *
  * See the vsnprintf() documentation for format string extensions over C99.
  */
+#if 0
+#define EARLY_SERIAL_DEBUG  1
 
+extern void serial_print(char *fmt, ...);
+extern void writeserial(char *str,int count);
+static char sprint_buf[1024];
+asmlinkage int printk(const char *fmt, ...)
+{
+        va_list args;
+        int n;
+
+        va_start(args, fmt);
+        n = vsprintf(sprint_buf, fmt, args);
+        va_end(args);
+        writeserial(sprint_buf,n);
+        return n;
+}
+#endif
+#if 1
 asmlinkage int printk(const char *fmt, ...)
 {
 	va_list args;
@@ -584,7 +646,7 @@ asmlinkage int printk(const char *fmt, ...)
 
 	return r;
 }
-
+#endif
 /* cpu currently holding logbuf_lock */
 static volatile unsigned int printk_cpu = UINT_MAX;
 

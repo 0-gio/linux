@@ -167,6 +167,15 @@ struct ipv6_devconf {
 #endif
 	__s32		disable_ipv6;
 	__s32		accept_dad;
+/* add by ZQQ, support SLAAC, 17Sep13 */
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	
+	__u8		slaac_addr[128];
+#endif
+/* end add by ZQQ, 17Sep13 */
+
+/* add by ZQQ, send the DAD result to httpd.*/
+	__s32		dad_result;
+/* end*/
 	void		*sysctl;
 };
 

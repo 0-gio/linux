@@ -905,6 +905,7 @@ static void ndisc_recv_na(struct sk_buff *skb)
 	struct net_device *dev = skb->dev;
 	struct inet6_ifaddr *ifp;
 	struct neighbour *neigh;
+	struct inet6_dev *in6_dev = in6_dev_get(dev);
 
 	if (skb->len < sizeof(struct nd_msg)) {
 		ND_PRINTK2(KERN_WARNING
@@ -940,9 +941,28 @@ static void ndisc_recv_na(struct sk_buff *skb)
 	}
 	ifp = ipv6_get_ifaddr(dev_net(dev), &msg->target, dev, 1);
 	if (ifp) {
-		if (ifp->flags & IFA_F_TENTATIVE) {
+		if (ifp->flags & IFA_F_TENTATIVE) 
+		{
 			addrconf_dad_failure(ifp);
+			/*added by ZQQ, 2015.3.4*/
+			printk ("%s %d: IPv6 addr dad fail.\r\n", __FUNCTION__, __LINE__);
+			if (NULL != in6_dev)
+			{
+				in6_dev->cnf.dad_result = 1;
+				printk ("%s %d: IPv6 addr dad, set in6_dev->cnf.dad_result = %d.\r\n", __FUNCTION__, __LINE__, in6_dev->cnf.dad_result);
+			}
+			/*end added by ZQQ.*/
+			
 			return;
+		}
+		else
+		{
+			if (NULL != in6_dev)
+			{
+				printk ("%s %d: IPv6 addr dad OK.\r\n", __FUNCTION__, __LINE__);
+				in6_dev->cnf.dad_result = 0;
+				printk ("%s %d: IPv6 addr dad, set in6_dev->cnf.dad_result = %d.\r\n", __FUNCTION__, __LINE__, in6_dev->cnf.dad_result);
+			}
 		}
 		/* What should we make now? The advertisement
 		   is invalid, but ndisc specs say nothing
@@ -960,6 +980,7 @@ static void ndisc_recv_na(struct sk_buff *skb)
 		in6_ifa_put(ifp);
 		return;
 	}
+	in6_dev->cnf.dad_result = 0;
 	neigh = neigh_lookup(&nd_tbl, &msg->target, dev);
 
 	if (neigh) {
@@ -994,8 +1015,19 @@ static void ndisc_recv_na(struct sk_buff *skb)
 			 */
 			struct rt6_info *rt;
 			rt = rt6_get_dflt_router(saddr, dev);
+			/* delete the default when get na, but if it is wan device, it can not do that. by ZQQ, 22Dec13 */
+			#if 0
 			if (rt)
 				ip6_del_rt(rt);
+			#endif
+			if (rt)
+			{
+				if (0 != strcmp(dev->name, WAN_INTERFACE_DEVICE))
+				{
+					ip6_del_rt(rt);
+				}
+			}
+			/* end changed by ZQQ, 22Dec13 */
 		}
 
 out:
@@ -1106,6 +1138,24 @@ errout:
 	rtnl_set_sk_err(net, RTNLGRP_ND_USEROPT, err);
 }
 
+/* added by ZQQ, 06Nov13 */
+static inline int accept_ra(struct inet6_dev *in6_dev)
+{
+	/*
+	 * If forwarding is enabled, RA are not accepted unless the special
+	 * hybrid mode (accept_ra=2) is enabled.
+	 */
+	
+	printk("in6_dev->cnf.forwarding = %d, in6_dev->cnf.accept_ra = %d\r\n", in6_dev->cnf.forwarding, in6_dev->cnf.accept_ra);
+	if (in6_dev->cnf.forwarding && in6_dev->cnf.accept_ra < 2)
+	{
+		return 0;
+	}
+
+	return in6_dev->cnf.accept_ra;
+}
+/* end by ZQQ, 06Nov13 */
+
 static void ndisc_router_discovery(struct sk_buff *skb)
 {
 	struct ra_msg *ra_msg = (struct ra_msg *)skb_transport_header(skb);
@@ -1151,11 +1201,35 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 			   skb->dev->name);
 		return;
 	}
+/*from ap136 kernel*/
+	/*ignore RA from myself*/
+	if(ipv6_chk_addr(dev_net(skb->dev), &ipv6_hdr(skb)->saddr, NULL, 0)){
+		in6_dev_put(in6_dev);
+		return;
+	}
+/*end from ap136 kernel*/
+        /* changed by ZQQ, 06Nov13 */
+#if 0
 	if (in6_dev->cnf.forwarding || !in6_dev->cnf.accept_ra) {
 		in6_dev_put(in6_dev);
 		return;
 	}
+	#endif
+	if (!accept_ra(in6_dev))
+	{
+		in6_dev_put(in6_dev);
+		printk("%s %d return\r\n", __FUNCTION__,__LINE__);
+		return;
+	}
+/* end changed by ZQQ, 30Mar14 */
 
+	//printk("%s %d in6_dev->dev->name = %s\r\n", __FUNCTION__, __LINE__, in6_dev->dev->name);
+	if ((in6_dev->cnf.forwarding || !in6_dev->cnf.accept_ra) && (0 != strcmp(in6_dev->dev->name, WAN_INTERFACE_DEVICE)))
+	{
+		//printk("%s %d goto skip_linkparms\r\n", __FUNCTION__, __LINE__);
+		goto skip_linkparms;
+	}
+	
 	if (!ndisc_parse_options(opt, optlen, &ndopts)) {
 		in6_dev_put(in6_dev);
 		ND_PRINTK2(KERN_WARNING

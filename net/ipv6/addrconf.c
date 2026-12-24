@@ -221,6 +221,15 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
+	
+/* added by ZQQ, 17Sep13 */
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	
+	.slaac_addr		= "",
+#endif
+/* end add by ZQQ, 17Sep13 */
+/* added by ZQQ, 2015.3.5*/
+	.dad_result		= 0,
+/*end added by ZQQ*/
 };
 
 /* IPv6 Wildcard Address and Loopback Address defined by RFC2553 */
@@ -644,9 +653,9 @@ ipv6_add_addr(struct inet6_dev *idev, const struct in6_addr *addr, int pfxlen,
 	ifa->prefix_len = pfxlen;
 	ifa->flags = flags | IFA_F_TENTATIVE;
 	ifa->cstamp = ifa->tstamp = jiffies;
-
+	idev->cnf.dad_result = 0;
 	ifa->rt = rt;
-
+	printk("%s %d: add address %pI6, prefix %d\r\n", __FUNCTION__, __LINE__, addr, pfxlen);
 	/*
 	 * part one of RFC 4429, section 3.3
 	 * We should not configure an address as
@@ -1889,6 +1898,12 @@ ok:
 				in6_dev_put(in6_dev);
 				return;
 			}
+/* added by ZQQ, 17Sep13 */
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC
+			printk("%s %d %pI6, %d\r\n", __FUNCTION__, __LINE__, &addr, pinfo->prefix_len);
+			sprintf(in6_dev->cnf.slaac_addr, "%pI6 %d %pI6", &addr, pinfo->prefix_len, &(pinfo->prefix));
+#endif
+/* added by ZQQ, 17Sep13 */
 
 			update_lft = create = 1;
 			ifp->cstamp = jiffies;
@@ -2864,10 +2879,19 @@ static void addrconf_dad_completed(struct inet6_ifaddr *ifp)
 	   start sending router solicitations.
 	 */
 
+	/* changed by ZQQ, 30Dec12 */
+#if 0
 	if (ifp->idev->cnf.forwarding == 0 &&
 	    ifp->idev->cnf.rtr_solicits > 0 &&
 	    (dev->flags&IFF_LOOPBACK) == 0 &&
 	    (ipv6_addr_type(&ifp->addr) & IPV6_ADDR_LINKLOCAL)) {
+#endif
+
+	if ((ifp->idev->cnf.forwarding == 0 &&
+		ifp->idev->cnf.rtr_solicits > 0 &&
+		(dev->flags&IFF_LOOPBACK) == 0 &&
+	    (ipv6_addr_type(&ifp->addr) & IPV6_ADDR_LINKLOCAL)) 
+	    || (ifp->idev->cnf.forwarding == 1 && 0 == strcmp(ifp->idev->dev->name, WAN_INTERFACE_DEVICE))) {
 		/*
 		 *	If a host as already performed a random delay
 		 *	[...] as part of DAD [...] there is no need
@@ -4331,6 +4355,26 @@ static struct addrconf_sysctl_table
 			.mode		=	0644,
 			.proc_handler	=	proc_dointvec,
 		},
+/* added by ZQQ, 17Sep13 */
+#ifdef CONFIG_IPV6_ROUTER_WAN_SLAAC	
+		{
+			//.ctl_name	=	CTL_UNNUMBERED,
+			.procname	=	"slaac_addr",			
+			.data		=	&ipv6_devconf.slaac_addr,
+			.maxlen		=	128,			
+			.mode		=	0644,			
+			.proc_handler	=	proc_dostring,
+		},
+#endif
+		{
+			//.ctl_name	=	CTL_UNNUMBERED,
+			.procname	=	"dad_result",			
+			.data		=	&ipv6_devconf.dad_result,
+			.maxlen		=	sizeof(int),			
+			.mode		=	0444,			
+			.proc_handler	=	proc_dointvec,
+		},
+		
 		{
 			.ctl_name	=	0,	/* sentinel */
 		}
