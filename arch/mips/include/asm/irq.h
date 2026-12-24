@@ -53,7 +53,11 @@ static inline int irq_canonicalize(int irq)
 #define irq_canonicalize(irq) (irq)	/* Sane hardware, sane code ... */
 #endif
 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
+asmlinkage void plat_irq_dispatch(struct pt_regs *regs);
+#else
 asmlinkage void plat_irq_dispatch(void);
+#endif
 
 extern void do_IRQ(unsigned int irq);
 
@@ -77,8 +81,5 @@ extern int cp0_perfcount_irq;
 extern int cp0_fdc_irq;
 
 extern int get_c0_fdc_int(void);
-
-void arch_trigger_all_cpu_backtrace(bool);
-#define arch_trigger_all_cpu_backtrace arch_trigger_all_cpu_backtrace
 
 #endif /* _ASM_IRQ_H */
