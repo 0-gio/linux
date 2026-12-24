@@ -131,6 +131,10 @@ void __init dma_contiguous_reserve(phys_addr_t limit)
 #endif
 	}
 
+#ifdef CONFIG_MHI_QTI
+	selected_size += (55u * 1024u * 1024);
+#endif
+
 	if (selected_size && !dma_contiguous_default_area) {
 		pr_debug("%s: reserving %ld MiB for global area\n", __func__,
 			 (unsigned long)selected_size / SZ_1M);

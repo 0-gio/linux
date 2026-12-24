@@ -486,12 +486,35 @@ header-y += kcov.h
 header-y += kfd_ioctl.h
 header-y += lightnvm.h
 header-y += module.h
+header-y += msm_rmnet.h
 header-y += nilfs2_api.h
 header-y += nilfs2_ondisk.h
 header-y += nsfs.h
 header-y += pr.h
 header-y += qrtr.h
+header-y += rmnet_data.h
 header-y += stm.h
 header-y += wil6210_uapi.h
 header-y += cifs/
 header-y += genwqe/
+
+avm_labile_headers += avm_event.h
+avm_labile_headers += avm_led_event.h
+avm_labile_headers += avm_net_trace_ioctl.h
+avm_labile_headers += avm_power.h
+avm_labile_headers += capi_oslib.h
+avm_labile_headers += codec_dsp.h
+avm_labile_headers += import_rtp.h
+avm_labile_headers += new_capi.h
+avm_labile_headers += rprot_nettty.h
+avm_labile_headers += tffs.h
+
+
+# Check existence of avm_labile_headers ('wildcard' functions requires complete
+# path, 'header-y' forbids absolute path names).
+header-y += $(patsubst $(srctree)/include/uapi/linux/%,%,\
+  $(wildcard \
+   $(addprefix $(srctree)/include/uapi/linux/,\
+    $(avm_labile_headers))))
+
+-include $(srctree)/avm/make/generated/uapi-compat-headers.make
