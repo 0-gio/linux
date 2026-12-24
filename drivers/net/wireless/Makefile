@@ -57,3 +57,21 @@ obj-$(CONFIG_MWIFIEX)	+= mwifiex/
 
 obj-$(CONFIG_BRCMFMAC)	+= brcm80211/
 obj-$(CONFIG_BRCMSMAC)	+= brcm80211/
+
+ifneq ($(CONFIG_RLT_AP_SUPPORT),)
+obj-$(CONFIG_RLT_AP_SUPPORT)       += rlt_wifi_ap/
+endif
+ifneq ($(CONFIG_RLT_STA_SUPPORT),)
+obj-$(CONFIG_RLT_STA_SUPPORT)      += rlt_wifi_sta/
+endif
+ifneq ($(CONFIG_MT_AP_SUPPORT),)
+#obj-$(CONFIG_MT_AP_SUPPORT)       += mt_wifi_ap/
+obj-$(CONFIG_CHIP_MT7615E)       += mt_wifi_ap_7615E_4421/
+endif
+ifneq ($(CONFIG_MT_STA_SUPPORT),)
+obj-$(CONFIG_MT_STA_SUPPORT)      += mt_wifi_sta/
+endif
+ifneq ($(CONFIG_WIFI_PKT_FWD),)
+obj-y                         += wifi_forward/wifi_hook/
+endif
+obj-$(CONFIG_WIFI_PKT_FWD)       += wifi_forward/wifi_fwd/

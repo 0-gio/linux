@@ -451,6 +451,9 @@ asm-generic:
 
 version_h := include/generated/uapi/linux/version.h
 
+#ASUS EXT
+include/linux/version.h: include/generated/uapi/linux/version.h
+
 no-dot-config-targets := clean mrproper distclean \
 			 cscope gtags TAGS tags help %docs check% coccicheck \
 			 $(version_h) headers_% archheaders archscripts \

@@ -593,6 +593,16 @@ void clear_zonelist_oom(struct zonelist *zonelist, gfp_t gfp_mask)
 	spin_unlock(&zone_scan_lock);
 }
 
+/* NOTE(Nelson): Add OOM debug logs for ETH/WIFI debug */
+#ifdef	CONFIG_ETH_WIFI_OOM_DEBUG
+#ifdef	CONFIG_RAETH
+extern void raether_dump_pdma_info(void);
+#endif	/* CONFIG_RAETH */
+#ifdef	CONFIG_CHIP_MT7615E
+extern void wifi_dump_info(void);
+#endif	/* CONFIG_CHIP_MT7615E */
+#endif	/* CONFIG_ETH_WIFI_OOM_DEBUG */
+
 /**
  * out_of_memory - kill the "best" process when we run out of memory
  * @zonelist: zonelist pointer
@@ -616,6 +626,16 @@ void out_of_memory(struct zonelist *zonelist, gfp_t gfp_mask,
 	unsigned int uninitialized_var(points);
 	enum oom_constraint constraint = CONSTRAINT_NONE;
 	int killed = 0;
+
+	/* NOTE(Nelson): Add OOM debug logs for ETH/WIFI debug */
+#ifdef	CONFIG_ETH_WIFI_OOM_DEBUG
+#ifdef	CONFIG_RAETH
+	raether_dump_pdma_info();
+#endif	/* CONFIG_RAETH */
+#ifdef	CONFIG_CHIP_MT7615E
+	wifi_dump_info();
+#endif	/* CONFIG_CHIP_MT7615E */
+#endif	/* CONFIG_ETH_WIFI_OOM_DEBUG */
 
 	blocking_notifier_call_chain(&oom_notify_list, 0, &freed);
 	if (freed > 0)

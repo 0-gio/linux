@@ -65,6 +65,9 @@ static struct xhci_segment *xhci_segment_alloc(struct xhci_hcd *xhci,
 
 static void xhci_segment_free(struct xhci_hcd *xhci, struct xhci_segment *seg)
 {
+	if (!seg)
+		return;
+
 	if (seg->trbs) {
 		dma_pool_free(xhci->segment_pool, seg->trbs, seg->dma);
 		seg->trbs = NULL;
@@ -1446,9 +1449,19 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 			max_burst = (usb_endpoint_maxp(&ep->desc)
 				     & 0x1800) >> 11;
 		}
+#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
+		if ((max_packet % 4 == 2) && (max_packet % 16 != 14) 
+			&& (max_burst == 0) && usb_endpoint_dir_in(&ep->desc))
+			max_packet += 2;
+#endif
 		break;
 	case USB_SPEED_FULL:
 	case USB_SPEED_LOW:
+#if defined (CONFIG_USB_MT7621_XHCI_PLATFORM)
+		if ((max_packet % 4 == 2) && (max_packet % 16 != 14) 
+			&& (max_burst == 0) && usb_endpoint_dir_in(&ep->desc))
+			max_packet += 2;
+#endif
 		break;
 	default:
 		BUG();
@@ -2069,7 +2082,7 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 			addr, port_offset, port_count, major_revision);
 	/* Port count includes the current port offset */
 	if (port_offset == 0 || (port_offset + port_count - 1) > num_ports)
-		/* WTF? "Valid values are ‘1’ to MaxPorts" */
+		/* WTF? "Valid values are ????to MaxPorts" */
 		return;
 
 	/* Check the host's USB2 LPM capability */
@@ -2130,7 +2143,7 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 static int xhci_setup_port_arrays(struct xhci_hcd *xhci, gfp_t flags)
 {
 	__le32 __iomem *addr;
-	u32 offset;
+	u32 offset, s1;
 	unsigned int num_ports;
 	int i, j, port_index;
 
@@ -2243,9 +2256,18 @@ static int xhci_setup_port_arrays(struct xhci_hcd *xhci, gfp_t flags)
 				xhci->usb3_ports[port_index] =
 					&xhci->op_regs->port_status_base +
 					NUM_PORT_REGS*i;
-				xhci_dbg(xhci, "USB 3.0 port at index %u, "
-						"addr = %p\n", i,
-						xhci->usb3_ports[port_index]);
+				if (u3intf) {
+					xhci_dbg(xhci, "USB 3.0 port at index %u, "
+							"addr = %p\n", i,
+							xhci->usb3_ports[port_index]);
+				} else {
+					addr = xhci->usb3_ports[port_index];
+					s1 = xhci_readl(xhci, addr);
+
+					xhci_writel(xhci, (s1 | PORT_PE) & ~(PORT_RESET | PORT_POWER), addr);
+					xhci_warn(xhci, "## USB3 port %d/%d addr(%p) s1(%08x) --> (%08x)\n",
+						port_index, i, addr, s1, xhci_readl(xhci, addr));
+				}
 				port_index++;
 				if (port_index == xhci->num_usb3_ports)
 					break;

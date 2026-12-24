@@ -28,6 +28,10 @@ ifneq ($(wildcard $(srctree)/arch/$(SRCARCH)/include/uapi/asm/a.out.h \
 header-y += a.out.h
 endif
 
+ifndef CONFIG_SUPPORT_OPENWRT
+header-y += autoconf.h
+endif
+
 header-y += acct.h
 header-y += adb.h
 header-y += adfs_fs.h

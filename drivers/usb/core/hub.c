@@ -1249,7 +1249,11 @@ static void hub_quiesce(struct usb_hub *hub, enum hub_quiescing_type type)
 	if (type != HUB_SUSPEND) {
 		/* Disconnect all the children */
 		for (i = 0; i < hdev->maxchild; ++i) {
+#if defined (CONFIG_RALINK_MT7621)
+			if (hub->ports[i] && hub->ports[i]->child)
+#else
 			if (hub->ports[i]->child)
+#endif
 				usb_disconnect(&hub->ports[i]->child);
 		}
 	}

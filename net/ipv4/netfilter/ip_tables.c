@@ -39,6 +39,11 @@ MODULE_DESCRIPTION("IPv4 packet filter");
 /*#define DEBUG_ALLOW_ALL*/ /* Useful for remote debugging */
 /*#define DEBUG_IP_FIREWALL_USER*/
 
+#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
+unsigned char wan_name[IFNAMSIZ];
+EXPORT_SYMBOL_GPL(wan_name);
+#endif
+
 #ifdef DEBUG_IP_FIREWALL
 #define dprintf(format, args...) pr_info(format , ## args)
 #else
@@ -343,6 +348,11 @@ ipt_do_table(struct sk_buff *skb,
 		const struct xt_entry_match *ematch;
 
 		IP_NF_ASSERT(e);
+#if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
+#ifdef CONFIG_IP_NF_LFP /* the only user */
+		skb->nfcache |= e->nfcache;
+#endif
+#endif
 		if (!ip_packet_match(ip, indev, outdev,
 		    &e->ip, acpar.fragoff)) {
  no_match:
@@ -415,6 +425,21 @@ ipt_do_table(struct sk_buff *skb,
 		ip = ip_hdr(skb);
 		if (verdict == XT_CONTINUE)
 			e = ipt_next_entry(e);
+		else if (verdict == XT_RETURN) {		// added -- zzz
+			e = jumpstack[--*stackptr];
+			if (*stackptr <= origptr) {
+				e = get_entry(table_base,
+				    private->underflow[hook]);
+				pr_debug("Underflow (this is normal) "
+					 "to %p\n", e);
+			} else {
+				e = jumpstack[--*stackptr];
+				pr_debug("Pulled %p out from pos %u\n",
+					 e, *stackptr);
+				e = ipt_next_entry(e);
+			}
+			continue;
+		}
 		else
 			/* Verdict */
 			break;
@@ -1307,6 +1332,10 @@ do_add_counters(struct net *net, const void __user *user,
 	void *loc_cpu_entry;
 	struct ipt_entry *iter;
 	unsigned int addend;
+#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
+	struct xt_entry_target *f;
+#endif
+
 #ifdef CONFIG_COMPAT
 	struct compat_xt_counters_info compat_tmp;
 
@@ -1365,6 +1394,13 @@ do_add_counters(struct net *net, const void __user *user,
 	loc_cpu_entry = private->entries[curcpu];
 	addend = xt_write_recseq_begin();
 	xt_entry_foreach(iter, loc_cpu_entry, private->size) {
+#if defined (CONFIG_NAT_FCONE) || defined (CONFIG_NAT_RCONE)
+		f=ipt_get_target(iter);
+		if(strcmp(f->u.kernel.target->name,"MASQUERADE")==0 && strlen(iter->ip.outiface)!=0) {
+			memset(wan_name,0,sizeof(wan_name));
+			memcpy(wan_name,iter->ip.outiface, strlen(iter->ip.outiface));
+		}
+#endif
 		ADD_COUNTER(iter->counters, paddc[i].bcnt, paddc[i].pcnt);
 		++i;
 	}
@@ -2242,6 +2278,14 @@ static int __init ip_tables_init(void)
 		goto err5;
 
 	pr_info("(C) 2000-2006 Netfilter Core Team\n");
+#if defined (CONFIG_NAT_FCONE)
+        printk("Type=Fully Cone\n");
+#elif defined (CONFIG_NAT_RCONE)
+        printk("Type=Restricted Cone\n");
+#else
+        printk("Type=Linux\n");
+#endif
+
 	return 0;
 
 err5:
