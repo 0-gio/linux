@@ -1,0 +1,11 @@
+#
+# Makefile for the avmnet infrastructure core modules
+# Copyright (C) 2011 AVM GmbH <fritzbox_info@avm.de>
+#
+
+subdir-ccflags-y += -Wall -Wextra -Wno-missing-field-initializers
+subdir-ccflags-y += -I$(src)/include
+
+obj-y	+= common/ switch/ phy/ management/ 
+subdir-y += lib
+
