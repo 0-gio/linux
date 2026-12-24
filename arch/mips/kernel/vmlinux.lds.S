@@ -36,6 +36,7 @@ SECTIONS
 		SCHED_TEXT
 		LOCK_TEXT
 		KPROBES_TEXT
+		*(.text.hot)
 		*(.text.*)
 		*(.fixup)
 		*(.gnu.warning)
@@ -63,6 +64,7 @@ SECTIONS
 	RODATA
 
 	/* writeable */
+	__data_start = .;
 	.data : {	/* Data */
 		. = . + DATAOFFSET;		/* for CONFIG_MAPPED_KERNEL */
 		/*

@@ -207,6 +207,7 @@ static int part_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
 	struct mtd_part *part = PART(mtd);
 	int ret;
+    /*--- printk("[%s] line=%u \n", __FUNCTION__, __LINE__); ---*/
 	if (!(mtd->flags & MTD_WRITEABLE))
 		return -EROFS;
 	if (instr->addr >= mtd->size)
@@ -406,8 +407,8 @@ static struct mtd_part *add_one_partition(struct mtd_info *master,
 	if (slave->mtd.size == MTDPART_SIZ_FULL)
 		slave->mtd.size = master->size - slave->offset;
 
-	printk(KERN_NOTICE "0x%08x-0x%08x : \"%s\"\n", slave->offset,
-		slave->offset + slave->mtd.size, slave->mtd.name);
+	printk(KERN_NOTICE "0x%08x-0x%08x : \"%s\" (master-size:%d)\n", slave->offset,
+		slave->offset + slave->mtd.size, slave->mtd.name, master->size);
 
 	/* let's do some sanity checks */
 	if (slave->offset >= master->size) {
@@ -526,11 +527,13 @@ static struct mtd_part_parser *get_partition_parser(const char *name)
 
 	spin_lock(&part_parser_lock);
 
-	list_for_each_entry(p, &part_parsers, list)
+	list_for_each_entry(p, &part_parsers, list){
+        /*--- printk("[%s] %s == %s \n", __FUNCTION__, p->name, name); ---*/
 		if (!strcmp(p->name, name) && try_module_get(p->owner)) {
 			ret = p;
 			break;
 		}
+    }
 
 	spin_unlock(&part_parser_lock);
 
@@ -563,6 +566,7 @@ int parse_mtd_partitions(struct mtd_info *master, const char **types,
 	int ret = 0;
 
 	for ( ; ret <= 0 && *types; types++) {
+	    printk("[%s] types=%s\n", __FUNCTION__, *types);
 		parser = get_partition_parser(*types);
 		if (!parser && !request_module("%s", *types))
 				parser = get_partition_parser(*types);

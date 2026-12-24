@@ -113,6 +113,8 @@ static void uart_start(struct tty_struct *tty)
 static void uart_tasklet_action(unsigned long data)
 {
 	struct uart_state *state = (struct uart_state *)data;
+    /*--- printk(KERN_ERR "[%d:%s/%d] tty_wakeup %s\n", ---*/ 
+                /*--- smp_processor_id(), __FUNCTION__, __LINE__, state->info->port.tty->name); ---*/
 	tty_wakeup(state->info->port.tty);
 }
 
