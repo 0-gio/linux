@@ -239,6 +239,7 @@ compound_page_dtor * const compound_page_dtors[] = {
 };
 
 int min_free_kbytes = 1024;
+int low_free_kbytes_ratio;
 int user_min_free_kbytes = -1;
 
 static unsigned long __meminitdata nr_kernel_pages;
@@ -2111,7 +2112,11 @@ void free_hot_cold_page_list(struct list_head *list, bool cold)
  * Note: this is probably too low level an operation for use in drivers.
  * Please consult with lkml before using this in your driver.
  */
-void split_page(struct page *page, unsigned int order)
+void __split_page(struct page *page, unsigned int order
+#if defined(CONFIG_AVM_PAGE_TRACE)
+		, unsigned long pc
+#endif
+)
 {
 	int i;
 	gfp_t gfp_mask;
@@ -2125,17 +2130,27 @@ void split_page(struct page *page, unsigned int order)
 	 * otherwise free the whole shadow.
 	 */
 	if (kmemcheck_page_is_tracked(page))
-		split_page(virt_to_page(page[0].shadow), order);
+		__split_page(virt_to_page(page[0].shadow), order
+#if defined(CONFIG_AVM_PAGE_TRACE)
+			     , pc
+#endif
+			     );
 #endif
 
 	gfp_mask = get_page_owner_gfp(page);
 	set_page_owner(page, 0, gfp_mask);
+#if defined(CONFIG_AVM_PAGE_TRACE)
+	avm_set_page_current_pc(page, pc);
+#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 	for (i = 1; i < (1 << order); i++) {
 		set_page_refcounted(page + i);
 		set_page_owner(page + i, 0, gfp_mask);
+#if defined(CONFIG_AVM_PAGE_TRACE)
+		avm_set_page_current_pc(page + i, pc);
+#endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 	}
 }
-EXPORT_SYMBOL_GPL(split_page);
+EXPORT_SYMBOL_GPL(__split_page);
 
 int __isolate_free_page(struct page *page, unsigned int order)
 {
@@ -2695,6 +2710,7 @@ void warn_alloc_failed(gfp_t gfp_mask, unsigned int order, const char *fmt, ...)
 
 	pr_warn("%s: page allocation failure: order:%u, mode:0x%x\n",
 		current->comm, order, gfp_mask);
+	add_taint(TAINT_ALLOC_FAIL, LOCKDEP_STILL_OK);
 
 	dump_stack();
 	if (!should_suppress_show_mem())
@@ -3192,7 +3208,11 @@ got_pg:
  */
 struct page *
 __alloc_pages_nodemask(gfp_t gfp_mask, unsigned int order,
-			struct zonelist *zonelist, nodemask_t *nodemask)
+			struct zonelist *zonelist, nodemask_t *nodemask
+#if defined(CONFIG_AVM_PAGE_TRACE)
+			, unsigned long pc
+#endif
+            )
 {
 	struct zoneref *preferred_zoneref;
 	struct page *page = NULL;
@@ -3272,6 +3292,11 @@ out:
 	if (unlikely(!page && read_mems_allowed_retry(cpuset_mems_cookie)))
 		goto retry_cpuset;
 
+#if defined(CONFIG_AVM_PAGE_TRACE)
+	if (likely(page)) {
+		avm_set_page_current_pc(page,pc);
+	}
+#endif
 	return page;
 }
 EXPORT_SYMBOL(__alloc_pages_nodemask);
@@ -3472,13 +3497,21 @@ void free_kmem_pages(unsigned long addr, unsigned int order)
 }
 
 static void *make_alloc_exact(unsigned long addr, unsigned int order,
-		size_t size)
+		size_t size
+#if defined(CONFIG_AVM_PAGE_TRACE)
+		, unsigned long pc
+#endif
+		)
 {
 	if (addr) {
 		unsigned long alloc_end = addr + (PAGE_SIZE << order);
 		unsigned long used = addr + PAGE_ALIGN(size);
 
-		split_page(virt_to_page((void *)addr), order);
+		__split_page(virt_to_page((void *)addr), order
+#if defined(CONFIG_AVM_PAGE_TRACE)
+			   , pc
+#endif
+		);
 		while (used < alloc_end) {
 			free_page(used);
 			used += PAGE_SIZE;
@@ -3506,7 +3539,11 @@ void *alloc_pages_exact(size_t size, gfp_t gfp_mask)
 	unsigned long addr;
 
 	addr = __get_free_pages(gfp_mask, order);
-	return make_alloc_exact(addr, order, size);
+	return make_alloc_exact(addr, order, size
+#if defined(CONFIG_AVM_PAGE_TRACE)
+				, _RET_IP_
+#endif
+	       );
 }
 EXPORT_SYMBOL(alloc_pages_exact);
 
@@ -3526,7 +3563,11 @@ void * __meminit alloc_pages_exact_nid(int nid, size_t size, gfp_t gfp_mask)
 	struct page *p = alloc_pages_node(nid, gfp_mask, order);
 	if (!p)
 		return NULL;
-	return make_alloc_exact((unsigned long)page_address(p), order, size);
+	return make_alloc_exact((unsigned long)page_address(p), order, size
+#if defined(CONFIG_AVM_PAGE_TRACE)
+				, 0L
+#endif
+			);
 }
 
 /**
@@ -3706,6 +3747,12 @@ void show_free_areas(unsigned int filter)
 	unsigned long free_pcp = 0;
 	int cpu;
 	struct zone *zone;
+#if defined(CONFIG_AVM_ENHANCED) 
+    int v_mem = get_used_vmalloc_mem();
+	if(v_mem >= 0) {
+		printk(KERN_ERR"vmalloc-used: %dKiB (%d pages)\n", v_mem >> 10, v_mem >> PAGE_SHIFT);
+	}
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED)  ---*/
 
 	for_each_populated_zone(zone) {
 		if (skip_free_areas_node(filter, zone_to_nid(zone)))
@@ -6040,6 +6087,7 @@ static void setup_per_zone_lowmem_reserve(void)
 static void __setup_per_zone_wmarks(void)
 {
 	unsigned long pages_min = min_free_kbytes >> (PAGE_SHIFT - 10);
+	unsigned long pages_low;
 	unsigned long lowmem_pages = 0;
 	struct zone *zone;
 	unsigned long flags;
@@ -6079,8 +6127,22 @@ static void __setup_per_zone_wmarks(void)
 			zone->watermark[WMARK_MIN] = tmp;
 		}
 
-		zone->watermark[WMARK_LOW]  = min_wmark_pages(zone) + (tmp >> 2);
-		zone->watermark[WMARK_HIGH] = min_wmark_pages(zone) + (tmp >> 1);
+		if ((zone == &zone->zone_pgdat->node_zones[ZONE_NORMAL]) &&
+							low_free_kbytes_ratio) {
+			pages_low = (zone->managed_pages *
+					low_free_kbytes_ratio) / 100;
+			zone->watermark[WMARK_LOW]  = pages_low;
+			zone->watermark[WMARK_HIGH] = pages_low +
+							(pages_low >> 1);
+			pr_info("Modified watermark limit:low:%lukB\thigh:%lukB\n",
+				K(zone->watermark[WMARK_LOW]),
+				K(zone->watermark[WMARK_HIGH]));
+		} else {
+			zone->watermark[WMARK_LOW] = min_wmark_pages(zone) +
+							(tmp >> 2);
+			zone->watermark[WMARK_HIGH] = min_wmark_pages(zone) +
+							(tmp >> 1);
+		}
 
 		__mod_zone_page_state(zone, NR_ALLOC_BATCH,
 			high_wmark_pages(zone) - low_wmark_pages(zone) -
@@ -6218,6 +6280,34 @@ int min_free_kbytes_sysctl_handler(struct ctl_table *table, int write,
 		user_min_free_kbytes = min_free_kbytes;
 		setup_per_zone_wmarks();
 	}
+	return 0;
+}
+
+/*
+ * low_free_kbytes_ratio_sysctl_handler - just a wrapper around proc_dointvec()
+ *	so that we can call two helper functions whenever low_free_kbytes_ratio
+ *	changes.
+ */
+int low_free_kbytes_ratio_sysctl_handler(struct ctl_table *table, int write,
+	void __user *buffer, size_t *length, loff_t *ppos)
+{
+	int rc;
+	int tmp = low_free_kbytes_ratio;
+
+	rc = proc_dointvec_minmax(table, write, buffer, length, ppos);
+	if (rc)
+		return rc;
+
+	if (write) {
+		if (low_free_kbytes_ratio && (low_free_kbytes_ratio < 10 ||
+						low_free_kbytes_ratio > 40)) {
+			pr_warn("low_free_kbytes_ratio is not in the permissible range\n");
+			low_free_kbytes_ratio = tmp;
+			return -EINVAL;
+		}
+		setup_per_zone_wmarks();
+	}
+
 	return 0;
 }
 
