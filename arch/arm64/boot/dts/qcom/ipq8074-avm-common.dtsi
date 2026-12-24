@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+/ {
+	#address-cells = <0x2>;
+	#size-cells = <0x2>;
+	model = "Qualcomm Technologies, Inc. IPQ807x/AP-HK01-C1";
+	compatible = "qcom,ipq807x-hk01", "qcom,ipq807x";
+	qcom,msm-id = <0x143 0x0>;
+	interrupt-parent = <&intc>;
+	qcom,board-id = <0x8 0x0>;
+	qcom,pmic-id = <0x0 0x0 0x0 0x0>;
+
+	aliases {
+		sdhc1 = &sdhc_1; /* SDC1 eMMC slot */
+		sdhc2 = &sdhc_2; /* SDC2 SD slot */
+		/*
+		 * Aliases as required by u-boot
+		 * to patch MAC addresses
+		 */
+		ethernet0 = "/soc/dp1";
+		ethernet1 = "/soc/dp2";
+		ethernet2 = "/soc/dp3";
+		ethernet3 = "/soc/dp4";
+		ethernet4 = "/soc/dp5";
+		ethernet5 = "/soc/dp6";
+
+		serial0 = &serial_blsp4;
+		serial1 = &serial_blsp2;
+		serial2 = &serial_blsp3;
+		serial3 = &serial_blsp5;
+	};
+
+	chosen {
+		bootargs-append = "console=ttyMSM0,115200,n8 swiotlb=1 audit=1 coherent_pool=2M vmalloc=400M rootflags=errors=panic";
+		stdout-path="serial0";
+	};
+
+	/* AVM: It is a reference point to the boot shared memory (from SBL to Kernel).
+	 * Boot shared memory is declared in 'boot_ram_init.c' file of SBL.
+	 */
+	avm_boot_shared_imem {
+		base_reg = <0x08600000>;
+		sbl_version = <1213>;
+	};
+
+	avm-module-mem {
+		compatible = "avm,module-mem";
+		whitelist = "pcmlink", "avm_dect", "capi_codec", "isdn_fbox_fon5", "krtp", "ulpcmlink", "nlaudio";
+	};
+};
+
+/delete-node/ &i2c_0_pins;
+/delete-node/ &spi_0_pins;
+/delete-node/ &qpic_pins;
+
+&tlmm {
+	/*--- pinctrl-0 = <&btcoex_pins>; ---*/
+	/*--- pinctrl-names = "default"; ---*/
+
+	btcoex_pins: btcoex_pins {
+		mux_0 {
+			pins = "gpio64";
+			function = "pta1_1";
+			drive-strength = <6>;
+			bias-pull-down;
+		};
+		mux_1 {
+			pins = "gpio65";
+			function = "pta1_2";
+			drive-strength = <6>;
+			bias-pull-down;
+		};
+		mux_2 {
+			pins = "gpio66";
+			function = "pta1_0";
+			drive-strength = <6>;
+			bias-pull-down;
+		};
+		mux_3 {
+			pins = "gpio54";
+			function = "pta2_0";
+			drive-strength = <6>;
+			bias-pull-down;
+		};
+		mux_4 {
+			pins = "gpio55";
+			function = "pta2_1";
+			drive-strength = <6>;
+			bias-pull-down;
+		};
+		mux_5 {
+			pins = "gpio56";
+			function = "pta2_2";
+			drive-strength = <6>;
+			bias-pull-down;
+		};
+	};
+
+	mdio_pins: mdio_pinmux {
+		mux_0 {
+			pins = "gpio68";
+			function = "mdc";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+		mux_1 {
+			pins = "gpio69";
+			function = "mdio";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+	};
+
+	uart_pins: uart_pins {
+		mux {
+			pins = "gpio23", "gpio24";
+			function = "blsp4_uart1";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	uart3_pins: uart3_pins {
+		mux {
+			pins = "gpio52", "gpio53";
+			function = "blsp3_uart";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	uart5_rx_only_pins: uart5_rx_only_pins {
+		mux_rx {
+			pins = "gpio9";
+			function = "blsp5_uart";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		mux_tx {
+			pins = "gpio16";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	uart5_pins: uart5_pins {
+		mux {
+			pins = "gpio9", "gpio16";
+			function = "blsp5_uart";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	i2c_0_pins: i2c_0_pinmux {
+		mux {
+			pins = "gpio42", "gpio43";
+			function = "blsp1_i2c";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	spi_0_pins: spi_0_pins {
+		mux@0 {
+			pins = "gpio38", "gpio40", "gpio41";
+			function = "blsp0_spi";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		mux@1 {
+			pins = "gpio39";
+			function = "gpio";
+			drive-strength = <8>;
+		};
+	};
+
+	qpic_pins: qpic_pins {
+		data_0 {
+			pins = "gpio15";
+			function = "qpic_pad0";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		data_1 {
+			pins = "gpio12";
+			function = "qpic_pad1";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		data_2 {
+			pins = "gpio13";
+			function = "qpic_pad2";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		data_3 {
+			pins = "gpio14";
+			function = "qpic_pad3";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		data_4 {
+			pins = "gpio5";
+			function = "qpic_pad4";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		data_5 {
+			pins = "gpio6";
+			function = "qpic_pad5";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		data_6 {
+			pins = "gpio7";
+			function = "qpic_pad6";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		data_7 {
+			pins = "gpio8";
+			function = "qpic_pad7";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		data_8 {
+			pins = "gpio16";
+			function = "qpic_pad8";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		qpic_pad {
+			pins = "gpio0", "gpio1", "gpio2", "gpio3", "gpio4",
+			       "gpio9", "gpio10", "gpio11", "gpio17";
+			function = "qpic_pad";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	sd_pins: sd_pins {
+		mux {
+			pins = "gpio63";
+			function = "sd_card";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+	};
+
+
+	uniphy_pins: uniphy_pinmux {
+/*
+IF we ever use this, activate it per device!
+		mux {
+			pins = "gpio60";
+			function = "rx2";
+			bias-disable;
+		};
+
+		sfp_tx {
+			pins = "gpio59";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-pull-down;
+			output-low;
+		};
+*/
+	};
+
+};
+
+&soc {
+	/* FIXME:
+	 * Workarround to get emmc working.
+	 * Remove this if 8bit is working or at least change to 4.
+	 */
+	sdhci@7824900 {
+		bus-width = <1>;
+	};
+};
+
+&wifi0 {
+	memory-region = <&wlan_cma>;
+};
+
+&wifi1 {
+	memory-region = <&wlan_cma>;
+};
+
+&watchdog {
+	wdt_secure_irq = <213>;
+};
+
+&sdhc_1 {
+	/delete-property/ mmc-hs400-enhanced-strobe;
+};
