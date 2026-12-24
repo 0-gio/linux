@@ -299,4 +299,17 @@ struct in6_flowlabel_req {
  * ...
  * MRT6_MAX
  */
+#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
+#define TI_IPV6_PKTINFO	81
+#endif
+#ifdef CONFIG_TI_IP_PKTINFO_SOCKOPT
+# ifndef TI_PKTINFO_STRUCT
+# define TI_PKTINFO_STRUCT
+struct ti_pktinfo
+{
+	int		ifcpe_side;
+    char    mac_addr[6];
+};
+# endif
+#endif
 #endif /* _UAPI_LINUX_IN6_H */

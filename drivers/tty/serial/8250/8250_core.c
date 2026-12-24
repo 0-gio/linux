@@ -13,6 +13,10 @@
  *	      "serial8250" platform devices
  *	      serial8250_register_8250_port() ports
  */
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017, 2019.
+ * Changed/modified portions - Copyright (c) 2017-2019, Intel Corporation.
+ */
 
 #include <linux/acpi.h>
 #include <linux/module.h>
@@ -42,6 +46,8 @@
 #include <asm/irq.h>
 
 #include "8250.h"
+
+#include <asm/intel-ce2700.h>
 
 /*
  * Configuration:
@@ -1181,6 +1187,13 @@ static int __init serial8250_init(void)
 	ret = sunserial_register_minors(&serial8250_reg, UART_NR);
 #else
 	serial8250_reg.nr = UART_NR;
+
+#ifdef CONFIG_INTEL_UART_ENABLE_CONTROL
+	if (uart_sysfs_create_uart_enable_ctrl()) {
+		ret = -ENOMEM;
+		goto out;
+	}
+#endif
 	ret = uart_register_driver(&serial8250_reg);
 #endif
 	if (ret)
@@ -1219,6 +1232,9 @@ unreg_uart_drv:
 	uart_unregister_driver(&serial8250_reg);
 #endif
 out:
+#ifndef CONFIG_INTEL_UART_ENABLE
+	intel_ce2700_config_atom_uartctrl(0);
+#endif
 	return ret;
 }
 

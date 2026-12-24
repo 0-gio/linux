@@ -1223,6 +1223,7 @@ static int __init inet6_init(void)
 	if (err)
 		goto sysctl_fail;
 #endif
+	ip6_input_init();
 
 	/* ensure that ipv6 stubs are visible only after ipv6 is ready */
 	wmb();

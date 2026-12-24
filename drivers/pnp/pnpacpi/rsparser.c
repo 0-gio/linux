@@ -258,6 +258,9 @@ static acpi_status pnpacpi_allocated_resource(struct acpi_resource *res,
 		/* serial bus connections (I2C/SPI/UART) are not pnp */
 		break;
 
+	case ACPI_RESOURCE_TYPE_GPIO:
+		break;
+
 	default:
 		dev_warn(&dev->dev, "unknown resource type %d in _CRS\n",
 			 res->type);

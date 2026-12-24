@@ -560,6 +560,9 @@ static int raw_sendmsg(struct sock *sk, struct msghdr *msg, size_t len)
 
 	ipcm_init_sk(&ipc, inet);
 
+#ifdef CONFIG_TI_META_DATA
+    ipc.ti_meta_info = 0;
+#endif
 	if (msg->msg_controllen) {
 		err = ip_cmsg_send(sk, msg, &ipc, false);
 		if (unlikely(err)) {

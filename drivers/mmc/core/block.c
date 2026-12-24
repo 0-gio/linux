@@ -870,8 +870,10 @@ static inline int mmc_blk_part_switch(struct mmc_card *card,
 	int ret = 0;
 	struct mmc_blk_data *main_md = dev_get_drvdata(&card->dev);
 
-	if (main_md->part_curr == part_type)
+	if ((main_md->part_curr == part_type)&&(!card->host->mmc_force_part_switch))
 		return 0;
+
+	card->host->mmc_force_part_switch = false;
 
 	if (mmc_card_mmc(card)) {
 		u8 part_config = card->ext_csd.part_config;
@@ -1479,8 +1481,9 @@ static void mmc_blk_cqe_complete_rq(struct mmc_queue *mq, struct request *req)
 	if (!mq->cqe_busy)
 		blk_mq_run_hw_queues(q, true);
 
-	if (put_card)
+	if (put_card) {
 		mmc_put_card(mq->card, &mq->ctx);
+	}
 }
 
 void mmc_blk_cqe_recovery(struct mmc_queue *mq)
@@ -2091,8 +2094,9 @@ static void mmc_blk_mq_dec_in_flight(struct mmc_queue *mq, struct request *req)
 
 	spin_unlock_irqrestore(&mq->lock, flags);
 
-	if (put_card)
+	if (put_card) {
 		mmc_put_card(mq->card, &mq->ctx);
+	}
 }
 
 static void mmc_blk_mq_post_req(struct mmc_queue *mq, struct request *req)
@@ -2996,7 +3000,6 @@ static void mmc_blk_remove(struct mmc_card *card)
 	pm_runtime_get_sync(&card->dev);
 	if (md->part_curr != md->part_type) {
 		mmc_claim_host(card->host);
-		mmc_blk_part_switch(card, md->part_type);
 		mmc_release_host(card->host);
 	}
 	if (card->type != MMC_TYPE_SD_COMBO)
@@ -3112,6 +3115,25 @@ static void __exit mmc_blk_exit(void)
 	unregister_chrdev_region(mmc_rpmb_devt, MAX_DEVICES);
 	bus_unregister(&mmc_rpmb_bus_type);
 }
+
+#ifdef CONFIG_TFFS_PANIC_LOG
+struct mmc_host *mmc_blk_get_host(struct gendisk *disk)
+{
+	struct mmc_blk_data *md;
+
+	if (disk->major != MMC_BLOCK_MAJOR)
+		return ERR_PTR(-EINVAL);
+
+	md = disk->private_data;
+	if (!md)
+		return NULL;
+
+	if (IS_ERR_OR_NULL(md->queue.card))
+		return ERR_CAST(md->queue.card);
+
+	return md->queue.card->host;
+}
+#endif
 
 module_init(mmc_blk_init);
 module_exit(mmc_blk_exit);

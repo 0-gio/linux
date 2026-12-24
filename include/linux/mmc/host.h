@@ -109,6 +109,14 @@ struct mmc_host_ops {
 	/* Submit one request to host in atomic context. */
 	int	(*request_atomic)(struct mmc_host *host,
 				  struct mmc_request *req);
+#ifdef CONFIG_TFFS_PANIC_LOG
+	/*
+	 * AVM synchronous read/write support
+	 */
+	int     (*avm_sync_io_init)(struct mmc_host *host);
+	int     (*avm_sync_io_rw_blocks)(struct mmc_host *host, sector_t sect,
+			size_t len, u8 *in, const u8 *out);
+#endif
 
 	/*
 	 * Avoid calling the next three functions too often or in a "fast
@@ -399,6 +407,7 @@ struct mmc_host {
 #define MMC_CAP2_CRYPTO		0
 #endif
 #define MMC_CAP2_ALT_GPT_TEGRA	(1 << 28)	/* Host with eMMC that has GPT entry at a non-standard location */
+#define MMC_CAP2_NO_SHUTDOWN_BUS (1 << 29)	/* Don't allow shutdown callback for shared mmc.*/
 
 	int			fixed_drv_type;	/* fixed driver type for non-removable media */
 
@@ -497,6 +506,8 @@ struct mmc_host {
 
 	/* Host Software Queue support */
 	bool			hsq_enabled;
+
+	bool			mmc_force_part_switch;
 
 	unsigned long		private[] ____cacheline_aligned;
 };
