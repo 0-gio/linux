@@ -91,12 +91,13 @@ typedef unsigned long sigset_t;
  */
 #define SA_NOCLDSTOP	0x00000001
 #define SA_NOCLDWAIT	0x00000002
-#define SA_SIGINFO	0x00000004
+#define SA_SIGINFO	    0x00000004
+#define SA_NODELAY      0x01000000  /* vom 2.6.10 davinci uerbernommen, hier noch ohne funktion */
 #define SA_THIRTYTWO	0x02000000
-#define SA_RESTORER	0x04000000
-#define SA_ONSTACK	0x08000000
-#define SA_RESTART	0x10000000
-#define SA_NODEFER	0x40000000
+#define SA_RESTORER	    0x04000000
+#define SA_ONSTACK	    0x08000000
+#define SA_RESTART	    0x10000000
+#define SA_NODEFER	    0x40000000
 #define SA_RESETHAND	0x80000000
 
 #define SA_NOMASK	SA_NODEFER

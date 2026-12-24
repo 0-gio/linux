@@ -17,6 +17,7 @@
  *
  * Putting things on the screen/serial line using YAMONs facilities.
  */
+
 #include <linux/config.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
@@ -24,6 +25,7 @@
 #include <linux/spinlock.h>
 #include <asm/io.h>
 
+#if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_MIPS_UR8)
 #ifdef CONFIG_MIPS_ATLAS
 #include <asm/mips-boards/atlas.h>
 
@@ -77,3 +79,4 @@ char prom_getchar(void)
 	return serial_in(UART_RX);
 }
 
+#endif /*--- #if !defined(CONFIG_MIPS_OHIO) && !defined(CONFIG_MIPS_AR7) && !defined(CONFIG_MIPS_UR8) ---*/

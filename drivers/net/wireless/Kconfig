@@ -355,6 +355,12 @@ config PRISM54
 	  say M here and read <file:Documentation/modules.txt>.  The module
 	  will be called prism54.ko.
 
+comment "AVM WLAN AP support"
+	depends on NET_RADIO
+config AVM_WLAN 
+	tristate 'AVM WLAN' 
+	depends on NET_RADIO
+
 # yes, this works even when no drivers are selected
 config NET_WIRELESS
 	bool

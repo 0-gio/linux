@@ -623,7 +623,7 @@ void __attribute__((noreturn)) __bug(const char *file, int line, void *data)
 	if (data)
 		printk(" - extra data = %p", data);
 	printk("\n");
-	*(int *)0 = 0;
+    BUG();
 }
 EXPORT_SYMBOL(__bug);
 

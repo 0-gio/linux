@@ -141,6 +141,12 @@ struct tag_memclk {
 	u32 fmemclk;
 };
 
+#define ATAG_ENVP   0x41000403
+
+struct tag_envp {
+    u32 envp;
+};
+
 struct tag {
 	struct tag_header hdr;
 	union {
@@ -153,6 +159,11 @@ struct tag {
 		struct tag_revision	revision;
 		struct tag_videolfb	videolfb;
 		struct tag_cmdline	cmdline;
+
+		/*
+		 * AVM specific
+		 */
+        struct tag_envp     envp;
 
 		/*
 		 * Acorn specific

@@ -93,8 +93,14 @@ extern int kernel_thread(int (*fn)(void *), void *arg, unsigned long flags);
  * Prefetching support - only ARMv5.
  */
 #if __LINUX_ARM_ARCH__ >= 5
-
 #define ARCH_HAS_PREFETCH
+
+#if CONFIG_DEBUG_KERNEL     /*--- hschillert der GDB mag pld nicht ---*/
+#define prefetch(ptr)				\
+	({					\
+		__asm__ __volatile__( "nop" );  			\
+	})
+#else /*--- #if CONFIG_DEBUG_KERNEL ---*/
 #define prefetch(ptr)				\
 	({					\
 		__asm__ __volatile__(		\
@@ -103,13 +109,13 @@ extern int kernel_thread(int (*fn)(void *), void *arg, unsigned long flags);
 		: "o" (*(char *)(ptr))		\
 		: "cc");			\
 	})
+#endif /*--- #else ---*/ /*--- #if CONFIG_DEBUG_KERNEL ---*/
 
 #define ARCH_HAS_PREFETCHW
 #define prefetchw(ptr)	prefetch(ptr)
 
 #define ARCH_HAS_SPINLOCK_PREFETCH
 #define spin_lock_prefetch(x) do { } while (0)
-
 #endif
 
 #endif

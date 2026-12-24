@@ -6,11 +6,15 @@ ifeq ($(CONFIG_ISDN_PPP),y)
   obj-$(CONFIG_ISDN) += slhc.o
 endif
 
+obj-$(CONFIG_AVM_CPMAC) += avm_cpmac/
+obj-$(CONFIG_MIPS_AVALANCHE_USB) += avm_usb/
 obj-$(CONFIG_E1000) += e1000/
 obj-$(CONFIG_IBM_EMAC) += ibm_emac/
 obj-$(CONFIG_IXGB) += ixgb/
 obj-$(CONFIG_BONDING) += bonding/
 obj-$(CONFIG_GIANFAR) += gianfar_driver.o
+obj-$(CONFIG_TI_DAVINCI_EMAC) += ti_davinci_emac/
+obj-$(CONFIG_REMOTE_FRITZ_CONTROL) += rfcntl/
 
 gianfar_driver-objs := gianfar.o gianfar_ethtool.o gianfar_phy.o
 

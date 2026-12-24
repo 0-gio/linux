@@ -23,11 +23,13 @@
  *
  */
 
+#include <linux/env.h>
+
 #ifndef _MIPS_PROM_H
 #define _MIPS_PROM_H
 
 extern char *prom_getcmdline(void);
-extern char *prom_getenv(char *name);
+/*--- extern char *prom_getenv(char *name); ---*/
 extern void setup_prom_printf(int tty_no);
 extern void prom_printf(char *fmt, ...);
 extern void prom_init_cmdline(void);
