@@ -62,6 +62,7 @@
 #include <linux/sched/rt.h>
 #include <linux/page_owner.h>
 #include <linux/kthread.h>
+#include <avm/sammel/page_statistics.h>
 
 #include <asm/sections.h>
 #include <asm/tlbflush.h>
@@ -239,6 +240,9 @@ compound_page_dtor * const compound_page_dtors[] = {
 };
 
 int min_free_kbytes = 1024;
+#ifndef CONFIG_NUMA
+int min_max_free_kbytes[2];
+#endif /* !CONFIG_NUMA */
 int user_min_free_kbytes = -1;
 
 static unsigned long __meminitdata nr_kernel_pages;
@@ -2161,7 +2165,7 @@ void free_hot_cold_page_list(struct list_head *list, bool cold)
  * Note: this is probably too low level an operation for use in drivers.
  * Please consult with lkml before using this in your driver.
  */
-void split_page(struct page *page, unsigned int order)
+void __split_page(struct page *page, unsigned int order, unsigned long pc)
 {
 	int i;
 	gfp_t gfp_mask;
@@ -2175,17 +2179,19 @@ void split_page(struct page *page, unsigned int order)
 	 * otherwise free the whole shadow.
 	 */
 	if (kmemcheck_page_is_tracked(page))
-		split_page(virt_to_page(page[0].shadow), order);
+		__split_page(virt_to_page(page[0].shadow), order, pc);
 #endif
 
 	gfp_mask = get_page_owner_gfp(page);
 	set_page_owner(page, 0, gfp_mask);
+	avm_set_page_current_pc(page, pc);
 	for (i = 1; i < (1 << order); i++) {
 		set_page_refcounted(page + i);
 		set_page_owner(page + i, 0, gfp_mask);
+		avm_set_page_current_pc(page + i, pc);
 	}
 }
-EXPORT_SYMBOL_GPL(split_page);
+EXPORT_SYMBOL_GPL(__split_page);
 
 int __isolate_free_page(struct page *page, unsigned int order)
 {
@@ -3240,7 +3246,7 @@ got_pg:
  */
 struct page *
 __alloc_pages_nodemask(gfp_t gfp_mask, unsigned int order,
-			struct zonelist *zonelist, nodemask_t *nodemask)
+			struct zonelist *zonelist, nodemask_t *nodemask, unsigned long pc)
 {
 	struct zoneref *preferred_zoneref;
 	struct page *page = NULL;
@@ -3320,6 +3326,8 @@ out:
 	if (unlikely(!page && read_mems_allowed_retry(cpuset_mems_cookie)))
 		goto retry_cpuset;
 
+	if (likely(page))
+		avm_set_page_current_pc(page,pc);
 	return page;
 }
 EXPORT_SYMBOL(__alloc_pages_nodemask);
@@ -3520,13 +3528,14 @@ void free_kmem_pages(unsigned long addr, unsigned int order)
 }
 
 static void *make_alloc_exact(unsigned long addr, unsigned int order,
-		size_t size)
+			      size_t size, unsigned long pc
+		)
 {
 	if (addr) {
 		unsigned long alloc_end = addr + (PAGE_SIZE << order);
 		unsigned long used = addr + PAGE_ALIGN(size);
 
-		split_page(virt_to_page((void *)addr), order);
+		__split_page(virt_to_page((void *)addr), order, pc);
 		while (used < alloc_end) {
 			free_page(used);
 			used += PAGE_SIZE;
@@ -3554,7 +3563,7 @@ void *alloc_pages_exact(size_t size, gfp_t gfp_mask)
 	unsigned long addr;
 
 	addr = __get_free_pages(gfp_mask, order);
-	return make_alloc_exact(addr, order, size);
+	return make_alloc_exact(addr, order, size, _RET_IP_);
 }
 EXPORT_SYMBOL(alloc_pages_exact);
 
@@ -3574,7 +3583,7 @@ void * __meminit alloc_pages_exact_nid(int nid, size_t size, gfp_t gfp_mask)
 	struct page *p = alloc_pages_node(nid, gfp_mask, order);
 	if (!p)
 		return NULL;
-	return make_alloc_exact((unsigned long)page_address(p), order, size);
+	return make_alloc_exact((unsigned long)page_address(p), order, size, 0L);
 }
 
 /**
@@ -3691,6 +3700,13 @@ long si_mem_available(void)
 	available += global_page_state(NR_SLAB_RECLAIMABLE) -
 		     min(global_page_state(NR_SLAB_RECLAIMABLE) / 2, wmark_low);
 
+	/*
+	 * Part of the kernel memory, which can be released under memory
+	 * pressure.
+	 */
+	available += global_page_state(NR_INDIRECTLY_RECLAIMABLE_BYTES) >>
+		PAGE_SHIFT;
+
 	if (available < 0)
 		available = 0;
 	return available;
@@ -3797,6 +3813,12 @@ void show_free_areas(unsigned int filter)
 	unsigned long free_pcp = 0;
 	int cpu;
 	struct zone *zone;
+#if defined(CONFIG_AVM_ENHANCED) 
+    int v_mem = get_used_vmalloc_mem();
+	if(v_mem >= 0) {
+		printk(KERN_ERR"vmalloc-used: %dKiB (%d pages)\n", v_mem >> 10, v_mem >> PAGE_SHIFT);
+	}
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED)  ---*/
 
 	for_each_populated_zone(zone) {
 		if (skip_free_areas_node(filter, zone_to_nid(zone)))
@@ -6170,8 +6192,23 @@ static void __setup_per_zone_wmarks(void)
 			zone->watermark[WMARK_MIN] = tmp;
 		}
 
-		zone->watermark[WMARK_LOW]  = min_wmark_pages(zone) + (tmp >> 2);
-		zone->watermark[WMARK_HIGH] = min_wmark_pages(zone) + (tmp >> 1);
+#ifndef CONFIG_NUMA
+		if ((zone == &zone->zone_pgdat->node_zones[ZONE_NORMAL]) &&
+			min_max_free_kbytes[0] && min_max_free_kbytes[1]) {
+			zone->watermark[WMARK_LOW]  = min_max_free_kbytes[0];
+			zone->watermark[WMARK_HIGH] = min_max_free_kbytes[1];
+			pr_info("Modified watermark limit:low:%lukB\thigh:%lukB\n",
+				K(zone->watermark[WMARK_LOW]),
+				K(zone->watermark[WMARK_HIGH]));
+		} else {
+#endif /* !CONFIG_NUMA */
+			zone->watermark[WMARK_LOW] = min_wmark_pages(zone) +
+							(tmp >> 2);
+			zone->watermark[WMARK_HIGH] = min_wmark_pages(zone) +
+							(tmp >> 1);
+#ifndef CONFIG_NUMA
+		}
+#endif /* !CONFIG_NUMA */
 
 		__mod_zone_page_state(zone, NR_ALLOC_BATCH,
 			high_wmark_pages(zone) - low_wmark_pages(zone) -
@@ -6311,6 +6348,62 @@ int min_free_kbytes_sysctl_handler(struct ctl_table *table, int write,
 	}
 	return 0;
 }
+
+#ifndef CONFIG_NUMA
+unsigned int default_min_wmark;
+
+static int __init default_minmax_wmark(void)
+{
+	struct zone *zone;
+
+	/* There is only one ZONE_NORMAL */
+	for_each_zone(zone) {
+		if (zone == &zone->zone_pgdat->node_zones[ZONE_NORMAL]) {
+			default_min_wmark = zone->watermark[WMARK_LOW];
+		}
+	}
+
+	return 0;
+}
+fs_initcall(default_minmax_wmark);
+
+/*
+ * min_max_free_kbytes_sysctl_handler - just a wrapper around proc_dointvec()
+ *	so that we can call two helper functions whenever min_max_free_kbytes
+ *	changes.
+ */
+int min_max_free_kbytes_sysctl_handler(struct ctl_table *table, int write,
+	void __user *buffer, size_t *length, loff_t *ppos)
+{
+	int rc;
+	int tmp = min_max_free_kbytes[0];
+	int tmp1 = min_max_free_kbytes[1];
+
+	rc = proc_dointvec_minmax(table, write, buffer, length, ppos);
+	if (rc)
+		return rc;
+
+	if (write) {
+		if (min_max_free_kbytes[0] >= min_max_free_kbytes[1]) {
+			pr_warn("min should be less than max\n");
+			min_max_free_kbytes[0] = tmp;
+			min_max_free_kbytes[1] = tmp1;
+			return -EINVAL;
+		}
+
+		if (min_max_free_kbytes[0] < default_min_wmark) {
+			pr_warn("min must be > %dkB\n", default_min_wmark * 4);
+			min_max_free_kbytes[0] = tmp;
+			min_max_free_kbytes[1] = tmp1;
+			return -EINVAL;
+		}
+
+		setup_per_zone_wmarks();
+	}
+
+	return 0;
+}
+#endif /* !CONFIG_NUMA */
 
 #ifdef CONFIG_NUMA
 int sysctl_min_unmapped_ratio_sysctl_handler(struct ctl_table *table, int write,
