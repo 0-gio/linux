@@ -586,6 +586,24 @@ config DEVPORT
 	  Say Y here if you want to support the /dev/port device. The /dev/port
 	  device is similar to /dev/mem, but for I/O ports.
 
+source "drivers/char/tffs/Kconfig"
+
+config AVM_NET_TRACE
+	bool "AVM net trace"
+	default y
+	help
+	  This driver provides tracing of network packets in pcap format.
+
+
+source "drivers/char/avm_power/Kconfig"
+source "drivers/char/avm_new/Kconfig"
+source "drivers/char/Piglet_noemif/Kconfig"
+source "drivers/char/ubik2/Kconfig"
+source "drivers/char/dect_io/Kconfig"
+config AVM_FLASH_UPDATE
+	tristate "FLASH_UPDATE Driver Support (AVM)"
+	default n
+
 source "drivers/s390/char/Kconfig"
 
 config MSM_SMD_PKT
@@ -609,3 +627,4 @@ config TILE_SROM
 
 endmenu
 
+source "drivers/char/Kconfig.ifx"
