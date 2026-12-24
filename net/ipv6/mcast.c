@@ -1573,7 +1573,10 @@ static struct sk_buff *mld_newpack(struct inet6_dev *idev, unsigned int mtu)
 	if (!skb)
 		return NULL;
 
+#ifndef CONFIG_TP_IMAGE
 	skb->priority = TC_PRIO_CONTROL;
+#endif
+
 	skb_reserve(skb, hlen);
 	skb_tailroom_reserve(skb, mtu, tlen);
 
@@ -1968,7 +1971,11 @@ static void igmp6_send(struct in6_addr *addr, struct net_device *dev, int type)
 		rcu_read_unlock();
 		return;
 	}
+
+#ifndef CONFIG_TP_IMAGE
 	skb->priority = TC_PRIO_CONTROL;
+#endif
+
 	skb_reserve(skb, hlen);
 
 	if (ipv6_get_lladdr(dev, &addr_buf, IFA_F_TENTATIVE)) {

@@ -47,6 +47,12 @@
 #include <net/inet_ecn.h>
 #include <net/dst_metadata.h>
 
+#ifdef CONFIG_TP_IMAGE
+/* add for ipv6 pass through.*/
+int ipv6_pass_through_enable = 0;
+EXPORT_SYMBOL(ipv6_pass_through_enable);
+#endif /*CONFIG_TP_IMAGE*/
+
 int ip6_rcv_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
 	if (sysctl_ip_early_demux && !skb_dst(skb) && skb->sk == NULL) {
@@ -69,7 +75,12 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 	struct inet6_dev *idev;
 	struct net *net = dev_net(skb->dev);
 
+#ifndef CONFIG_TP_IMAGE
 	if (skb->pkt_type == PACKET_OTHERHOST) {
+#else
+	/* add for ipv6 pass through, we let the packets pass when ip6-bridge works*/
+	if ((skb->pkt_type == PACKET_OTHERHOST) && (ipv6_pass_through_enable == 0)){
+#endif /*CONFIG_TP_IMAGE*/
 		kfree_skb(skb);
 		return NET_RX_DROP;
 	}

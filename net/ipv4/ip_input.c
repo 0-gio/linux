@@ -148,6 +148,11 @@
 #include <linux/netlink.h>
 #include <net/dst_metadata.h>
 
+#ifdef CONFIG_NF_SHORTCUT_HOOK
+extern int (*smb_nf_local_in_hook)(struct sk_buff *skb);
+extern int (*smb_nf_pre_routing_hook)(struct sk_buff *skb);
+#endif
+
 /*
  *	Process Router Attention IP option (RFC 2113)
  */
@@ -253,7 +258,11 @@ int ip_local_deliver(struct sk_buff *skb)
 		if (ip_defrag(net, skb, IP_DEFRAG_LOCAL_DELIVER))
 			return 0;
 	}
-
+#ifdef CONFIG_NF_SHORTCUT_HOOK
+        if (smb_nf_local_in_hook && smb_nf_local_in_hook(skb))
+                return ip_local_deliver_finish(net, NULL, skb);
+        else
+#endif
 	return NF_HOOK(NFPROTO_IPV4, NF_INET_LOCAL_IN,
 		       net, NULL, skb, skb->dev, NULL,
 		       ip_local_deliver_finish);
@@ -451,7 +460,11 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, 
 
 	/* Must drop socket now because of tproxy. */
 	skb_orphan(skb);
-
+#ifdef CONFIG_NF_SHORTCUT_HOOK
+        if (smb_nf_pre_routing_hook && smb_nf_pre_routing_hook(skb))
+                return ip_rcv_finish(net, NULL, skb);
+        else
+#endif
 	return NF_HOOK(NFPROTO_IPV4, NF_INET_PRE_ROUTING,
 		       net, NULL, skb, dev, NULL,
 		       ip_rcv_finish);

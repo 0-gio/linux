@@ -506,6 +506,15 @@ static bool xhci_compliance_mode_recovery_timer_quirk_check(void)
 {
 	const char *dmi_product_name, *dmi_sys_vendor;
 
+#if defined(CONFIG_TP_IMAGE) && defined(CONFIG_TP_MODEL_AX72V1)
+//#error stop_here
+	/* some bad USB3.0 devices are driving USB3.0 ports into compliance mode
+	* and makin gthe port unusable(till a reboot), this work around helps to
+	* avoid reboot by doing a warm reset.
+	*/
+		return true;
+#endif
+
 	dmi_product_name = dmi_get_system_info(DMI_PRODUCT_NAME);
 	dmi_sys_vendor = dmi_get_system_info(DMI_SYS_VENDOR);
 	if (!dmi_product_name || !dmi_sys_vendor)

@@ -53,7 +53,7 @@ static int ipv6_mc_check_exthdrs(struct sk_buff *skb)
 
 	ip6h = ipv6_hdr(skb);
 
-	if (ip6h->nexthdr != IPPROTO_HOPOPTS)
+	if (ip6h->nexthdr != IPPROTO_HOPOPTS && ip6h->nexthdr != IPPROTO_ICMPV6)
 		return -ENOMSG;
 
 	nexthdr = ip6h->nexthdr;
@@ -62,9 +62,6 @@ static int ipv6_mc_check_exthdrs(struct sk_buff *skb)
 
 	if (offset < 0)
 		return -EINVAL;
-
-	if (nexthdr != IPPROTO_ICMPV6)
-		return -ENOMSG;
 
 	skb_set_transport_header(skb, offset);
 
@@ -120,6 +117,7 @@ static int ipv6_mc_check_mld_msg(struct sk_buff *skb)
 	switch (mld->mld_type) {
 	case ICMPV6_MGM_REDUCTION:
 	case ICMPV6_MGM_REPORT:
+	case ICMPV6_NDISC_NBR_SOLICITATION:
 		/* fall through */
 		return 0;
 	case ICMPV6_MLD2_REPORT:
@@ -175,6 +173,24 @@ err:
 	return ret;
 }
 
+/* add by wanghao */
+#ifdef CONFIG_TP_IMAGE
+static int ipv6_mc_check_icmpv6_type(struct sk_buff *skb)
+{
+	struct mld_msg *mld = NULL;
+	int ret = 0;
+
+	mld = (struct mld_msg *)skb_transport_header(skb);
+	switch (mld->mld_type) {
+	case ICMPV6_NDISC_ROUTER_SOLICITATION:
+		ret = -ENOMSG;
+	}
+
+	return ret;
+}
+#endif
+/* add end */
+
 /**
  * ipv6_mc_check_mld - checks whether this is a sane MLD packet
  * @skb: the skb to validate
@@ -210,6 +226,14 @@ int ipv6_mc_check_mld(struct sk_buff *skb, struct sk_buff **skb_trimmed)
 	ret = ipv6_mc_check_exthdrs(skb);
 	if (ret < 0)
 		return ret;
+
+	/* add by wanghao */
+#ifdef CONFIG_TP_IMAGE
+	ret = ipv6_mc_check_icmpv6_type(skb);
+	if (ret < 0)
+		return ret;
+#endif
+	/* add end */
 
 	return __ipv6_mc_check_mld(skb, skb_trimmed);
 }

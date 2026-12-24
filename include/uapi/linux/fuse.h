@@ -374,7 +374,11 @@ enum fuse_notify_code {
 };
 
 /* The read buffer is required to be at least 8k, but may be much larger */
+#ifdef CONFIG_TP_IMAGE
+#define FUSE_MIN_READ_BUFFER 65536
+#else
 #define FUSE_MIN_READ_BUFFER 8192
+#endif
 
 #define FUSE_COMPAT_ENTRY_OUT_SIZE 120
 

@@ -365,6 +365,30 @@ struct l2tp_tunnel *l2tp_tunnel_find_nth(struct net *net, int nth)
 }
 EXPORT_SYMBOL_GPL(l2tp_tunnel_find_nth);
 
+void l2tp_stats_update(struct l2tp_tunnel *tunnel,
+		       struct l2tp_session *session,
+		       struct l2tp_stats *stats)
+{
+	atomic_long_add(atomic_long_read(&stats->rx_packets),
+			&tunnel->stats.rx_packets);
+	atomic_long_add(atomic_long_read(&stats->rx_bytes),
+			&tunnel->stats.rx_bytes);
+	atomic_long_add(atomic_long_read(&stats->tx_packets),
+			&tunnel->stats.tx_packets);
+	atomic_long_add(atomic_long_read(&stats->tx_bytes),
+			&tunnel->stats.tx_bytes);
+
+	atomic_long_add(atomic_long_read(&stats->rx_packets),
+			&session->stats.rx_packets);
+	atomic_long_add(atomic_long_read(&stats->rx_bytes),
+			&session->stats.rx_bytes);
+	atomic_long_add(atomic_long_read(&stats->tx_packets),
+			&session->stats.tx_packets);
+	atomic_long_add(atomic_long_read(&stats->tx_bytes),
+			&session->stats.tx_bytes);
+}
+EXPORT_SYMBOL_GPL(l2tp_stats_update);
+
 /*****************************************************************************
  * Receive data handling
  *****************************************************************************/
@@ -1055,6 +1079,9 @@ static int l2tp_xmit_core(struct l2tp_session *session, struct sk_buff *skb,
 	struct l2tp_tunnel *tunnel = session->tunnel;
 	unsigned int len = skb->len;
 	int error;
+#ifdef CONFIG_TP_IMAGE	
+	__u32 tmpMark = 0;
+#endif /*CONFIG_TP_IMAGE*/	
 
 	/* Debug */
 	if (session->send_seq)
@@ -1075,6 +1102,19 @@ static int l2tp_xmit_core(struct l2tp_session *session, struct sk_buff *skb,
 
 	/* Queue the packet to IP for output */
 	skb->ignore_df = 1;
+	
+	/* 
+	 * Hanjiayan@20180312 add
+	 * For in ip_queue_xmit, skb->mark will be rewrote by sk->sk_mark, 
+	 * which will cause QoS failure.
+	 */
+#ifdef CONFIG_TP_IMAGE	
+	if(0 != skb->mark){
+		tmpMark = tunnel->sock->sk_mark;
+		tunnel->sock->sk_mark = skb->mark;
+	}
+#endif /*CONFIG_TP_IMAGE*/	
+	
 #if IS_ENABLED(CONFIG_IPV6)
 	if (tunnel->sock->sk_family == PF_INET6 && !tunnel->v4mapped)
 		error = inet6_csk_xmit(tunnel->sock, skb, NULL);
@@ -1082,6 +1122,11 @@ static int l2tp_xmit_core(struct l2tp_session *session, struct sk_buff *skb,
 #endif
 		error = ip_queue_xmit(tunnel->sock, skb, fl);
 
+#ifdef CONFIG_TP_IMAGE	
+	if(tmpMark != tunnel->sock->sk_mark)
+		tunnel->sock->sk_mark = tmpMark;
+#endif /*CONFIG_TP_IMAGE*/	
+	
 	/* Update stats */
 	if (error >= 0) {
 		atomic_long_inc(&tunnel->stats.tx_packets);
@@ -1197,7 +1242,6 @@ static void l2tp_tunnel_destruct(struct sock *sk)
 		goto end;
 
 	l2tp_info(tunnel, L2TP_MSG_CONTROL, "%s: closing...\n", tunnel->name);
-
 
 	/* Disable udp encapsulation */
 	switch (tunnel->encap) {

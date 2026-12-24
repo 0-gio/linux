@@ -1195,7 +1195,7 @@ static int usb_serial_reset_resume(struct usb_interface *intf)
 	return rv;
 }
 
-static const struct tty_operations serial_ops = {
+static struct tty_operations serial_ops = {
 	.open =			serial_open,
 	.close =		serial_close,
 	.write =		serial_write,

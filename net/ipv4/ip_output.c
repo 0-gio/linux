@@ -80,6 +80,18 @@
 #include <linux/netlink.h>
 #include <linux/tcp.h>
 
+/* add by wanghao  */
+#ifdef CONFIG_SFE_PPP_HEADER
+int (*sfe_ppp_L2tpParsePtr)(struct sk_buff *skb) __rcu __read_mostly;
+EXPORT_SYMBOL_GPL(sfe_ppp_L2tpParsePtr);
+#endif
+/* add end  */
+
+#ifdef CONFIG_NF_SHORTCUT_HOOK
+extern int (*smb_nf_local_out_hook)(struct sk_buff *skb);
+extern int (*smb_nf_post_routing_hook)(struct sk_buff *skb);
+#endif
+
 int sysctl_ip_default_ttl __read_mostly = IPDEFTTL;
 EXPORT_SYMBOL(sysctl_ip_default_ttl);
 
@@ -104,7 +116,11 @@ int __ip_local_out(struct net *net, struct sock *sk, struct sk_buff *skb)
 	ip_send_check(iph);
 
 	skb->protocol = htons(ETH_P_IP);
-
+#ifdef CONFIG_NF_SHORTCUT_HOOK
+        if (smb_nf_local_out_hook && smb_nf_local_out_hook(skb))
+                return dst_output(net, sk, skb);
+        else
+#endif
 	return nf_hook(NFPROTO_IPV4, NF_INET_LOCAL_OUT,
 		       net, sk, skb, NULL, skb_dst(skb)->dev,
 		       dst_output);
@@ -358,7 +374,11 @@ int ip_output(struct net *net, struct sock *sk, struct sk_buff *skb)
 
 	skb->dev = dev;
 	skb->protocol = htons(ETH_P_IP);
-
+#ifdef CONFIG_NF_SHORTCUT_HOOK
+        if (smb_nf_post_routing_hook && smb_nf_post_routing_hook(skb))
+                return ip_finish_output(net, sk, skb);
+        else
+#endif
 	return NF_HOOK_COND(NFPROTO_IPV4, NF_INET_POST_ROUTING,
 			    net, sk, skb, NULL, dev,
 			    ip_finish_output,
@@ -389,6 +409,7 @@ int ip_queue_xmit(struct sock *sk, struct sk_buff *skb, struct flowi *fl)
 	struct rtable *rt;
 	struct iphdr *iph;
 	int res;
+	int (*ppp_parse)(struct sk_buff *skb) = NULL;
 
 	/* Skip all of this if the packet is already routed,
 	 * f.e. by something like SCTP.
@@ -457,6 +478,15 @@ packet_routed:
 	/* TODO : should we use skb->sk here instead of sk ? */
 	skb->priority = sk->sk_priority;
 	skb->mark = sk->sk_mark;
+
+	/* add by wanghao */
+#ifdef CONFIG_SFE_PPP_HEADER
+	ppp_parse = rcu_dereference(sfe_ppp_L2tpParsePtr);
+	if (ppp_parse) {
+		ppp_parse(skb);
+	}
+#endif
+	/* add end */
 
 	res = ip_local_out(net, sk, skb);
 	rcu_read_unlock();
@@ -922,10 +952,12 @@ static int __ip_append_data(struct sock *sk,
 		csummode = CHECKSUM_PARTIAL;
 
 	cork->length += length;
-	if (((length > mtu) || (skb && skb_is_gso(skb))) &&
+	if ((skb && skb_is_gso(skb)) ||
+	    (((length + (skb ? skb->len : fragheaderlen)) > mtu) &&
+	    (skb_queue_len(queue) <= 1) &&
 	    (sk->sk_protocol == IPPROTO_UDP) &&
-	    (rt->dst.dev->features & NETIF_F_UFO) && !rt->dst.header_len &&
-	    (sk->sk_type == SOCK_DGRAM) && !sk->sk_no_check_tx) {
+	    (rt->dst.dev->features & NETIF_F_UFO) && !dst_xfrm(&rt->dst) &&
+	    (sk->sk_type == SOCK_DGRAM) && !sk->sk_no_check_tx)) {
 		err = ip_ufo_append_data(sk, queue, getfrag, from, length,
 					 hh_len, fragheaderlen, transhdrlen,
 					 maxfraglen, flags);
@@ -1241,6 +1273,7 @@ ssize_t	ip_append_page(struct sock *sk, struct flowi4 *fl4, struct page *page,
 		return -EINVAL;
 
 	if ((size + skb->len > mtu) &&
+	    (skb_queue_len(&sk->sk_write_queue) == 1) &&
 	    (sk->sk_protocol == IPPROTO_UDP) &&
 	    (rt->dst.dev->features & NETIF_F_UFO)) {
 		if (skb->ip_summed != CHECKSUM_PARTIAL)

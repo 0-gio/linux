@@ -508,7 +508,7 @@ module_param(legacy_count, int, 0);
  * The master side of a pty can do TIOCSPTLCK and thus
  * has pty_bsd_ioctl.
  */
-static const struct tty_operations master_pty_ops_bsd = {
+static struct tty_operations master_pty_ops_bsd = {
 	.install = pty_install,
 	.open = pty_open,
 	.close = pty_close,
@@ -523,7 +523,7 @@ static const struct tty_operations master_pty_ops_bsd = {
 	.remove = pty_remove
 };
 
-static const struct tty_operations slave_pty_ops_bsd = {
+static struct tty_operations slave_pty_ops_bsd = {
 	.install = pty_install,
 	.open = pty_open,
 	.close = pty_close,
@@ -689,7 +689,7 @@ static void pty_unix98_shutdown(struct tty_struct *tty)
 	devpts_put_ref(fsi);
 }
 
-static const struct tty_operations ptm_unix98_ops = {
+static struct tty_operations ptm_unix98_ops = {
 	.lookup = ptm_unix98_lookup,
 	.install = pty_unix98_install,
 	.remove = pty_unix98_remove,
@@ -706,7 +706,7 @@ static const struct tty_operations ptm_unix98_ops = {
 	.cleanup = pty_cleanup
 };
 
-static const struct tty_operations pty_unix98_ops = {
+static struct tty_operations pty_unix98_ops = {
 	.lookup = pts_unix98_lookup,
 	.install = pty_unix98_install,
 	.remove = pty_unix98_remove,

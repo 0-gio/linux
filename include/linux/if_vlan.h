@@ -30,6 +30,17 @@
 #define VLAN_ETH_DATA_LEN	1500	/* Max. octets in payload	 */
 #define VLAN_ETH_FRAME_LEN	1518	/* Max. octets in frame sans FCS */
 
+
+#ifdef CONFIG_TP_IMAGE
+struct tp_iptv_hooks{
+	int (*iptv_check_tag_hook)(u16 vlan_tci);
+#ifdef CONFIG_VLAN_MULTICAST_IPTV	
+	u16 (*iptv_handle_frame_hook)(struct sk_buff *skb, u16 vlan_tci, int flag);
+#endif /*CONFIG_VLAN_MULTICAST_IPTV*/	
+};
+extern const struct tp_iptv_hooks *iptv_hooks;
+#endif /*CONFIG_TP_IMAGE*/
+
 /*
  * 	struct vlan_hdr - vlan header
  * 	@h_vlan_TCI: priority and VLAN ID
@@ -108,7 +119,13 @@ struct vlan_pcpu_stats {
 
 extern struct net_device *__vlan_find_dev_deep_rcu(struct net_device *real_dev,
 					       __be16 vlan_proto, u16 vlan_id);
+extern void __vlan_dev_update_accel_stats(struct net_device *dev,
+				    struct rtnl_link_stats64 *stats);
+
+extern struct net_device *__vlan_find_dev_deep(struct net_device *real_dev,
+					       __be16 vlan_proto, u16 vlan_id);
 extern struct net_device *vlan_dev_real_dev(const struct net_device *dev);
+extern struct net_device *vlan_dev_next_dev(const struct net_device *dev);
 extern u16 vlan_dev_vlan_id(const struct net_device *dev);
 extern __be16 vlan_dev_vlan_proto(const struct net_device *dev);
 
@@ -204,6 +221,12 @@ static inline int vlan_get_encap_level(struct net_device *dev)
 	return vlan_dev_priv(dev)->nest_level;
 }
 #else
+static inline void __vlan_dev_update_accel_stats(struct net_device *dev,
+					   struct rtnl_link_stats64 *stats)
+{
+
+}
+
 static inline struct net_device *
 __vlan_find_dev_deep_rcu(struct net_device *real_dev,
 		     __be16 vlan_proto, u16 vlan_id)

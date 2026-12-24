@@ -261,7 +261,7 @@ struct tty_struct {
 	struct kref kref;
 	struct device *dev;
 	struct tty_driver *driver;
-	const struct tty_operations *ops;
+	struct tty_operations *ops;
 	int index;
 
 	/* Protects ldisc changes: Lock tty not pty */

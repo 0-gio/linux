@@ -415,4 +415,9 @@ static inline void tcp_saved_syn_free(struct tcp_sock *tp)
 	tp->saved_syn = NULL;
 }
 
+#if defined(CONFIG_TP_IMAGE)
+/*CVE-2019-11477*/
+int tcp_skb_shift(struct sk_buff *to, struct sk_buff *from, int pcount,
+		  int shiftlen);
+#endif
 #endif	/* _LINUX_TCP_H */

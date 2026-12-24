@@ -38,3 +38,14 @@ config VLAN_8021Q_MVRP
 	  supersedes GVRP and is not backwards-compatible.
 
 	  If unsure, say N.
+
+config VLAN_MULTICAST_IPTV
+	bool "Multicast IPTV"
+	depends on VLAN_8021Q
+	---help---
+	  If you say Y here, then the IPTV will do with multicast and unicast vlan id
+	  based on VLAN information in the packet.
+
+	  Say N to exclude this support and reduce the binary size.
+
+	  If unsure, say Y.

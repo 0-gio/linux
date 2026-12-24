@@ -1537,6 +1537,15 @@ struct tty_struct *tty_init_dev(struct tty_driver *driver, int idx)
 			"%s: %s driver does not set tty->port. This will crash the kernel later. Fix the driver!\n",
 			__func__, tty->driver->name);
 
+#if defined(CONFIG_TP_IMAGE)
+		/* if tty->port is null,do not go further,otherwise it will casue kernel panic */
+		if (!tty->port)
+		{
+			retval=-ENODEV; /* it's nessesary ,or the retval=0 ;which means no error.the next code doesn't know it's bad arleady...*/
+			goto err_deinit_tty_cport_fail; /*driver need to release tty,or 2nd time the tty_open could be blocked!*/
+		}
+#endif
+
 	tty->port->itty = tty;
 
 	/*
@@ -1565,6 +1574,16 @@ err_release_tty:
 				 "clearing slot %d\n", idx);
 	release_tty(tty, idx);
 	return ERR_PTR(retval);
+
+#if defined(CONFIG_TP_IMAGE)
+err_deinit_tty_cport_fail:
+	tty_unlock(tty);
+	deinitialize_tty_struct(tty);
+	tty_driver_remove_tty(tty->driver, tty);
+	free_tty_struct(tty);
+	module_put(driver->owner);
+	return ERR_PTR(retval);
+#endif
 }
 
 void tty_free_termios(struct tty_struct *tty)
@@ -3462,7 +3481,7 @@ void tty_driver_kref_put(struct tty_driver *driver)
 EXPORT_SYMBOL(tty_driver_kref_put);
 
 void tty_set_operations(struct tty_driver *driver,
-			const struct tty_operations *op)
+			struct tty_operations *op)
 {
 	driver->ops = op;
 };
