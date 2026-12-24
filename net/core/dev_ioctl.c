@@ -392,6 +392,12 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, void __user *data,
 		if (cmd == SIOCGMIIPHY ||
 		    cmd == SIOCGMIIREG ||
 		    cmd == SIOCSMIIREG ||
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+		    cmd == SIOCBRADDMGREC ||
+		    cmd == SIOCBRDELMGREC ||
+		    cmd == SIOCBRSETROUTERPORT ||
+			cmd == SIOCBRENABLESNOOPING ||
+#endif
 		    cmd == SIOCSHWTSTAMP ||
 		    cmd == SIOCGHWTSTAMP) {
 			err = dev_eth_ioctl(dev, ifr, cmd);
@@ -561,6 +567,14 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr,
 	case SIOCBONDRELEASE:
 	case SIOCBONDSETHWADDR:
 	case SIOCBONDCHANGEACTIVE:
+	case SIOCBRADDIF:
+	case SIOCBRDELIF:
+#ifdef CONFIG_LTQ_MCAST_SNOOPING
+	case SIOCBRADDMGREC:
+	case SIOCBRDELMGREC:
+	case SIOCBRSETROUTERPORT:
+	case SIOCBRENABLESNOOPING:
+#endif
 	case SIOCSHWTSTAMP:
 		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
 			return -EPERM;

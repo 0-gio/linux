@@ -2,6 +2,12 @@
 #
 # Makefile for the i2c bus drivers.
 #
+#
+# Includes Intel Corporation's changes/modifications dated: 2018.
+# Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+#
+
+ccflags-y += -Werror
 
 # ACPI drivers
 obj-$(CONFIG_I2C_SCMI)		+= i2c-scmi.o
@@ -146,5 +152,6 @@ obj-$(CONFIG_I2C_XGENE_SLIMPRO) += i2c-xgene-slimpro.o
 obj-$(CONFIG_SCx200_ACB)	+= scx200_acb.o
 obj-$(CONFIG_I2C_FSI)		+= i2c-fsi.o
 obj-$(CONFIG_I2C_VIRTIO)	+= i2c-virtio.o
+obj-$(CONFIG_I2C_AVALANCHE)	+= i2c-avalanche.o
 
 ccflags-$(CONFIG_I2C_DEBUG_BUS) := -DDEBUG

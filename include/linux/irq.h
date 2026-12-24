@@ -1236,6 +1236,10 @@ void irq_matrix_reserve(struct irq_matrix *m);
 void irq_matrix_remove_reserved(struct irq_matrix *m);
 int irq_matrix_alloc(struct irq_matrix *m, const struct cpumask *msk,
 		     bool reserved, unsigned int *mapped_cpu);
+#ifdef CONFIG_INTEL_PCI_MULTI_MSI
+int irq_matrix_alloc_block(struct irq_matrix *m, const struct cpumask *msk,
+                    bool reserved, unsigned int *mapped_cpu, unsigned int num);
+#endif /* CONFIG_INTEL_PCI_MULTI_MSI */
 void irq_matrix_free(struct irq_matrix *m, unsigned int cpu,
 		     unsigned int bit, bool managed);
 void irq_matrix_assign(struct irq_matrix *m, unsigned int bit);

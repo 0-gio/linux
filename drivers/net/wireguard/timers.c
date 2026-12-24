@@ -59,7 +59,7 @@ static void wg_expired_retransmit_handshake(struct timer_list *timer)
 		 */
 		if (!timer_pending(&peer->timer_zero_key_material))
 			mod_peer_timer(peer, &peer->timer_zero_key_material,
-				       jiffies + REJECT_AFTER_TIME * 3 * HZ);
+				       jiffies + peer->reject_after_time_interval * 3 * HZ);
 	} else {
 		++peer->timer_handshake_attempts;
 		pr_debug("%s: Handshake for peer %llu (%pISpfsc) did not complete after %d seconds, retrying (try %d)\n",
@@ -126,7 +126,7 @@ static void wg_queued_expired_zero_key_material(struct work_struct *work)
 
 	pr_debug("%s: Zeroing out all keys for peer %llu (%pISpfsc), since we haven't received a new one in %d seconds\n",
 		 peer->device->dev->name, peer->internal_id,
-		 &peer->endpoint.addr, (int)REJECT_AFTER_TIME * 3);
+		 &peer->endpoint.addr, (int)peer->reject_after_time_interval * 3);
 	wg_noise_handshake_clear(&peer->handshake);
 	wg_noise_keypairs_clear(&peer->keypairs);
 	wg_peer_put(peer);
@@ -203,7 +203,7 @@ void wg_timers_handshake_complete(struct wg_peer *peer)
 void wg_timers_session_derived(struct wg_peer *peer)
 {
 	mod_peer_timer(peer, &peer->timer_zero_key_material,
-		       jiffies + REJECT_AFTER_TIME * 3 * HZ);
+		       jiffies + peer->reject_after_time_interval * 3 * HZ);
 }
 
 /* Should be called before a packet with authentication, whether

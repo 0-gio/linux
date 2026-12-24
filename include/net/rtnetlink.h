@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+/*
+  Includes MaxLinear's changes dated: 2021, 2023.
+  Changed portions - Copyright 2021-2023 MaxLinear, Inc.
+*/
+
 #ifndef __NET_RTNETLINK_H
 #define __NET_RTNETLINK_H
 
@@ -159,6 +164,9 @@ void __rtnl_link_unregister(struct rtnl_link_ops *ops);
 
 int rtnl_link_register(struct rtnl_link_ops *ops);
 void rtnl_link_unregister(struct rtnl_link_ops *ops);
+#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
+const struct rtnl_link_ops *rtnl_link_ops_get(const char *kind);
+#endif
 
 /**
  * 	struct rtnl_af_ops - rtnetlink address family operations

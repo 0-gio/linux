@@ -29,6 +29,7 @@
 #include <linux/wait_bit.h>
 
 #include <asm/softirq_stack.h>
+#include <avm/profile/profile.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/irq.h>
@@ -572,9 +573,13 @@ restart:
 
 		kstat_incr_softirqs_this_cpu(vec_nr);
 
+		avm_simple_profiling_log(avm_profile_data_type_sw_irq_begin,
+					 (unsigned long)(h->action), (unsigned int)h);
 		trace_softirq_entry(vec_nr);
 		h->action(h);
 		trace_softirq_exit(vec_nr);
+		avm_simple_profiling_log(avm_profile_data_type_sw_irq_end,
+					 (unsigned long)(h->action), (unsigned int)h);
 		if (unlikely(prev_count != preempt_count())) {
 			pr_err("huh, entered softirq %u %s %p with preempt_count %08x, exited with %08x?\n",
 			       vec_nr, softirq_to_name[vec_nr], h->action,
@@ -750,6 +755,8 @@ static void __tasklet_schedule_common(struct tasklet_struct *t,
 	t->next = NULL;
 	*head->tail = t;
 	head->tail = &(t->next);
+	avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_begin,
+				 (unsigned long)(t->func), softirq_nr);
 	raise_softirq_irqoff(softirq_nr);
 	local_irq_restore(flags);
 }
@@ -804,9 +811,17 @@ static void tasklet_action_common(struct softirq_action *a,
 				if (tasklet_clear_sched(t)) {
 					if (t->use_callback)
 						t->callback(t);
-					else
+					else {
+						avm_simple_profiling_log(avm_profile_data_type_trigger_tasklet_end,
+								(unsigned long)(t->func), softirq_nr);
+						avm_simple_profiling_log(avm_profile_data_type_tasklet_begin,
+								(unsigned long)(t->func), (unsigned int)(t->data));
 						t->func(t->data);
+						avm_simple_profiling_log(avm_profile_data_type_tasklet_end,
+								(unsigned long)(t->func), (unsigned int)(t->data));
+					}
 				}
+
 				tasklet_unlock(t);
 				continue;
 			}

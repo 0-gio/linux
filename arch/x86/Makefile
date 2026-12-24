@@ -225,10 +225,17 @@ head-y += arch/x86/kernel/ebda.o
 head-y += arch/x86/kernel/platform-quirks.o
 
 libs-y  += arch/x86/lib/
+libs-$(CONFIG_AVM_ENHANCED)  += arch/x86/avm_enh/
 
 # drivers-y are linked after core-y
+drivers-y 			 += arch/x86/avalanche_intd/
+drivers-y 			 += arch/x86/pal_cppi41/
 drivers-$(CONFIG_MATH_EMULATION) += arch/x86/math-emu/
 drivers-$(CONFIG_PCI)            += arch/x86/pci/
+drivers-$(CONFIG_NET_SUBSYSTEM)  += arch/x86/NetIP_SubSystem/
+drivers-$(CONFIG_HW_MUTEXES)     += arch/x86/hw_mutex/
+drivers-$(CONFIG_HW_MAILBOX)     += arch/x86/hw_mailbox/
+drivers-$(CONFIG_PP_TX_INIT)     += arch/x86/pp_init/
 
 # suspend and hibernation support
 drivers-$(CONFIG_PM) += arch/x86/power/
@@ -288,6 +295,7 @@ archclean:
 	$(Q)rm -rf $(objtree)/arch/i386
 	$(Q)rm -rf $(objtree)/arch/x86_64
 	$(Q)$(MAKE) $(clean)=$(boot)
+	$(Q)$(MAKE) $(clean)=$(boot)/dts
 	$(Q)$(MAKE) $(clean)=arch/x86/tools
 
 define archhelp

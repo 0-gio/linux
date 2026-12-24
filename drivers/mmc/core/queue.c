@@ -327,8 +327,9 @@ static blk_status_t mmc_mq_queue_rq(struct blk_mq_hw_ctx *hctx,
 			put_card = true;
 		mq->busy = false;
 		spin_unlock_irq(&mq->lock);
-		if (put_card)
+		if (put_card) {
 			mmc_put_card(card, &mq->ctx);
+		}
 	} else {
 		WRITE_ONCE(mq->busy, false);
 	}

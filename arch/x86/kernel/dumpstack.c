@@ -23,6 +23,10 @@
 #include <asm/stacktrace.h>
 #include <asm/unwind.h>
 
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/avm_enh/avm_enh.h>
+#endif
+
 int panic_on_unrecovered_nmi;
 int panic_on_io_nmi;
 static int die_counter;
@@ -69,7 +73,44 @@ static void printk_stack_address(unsigned long address, int reliable,
 				 const char *log_lvl)
 {
 	touch_nmi_watchdog();
+#if IS_ENABLED(CONFIG_AVM_X86_STACKTRACE_RAW_ADDR)
+#ifdef CONFIG_X86_32
+	const char *fmt = "%s %s %08lx %pBb\n";
+#else
+	const char *fmt = "%s %s %016lx %pBb\n";
+#endif /* CONFIG_X86_32 */
+	printk(fmt, log_lvl, reliable ? " " : "?",
+		address, (void *)address);
+#else
 	printk("%s %s%pBb\n", log_lvl, reliable ? "" : "? ", (void *)address);
+#endif /* CONFIG_AVM_X86_STACKTRACE_RAW_ADDR */
+}
+
+static void printk_dump_raw_mem(unsigned long *start, unsigned long *end,
+				const char *log_lvl)
+{
+#ifdef CONFIG_X86_32
+	unsigned short addr_size = sizeof(" 01234567");
+	unsigned short per_line = 8;
+	const char *fmt = " %08lx";
+#else
+	unsigned short addr_size = sizeof(" 0123456789ABCDEF");
+	unsigned short per_line = 4;
+	const char *fmt = " %016lx";
+#endif /* CONFIG_X86_32 */
+	unsigned long *dump_ptr = start;
+	char str_line[addr_size * per_line + 1];
+
+	printk("%s Stack: (%px - %px)\n", log_lvl, dump_ptr, end);
+	while (dump_ptr < end) {
+		int i;
+		touch_nmi_watchdog();
+		for (i = 0; i < per_line && dump_ptr < end; i++, dump_ptr++) {
+			unsigned long dump_read = READ_ONCE_NOCHECK(*dump_ptr);
+			sprintf(str_line + i * (addr_size - 1), fmt, dump_read);
+		}
+		printk("%s %s\n", log_lvl, str_line);
+	}
 }
 
 static int copy_code(struct pt_regs *regs, u8 *buf, unsigned long src,
@@ -191,8 +232,10 @@ static void __show_trace_log_lvl(struct task_struct *task, struct pt_regs *regs,
 	unsigned long visit_mask = 0;
 	int graph_idx = 0;
 	bool partial = false;
+	unsigned long *dump_stack_ptr;
+	struct pt_regs *dump_stack_regs;
 
-	printk("%sCall Trace:\n", log_lvl);
+	dump_stack_regs = regs;
 
 	unwind_start(&state, task, regs, stack);
 	stack = stack ?: get_stack_pointer(task, regs);
@@ -218,6 +261,7 @@ static void __show_trace_log_lvl(struct task_struct *task, struct pt_regs *regs,
 		const char *stack_name;
 
 		stack = PTR_ALIGN(stack, sizeof(long));
+		dump_stack_ptr = stack;
 
 		if (get_stack_info(stack, task, &stack_info, &visit_mask)) {
 			/*
@@ -248,6 +292,7 @@ static void __show_trace_log_lvl(struct task_struct *task, struct pt_regs *regs,
 		 * This also serves as a failsafe option in case the unwinder
 		 * goes off in the weeds.
 		 */
+		printk("%sCall Trace:\n", log_lvl);
 		for (; stack < stack_info.end; stack++) {
 			unsigned long real_addr;
 			int reliable = 0;
@@ -300,6 +345,12 @@ next:
 				show_regs_if_on_stack(&stack_info, regs, partial, log_lvl);
 		}
 
+#if IS_ENABLED(CONFIG_AVM_X86_STACKTRACE_RAW_ADDR)
+		printk_dump_raw_mem(dump_stack_ptr, stack_info.end, log_lvl);
+#endif
+#if IS_ENABLED(CONFIG_AVM_ENHANCED)
+		show_stacktrace_memoryclassifier(dump_stack_regs);
+#endif
 		if (stack_name)
 			printk("%s </%s>\n", log_lvl, stack_name);
 	}
@@ -480,18 +531,28 @@ void die_addr(const char *str, struct pt_regs *regs, long err, long gp_addr)
 	oops_end(flags, regs, sig);
 }
 
-void show_regs(struct pt_regs *regs)
+void show_task_regs(struct task_struct *task, struct pt_regs *regs)
 {
 	enum show_regs_mode print_kernel_regs;
 
-	show_regs_print_info(KERN_DEFAULT);
+	task = task ? : current;
+
+	show_regs_print_info(KERN_DEFAULT, task);
 
 	print_kernel_regs = user_mode(regs) ? SHOW_REGS_USER : SHOW_REGS_ALL;
 	__show_regs(regs, print_kernel_regs, KERN_DEFAULT);
+#if defined(CONFIG_AVM_ENHANCED)
+	show_register_memoryclassifier(regs);
+#endif
 
 	/*
 	 * When in-kernel, we also print out the stack at the time of the fault..
 	 */
 	if (!user_mode(regs))
-		show_trace_log_lvl(current, regs, NULL, KERN_DEFAULT);
+		show_trace_log_lvl(task, regs, NULL, KERN_DEFAULT);
+}
+
+void show_regs(struct pt_regs *regs)
+{
+	show_task_regs(NULL, regs);
 }

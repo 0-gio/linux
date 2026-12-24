@@ -273,3 +273,13 @@ config UNWINDER_GUESS
 	  overhead.
 
 endchoice
+
+config AVM_X86_STACKTRACE_RAW_ADDR
+	bool "Print absolute stack addresses"
+	depends on STACKTRACE
+	help
+	  This option enables printing absolute addresses in all stacktraces.
+
+	  WARNING! Enabling this is a security risk!
+	  It undermines the kernels address randomization.
+

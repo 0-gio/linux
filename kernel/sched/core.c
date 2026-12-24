@@ -27,6 +27,8 @@
 #include "pelt.h"
 #include "smp.h"
 
+#include <avm/profile/profile.h>
+
 /*
  * Export tracepoints that act as a bare tracehook (ie: have no trace event
  * associated with them) to allow external modules to probe them.
@@ -4914,6 +4916,7 @@ static struct rq *finish_task_switch(struct task_struct *prev)
 	 * transition, resulting in a double drop.
 	 */
 	prev_state = READ_ONCE(prev->__state);
+	avm_simple_profiling_sched();
 	vtime_task_switch(prev);
 	perf_event_task_sched_in(prev, current);
 	finish_task(prev);
@@ -5574,6 +5577,9 @@ static noinline void __schedule_bug(struct task_struct *prev)
 	if (oops_in_progress)
 		return;
 
+	if (IS_ENABLED(CONFIG_AVM_ENHANCED))
+		console_verbose();
+
 	printk(KERN_ERR "BUG: scheduling while atomic: %s/%d/0x%08x\n",
 		prev->comm, prev->pid, preempt_count());
 
@@ -5590,6 +5596,14 @@ static noinline void __schedule_bug(struct task_struct *prev)
 
 	dump_stack();
 	add_taint(TAINT_WARN, LOCKDEP_STILL_OK);
+
+	if (IS_ENABLED(CONFIG_AVM_ENHANCED)) {
+		if (IS_ENABLED(CONFIG_SMP))
+			BUG();
+		else
+			panic("BUG: scheduling while atomic: %s/%d/0x%08x\n",
+			      prev->comm, prev->pid, preempt_count());
+	}
 }
 
 /*
@@ -9625,8 +9639,7 @@ void ___might_sleep(const char *file, int line, int preempt_offset)
 
 	if ((preempt_count_equals(preempt_offset) && !irqs_disabled() &&
 	     !is_idle_task(current) && !current->non_block_count) ||
-	    system_state == SYSTEM_BOOTING || system_state > SYSTEM_RUNNING ||
-	    oops_in_progress)
+	    system_state == SYSTEM_BOOTING || system_state > SYSTEM_RUNNING)
 		return;
 
 	if (time_before(jiffies, prev_jiffy + HZ) && prev_jiffy)

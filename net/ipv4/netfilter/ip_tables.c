@@ -6,6 +6,13 @@
  * Copyright (C) 2000-2005 Netfilter Core Team <coreteam@netfilter.org>
  * Copyright (C) 2006-2010 Patrick McHardy <kaber@trash.net>
  */
+
+/*
+    Includes Intel Corporation's changes/modifications dated: [Mar.2017].
+    Changed/modified portions - Copyright (C) 2017, Intel Corporation
+    1. PP Hook
+*/
+
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 #include <linux/cache.h>
 #include <linux/capability.h>
@@ -25,8 +32,13 @@
 
 #include <linux/netfilter/x_tables.h>
 #include <linux/netfilter_ipv4/ip_tables.h>
+#include <linux/ti_hil.h>
 #include <net/netfilter/nf_log.h>
 #include "../../netfilter/xt_repldata.h"
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+#include <linux/ti_hil.h>
+#endif
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Netfilter Core Team <coreteam@netfilter.org>");
@@ -356,6 +368,20 @@ ipt_do_table(struct sk_buff *skb,
 
 	xt_write_recseq_end(addend);
 	local_bh_enable();
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	if (acpar.hotdrop)
+	{
+		ti_hil_pp_event (TI_CT_NETFILTER_DISCARD_PKT, (void *)skb);
+	}
+	else
+	{
+		if (verdict == NF_DROP)
+		{
+			ti_hil_pp_event(TI_CT_NETFILTER_DISCARD_PKT, (void *)skb);
+		}
+	}
+#endif
 
 	if (acpar.hotdrop)
 		return NF_DROP;
@@ -1087,6 +1113,10 @@ __do_replace(struct net *net, const char *name, unsigned int valid_hooks,
 		net_warn_ratelimited("iptables: counters copy to user failed while replacing table\n");
 	}
 	vfree(counters);
+#if defined(CONFIG_APPCPU_GW_PP_HANDLE) || defined(CONFIG_TI_PACKET_PROCESSOR)
+        ti_hil_pp_event (TI_CT_NETFILTER_TABLE_UPDATE, (void *)t);
+#endif
+
 	return 0;
 
  put_module:

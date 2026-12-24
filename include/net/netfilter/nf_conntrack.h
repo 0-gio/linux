@@ -10,6 +10,11 @@
  * Derived from include/linux/netfiter_ipv4/ip_conntrack.h
  */
 
+/*
+* Includes MaxLinear's changes dated: 2021,202.
+* Changed portions - Copyright 2021-2021, MaxLinear, Inc.
+*/
+
 #ifndef _NF_CONNTRACK_H
 #define _NF_CONNTRACK_H
 
@@ -21,8 +26,34 @@
 #include <linux/netfilter/nf_conntrack_dccp.h>
 #include <linux/netfilter/nf_conntrack_sctp.h>
 #include <linux/netfilter/nf_conntrack_proto_gre.h>
-
 #include <net/netfilter/nf_conntrack_tuple.h>
+
+#if defined(CONFIG_APPCPU_GW_PP_HANDLE) || defined(CONFIG_TI_PACKET_PROCESSOR)
+/* Flag definitions that are carried in the PP status flag in the connection tracking
+ *  * structure. */
+
+/* Set the flag to indicate that the connection tacking timeout code should execute as
+ *  * such and the entry will be deleted. */
+#define TI_PP_KILL_CONNTRACK       0x1
+
+/* Set the flag to 1 indicates that all packets flowing through the box matching the
+ *  * connection will have their BYPASS flag set. */
+#define TI_PP_BYPASS               0x2
+
+/* Set the flag to 1 indicates that this conntrack connection is upstream */
+#define TI_PP_US_CONNECTION             0x4
+
+/* Set the flag to PP_APPCPU_KILL_CONNTRACK indicates the conntrack_server module to 
+ * inform appcpu to kill the connection tracking record.*/
+#define PP_APPCPU_KILL_CONNTRACK	0x8
+
+/* Set the flag to 1 indicates that all packets flowing through the box matching the
+ * connection will have their BYPASS flag set. */
+#define TI_PP_DS_RESPONSE_HASH_VALID    0x10
+
+/* Set the flag to 1 to block the timer update when session close event occur */
+#define TI_PP_DONT_ALLOW_TIMER_UPDATE    0x20
+#endif /* CONFIG_APPCPU_GW_PP_HANDLE */ /*CONFIG_TI_PACKET_PROCESSOR */
 
 struct nf_ct_udp {
 	unsigned long	stream_ts;
@@ -118,6 +149,18 @@ struct nf_conn {
 
 	/* Extensions */
 	struct nf_ct_ext *ext;
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	int ti_pp_status_flag;
+	int pp_appcpu_status_flag;
+    u_int16_t       ti_pp_ds_response_hash;
+	u_int16_t       ti_reserved;
+#endif
+
+#ifdef CONFIG_APPCPU_GW_PP_HANDLE
+	/*flag used to indicate ct client mrpc call in progress b/w ATOM/ARM */
+	int ct_tuple_arm_sync_wait;
+#endif
 
 	/* Storage reserved for other modules, must be the last member */
 	union nf_conntrack_proto proto;

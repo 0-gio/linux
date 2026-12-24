@@ -1568,29 +1568,53 @@ void mem_cgroup_print_oom_meminfo(struct mem_cgroup *memcg)
 {
 	char *buf;
 
+#ifdef CONFIG_MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+	pr_warn("memory: usage %llukB, limit %llukB, failcnt %lu\n",
+#else
 	pr_info("memory: usage %llukB, limit %llukB, failcnt %lu\n",
+#endif
 		K((u64)page_counter_read(&memcg->memory)),
 		K((u64)READ_ONCE(memcg->memory.max)), memcg->memory.failcnt);
 	if (cgroup_subsys_on_dfl(memory_cgrp_subsys))
+#ifdef CONFIG_MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+		pr_warn("swap: usage %llukB, limit %llukB, failcnt %lu\n",
+#else
 		pr_info("swap: usage %llukB, limit %llukB, failcnt %lu\n",
+#endif
 			K((u64)page_counter_read(&memcg->swap)),
 			K((u64)READ_ONCE(memcg->swap.max)), memcg->swap.failcnt);
 	else {
+#ifdef CONFIG_MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+		pr_warn("memory+swap: usage %llukB, limit %llukB, failcnt %lu\n",
+#else
 		pr_info("memory+swap: usage %llukB, limit %llukB, failcnt %lu\n",
+#endif
 			K((u64)page_counter_read(&memcg->memsw)),
 			K((u64)memcg->memsw.max), memcg->memsw.failcnt);
+#ifdef CONFIG_MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+		pr_warn("kmem: usage %llukB, limit %llukB, failcnt %lu\n",
+#else
 		pr_info("kmem: usage %llukB, limit %llukB, failcnt %lu\n",
+#endif
 			K((u64)page_counter_read(&memcg->kmem)),
 			K((u64)memcg->kmem.max), memcg->kmem.failcnt);
 	}
 
+#ifdef CONFIG_MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+	pr_warn("Memory cgroup stats for ");
+#else
 	pr_info("Memory cgroup stats for ");
+#endif
 	pr_cont_cgroup_path(memcg->css.cgroup);
 	pr_cont(":");
 	buf = memory_stat_format(memcg);
 	if (!buf)
 		return;
+#ifdef CONFIG_MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+	pr_warn("%s", buf);
+#else
 	pr_info("%s", buf);
+#endif
 	kfree(buf);
 }
 

@@ -473,6 +473,9 @@ struct pci_dev {
 	unsigned int	no_vf_scan:1;		/* Don't scan for VFs after IOV enablement */
 	unsigned int	no_command_memory:1;	/* No PCI_COMMAND_MEMORY */
 	unsigned int	rom_bar_overlap:1;	/* ROM BAR disable broken */
+#ifdef	CONFIG_INTEL_PCI_MULTI_MSI
+	unsigned int	mmsi_support:1;	/* support multiple MSI */
+#endif
 	pci_dev_flags_t dev_flags;
 	atomic_t	enable_cnt;	/* pci_enable_device has been called */
 
@@ -1547,6 +1550,11 @@ void pci_disable_msix(struct pci_dev *dev);
 void pci_restore_msi_state(struct pci_dev *dev);
 int pci_msi_enabled(void);
 int pci_enable_msi(struct pci_dev *dev);
+#ifdef CONFIG_INTEL_PCI_MULTI_MSI
+void pci_enable_multi_msi_support(struct pci_dev *dev);
+void pci_disable_multi_msi_support(struct pci_dev *dev);
+int pci_multi_msi_support_enabled(struct pci_dev *dev);
+#endif
 int pci_enable_msix_range(struct pci_dev *dev, struct msix_entry *entries,
 			  int minvec, int maxvec);
 static inline int pci_enable_msix_exact(struct pci_dev *dev,

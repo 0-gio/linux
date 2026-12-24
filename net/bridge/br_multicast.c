@@ -5,6 +5,11 @@
  * Copyright (c) 2010 Herbert Xu <herbert@gondor.apana.org.au>
  */
 
+/*
+  Includes MaxLinear's changes dated: 2021, 2023.
+  Changed portions - Copyright 2021-2023, MaxLinear, Inc.
+*/
+
 #include <linux/err.h>
 #include <linux/export.h>
 #include <linux/if_ether.h>
@@ -31,6 +36,8 @@
 #include <net/ip6_checksum.h>
 #include <net/addrconf.h>
 #endif
+
+#include <avm/pa/avm_pa.h>
 
 #include "br_private.h"
 #include "br_private_mcast_eht.h"
@@ -259,8 +266,10 @@ static bool br_port_group_equal(struct net_bridge_port_group *p,
 	if (p->key.port != port)
 		return false;
 
+#if !IS_ENABLED(CONFIG_MCAST_HELPER)
 	if (!(port->flags & BR_MULTICAST_TO_UNICAST))
 		return true;
+#endif
 
 	return ether_addr_equal(src, p->eth_addr);
 }
@@ -701,6 +710,12 @@ void br_multicast_del_pg(struct net_bridge_mdb_entry *mp,
 
 	if (!mp->ports && !mp->host_joined && netif_running(br->dev))
 		mod_timer(&mp->timer, jiffies);
+
+	/* Must re-learn multicast sessions because of removed port
+	 * group, otherwise avm_pa continues to forward to that port.
+	 */
+	if (pg->key.addr.proto == htons(ETH_P_IP))
+		avm_pa_flush_multicast_sessions_for_group(pg->key.addr.dst.ip4);
 }
 
 static void br_multicast_find_del_pg(struct net_bridge *br,
@@ -1392,6 +1407,8 @@ __br_multicast_add_group(struct net_bridge_mcast *brmctx,
 	br_mdb_notify(brmctx->br->dev, mp, p, RTM_NEWMDB);
 
 found:
+	if (group->proto == htons(ETH_P_IP))
+		avm_pa_flush_multicast_sessions_for_group(group->dst.ip4);
 	if (igmpv2_mldv1)
 		mod_timer(&p->timer,
 			  now + brmctx->multicast_membership_interval);
@@ -1400,7 +1417,7 @@ out:
 	return p;
 }
 
-static int br_multicast_add_group(struct net_bridge_mcast *brmctx,
+int br_multicast_add_group(struct net_bridge_mcast *brmctx,
 				  struct net_bridge_mcast_port *pmctx,
 				  struct br_ip *group,
 				  const unsigned char *src,
@@ -3476,8 +3493,7 @@ out:
 }
 #endif
 
-static void
-br_multicast_leave_group(struct net_bridge_mcast *brmctx,
+void br_multicast_leave_group(struct net_bridge_mcast *brmctx,
 			 struct net_bridge_mcast_port *pmctx,
 			 struct br_ip *group,
 			 struct bridge_mcast_other_query *other_query,
@@ -3701,9 +3717,25 @@ static int br_multicast_ipv4_rcv(struct net_bridge_mcast *brmctx,
 	struct net_bridge_port *p = pmctx ? pmctx->port : NULL;
 	const unsigned char *src;
 	struct igmphdr *ih;
+	struct iphdr *iph;
 	int err;
 
 	err = ip_mc_check_igmp(skb);
+
+	iph = ip_hdr(skb);
+
+	if (unlikely(ip_fast_csum((u8 *)iph, iph->ihl))) {
+		/* Dear Apple, Inc.
+		 * Please fix those stupid iPads sending IGMP packets with bad ip
+		 * checksum. The checksum appears to be only calculated across the first
+		 * 20 bytes (without RA option). As of this writing, this applies to
+		 * iOS 9.1. We have this workaround but we'd feel better without.
+		 * TMA 2015/11/25 */
+		if (iph->ihl > 5 && iph->protocol == IPPROTO_IGMP && ip_fast_csum((u8 *)iph, 5) == 0)
+			ip_send_check(iph);
+		else
+			return -EINVAL;
+	}
 
 	if (err == -ENOMSG) {
 		if (!ipv4_is_local_multicast(ip_hdr(skb)->daddr)) {
@@ -4247,6 +4279,8 @@ void br_multicast_dev_del(struct net_bridge *br)
 	struct net_bridge_mdb_entry *mp;
 	HLIST_HEAD(deleted_head);
 	struct hlist_node *tmp;
+
+	avm_pa_flush_multicast_sessions();
 
 	spin_lock_bh(&br->multicast_lock);
 	hlist_for_each_entry_safe(mp, tmp, &br->mdb_list, mdb_node)
