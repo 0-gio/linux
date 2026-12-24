@@ -1,0 +1,1 @@
+cmd_drivers/net/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7270plus-gcc_x86_64/usr/bin/mipsel-linux-ld  -m elf32ltsmip   -r -o drivers/net/built-in.o drivers/net/avm_cpmac/built-in.o drivers/net/Space.o drivers/net/loopback.o drivers/net/tun.o drivers/net/wireless/built-in.o 

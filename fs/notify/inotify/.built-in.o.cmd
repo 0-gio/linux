@@ -1,0 +1,1 @@
+cmd_fs/notify/inotify/built-in.o :=  /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7270/archiv/tmp-Fritz_Box_7270plus-gcc_x86_64/usr/bin/mipsel-linux-ld  -m elf32ltsmip   -r -o fs/notify/inotify/built-in.o fs/notify/inotify/inotify.o fs/notify/inotify/inotify_fsnotify.o fs/notify/inotify/inotify_user.o 
