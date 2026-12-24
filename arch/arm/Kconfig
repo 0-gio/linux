@@ -34,6 +34,7 @@ config ARM
 	select HAVE_ARCH_AUDITSYSCALL if (AEABI && !OABI_COMPAT)
 	select HAVE_ARCH_BITREVERSE if (CPU_32v7M || CPU_32v7) && !CPU_32v6
 	select HAVE_ARCH_JUMP_LABEL if !XIP_KERNEL && !CPU_ENDIAN_BE32
+	select HAVE_ARCH_KASAN
 	select HAVE_ARCH_KGDB if !CPU_ENDIAN_BE32
 	select HAVE_ARCH_SECCOMP_FILTER if (AEABI && !OABI_COMPAT)
 	select HAVE_ARCH_TRACEHOOK
@@ -50,6 +51,7 @@ config ARM
 	select HAVE_FTRACE_MCOUNT_RECORD if (!XIP_KERNEL)
 	select HAVE_FUNCTION_GRAPH_TRACER if (!THUMB2_KERNEL)
 	select HAVE_FUNCTION_TRACER if (!XIP_KERNEL)
+	select HAVE_GCC_PLUGINS
 	select HAVE_GENERIC_DMA_COHERENT
 	select HAVE_HW_BREAKPOINT if (PERF_EVENTS && (CPU_V6 || CPU_V6K || CPU_V7))
 	select HAVE_IDE if PCI || ISA || PCMCIA
@@ -71,6 +73,7 @@ config ARM
 	select HAVE_RCU_TABLE_FREE if (SMP && ARM_LPAE)
 	select HAVE_REGS_AND_STACK_ACCESS_API
 	select HAVE_SYSCALL_TRACEPOINTS
+	select IOMMU_DMA if IOMMU_SUPPORT
 	select HAVE_UID16
 	select HAVE_VIRT_CPU_ACCOUNTING_GEN
 	select IRQ_FORCED_THREADING
@@ -228,6 +231,9 @@ config NEED_RET_TO_USER
 config ARCH_MTD_XIP
 	bool
 
+config ARCH_WANT_KMAP_ATOMIC_FLUSH
+	bool
+
 config VECTORS_BASE
 	hex
 	default 0xffff0000 if MMU || CPU_HIGH_VECTOR
@@ -323,7 +329,7 @@ config ARCH_MULTIPLATFORM
 	select ARCH_WANT_OPTIONAL_GPIOLIB
 	select ARM_HAS_SG_CHAIN
 	select ARM_PATCH_PHYS_VIRT
-	select AUTO_ZRELADDR
+	select AUTO_ZRELADDR if !ARCH_QCOM
 	select CLKSRC_OF
 	select COMMON_CLK
 	select GENERIC_CLOCKEVENTS
@@ -1214,6 +1220,16 @@ config ARM_ERRATA_764369
 	  relevant cache maintenance functions and sets a specific bit
 	  in the diagnostic control register of the SCU.
 
+config ARM_ERRATA_764369_AVM_A53
+	bool "ARM errata: Special partial implementation of errata 764369 for Cortex-A53"
+	depends on CPU_V7 && SMP
+	help
+	  Despite not being mentioned in the errata notice for the Cortex-A53,
+	  parts of the implementation of erratum 764369 for Cortex-A9 have been
+	  found to be beneficial for Cortex-A53 devices as well, such as the
+	  Hawkeye-based 4060 (see JZ-93302 and #1229). This workaround adds a DSB
+	  instruction before relevant cache maintenance functions.
+
 config ARM_ERRATA_775420
        bool "ARM errata: A data cache maintenance operation which aborts, might lead to deadlock"
        depends on CPU_V7
@@ -1465,6 +1481,12 @@ config PAGE_OFFSET
 	default 0x80000000 if VMSPLIT_2G
 	default 0xB0000000 if VMSPLIT_3G_OPT
 	default 0xC0000000
+
+config KASAN_SHADOW_OFFSET
+	hex
+	default 0x1f000000 if VMSPLIT_1G
+	default 0x5f000000 if VMSPLIT_2G
+	default 0x9f000000
 
 config NR_CPUS
 	int "Maximum number of CPUs (2-32)"
@@ -1815,6 +1837,35 @@ config XEN
 	select SWIOTLB_XEN
 	help
 	  Say Y if you want to run Linux in a Virtual Machine on Xen on ARM.
+
+config AVM_FASTIRQ
+	bool "embedded fastirq support"
+	default n
+	help
+	  This options enables embedded support of fastirq in linux with some restrictions 
+
+config AVM_FASTIRQ_ARCH_ARM_COMMON
+	bool "fastirq not arm machine dependent"
+	depends on AVM_FASTIRQ
+	default n
+	help
+	   This option chooses the more generic arm architecture implementation instead
+	   of a certain arm plattform implementation
+
+config AVM_FASTIRQ_DEBUG
+	bool "protection checking"
+	depends on AVM_FASTIRQ
+	default n
+	help
+	   Some protection checks by fastirq-usage versus linux-os
+
+config AVM_FASTIRQ_TZ
+	bool "AVM fast interrupt with trust zone support"
+	depends on AVM_FASTIRQ && ARCH_IPQ40XX || CONFIG_ARCH_IPQ807x
+	default n
+	help
+	  This option enables fast interrupt support via trust zone for cortex boards.
+
 
 endmenu
 

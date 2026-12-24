@@ -51,6 +51,12 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/ipi.h>
 
+#if defined(CONFIG_AVM_FASTIRQ)
+// Fuer 'bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs);'
+#include <asm/avm_enh/avm_fiq.h>
+#include <avm/rte/ipi.h>
+#endif
+
 /*
  * as from 2.5, kernels no longer have an init_tasks structure
  * so we need some other way of telling a new secondary core
@@ -500,6 +506,10 @@ void show_ipi_list(struct seq_file *p, int prec)
 
 		seq_printf(p, " %s\n", ipi_types[i]);
 	}
+
+#if defined(CONFIG_AVM_FASTIRQ)
+	avm_rte_ipi_show_list(p, prec, false);
+#endif
 }
 
 u64 smp_irq_stat_cpu(unsigned int cpu)
@@ -653,8 +663,11 @@ void handle_IPI(int ipinr, struct pt_regs *regs)
 		break;
 
 	default:
-		pr_crit("CPU%u: Unknown IPI message 0x%x\n",
-		        cpu, ipinr);
+#if defined(CONFIG_AVM_FASTIRQ)
+		if (avm_rte_ipi_handle(ipinr, regs) != IRQ_HANDLED)
+			pr_crit("CPU%u: Unknown IPI message 0x%x\n",
+					cpu, ipinr);
+#endif
 		break;
 	}
 
@@ -747,6 +760,7 @@ core_initcall(register_cpufreq_notifier);
 
 #endif
 
+#if !defined(CONFIG_AVM_FASTIRQ)
 static void raise_nmi(cpumask_t *mask)
 {
 	/*
@@ -760,8 +774,13 @@ static void raise_nmi(cpumask_t *mask)
 
 	smp_cross_call(mask, IPI_CPU_BACKTRACE);
 }
+#endif
 
 void arch_trigger_all_cpu_backtrace(bool include_self)
 {
-	nmi_trigger_all_cpu_backtrace(include_self, raise_nmi);
+#if defined(CONFIG_AVM_FASTIRQ)
+        (void)avm_trigger_all_cpu_backtrace(NULL, NULL);
+#else
+        nmi_trigger_all_cpu_backtrace(include_self, raise_nmi);
+#endif
 }
