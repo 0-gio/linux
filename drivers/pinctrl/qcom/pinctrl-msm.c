@@ -495,6 +495,38 @@ static void msm_gpio_set(struct gpio_chip *chip, unsigned offset, int value)
 	raw_spin_unlock_irqrestore(&pctrl->lock, flags);
 }
 
+#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
+static int msm_gpio_set_mux(struct gpio_chip *chip, unsigned int group, unsigned int function)
+{
+	struct msm_pinctrl *pctrl = container_of(chip, struct msm_pinctrl, chip);
+	const struct msm_pingroup *g;
+
+	if (group >= pctrl->soc->ngroups) {
+		return -EINVAL;
+	}
+
+	g = &pctrl->soc->groups[group];
+
+	if (function >= g->nfuncs)
+		return -EINVAL;
+
+	return msm_pinmux_set_mux(pctrl->pctrl, g->funcs[function], group);
+}
+
+static int msm_gpio_get_func(struct gpio_chip *chip, unsigned int offset)
+{
+	const struct msm_pingroup *g;
+	struct msm_pinctrl *pctrl = container_of(chip, struct msm_pinctrl, chip);
+
+	if (offset >= pctrl->soc->ngroups)
+		return -EINVAL;
+
+	g = &pctrl->soc->groups[offset];
+
+	return (int)g->mux_bit;
+}
+#endif
+
 #ifdef CONFIG_DEBUG_FS
 #include <linux/seq_file.h>
 
@@ -575,6 +607,10 @@ static const struct gpio_chip msm_gpio_template = {
 	.request          = gpiochip_generic_request,
 	.free             = gpiochip_generic_free,
 	.dbg_show         = msm_gpio_dbg_show,
+#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
+	.set_function	  = msm_gpio_set_mux,
+	.get_function	  = msm_gpio_get_func,
+#endif
 };
 
 /* For dual-edge interrupts in software, since some hardware has no

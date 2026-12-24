@@ -1072,6 +1072,61 @@ int __init early_init_dt_scan_memory(unsigned long node, const char *uname,
 	return 0;
 }
 
+/* "strstr" for not-null-terminated strings: find m2 in m1 */
+static const void *memfind(const void *m1, size_t l1, const void *m2, size_t l2)
+{
+	while (l1 >= l2) {
+		if (!memcmp(m1, m2, l2))
+			return m1;
+		++m1; --l1;
+	}
+	return NULL;
+}
+
+/*
+ * Scan the "bootargs" property, weeding out bogus arguments from a buggy
+ * bootloader (think, AVM Urlader).  Such arguments can be specified in the
+ * "bootargs-remove-one" property.  Only removal of one contiguous substring
+ * is supported.
+ *
+ * AVM specific note: arguments from kernel_args are merged into the bootargs
+ * property by the Urlader with no way to identify them here.  So, users
+ * should be careful to add only strings to bootargs-remove-one that always
+ * come from the Urlader, otherwise we might accidentally discard things from
+ * kernel_args.
+ */
+static void __init early_init_dt_append_bootargs(unsigned long node, char *args)
+{
+	const char *p, *pi, *cut;
+	int l, li;
+
+	p = of_get_flat_dt_prop(node, "bootargs", &l);
+	if (p == NULL || l == 0)
+		return;
+
+	pi = of_get_flat_dt_prop(node, "bootargs-remove-one", &li);
+	if (!pi || li == 0)
+		goto out;
+
+	/* Adjust size to string length */
+	li = strnlen(pi, li);
+
+	cut = memfind(p, l, pi, li);
+	if (!cut)
+		goto out;
+	/* Only match on word boundary */
+	if (cut[li] && cut[li] != ' ')
+		goto out;
+
+	pr_info("Removing kernel arguments as per \"bootargs-remove-one\" property: %s\n",
+		pi);
+	strlcat(args, p, min_t(int, strlen(args) + cut - p, COMMAND_LINE_SIZE));
+	p = cut + li;
+	l -= li;
+out:
+	strlcat(args, p, min_t(int, strlen(args) + (int)l, COMMAND_LINE_SIZE));
+}
+
 int __init early_init_dt_scan_chosen(unsigned long node, const char *uname,
 				     int depth, void *data)
 {
@@ -1087,9 +1142,13 @@ int __init early_init_dt_scan_chosen(unsigned long node, const char *uname,
 	early_init_dt_check_for_initrd(node);
 
 	/* Retrieve command line */
-	p = of_get_flat_dt_prop(node, "bootargs", &l);
+	p = of_get_flat_dt_prop(node, "bootargs-prepend", &l);
 	if (p != NULL && l > 0)
 		strlcpy(data, p, min((int)l, COMMAND_LINE_SIZE));
+	early_init_dt_append_bootargs(node, data);
+	p = of_get_flat_dt_prop(node, "bootargs-append", &l);
+	if (p != NULL && l > 0)
+		strlcat(data, p, min_t(int, strlen(data) + (int)l, COMMAND_LINE_SIZE));
 
 	/*
 	 * CONFIG_CMDLINE is meant to be a default in case nothing else

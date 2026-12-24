@@ -31,6 +31,11 @@
 #include <linux/debugfs.h>
 #include <asm/sections.h>
 
+#if defined(CONFIG_AVM_FASTIRQ)
+#include <linux/kdebug.h>
+#endif
+#include <avm/enh/reboot_status.h>
+
 #define PANIC_TIMER_STEP 100
 #define PANIC_BLINK_SPD 18
 
@@ -142,6 +147,8 @@ void panic(const char *fmt, ...)
 	int old_cpu, this_cpu;
 	bool _crash_kexec_post_notifiers = crash_kexec_post_notifiers;
 
+	avm_set_reset_status(RS_PANIC);
+
 	/*
 	 * Disable local interrupts. This will prevent panic_smp_self_stop
 	 * from deadlocking the first cpu that invokes the panic, since
@@ -178,12 +185,20 @@ void panic(const char *fmt, ...)
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	va_end(args);
 	pr_emerg("Kernel panic - not syncing: %s\n", buf);
-#ifdef CONFIG_DEBUG_BUGVERBOSE
-	/*
-	 * Avoid nested stack-dumping if a panic occurs during oops processing
-	 */
-	if (!test_taint(TAINT_DIE) && oops_in_progress <= 1)
-		dump_stack();
+
+#if defined(CONFIG_AVM_FASTIRQ)
+	/* oops handling will call die_notifier first, so dont call it here again */
+	if (!test_taint(TAINT_DIE) && oops_in_progress <= 1) {
+		/* trap and error numbers are mostly meaningless on ARM */
+		// TODO: error number, trap number, signal
+		notify_die(DIE_OOPS, fmt, NULL, 0, 0, SIGSEGV);
+		printk_safe_flush_on_panic();
+	}
+
+	/*--- der notifier will auch noch was dumpen! ---*/
+	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
+	printk_safe_flush_on_panic();
+	kmsg_dump(KMSG_DUMP_PANIC);
 #endif
 
 	/*
@@ -213,6 +228,7 @@ void panic(const char *fmt, ...)
 		crash_smp_send_stop();
 	}
 
+#if !defined(CONFIG_AVM_FASTIRQ)
 	/*
 	 * Run any panic handlers, including those that might need to
 	 * add information to the kmsg dump output.
@@ -222,6 +238,7 @@ void panic(const char *fmt, ...)
 	/* Call flush even twice. It tries harder with a single online CPU */
 	printk_safe_flush_on_panic();
 	kmsg_dump(KMSG_DUMP_PANIC);
+#endif
 
 	/*
 	 * If you doubt kdump always works fine in any situation,
@@ -636,6 +653,9 @@ device_initcall(register_warn_debugfs);
  */
 __visible void __stack_chk_fail(void)
 {
+#ifdef CONFIG_CC_STACKPROTECTOR_BUG_ON_FAIL
+	BUG();
+#endif
 	panic("stack-protector: Kernel stack is corrupted in: %pB",
 		__builtin_return_address(0));
 }
