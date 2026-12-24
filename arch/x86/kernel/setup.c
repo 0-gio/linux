@@ -116,6 +116,8 @@
 #include <asm/kaslr.h>
 #include <asm/kaiser.h>
 
+#include <avm/enh/fw_info.h>
+
 /*
  * max_low_pfn_mapped: highest direct mapped pfn under 4GB
  * max_pfn_mapped:     highest direct mapped pfn over 4GB
@@ -1235,6 +1237,8 @@ void __init setup_arch(char **cmdline_p)
 	acpi_boot_init();
 	sfi_init();
 	x86_dtb_init();
+	if (IS_ENABLED(CONFIG_AVM_FW_INFO))
+		avm_fw_info_init();
 
 	/*
 	 * get boot-time SMP configuration:
@@ -1300,6 +1304,11 @@ void __init i386_reserve_resources(void)
 	request_resource(&iomem_resource, &video_ram_resource);
 	reserve_standard_io_resources();
 }
+
+/* Kernel-Schnittstelle für das AVM-LED-Modul */
+enum _led_event;
+int (*led_event_action)(int, enum _led_event, unsigned int) = NULL;
+EXPORT_SYMBOL(led_event_action);
 
 #endif /* CONFIG_X86_32 */
 
