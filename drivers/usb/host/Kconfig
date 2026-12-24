@@ -4,6 +4,17 @@
 comment "USB Host Controller Drivers"
 	depends on USB
 
+config USB_AHCI
+	tristate "AVM Host Controller"
+	default n
+	---help---
+	  Das ist nun der Menüpunkt, der dem Host-Controller von AVM zugedacht
+	  ist. Hier steht natürlich nicht viel, wer hier gelandet ist, weiß ver-
+	  mutlich, was er gerade tut. ;-)
+
+	  Ach ja: Gegenwärtig wird nur das Übersetzen als Modul gepflegt und
+	  getestet, bitte bei der Einstellung der Konfiguration beachten!
+	  
 config USB_EHCI_HCD
 	tristate "EHCI HCD (USB 2.0) support"
 	depends on USB && PCI

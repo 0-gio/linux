@@ -1,0 +1,12 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/power/tags/1.28-r84-trunk-ECO_V2_DECTINFO
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+GU_all: (wegen Schnittstelle zu isdn-Treiber!) 
+        DECT-Status integriert:DECT an, ECO, Leistungsverbrauch durch Handsetcharge
+        Bemerkung: - benötigt ctrlmgr fuer ECO Version 2 
+                   - in allen GU-Branches, da ISDN-Treiber auf Define in linux/avm_power.h angewiesen
+                   - Falls Web-ECO-Seite: "pm_info.in"-Anpassung speziell für 7150 sinnvoll (und notwendig) 
+

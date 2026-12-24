@@ -1,0 +1,24 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.32.1.1-r273-UR8-VLAN-Include-Fix
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+Alle GUs: Fix: Ein Include ergaenzt, um Uebersetzen zu ermoeglichen 
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.31-r235-trunk-Sangam+ADM6996L-Fix
+| Erzeugt mit SVN-Tagger Version 2.30.
++----------------------------------------------------------------------+
+Alle GUs: - Verbesserung des Supports fuer Nutzung eines PHYs/MIIs auf Sangam-Boards (2070, 3070)
+          - Bugfix ADM6996L-Unterstuetzung (3070)
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/cpmac/tags/1.30-r232-trunk-AR7-Single-PHY-Support
+| Erzeugt mit SVN-Tagger Version 2.27.
++----------------------------------------------------------------------+
+- Fix, um Sangam-Geraete mit nur einem benutzten PHY korrekt anzusteuern
+- Fix, um explizit anzugeben, dass IP-Pruefsummen beim Empfang nicht
+  vom CPMAC-Treiber ueberprueft werden
