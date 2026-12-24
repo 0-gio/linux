@@ -32,8 +32,14 @@
 #define ETH_HLEN	14		/* Total octets in header.	 */
 #define ETH_ZLEN	60		/* Min. octets in frame sans FCS */
 #define ETH_DATA_LEN	1500		/* Max. octets in payload	 */
-#define ETH_FRAME_LEN	1514		/* Max. octets in frame sans FCS */
 #define ETH_FCS_LEN	4		/* Octets in the FCS		 */
+
+#ifdef CONFIG_MACH_FUSIV
+#define MAX_ETH_DATA_LEN 1710		/* Max. octets in payload	 */
+#define ETH_FRAME_LEN	 1724		/* Max. octets in frame sans FCS */
+#else
+#define ETH_FRAME_LEN	1514		/* Max. octets in frame sans FCS */
+#endif
 
 /*
  *	These are the defined Ethernet Protocol ID's.

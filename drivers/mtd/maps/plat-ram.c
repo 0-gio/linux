@@ -225,6 +225,14 @@ static int platram_probe(struct platform_device *pdev)
 
 	info->mtd->owner = THIS_MODULE;
 
+    /*--------------------------------------------------------------------------------------*\
+     * Noch ist es nicht ganz geklärt warum die Größe ein Byte zu groß ist
+    \*--------------------------------------------------------------------------------------*/
+    info->mtd->writesize = 4;
+    info->mtd->erasesize = 0x1000;
+    info->mtd->size &= ~(info->mtd->erasesize - 1);
+    printk(KERN_ERR "[%s] FIX: size to 0x%x (erasesize 0x%x)\n", __FUNCTION__, info->mtd->size, info->mtd->erasesize);
+
 	platram_setrw(info, PLATRAM_RW);
 
 	/* check to see if there are any available partitions, or wether

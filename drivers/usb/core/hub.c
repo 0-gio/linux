@@ -1274,6 +1274,12 @@ void usb_set_device_state(struct usb_device *udev,
 	unsigned long flags;
 
 	spin_lock_irqsave(&device_state_lock, flags);
+#ifdef CONFIG_FUSIV_USB_LED
+	if (new_state == USB_STATE_NOTATTACHED)
+           fusiv_usb_led_clear(udev->portnum -1 ,FUSIV_USB_LED_ATTCHD_BIT);
+         else
+           fusiv_usb_led_set(udev->portnum - 1,FUSIV_USB_LED_ATTCHD_BIT);
+#endif
 	if (udev->state == USB_STATE_NOTATTACHED)
 		;	/* do nothing */
 	else if (new_state != USB_STATE_NOTATTACHED) {

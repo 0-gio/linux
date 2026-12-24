@@ -1,0 +1,30 @@
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/usb_host20/tags/4.3-r103-musb_2_6_28-20100504_POWERMETER_und_GPIO
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+Energiemonitor - Portierung vom 7270 Kernel fuer musb.
+GPIO - Resource korrekt angemeldet und Nutzung der avm_gpio_xxx Funktionen.
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/usb_host20/tags/4.2-r99-musb_2_6_28-20100428_Bulk_0_Fix
+| Erzeugt mit SVN-Tagger Version 3.56.
++----------------------------------------------------------------------+
+    
+PUMA - FIX - 0 Bytes URB fuehrte zum Einfrieren der CPU. (Trat mit Epson Drucker auf)
+PUMA - FIX - FIFO Read geht jetzt mit 4 Bytes Access anstatt 1 Byte.
+
+
+
++----------------------------------------------------------------------+
+| TAG: svn://EmbeddedVM/home/SVN/drivers/usb_host20/tags/4.1-r95-musb_2_6_28-20100330_DOCSIS_TI_Driver_im_PIO_Mode
+| Erzeugt mit SVN-Tagger Version 3.55.
++----------------------------------------------------------------------+
+
+MUSB Treiber von TI/DOCSIS aus Kernel 2.6.18 uerbernommen und auf 2.6.28 portiert.
+- Funktioniert gut im PIO Mode.
+- DMA vorbereitet aber noch 'buggy'. (langsam und Absturz nach Reload des Treibers)
+- Resource GPIO14 fuer 5V VBUS Enable wird noch nicht an /proc/gpio gemeldet.
+

@@ -752,9 +752,16 @@ static int nand_wait(struct mtd_info *mtd, struct nand_chip *chip)
 static int nand_read_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
 			      uint8_t *buf)
 {
+    int ret = 0;
+
+    chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
+    ret = chip->read_byte(mtd) & 0x01;
+	chip->cmd_ctrl(mtd, 0, NAND_CTRL_CHANGE | NAND_CLE);
+    //printk(KERN_ERR "[%s:%d] ret:%02x\n", __FUNCTION__, __LINE__, ret);
+ 
 	chip->read_buf(mtd, buf, mtd->writesize);
 	chip->read_buf(mtd, chip->oob_poi, mtd->oobsize);
-	return 0;
+	return ret;
 }
 
 /**

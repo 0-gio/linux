@@ -1330,6 +1330,14 @@ void __cpuinit r4k_cache_init(void)
 	extern char __weak except_vec2_sb1;
 	struct cpuinfo_mips *c = &current_cpu_data;
 
+    /*--------------------------------------------------------------------------------------*\
+     * ENABLE for write back allocate
+    \*--------------------------------------------------------------------------------------*/
+#ifdef CONFIG_VR9
+	_page_cachable_default = _CACHE_CACHABLE_NONCOHERENT;
+	change_c0_config(CONF_CM_CMASK, _page_cachable_default >> _CACHE_SHIFT);
+#endif /*--- #ifdef CONFIG_VR9 ---*/
+
 	switch (c->cputype) {
 	case CPU_SB1:
 	case CPU_SB1A:

@@ -32,6 +32,18 @@ config NET_NS
 	  Allow user space to create what appear to be multiple instances
 	  of the network stack.
 
+config DEV_REFCNT_DEBUG
+	bool "Device Reference Counter Debug"
+	default n
+	help
+	  Debug Messages when Reference Counters change
+
+config NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging"
+	default n
+	help
+		"Track last user of the SKBs"
+
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
@@ -59,12 +71,38 @@ config INET
 
 	  Short answer: say Y.
 
+config IFX_ADDON
+	bool "IFX Networking enhancements"
+	depends on IFX && INET
+	help
+	  Enables all network related config options and features added by IFX.
+
+config IFX_UDP_REDIRECT
+	bool "IFX Kernel Packet Interface for UDP re-direction"
+	depends on IFX_ADDON
+	help
+	  You can say Y here if you want to use hooks from kernel for
+	  UDP re-direction
+
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
 
+if LANTIQ
+#IFX plaform specific
+source "net/Kconfig.ifx"
+endif
+
 endif # if INET
+
+config GENERIC_CONNTRACK
+	bool "Generic connection tracking interface (AVM)"
+	help
+	  This allows the use of a connection tracking with
+	  a generic interface to access the connection tracking
+	  entries. Do not use together with NETFILTER connection
+	  tracking.
 
 config NETWORK_SECMARK
 	bool "Security Marking"
@@ -151,6 +189,14 @@ config NETFILTER_ADVANCED
 	  basic ones needed by most people will default to 'M'.
 
 	  If unsure, say Y.
+
+config IFX_NETFILTER_PROCFS
+	bool"IFX netfilter procfs configurability"
+	depends on NETFILTER && IFX_ADDON && SYSCTL 
+	help
+	  If chosen, several hooks will be added to procfs for
+	  selecting / deselecting netfilter chains at runtime.
+	  It is recommended to be always on.
 
 config BRIDGE_NETFILTER
 	bool "Bridged IP/ARP packets filtering"
@@ -253,5 +299,10 @@ endif # WIRELESS
 
 source "net/rfkill/Kconfig"
 source "net/9p/Kconfig"
+
+if ARCH_PUMA5
+# TI Specific Networking Extensions
+source "net/ti.Kconfig"
+endif # if ARCH_PUMA5
 
 endif   # if NET

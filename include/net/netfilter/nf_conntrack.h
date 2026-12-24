@@ -213,6 +213,11 @@ extern void __nf_ct_refresh_acct(struct nf_conn *ct,
 				 unsigned long extra_jiffies,
 				 int do_acct);
 
+/* Refresh conntrack for this many jiffies */
+extern void nf_ct_entry_refresh_no_acct(struct nf_conn *ct,
+					const struct sk_buff *skb,
+					unsigned long extra_jiffies);
+
 /* Refresh conntrack for this many jiffies and do accounting */
 static inline void nf_ct_refresh_acct(struct nf_conn *ct,
 				      enum ip_conntrack_info ctinfo,

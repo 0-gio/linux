@@ -62,8 +62,9 @@ static inline void __delay(unsigned long loops)
 
 static inline void __udelay(unsigned long usecs, unsigned long lpj)
 {
-	unsigned long hi, lo;
+	unsigned long long hi;
 
+    /*--- printk("[%s] usecs 0x%lx lpj 0x%lx HZ 0x%x\n", __FUNCTION__, usecs, lpj, HZ); ---*/
 	/*
 	 * The rates of 128 is rounded wrongly by the catchall case
 	 * for 64-bit.  Excessive precission?  Probably ...
@@ -73,26 +74,29 @@ static inline void __udelay(unsigned long usecs, unsigned long lpj)
 #elif defined(CONFIG_64BIT)
 	usecs *= (0x8000000000000000UL / (500000 / HZ));
 #else /* 32-bit junk follows here */
-	usecs *= (unsigned long) (((0x8000000000000000ULL / (500000 / HZ)) +
-	                           0x80000000ULL) >> 32);
+	usecs *= (unsigned long) (((0x8000000000000000ULL / (500000 / HZ)) + 0x80000000ULL) >> 32);
 #endif
 
-	if (sizeof(long) == 4)
-		__asm__("multu\t%2, %3"
-		: "=h" (usecs), "=l" (lo)
+    /*--- printk("[%s] usecs 0x%lx lpj 0x%lx\n", __FUNCTION__, usecs, lpj); ---*/
+
+	if (sizeof(long) == 4) {
+		__asm__("multu\t%1, %2"
+		: "=x" (hi)
 		: "r" (usecs), "r" (lpj)
 		: GCC_REG_ACCUM);
-	else if (sizeof(long) == 8 && !R4000_WAR)
-		__asm__("dmultu\t%2, %3"
-		: "=h" (usecs), "=l" (lo)
+        usecs = (unsigned long)(hi >> 32);
+    } else if (sizeof(long) == 8 && !R4000_WAR)
+		__asm__("dmultu\t%1, %2"
+		: "=r" (usecs)
 		: "r" (usecs), "r" (lpj)
 		: GCC_REG_ACCUM);
 	else if (sizeof(long) == 8 && R4000_WAR)
-		__asm__("dmultu\t%3, %4\n\tmfhi\t%0"
-		: "=r" (usecs), "=h" (hi), "=l" (lo)
+		__asm__("dmultu\t%2, %3\n\tmfhi\t%0"
+		: "=r" (usecs), "=r" (hi)
 		: "r" (usecs), "r" (lpj)
 		: GCC_REG_ACCUM);
 
+    /*--- printk("[%s] usecs %lx\n", __FUNCTION__, usecs); ---*/
 	__delay(usecs);
 }
 
