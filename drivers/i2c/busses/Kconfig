@@ -885,7 +885,10 @@ config I2C_PXA
 	  will be called i2c-pxa.
 
 config I2C_PXA_PCI
-	def_bool I2C_PXA && X86_32 && PCI && OF
+	tristate "Intel CE I2C PCI adapter"
+	depends on I2C_PXA && X86_32 && PCI && OF
+	help
+	  This drivers supports the Intel CEXXXX I2C controller
 
 config I2C_PXA_SLAVE
 	bool "Intel PXA2XX I2C Slave comms support"
@@ -1404,4 +1407,13 @@ config I2C_VIRTIO
           This driver can also be built as a module. If so, the module
           will be called i2c-virtio.
 
+config I2C_AVALANCHE
+	tristate "Avalanche NetIP I2C Adapter"
+	depends on NET_SUBSYSTEM || ARCH_AVALANCHE
+	select REGMAP_MMIO
+	help
+	  Driver for the ARM11 I2C controller on Puma platforms.
+
+	  This driver can also be built as a module. If so, the module
+	  will be called i2c-avalanche.
 endmenu

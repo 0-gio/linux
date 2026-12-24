@@ -404,7 +404,11 @@ static int dump_task(struct task_struct *p, void *arg)
 		return 0;
 	}
 
+#ifdef CONFIG_MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+	pr_warn("[%7d] %5d %5d %8lu %8lu %8ld %8lu         %5hd %s\n",
+#else
 	pr_info("[%7d] %5d %5d %8lu %8lu %8ld %8lu         %5hd %s\n",
+#endif 
 		task->pid, from_kuid(&init_user_ns, task_uid(task)),
 		task->tgid, task->mm->total_vm, get_mm_rss(task->mm),
 		mm_pgtables_bytes(task->mm),
@@ -427,8 +431,13 @@ static int dump_task(struct task_struct *p, void *arg)
  */
 static void dump_tasks(struct oom_control *oc)
 {
+#ifdef CONFIG_MXL_FORCE_PRINT_MEM_SUMMARY_ON_OOM
+	pr_warn("Tasks state (memory values in pages):\n");
+	pr_warn("[  pid  ]   uid  tgid total_vm      rss pgtables_bytes swapents oom_score_adj name\n");
+#else
 	pr_info("Tasks state (memory values in pages):\n");
 	pr_info("[  pid  ]   uid  tgid total_vm      rss pgtables_bytes swapents oom_score_adj name\n");
+#endif
 
 	if (is_memcg_oom(oc))
 		mem_cgroup_scan_tasks(oc->memcg, dump_task, oc);

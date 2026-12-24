@@ -4,6 +4,12 @@
  * (C) 2002-2013 Jozsef Kadlecsik <kadlec@netfilter.org>
  * (C) 2006-2012 Patrick McHardy <kaber@trash.net>
  */
+/*
+* Includes MaxLinear's changes dated: 2021.
+* Changed portions - Copyright 2020-2021, MaxLinear, Inc.
+* Includes Intel Corporation's changes dated: 2020.
+* Changed portions - Copyright 2020-2020, IntelCorporation.
+*/
 
 #include <linux/types.h>
 #include <linux/timer.h>
@@ -15,6 +21,7 @@
 #include <linux/ipv6.h>
 #include <net/ip6_checksum.h>
 #include <asm/unaligned.h>
+#include <linux/list.h>
 
 #include <net/tcp.h>
 
@@ -970,6 +977,10 @@ int nf_conntrack_tcp_packet(struct nf_conn *ct,
 		     & IP_CT_TCP_FLAG_CLOSE_INIT)
 		    || (ct->proto.tcp.last_dir == dir
 		        && ct->proto.tcp.last_index == TCP_RST_SET)) {
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+                /* There is no point in accelerating this CONNTRACK since it will be deleted. */
+                ti_hil_pp_event(TI_CT_NETFILTER_DELETE_CONNTRACK_SESSIONS, (void *)ct);
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
 			/* Attempt to reopen a closed/aborted connection.
 			 * Delete this connection and look up again. */
 			spin_unlock_bh(&ct->lock);
@@ -1191,12 +1202,34 @@ int nf_conntrack_tcp_packet(struct nf_conn *ct,
 		break;
 	}
 
-	if (!tcp_in_window(ct, dir, index,
-			   skb, dataoff, th, state)) {
-		spin_unlock_bh(&ct->lock);
-		return -NF_ACCEPT;
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	/* TCP Window tracking does not make sense if the sessions are being accelerated. Thus
+	* we added this check... Maybe a better way is to make the window tracking more resilient. 
+	* Check here to see if both of the sessions are not accelerated and if so be the case do the 
+	* window checking else skip it! */
+
+    if ((list_empty(&ct->tuplehash[IP_CT_DIR_ORIGINAL].pp_session_list_head)) &&
+        (list_empty(&ct->tuplehash[IP_CT_DIR_REPLY].pp_session_list_head)))
+#endif
+	{
+		if (!tcp_in_window(ct, dir, index,
+				   skb, dataoff, th, state)) {
+			spin_unlock_bh(&ct->lock);
+			return -NF_ACCEPT;
+		}
 	}
-     in_window:
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	else
+	{
+		if (ct->tuplehash[dir].rst_tcp_win)
+		{
+			ct->tuplehash[dir].rst_tcp_win = 0;
+			ct->proto.tcp.seen[dir].td_maxwin = 0;
+			tcp_in_window(ct, dir, index,skb, dataoff, th, state);
+		}
+	}
+#endif
+    in_window:
 	/* From now on we have got in-window packets */
 	ct->proto.tcp.last_index = index;
 	ct->proto.tcp.last_dir = dir;

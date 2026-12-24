@@ -75,6 +75,7 @@
 #include <asm/sections.h>
 #include <asm/tlbflush.h>
 #include <asm/div64.h>
+#include <avm/sammel/page-trace.h>
 #include "internal.h"
 #include "shuffle.h"
 #include "page_reporting.h"
@@ -117,6 +118,10 @@ typedef int __bitwise fpi_t;
  * All memory allocated normally after boot gets poisoned as usual.
  */
 #define FPI_SKIP_KASAN_POISON	((__force fpi_t)BIT(2))
+
+#if defined(CONFIG_AVM_ENHANCED)
+#include <asm/avm_enh/avm_enh.h>
+#endif
 
 /* prevent >1 _updater_ of zone percpu pageset ->high and ->batch fields */
 static DEFINE_MUTEX(pcp_batch_high_lock);
@@ -3489,12 +3494,15 @@ void free_unref_page_list(struct list_head *list)
 void split_page(struct page *page, unsigned int order)
 {
 	int i;
+	unsigned long current_pc = avm_get_page_current_pc(page);
 
 	VM_BUG_ON_PAGE(PageCompound(page), page);
 	VM_BUG_ON_PAGE(!page_count(page), page);
 
-	for (i = 1; i < (1 << order); i++)
+	for (i = 1; i < (1 << order); i++) {
 		set_page_refcounted(page + i);
+		avm_set_page_current_pc(page + i, current_pc);
+	}
 	split_page_owner(page, 1 << order);
 	split_page_memcg(page, 1 << order);
 }
@@ -5425,8 +5433,9 @@ EXPORT_SYMBOL_GPL(__alloc_pages_bulk);
 /*
  * This is the 'heart' of the zoned buddy allocator.
  */
-struct page *__alloc_pages(gfp_t gfp, unsigned int order, int preferred_nid,
-							nodemask_t *nodemask)
+struct page *__alloc_pages_trace(gfp_t gfp, unsigned int order,
+		int preferred_nid, nodemask_t *nodemask,
+		unsigned long pc)
 {
 	struct page *page;
 	unsigned int alloc_flags = ALLOC_WMARK_LOW;
@@ -5487,9 +5496,12 @@ out:
 
 	trace_mm_page_alloc(page, order, alloc_gfp, ac.migratetype);
 
+	if (likely(page))
+		avm_set_page_current_pc(page, pc);
+
 	return page;
 }
-EXPORT_SYMBOL(__alloc_pages);
+EXPORT_SYMBOL(__alloc_pages_trace);
 
 /*
  * Common helper functions. Never use with __GFP_HIGHMEM because the returned
@@ -5976,6 +5988,7 @@ static void show_migration_types(unsigned char type)
  */
 void show_free_areas(unsigned int filter, nodemask_t *nodemask)
 {
+	unsigned long sum_pages __maybe_unused, v_mem __maybe_unused;
 	unsigned long free_pcp = 0;
 	int cpu;
 	struct zone *zone;
@@ -5988,7 +6001,13 @@ void show_free_areas(unsigned int filter, nodemask_t *nodemask)
 		for_each_online_cpu(cpu)
 			free_pcp += per_cpu_ptr(zone->per_cpu_pageset, cpu)->count;
 	}
-
+#if defined(CONFIG_AVM_ENHANCED)
+	sum_pages = totalram_pages();
+	v_mem     = get_used_vmalloc_mem();
+	printk("global_page_sum %lukB(%lu pages) + vmalloc-used = %lukB (%lu pages)\n",
+			sum_pages * (PAGE_SIZE / SZ_1K), sum_pages,
+			v_mem / SZ_1K, v_mem / PAGE_SIZE);
+#endif
 	printk("active_anon:%lu inactive_anon:%lu isolated_anon:%lu\n"
 		" active_file:%lu inactive_file:%lu isolated_file:%lu\n"
 		" unevictable:%lu dirty:%lu writeback:%lu\n"
