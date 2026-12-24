@@ -864,7 +864,7 @@ void monotonic_to_bootbased(struct timespec *ts)
 }
 EXPORT_SYMBOL_GPL(monotonic_to_bootbased);
 
-unsigned long get_seconds(void)
+inline unsigned long get_seconds(void)
 {
 	return xtime_cache.tv_sec;
 }
@@ -906,3 +906,5 @@ struct timespec get_monotonic_coarse(void)
 				now.tv_nsec + mono.tv_nsec);
 	return now;
 }
+
+EXPORT_SYMBOL(xtime);
