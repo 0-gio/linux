@@ -20,8 +20,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-buffer.h,v $
- * $Revision: 1.2 $
- * $Date: 1997/10/05 19:18:08 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *  This file contains the allocator/dealloctor for ftape's dynamic dma
  *  buffer.

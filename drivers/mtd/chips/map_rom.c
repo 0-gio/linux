@@ -1,7 +1,7 @@
 /*
  * Common code to handle map devices which are simple ROM
  * (C) 2000 Red Hat. GPL'd.
- * $Id: map_rom.c,v 1.23 2005/01/05 18:05:12 dwmw2 Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/chips/map_rom.c#1 $
  */
 
 #include <linux/module.h>

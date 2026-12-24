@@ -1,7 +1,7 @@
 /* Driver for SanDisk SDDR-55 SmartMedia reader
  * Header File
  *
- * $Id:$
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/usb/storage/sddr55.h#1 $
  *
  * Current development and maintenance by:
  *   (c) 2002 Simon Munton

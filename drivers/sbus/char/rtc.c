@@ -1,4 +1,4 @@
-/* $Id: rtc.c,v 1.28 2001/10/08 22:19:51 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/sbus/char/rtc.c#1 $
  *
  * Linux/SPARC Real Time Clock Driver
  * Copyright (C) 1996 Thomas K. Dyas (tdyas@eden.rutgers.edu)

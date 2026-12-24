@@ -1,5 +1,5 @@
 /*
- * $Id: io.h,v 1.30 2001/12/21 01:23:21 davem Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/io.h#1 $
  */
 #ifndef __SPARC_IO_H
 #define __SPARC_IO_H

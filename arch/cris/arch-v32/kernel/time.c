@@ -1,4 +1,4 @@
-/* $Id: time.c,v 1.19 2005/04/29 05:40:09 starvik Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/arch-v32/kernel/time.c#1 $
  *
  *  linux/arch/cris/arch-v32/kernel/time.c
  *

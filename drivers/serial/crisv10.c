@@ -1,4 +1,4 @@
-/* $Id: serial.c,v 1.25 2004/09/29 10:33:49 starvik Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/serial/crisv10.c#1 $
  *
  * Serial port driver for the ETRAX 100LX chip
  *
@@ -423,7 +423,7 @@
  *
  */
 
-static char *serial_version = "$Revision: 1.25 $";
+static char *serial_version = "$Revision: #1 $";
 
 #include <linux/config.h>
 #include <linux/types.h>

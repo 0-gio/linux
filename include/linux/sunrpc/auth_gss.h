@@ -8,7 +8,7 @@
  * Bruce Fields <bfields@umich.edu>
  * Copyright (c) 2000 The Regents of the University of Michigan
  *
- * $Id$
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/sunrpc/auth_gss.h#1 $
  */
 
 #ifndef _LINUX_SUNRPC_AUTH_GSS_H

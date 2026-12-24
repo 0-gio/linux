@@ -1,6 +1,6 @@
 /*======================================================================
 
-  $Id: slram.c,v 1.36 2005/11/07 11:14:25 gleixner Exp $
+  $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/devices/slram.c#1 $
 
   This driver provides a method to access memory not used by the kernel
   itself (i.e. if the kernel commandline mem=xxx is used). To actually

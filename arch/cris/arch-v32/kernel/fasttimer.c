@@ -1,4 +1,4 @@
-/* $Id: fasttimer.c,v 1.11 2005/01/04 11:15:46 starvik Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/arch-v32/kernel/fasttimer.c#1 $
  * linux/arch/cris/kernel/fasttimer.c
  *
  * Fast timers for ETRAX FS

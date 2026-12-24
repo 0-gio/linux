@@ -20,8 +20,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/zftape/zftape-write.h,v $
- * $Revision: 1.2 $
- * $Date: 1997/10/05 19:19:13 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains the definitions for the write functions
  *      for the zftape driver for Linux.

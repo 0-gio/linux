@@ -1,5 +1,5 @@
 /**
- * $Id: fsm.c,v 1.6 2003/10/15 11:37:29 mschwide Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/s390/net/fsm.c#1 $
  *
  * A generic FSM based on fsm used in isdn4linux
  *

@@ -6,7 +6,7 @@ comment "USB Host Controller Drivers"
 
 config USB_EHCI_HCD
 	tristate "EHCI HCD (USB 2.0) support"
-	depends on USB && PCI
+	depends on USB && USB_ARCH_HAS_EHCI
 	---help---
 	  The Enhanced Host Controller Interface (EHCI) is standard for USB 2.0
 	  "high speed" (480 Mbit/sec, 60 Mbyte/sec) host controller hardware.
@@ -148,3 +148,32 @@ config USB_SL811_CS
 	  To compile this driver as a module, choose M here: the
 	  module will be called "sl811_cs".
 
+config USB_OHCI_AR7100
+    bool "USB OHCI support for AR7100"
+    depends on MACH_AR7100 && USB_OHCI_HCD
+    help
+        Support for AR7100 OHCI controller
+
+config USB_OHCI_AR7240
+    bool "USB OHCI support for AR7240"
+    depends on MACH_AR7240 && USB_OHCI_HCD
+    help
+        Support for AR7240 OHCI controller
+
+config USB_EHCI_AR7100
+    bool "USB EHCI support for AR7100"
+    depends on MACH_AR7100 && USB_EHCI_HCD
+    help
+        Support for AR7100 EHCI controller
+
+config USB_EHCI_AR9130
+    bool "USB EHCI support for AR9130"
+    depends on (MACH_AR7100 || MACH_AR7240) && USB_EHCI_HCD
+    help
+        Support for AR9130 EHCI controller
+
+config USB_AR9130_OTG
+    bool "USB EHCI-OTG support for AR9130"
+    depends on (MACH_AR7100 || MACH_AR7240) && USB_EHCI_AR9130 && USB_EHCI_HCD
+    help
+        Support for AR9130 OTG EHCI controller

@@ -1,4 +1,4 @@
-/* $Id: semaphore.h,v 1.3 2001/05/08 13:54:09 bjornw Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-cris/semaphore.h#1 $ */
 
 /* On the i386 these are coded in asm, perhaps we should as well. Later.. */
 

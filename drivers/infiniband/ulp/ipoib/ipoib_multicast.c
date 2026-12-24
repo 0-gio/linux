@@ -31,7 +31,7 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  *
- * $Id: ipoib_multicast.c 1362 2004-12-18 15:56:29Z roland $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/infiniband/ulp/ipoib/ipoib_multicast.c#1 $
  */
 
 #include <linux/skbuff.h>

@@ -8,7 +8,7 @@
  *     last modfied: Mon Apr 11 16:09:43 2005
  *
  *   by /n/asic/design/tools/rdesc/src/rdes2c --outfile strmux_defs.h ../../inst/strmux/rtl/guinness/strmux_regs.r
- *      id: $Id: strmux_defs.h,v 1.5 2005/04/24 18:30:58 starvik Exp $
+ *      id: $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-cris/arch-v32/hwregs/strmux_defs.h#1 $
  * Any changes here will be lost.
  *
  * -*- buffer-read-only: t -*-

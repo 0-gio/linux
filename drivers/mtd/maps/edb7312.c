@@ -1,5 +1,5 @@
 /*
- * $Id: edb7312.c,v 1.14 2005/11/07 11:14:27 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/edb7312.c#1 $
  *
  * Handle mapping of the NOR flash on Cogent EDB7312 boards
  *

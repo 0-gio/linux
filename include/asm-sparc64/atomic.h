@@ -1,4 +1,4 @@
-/* $Id: atomic.h,v 1.22 2001/07/11 23:56:07 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/atomic.h#1 $
  * atomic.h: Thankfully the V9 is at least reasonable for this
  *           stuff.
  *

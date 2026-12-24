@@ -8,7 +8,7 @@
  * For licensing information, see the file 'LICENCE' in the
  * jffs2 directory.
  *
- * $Id: jffs2.h,v 1.38 2005/09/26 11:37:23 havasi Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/jffs2.h#1 $
  *
  */
 

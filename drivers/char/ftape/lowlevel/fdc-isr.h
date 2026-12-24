@@ -21,8 +21,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/fdc-isr.h,v $
- * $Revision: 1.2 $
- * $Date: 1997/10/05 19:18:07 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file declares the global variables necessary to
  *      synchronize the interrupt service routine (isr) with the

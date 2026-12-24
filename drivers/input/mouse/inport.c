@@ -1,5 +1,5 @@
 /*
- * $Id: inport.c,v 1.11 2001/09/25 10:12:07 vojtech Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/input/mouse/inport.c#1 $
  *
  *  Copyright (c) 1999-2001 Vojtech Pavlik
  *

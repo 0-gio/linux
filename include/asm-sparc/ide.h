@@ -1,4 +1,4 @@
-/* $Id: ide.h,v 1.7 2002/01/16 20:58:40 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/ide.h#1 $
  * ide.h: SPARC PCI specific IDE glue.
  *
  * Copyright (C) 1997  David S. Miller (davem@caip.rutgers.edu)

@@ -17,8 +17,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-format.c,v $
- * $Revision: 1.2.4.1 $
- * $Date: 1997/11/14 16:05:39 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains the code to support formatting of floppy
  *      tape cartridges with the QIC-40/80/3010/3020 floppy-tape

@@ -30,7 +30,7 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  *
- * $Id: ib_user_mad.h 2814 2005-07-06 19:14:09Z halr $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/rdma/ib_user_mad.h#1 $
  */
 
 #ifndef IB_USER_MAD_H

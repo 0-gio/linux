@@ -1,5 +1,5 @@
 /*
- * $Id: magellan.c,v 1.16 2002/01/22 20:28:39 vojtech Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/input/joystick/magellan.c#1 $
  *
  *  Copyright (c) 1999-2001 Vojtech Pavlik
  */

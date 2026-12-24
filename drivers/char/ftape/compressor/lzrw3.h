@@ -2,8 +2,8 @@
 #define _LZRW3_H
 /*
  * $Source: /homes/cvs/ftape-stacked/ftape/compressor/lzrw3.h,v $
- * $Revision: 1.1 $
- * $Date: 1997/10/05 19:12:30 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *  include files for lzrw3. Only slighty modified from the original
  *  version. Assembles the three include files compress.h, port.h and

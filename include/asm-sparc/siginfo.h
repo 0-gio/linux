@@ -1,4 +1,4 @@
-/* $Id: siginfo.h,v 1.9 2002/02/08 03:57:18 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/siginfo.h#1 $
  * siginfo.c:
  */
 

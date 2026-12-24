@@ -18,8 +18,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/fdc-isr.c,v $
- * $Revision: 1.9 $
- * $Date: 1997/10/17 23:01:53 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains the interrupt service routine and
  *      associated code for the QIC-40/80/3010/3020 floppy-tape driver

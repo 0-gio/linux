@@ -1,4 +1,4 @@
-/* $Id: ioctl.h,v 1.2 2001/07/04 09:08:13 ak Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-x86_64/ioctl.h#1 $
  *
  * linux/ioctl.h for Linux by H.H. Bergman.
  */

@@ -17,7 +17,7 @@
 
 
 #ifndef ___ASM_ARCH_REGS_IRQ_H
-#define ___ASM_ARCH_REGS_IRQ_H "$Id: irq.h,v 1.3 2003/03/25 21:29:06 ben Exp $"
+#define ___ASM_ARCH_REGS_IRQ_H "$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-arm/arch-s3c2410/regs-irq.h#1 $"
 
 /* interrupt controller */
 

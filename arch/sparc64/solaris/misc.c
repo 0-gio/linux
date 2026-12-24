@@ -1,4 +1,4 @@
-/* $Id: misc.c,v 1.36 2002/02/09 19:49:31 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/solaris/misc.c#1 $
  * misc.c: Miscellaneous syscall emulation for Solaris
  *
  * Copyright (C) 1997,1998 Jakub Jelinek (jj@sunsite.mff.cuni.cz)

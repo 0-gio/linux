@@ -47,7 +47,7 @@
  *   Converted file reading routine to dump to buffer once
  *   per device, not per bus
  *
- * $Id: devices.c,v 1.5 2000/01/11 13:58:21 tom Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/usb/core/devices.c#1 $
  */
 
 #include <linux/fs.h>

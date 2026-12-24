@@ -11,7 +11,7 @@
  * it under the terms of the GNU General Public License as published by
  * the Free Software Foundation; either version 2 of the License.
  *
- *  $Id: 8250_pci.c,v 1.28 2002/11/02 11:14:18 rmk Exp $
+ *  $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/serial/8250_pci.c#1 $
  */
 #include <linux/module.h>
 #include <linux/init.h>

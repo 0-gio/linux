@@ -9,7 +9,7 @@
  *      as published by the Free Software Foundation; either version
  *      2 of the License, or (at your option) any later version.
  * 
- *  $Id: syncookies.c,v 1.18 2002/02/01 22:01:04 davem Exp $
+ *  $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/net/ipv4/syncookies.c#1 $
  *
  *  Missing: IPv6 support. 
  */

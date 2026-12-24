@@ -4,7 +4,7 @@
  * Bruce Fields <bfields@umich.edu>
  * Copyright (c) 2002 The Regents of the Unviersity of Michigan
  *
- * $Id$
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/sunrpc/svcauth_gss.h#1 $
  *
  */
 

@@ -1,5 +1,5 @@
 /*
- *	$Id: setup.c,v 1.5 2004/03/16 00:07:50 lethal Exp $
+ *	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sh/cchips/hd6446x/hd64461/setup.c#1 $
  *	Copyright (C) 2000 YAEGASHI Takeshi
  *	Hitachi HD64461 companion chip support
  */

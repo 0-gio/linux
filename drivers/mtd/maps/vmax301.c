@@ -1,4 +1,4 @@
-// $Id: vmax301.c,v 1.32 2005/11/07 11:14:29 gleixner Exp $
+// $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/vmax301.c#1 $
 /* ######################################################################
 
    Tempustech VMAX SBC301 MTD Driver.

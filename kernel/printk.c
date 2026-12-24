@@ -437,6 +437,19 @@ static void call_console_drivers(unsigned long start, unsigned long end)
 	_call_console_drivers(start_print, end, msg_level);
 }
 
+#if 0
+void Uart16550Put(char byte);
+static void emit_log_char(char c)
+{
+    if (c == '\n') {
+        Uart16550Put('\r');
+        Uart16550Put('\n');
+    } else
+        Uart16550Put(c);
+}
+#endif
+
+#if 1
 static void emit_log_char(char c)
 {
 	LOG_BUF(log_end) = c;
@@ -448,6 +461,7 @@ static void emit_log_char(char c)
 	if (logged_chars < log_buf_len)
 		logged_chars++;
 }
+#endif
 
 /*
  * Zap console related locks when oopsing. Only zap at most once

@@ -1,5 +1,5 @@
 /*
- * $Id: nftl.h,v 1.16 2004/06/30 14:49:00 dbrown Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/mtd/nftl.h#1 $
  *
  * (C) 1999-2003 David Woodhouse <dwmw2@infradead.org>
  */

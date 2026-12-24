@@ -26,7 +26,7 @@
  * 	NOTE: This is a multi-hosted header file for use with uHAL and
  * 	      supported debuggers.
  *
- * 	$Id: platform.s,v 1.32 2000/02/18 10:51:39 asims Exp $
+ * 	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-arm/arch-integrator/platform.h#1 $
  *
  * ***********************************************************************/
 

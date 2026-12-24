@@ -7,7 +7,7 @@
  *
  *	Based on linux/ipv4/udp.c
  *
- *	$Id: udp.c,v 1.65 2002/02/01 22:01:04 davem Exp $
+ *	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/net/ipv6/udp.c#1 $
  *
  *	Fixes:
  *	Hideaki YOSHIFUJI	:	sin6_scope_id support

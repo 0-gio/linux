@@ -4,7 +4,7 @@
  * Copyright 2000,2001 David A. Schleef <ds@schleef.org>
  *           2000,2001 Lineo, Inc.
  *
- * $Id: sharp.c,v 1.17 2005/11/29 14:28:28 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/chips/sharp.c#1 $
  *
  * Devices supported:
  *   LH28F016SCT Symmetrical block flash memory, 2Mx8

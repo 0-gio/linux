@@ -1,5 +1,5 @@
 /*
- * $Id: au88x0_game.c,v 1.9 2003/09/22 03:51:28 mjander Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/sound/pci/au88x0/au88x0_game.c#1 $
  *
  *  Manuel Jander.
  *

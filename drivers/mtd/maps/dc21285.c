@@ -5,7 +5,7 @@
  *
  * This code is GPL
  *
- * $Id: dc21285.c,v 1.24 2005/11/07 11:14:26 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/dc21285.c#1 $
  */
 #include <linux/config.h>
 #include <linux/module.h>

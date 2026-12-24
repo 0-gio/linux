@@ -1,6 +1,6 @@
 #define AZT_VERSION "2.60"
 
-/*      $Id: aztcd.c,v 2.60 1997/11/29 09:51:19 root Exp root $
+/*      $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/cdrom/aztcd.c#1 $
 	linux/drivers/block/aztcd.c - Aztech CD268 CDROM driver
 
 	Copyright (C) 1994-98 Werner Zimmermann(Werner.Zimmermann@fht-esslingen.de)

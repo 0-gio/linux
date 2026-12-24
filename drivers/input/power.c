@@ -1,5 +1,5 @@
 /*
- * $Id: power.c,v 1.10 2001/09/25 09:17:15 vojtech Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/input/power.c#1 $
  *
  *  Copyright (c) 2001 "Crazy" James Simmons
  *

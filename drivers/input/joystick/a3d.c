@@ -1,5 +1,5 @@
 /*
- * $Id: a3d.c,v 1.21 2002/01/22 20:11:50 vojtech Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/input/joystick/a3d.c#1 $
  *
  *  Copyright (c) 1998-2001 Vojtech Pavlik
  */

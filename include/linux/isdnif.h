@@ -1,4 +1,4 @@
-/* $Id: isdnif.h,v 1.43.2.2 2004/01/12 23:08:35 keil Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/isdnif.h#1 $
  *
  * Linux ISDN subsystem
  * Definition of the interface between the subsystem and its low-level drivers.

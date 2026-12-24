@@ -1,5 +1,5 @@
 /*
- * $Id: pmc551.c,v 1.32 2005/11/07 11:14:25 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/devices/pmc551.c#1 $
  *
  * PMC551 PCI Mezzanine Ram Device
  *

@@ -1,4 +1,4 @@
-/* $Id: visasm.h,v 1.5 2001/04/24 01:09:12 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/visasm.h#1 $ */
 #ifndef _SPARC64_VISASM_H
 #define _SPARC64_VISASM_H
 

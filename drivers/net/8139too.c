@@ -111,6 +111,18 @@
 #include <asm/io.h>
 #include <asm/uaccess.h>
 #include <asm/irq.h>
+#include <asm-generic/iomap.h>
+
+#define ioread8     readb
+#define ioread16    readw
+#define ioread32    readl
+
+#define iowrite8     writeb
+#define iowrite16    writew
+#define iowrite32    writel
+
+#define pci_iomap(_pdev, _x, _y)   ioremap((_x), (_y))
+#define pci_iounmap(_pdev, _iomem) iounmap(_iomem)
 
 #define RTL8139_DRIVER_NAME   DRV_NAME " Fast Ethernet driver " DRV_VERSION
 #define PFX DRV_NAME ": "

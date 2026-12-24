@@ -1,4 +1,4 @@
-/* $Id: rtc.h,v 1.7 2002/11/04 07:32:09 starvik Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-cris/rtc.h#1 $ */
 
 #ifndef __RTC_H__
 #define __RTC_H__

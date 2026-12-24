@@ -17,8 +17,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-calibr.c,v $
- * $Revision: 1.2 $
- * $Date: 1997/10/05 19:18:08 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      GP calibration routine for processor speed dependent
  *      functions.

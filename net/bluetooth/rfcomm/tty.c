@@ -24,7 +24,7 @@
 /*
  * RFCOMM TTY.
  *
- * $Id: tty.c,v 1.24 2002/10/03 01:54:38 holtmann Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/net/bluetooth/rfcomm/tty.c#1 $
  */
 
 #include <linux/config.h>

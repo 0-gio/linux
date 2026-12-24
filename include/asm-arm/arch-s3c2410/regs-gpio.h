@@ -26,7 +26,7 @@
 
 
 #ifndef __ASM_ARCH_REGS_GPIO_H
-#define __ASM_ARCH_REGS_GPIO_H "$Id: gpio.h,v 1.5 2003/05/19 12:51:08 ben Exp $"
+#define __ASM_ARCH_REGS_GPIO_H "$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-arm/arch-s3c2410/regs-gpio.h#1 $"
 
 #define S3C2410_GPIONO(bank,offset) ((bank) + (offset))
 

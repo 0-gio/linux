@@ -1,4 +1,4 @@
-/* $Id: process.c,v 1.28 2004/05/05 16:54:23 lethal Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sh/kernel/process.c#1 $
  *
  *  linux/arch/sh/kernel/process.c
  *

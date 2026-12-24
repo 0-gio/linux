@@ -1,4 +1,4 @@
-/* $Id: power.c,v 1.10 2001/12/11 01:57:16 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/kernel/power.c#1 $
  * power.c: Power management driver.
  *
  * Copyright (C) 1999 David S. Miller (davem@redhat.com)

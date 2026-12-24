@@ -1,4 +1,4 @@
-/* $Id: traps.c,v 1.4 2005/04/24 18:47:55 starvik Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/arch-v10/kernel/traps.c#1 $
  *
  *  linux/arch/cris/arch-v10/traps.c
  *

@@ -9,7 +9,7 @@
  * Public License.  See the file "COPYING" in the main directory of
  * this archive for more details.
  *
- * $Id$
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-m32r/m32700ut/m32700ut_pld.h#1 $
  */
 
 #ifndef _M32700UT_M32700UT_PLD_H

@@ -1,5 +1,5 @@
 /*
- * $Id: ctctty.h,v 1.4 2003/09/18 08:01:10 mschwide Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/s390/net/ctctty.h#1 $
  *
  * CTC / ESCON network driver, tty interface.
  *

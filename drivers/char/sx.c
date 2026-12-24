@@ -200,8 +200,8 @@
  * */
 
 
-#define RCS_ID "$Id: sx.c,v 1.33 2000/03/08 10:01:02 wolff, pvdl Exp $"
-#define RCS_REV "$Revision: 1.33 $"
+#define RCS_ID "$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/char/sx.c#1 $"
+#define RCS_REV "$Revision: #1 $"
 
 
 #include <linux/module.h>

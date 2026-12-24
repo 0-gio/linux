@@ -30,7 +30,7 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  *
- * $Id: mad_rmpp.c 1921 2005-03-02 22:58:44Z sean.hefty $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/infiniband/core/mad_rmpp.c#1 $
  */
 
 #include <linux/dma-mapping.h>

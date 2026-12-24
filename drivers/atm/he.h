@@ -1,4 +1,4 @@
-/* $Id: he.h,v 1.4 2003/05/06 22:48:00 chas Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/atm/he.h#1 $ */
 
 /*
 

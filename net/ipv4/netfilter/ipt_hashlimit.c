@@ -3,7 +3,7 @@
  *
  * (C) 2003-2004 by Harald Welte <laforge@netfilter.org>
  *
- * $Id: ipt_hashlimit.c 3244 2004-10-20 16:24:29Z laforge@netfilter.org $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/net/ipv4/netfilter/ipt_hashlimit.c#1 $
  *
  * Development of this code was funded by Astaro AG, http://www.astaro.com/
  *

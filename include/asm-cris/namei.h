@@ -1,4 +1,4 @@
-/* $Id: namei.h,v 1.1 2000/07/10 16:32:31 bjornw Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-cris/namei.h#1 $
  * linux/include/asm-cris/namei.h
  *
  * Included from linux/fs/namei.c

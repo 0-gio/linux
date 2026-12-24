@@ -1,7 +1,7 @@
 /*
  * misc.c
  *
- * $Id: misc.c,v 1.8 2005/04/24 18:34:29 starvik Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/arch-v32/boot/compressed/misc.c#1 $
  *
  * This is a collection of several routines from gzip-1.0.3
  * adapted for Linux.

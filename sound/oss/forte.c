@@ -48,7 +48,7 @@
 #include <asm/io.h>
 
 #define DRIVER_NAME	"forte"
-#define DRIVER_VERSION 	"$Id: forte.c,v 1.63 2003/03/01 05:32:42 mkp Exp $"
+#define DRIVER_VERSION 	"$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/sound/oss/forte.c#1 $"
 #define PFX 		DRIVER_NAME ": "
 
 #undef M_DEBUG

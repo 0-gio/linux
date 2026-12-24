@@ -1,5 +1,5 @@
 /*
- * $Id: mtd-user.h,v 1.2 2004/05/05 14:44:57 dwmw2 Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/mtd/mtd-user.h#1 $
  *
  * MTD ABI header for use by user space only.
  */

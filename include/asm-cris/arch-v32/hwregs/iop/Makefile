@@ -1,4 +1,4 @@
-# $Id: Makefile,v 1.3 2004/01/07 20:34:55 johana Exp $
+# $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-cris/arch-v32/hwregs/iop/Makefile#1 $
 # Makefile to generate or copy the latest register definitions
 # and related datastructures and helpermacros.
 # The offical place for these files is probably at:

@@ -1,7 +1,7 @@
 #ifndef _ASM_M32R_STRING_H
 #define _ASM_M32R_STRING_H
 
-/* $Id$ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-m32r/string.h#1 $ */
 
 #define  __HAVE_ARCH_STRLEN
 extern size_t strlen(const char * s);

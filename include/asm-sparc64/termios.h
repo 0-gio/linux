@@ -1,4 +1,4 @@
-/* $Id: termios.h,v 1.11 2001/06/01 08:12:11 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/termios.h#1 $ */
 #ifndef _SPARC64_TERMIOS_H
 #define _SPARC64_TERMIOS_H
 

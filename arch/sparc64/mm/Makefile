@@ -1,4 +1,4 @@
-# $Id: Makefile,v 1.8 2000/12/14 22:57:25 davem Exp $
+# $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/mm/Makefile#1 $
 # Makefile for the linux Sparc64-specific parts of the memory manager.
 #
 

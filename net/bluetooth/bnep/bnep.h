@@ -17,7 +17,7 @@
 */
 
 /*
- * $Id: bnep.h,v 1.5 2002/08/04 21:23:58 maxk Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/net/bluetooth/bnep/bnep.h#1 $
  */
 
 #ifndef _BNEP_H

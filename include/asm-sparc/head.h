@@ -1,4 +1,4 @@
-/* $Id: head.h,v 1.39 2000/05/26 22:18:45 ecd Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/head.h#1 $ */
 #ifndef __SPARC_HEAD_H
 #define __SPARC_HEAD_H
 

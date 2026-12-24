@@ -17,8 +17,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/zftape/zftape-rw.c,v $
- * $Revision: 1.2 $
- * $Date: 1997/10/05 19:19:08 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains some common code for the r/w code for
  *      zftape.

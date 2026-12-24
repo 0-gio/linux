@@ -17,8 +17,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/zftape/zftape_syms.c,v $
- * $Revision: 1.3 $
- * $Date: 1997/10/05 19:19:14 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains the symbols that the zftape frontend to 
  *      the ftape floppy tape driver exports 

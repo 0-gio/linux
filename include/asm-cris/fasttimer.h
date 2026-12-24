@@ -1,4 +1,4 @@
-/* $Id: fasttimer.h,v 1.3 2004/05/14 10:19:19 starvik Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-cris/fasttimer.h#1 $
  * linux/include/asm-cris/fasttimer.h
  *
  * Fast timers for ETRAX100LX

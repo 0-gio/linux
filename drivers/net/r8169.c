@@ -65,9 +65,10 @@ VERSION 2.2LK	<2005/01/25>
 #include <linux/tcp.h>
 #include <linux/init.h>
 #include <linux/dma-mapping.h>
-
 #include <asm/io.h>
 #include <asm/irq.h>
+#include <net/sch_generic.h>
+#include "ar7100.h"
 
 #ifdef CONFIG_R8169_NAPI
 #define NAPI_SUFFIX	"-NAPI"
@@ -79,6 +80,7 @@ VERSION 2.2LK	<2005/01/25>
 #define MODULENAME "r8169"
 #define PFX MODULENAME ": "
 
+#define RTL8169_DEBUG
 #ifdef RTL8169_DEBUG
 #define assert(expr) \
         if(!(expr)) {					\
@@ -141,13 +143,40 @@ static int multicast_filter_limit = 32;
 #define RTL8169_TX_TIMEOUT	(6*HZ)
 #define RTL8169_PHY_TIMEOUT	(10*HZ)
 
-/* write/read MMIO register */
-#define RTL_W8(reg, val8)	writeb ((val8), ioaddr + (reg))
-#define RTL_W16(reg, val16)	writew ((val16), ioaddr + (reg))
-#define RTL_W32(reg, val32)	writel ((val32), ioaddr + (reg))
-#define RTL_R8(reg)		readb (ioaddr + (reg))
-#define RTL_R16(reg)		readw (ioaddr + (reg))
-#define RTL_R32(reg)		((unsigned long) readl (ioaddr + (reg)))
+/* write/read MMIO register*/
+#if 1
+#define RTL_W8(reg, val8)	writeb ((val8), (ioaddr + (reg)))
+#define RTL_W16(reg, val16)	writew ((val16), (ioaddr + (reg)))
+#define RTL_W32(reg, val32)	writel ((val32), (ioaddr + (reg)))
+#define RTL_R8(reg)		readb ((ioaddr + (reg)))
+#define RTL_R16(reg)		readw ((ioaddr + (reg)))
+#define RTL_R32(reg)		(((unsigned long) readl (ioaddr + (reg))))
+#endif
+
+#if 0
+#define RTL_W8(reg, val8)	do { \
+    asm ("sync");                  \
+    writeb ((val8), (ioaddr + (reg))); \
+    asm ("sync");                         \
+}while(0)
+
+#define RTL_W16(reg, val16)	do {\
+    asm ("sync");                  \
+    writew ((val16), (ioaddr + (reg))); \
+    asm ("sync");                         \
+}while(0)
+
+#define RTL_W32(reg, val32)	do {\
+    asm ("sync");                  \
+    writel ((val32), (ioaddr + (reg))); \
+    asm ("sync");                         \
+}while(0)
+
+#define RTL_R8(reg)		readb ((ioaddr + (reg)))
+#define RTL_R16(reg)		readw ((ioaddr + (reg)))
+#define RTL_R32(reg)		(((unsigned long) readl (ioaddr + (reg))))
+
+#endif
 
 enum mac_version {
 	RTL_GIGA_MAC_VER_B = 0x00,
@@ -1054,9 +1083,11 @@ static void rtl8169_get_mac_version(struct rtl8169_private *tp, void __iomem *io
 	}, *p = mac_info;
 	u32 reg;
 
+    printk("ioaddr %#x\n", ioaddr);
 	reg = RTL_R32(TxConfig) & 0x7c800000;
 	while ((reg & p->mask) != p->mask)
 		p++;
+    printk("mac version reg %#x, tpmac_ver %#x\n", reg, p->mac_version);
 	tp->mac_version = p->mac_version;
 }
 
@@ -1492,6 +1523,7 @@ rtl8169_init_one(struct pci_dev *pdev, const struct pci_device_id *ent)
 	assert(ioaddr != NULL);
 
 	if (RTL_R8(PHYstatus) & TBI_Enable) {
+        printk("TBI enable\n");
 		tp->set_speed = rtl8169_set_speed_tbi;
 		tp->get_settings = rtl8169_gset_tbi;
 		tp->phy_reset_enable = rtl8169_tbi_reset_enable;
@@ -1500,6 +1532,7 @@ rtl8169_init_one(struct pci_dev *pdev, const struct pci_device_id *ent)
 
 		tp->phy_1000_ctrl_reg = PHY_Cap_1000_Full; /* Implied by TBI */
 	} else {
+        printk("mii phy\n");
 		tp->set_speed = rtl8169_set_speed_xmii;
 		tp->get_settings = rtl8169_gset_xmii;
 		tp->phy_reset_enable = rtl8169_xmii_reset_enable;
@@ -1702,6 +1735,7 @@ static int rtl8169_open(struct net_device *dev)
 	rtl8169_request_timer(dev);
 
 	rtl8169_check_link_status(dev, tp, tp->mmio_addr);
+
 out:
 	return retval;
 
@@ -1868,6 +1902,9 @@ static int rtl8169_alloc_rx_skb(struct pci_dev *pdev, struct sk_buff **sk_buff,
 	struct sk_buff *skb;
 	dma_addr_t mapping;
 	int ret = 0;
+
+/*#undef NET_IP_ALIGN
+#define NET_IP_ALIGN    0*/
 
 	skb = dev_alloc_skb(rx_buf_sz + NET_IP_ALIGN);
 	if (!skb)
@@ -2360,6 +2397,7 @@ rtl8169_rx_interrupt(struct net_device *dev, struct rtl8169_private *tp,
 	rx_left = NUM_RX_DESC + tp->dirty_rx - cur_rx;
 	rx_left = rtl8169_rx_quota(rx_left, (u32) dev->quota);
 
+    ar7100_flush_pci();
 	for (; rx_left > 0; rx_left--, cur_rx++) {
 		unsigned int entry = cur_rx % NUM_RX_DESC;
 		struct RxDesc *desc = tp->RxDescArray + entry;
@@ -2457,8 +2495,9 @@ rtl8169_interrupt(int irq, void *dev_instance, struct pt_regs *regs)
 	struct rtl8169_private *tp = netdev_priv(dev);
 	int boguscnt = max_interrupt_work;
 	void __iomem *ioaddr = tp->mmio_addr;
-	int status;
+	int status; 
 	int handled = 0;
+
 
 	do {
 		status = RTL_R16(IntrStatus);
@@ -2688,6 +2727,16 @@ static struct net_device_stats *rtl8169_get_stats(struct net_device *dev)
 	struct rtl8169_private *tp = netdev_priv(dev);
 	void __iomem *ioaddr = tp->mmio_addr;
 	unsigned long flags;
+    
+    {
+        /*
+         * XXX hijack txdrop to get queuingdisc's drops
+         */
+        struct Qdisc *sch;
+        sch = rcu_dereference(dev->qdisc);
+        tp->stats.tx_dropped = sch->qstats.drops;
+    }
+
 
 	if (netif_running(dev)) {
 		spin_lock_irqsave(&tp->lock, flags);

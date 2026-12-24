@@ -1,5 +1,5 @@
 /*
- * $Id: joydump.c,v 1.1 2002/01/23 06:56:16 jsimmons Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/input/joystick/joydump.c#1 $
  *
  *  Copyright (c) 1996-2001 Vojtech Pavlik
  */

@@ -1,4 +1,4 @@
-/* $Id: page.h,v 1.55 2000/10/30 21:01:41 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/page.h#1 $
  * page.h:  Various defines and such for MMU operations on the Sparc for
  *          the Linux kernel.
  *

@@ -9,7 +9,7 @@
  * implementation is based on one of the several variants of the LINUX
  * inode-subsystem with added complexity of the diskquota system.
  * 
- * Version: $Id: dquot.c,v 6.3 1996/11/17 18:35:34 mvw Exp mvw $
+ * Version: $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/fs/dquot.c#1 $
  * 
  * Author:	Marco van Wieringen <mvw@planets.elm.net>
  *

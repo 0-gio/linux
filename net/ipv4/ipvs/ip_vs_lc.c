@@ -1,7 +1,7 @@
 /*
  * IPVS:        Least-Connection Scheduling module
  *
- * Version:     $Id: ip_vs_lc.c,v 1.10 2003/04/18 09:03:16 wensong Exp $
+ * Version:     $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/net/ipv4/ipvs/ip_vs_lc.c#1 $
  *
  * Authors:     Wensong Zhang <wensong@linuxvirtualserver.org>
  *

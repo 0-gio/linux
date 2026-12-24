@@ -2,8 +2,8 @@
  *
  * Name:	skgepnm2.h
  * Project:	GEnesis, PCI Gigabit Ethernet Adapter
- * Version:	$Revision: 1.36 $
- * Date:	$Date: 2003/05/23 12:45:13 $
+ * Version:	$Revision: #1 $
+ * Date:	$Date: 2008/10/29 $
  * Purpose:	Defines for Private Network Management Interface
  *
  ****************************************************************************/

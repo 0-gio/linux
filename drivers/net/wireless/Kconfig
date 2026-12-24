@@ -480,7 +480,7 @@ source "drivers/net/wireless/hostap/Kconfig"
 # yes, this works even when no drivers are selected
 config NET_WIRELESS
 	bool
-	depends on NET_RADIO && (ISA || PCI || PPC_PMAC || PCMCIA)
+	depends on NET_RADIO && (ISA || PCI || PPC_PMAC || PCMCIA || AR9100)
 	default y
 
 endmenu

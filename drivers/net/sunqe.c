@@ -1,4 +1,4 @@
-/* $Id: sunqe.c,v 1.55 2002/01/15 06:48:55 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/net/sunqe.c#1 $
  * sunqe.c: Sparc QuadEthernet 10baseT SBUS card driver.
  *          Once again I am out to prove that every ethernet
  *          controller out there can be most efficiently programmed

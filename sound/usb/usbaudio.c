@@ -747,6 +747,7 @@ static int deactivate_urbs(snd_usb_substream_t *subs, int force, int can_sleep)
 					usb_kill_urb(u);
 			}
 		}
+		mdelay(5);
 	}
 	if (subs->syncpipe) {
 		for (i = 0; i < SYNC_URBS; i++) {

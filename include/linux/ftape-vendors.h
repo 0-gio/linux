@@ -21,8 +21,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/include/linux/ftape-vendors.h,v $
- * $Revision: 1.6 $
- * $Date: 1997/10/09 15:38:11 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains the supported drive types with their
  *      QIC-117 spec. vendor code and drive dependent configuration

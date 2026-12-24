@@ -1,4 +1,4 @@
-/* $Id: iop_fw_load.c,v 1.4 2005/04/07 09:27:46 larsv Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/arch-v32/drivers/iop_fw_load.c#1 $
  *
  * Firmware loader for ETRAX FS IO-Processor
  *

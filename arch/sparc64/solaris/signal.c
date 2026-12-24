@@ -1,4 +1,4 @@
-/* $Id: signal.c,v 1.7 2000/09/05 21:44:54 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/solaris/signal.c#1 $
  * signal.c: Signal emulation for Solaris
  *
  * Copyright (C) 1997 Jakub Jelinek (jj@sunsite.mff.cuni.cz)

@@ -1,4 +1,4 @@
-/* $Id: socket.h,v 1.17 2001/06/13 16:25:03 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/socket.h#1 $ */
 #ifndef _ASM_SOCKET_H
 #define _ASM_SOCKET_H
 

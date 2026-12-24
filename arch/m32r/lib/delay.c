@@ -5,7 +5,7 @@
  * Copyright (c) 2004  Hirokazu Takata
  */
 
-/* $Id$ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/m32r/lib/delay.c#1 $ */
 
 #include <linux/config.h>
 #include <linux/param.h>

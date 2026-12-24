@@ -1,5 +1,5 @@
 /*********************************************************************
- * $Id: smsc-ircc2.c,v 1.19.2.5 2002/10/27 11:34:26 dip Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/net/irda/smsc-ircc2.c#1 $
  *
  * Description:   Driver for the SMC Infrared Communications Controller
  * Status:        Experimental.

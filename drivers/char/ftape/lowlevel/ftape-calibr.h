@@ -20,8 +20,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-calibr.h,v $
- * $Revision: 1.1 $
- * $Date: 1997/09/19 09:05:26 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains a gp calibration routine for
  *      hardware dependent timeout functions.

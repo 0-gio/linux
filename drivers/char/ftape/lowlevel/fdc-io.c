@@ -18,8 +18,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/fdc-io.c,v $
- * $Revision: 1.7.4.2 $
- * $Date: 1997/11/16 14:48:17 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains the low-level floppy disk interface code
  *      for the QIC-40/80/3010/3020 floppy-tape driver "ftape" for

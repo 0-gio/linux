@@ -1,4 +1,4 @@
-/* $Id: socksys.c,v 1.21 2002/02/08 03:57:14 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/solaris/socksys.c#1 $
  * socksys.c: /dev/inet/ stuff for Solaris emulation.
  *
  * Copyright (C) 1997 Jakub Jelinek (jj@sunsite.mff.cuni.cz)

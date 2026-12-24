@@ -26,7 +26,7 @@
 */
 
 /*
- * $Id: core.c,v 1.20 2002/08/04 21:23:58 maxk Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/net/bluetooth/bnep/core.c#1 $
  */ 
 
 #include <linux/config.h>

@@ -31,6 +31,10 @@
 #include "hcd.h"
 #include "hub.h"
 
+#ifdef CONFIG_USB_OTG
+#include "../gadget/ar9130_otg.h"
+#endif
+
 /* Protect struct usb_device->state and ->children members
  * Note: Both are also protected by ->serialize, except that ->state can
  * change to USB_STATE_NOTATTACHED even when the semaphore isn't held. */
@@ -1121,6 +1125,14 @@ void usb_disconnect(struct usb_device **pdev)
 	 */
 	usb_disable_device(udev, 0);
 
+#ifdef CONFIG_USB_OTG
+	if (!udev->bus->is_b_host
+			&& udev->config
+			&& udev->parent == udev->bus->root_hub)
+	{
+		usb_otg_set_status (USB_OTG_B_CONN, 0);
+	}
+#endif
 	usb_notify_remove_device(udev);
 
 	/* Free the device number, remove the /proc/bus/usb entry and
@@ -1271,7 +1283,6 @@ int usb_new_device(struct usb_device *udev)
 			if (desc->bmAttributes & USB_OTG_HNP) {
 				unsigned		port1;
 				struct usb_device	*root = udev->parent;
-				
 				for (port1 = 1; port1 <= root->maxchild;
 						port1++) {
 					if (root->children[port1-1] == udev)
@@ -1302,8 +1313,11 @@ int usb_new_device(struct usb_device *udev)
 						err);
 					bus->b_hnp_enable = 0;
 				}
+			} else {
+				dev_info(&udev->dev, "HNP not available\n");
 			}
 		}
+		usb_otg_set_status (USB_OTG_B_CONN, 1);
 	}
 
 	if (!is_targeted(udev)) {
@@ -2243,7 +2257,7 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 			udev->descriptor.bMaxPacketSize0 =
 					buf->bMaxPacketSize0;
 			kfree(buf);
-
+			printk("ehci-9130: hub_port_reset \n");
 			retval = hub_port_reset(hub, port1, udev, delay);
 			if (retval < 0)		/* error or disconnect */
 				goto fail;

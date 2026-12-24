@@ -1,5 +1,5 @@
 /*
- * $Id: inftl-user.h,v 1.2 2005/11/07 11:14:56 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/mtd/inftl-user.h#1 $
  *
  * Parts of INFTL headers shared with userspace
  *

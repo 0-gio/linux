@@ -1,4 +1,4 @@
-/* $Id: comprtest.c,v 1.6 2005/11/07 11:14:38 gleixner Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/fs/jffs2/comprtest.c#1 $ */
 
 #include <linux/kernel.h>
 #include <linux/string.h>

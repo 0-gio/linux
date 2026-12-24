@@ -1,5 +1,5 @@
 /*
- * $Id: cmdlinepart.c,v 1.19 2005/11/07 11:14:19 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/cmdlinepart.c#1 $
  *
  * Read flash partition table from command line
  *

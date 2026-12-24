@@ -1,4 +1,4 @@
-/* $Id: chmc.c,v 1.4 2002/01/08 16:00:14 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/kernel/chmc.c#1 $
  * memctrlr.c: Driver for UltraSPARC-III memory controller.
  *
  * Copyright (C) 2001 David S. Miller (davem@redhat.com)

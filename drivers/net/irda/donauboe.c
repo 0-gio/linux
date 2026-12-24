@@ -51,7 +51,7 @@
 
 
 static char *rcsid =
-  "$Id: donauboe.c V2.18 ven jan 10 03:14:16 2003$";
+  "$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/net/irda/donauboe.c#1 $";
 
 /* See below for a description of the logic in this driver */
 

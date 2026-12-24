@@ -21,10 +21,10 @@
 
  *
  $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-write.h,v $
- $Author: claus $
+ $Author: tnguyen $
  *
- $Revision: 1.2 $
- $Date: 1997/10/05 19:18:30 $
+ $Revision: #1 $
+ $Date: 2008/10/29 $
  $State: Exp $
  *
  *      This file contains the definitions for the write functions

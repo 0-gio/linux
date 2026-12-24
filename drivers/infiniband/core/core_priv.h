@@ -29,7 +29,7 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  *
- * $Id: core_priv.h 1349 2004-12-16 21:09:43Z roland $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/infiniband/core/core_priv.h#1 $
  */
 
 #ifndef _CORE_PRIV_H

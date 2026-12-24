@@ -1,7 +1,7 @@
 /*
  *		INETPEER - A storage for permanent information about peers
  *
- *  Version:	$Id: inetpeer.h,v 1.2 2002/01/12 07:54:56 davem Exp $
+ *  Version:	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/net/inetpeer.h#1 $
  *
  *  Authors:	Andrey V. Savochkin <saw@msu.ru>
  */

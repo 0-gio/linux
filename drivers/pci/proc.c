@@ -1,5 +1,5 @@
 /*
- *	$Id: proc.c,v 1.13 1998/05/12 07:36:07 mj Exp $
+ *	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/pci/proc.c#1 $
  *
  *	Procfs interface for the PCI bus.
  *

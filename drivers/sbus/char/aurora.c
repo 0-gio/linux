@@ -1,4 +1,4 @@
-/*	$Id: aurora.c,v 1.19 2002/01/08 16:00:16 davem Exp $
+/*	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/sbus/char/aurora.c#1 $
  *	linux/drivers/sbus/char/aurora.c -- Aurora multiport driver
  *
  *	Copyright (c) 1999 by Oliver Aldulea (oli at bv dot ro)

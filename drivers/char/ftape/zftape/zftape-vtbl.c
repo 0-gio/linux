@@ -18,8 +18,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/zftape/zftape-vtbl.c,v $
- * $Revision: 1.7.6.1 $
- * $Date: 1997/11/24 13:48:31 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file defines a volume table as defined in various QIC
  *      standards.

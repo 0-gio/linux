@@ -1,4 +1,4 @@
-/* $Id: dma.h,v 1.35 1999/12/27 06:37:09 anton Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/dma.h#1 $
  * include/asm-sparc/dma.h
  *
  * Copyright 1995 (C) David S. Miller (davem@caip.rutgers.edu)

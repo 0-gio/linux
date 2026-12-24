@@ -1,4 +1,4 @@
-/*  $Id: process.c,v 1.161 2002/01/23 11:27:32 davem Exp $
+/*  $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc/kernel/process.c#1 $
  *  linux/arch/sparc/kernel/process.c
  *
  *  Copyright (C) 1995 David S. Miller (davem@caip.rutgers.edu)

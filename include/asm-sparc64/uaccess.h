@@ -1,4 +1,4 @@
-/* $Id: uaccess.h,v 1.35 2002/02/09 19:49:31 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/uaccess.h#1 $ */
 #ifndef _ASM_UACCESS_H
 #define _ASM_UACCESS_H
 

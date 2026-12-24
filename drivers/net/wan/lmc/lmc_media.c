@@ -1,4 +1,4 @@
-/* $Id: lmc_media.c,v 1.13 2000/04/11 05:25:26 asj Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/net/wan/lmc/lmc_media.c#1 $ */
 
 #include <linux/config.h>
 #include <linux/kernel.h>

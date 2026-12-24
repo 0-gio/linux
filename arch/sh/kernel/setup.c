@@ -1,4 +1,4 @@
-/* $Id: setup.c,v 1.30 2003/10/13 07:21:19 lethal Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sh/kernel/setup.c#1 $
  *
  *  linux/arch/sh/kernel/setup.c
  *

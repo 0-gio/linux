@@ -1,5 +1,5 @@
 /*
- * $Id:  $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/mainstone-flash.c#1 $
  *
  * Map driver for the Mainstone developer platform.
  *

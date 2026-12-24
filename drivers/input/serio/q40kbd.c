@@ -1,5 +1,5 @@
 /*
- * $Id: q40kbd.c,v 1.12 2002/02/02 22:26:44 vojtech Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/input/serio/q40kbd.c#1 $
  *
  *  Copyright (c) 2000-2001 Vojtech Pavlik
  *

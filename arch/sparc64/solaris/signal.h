@@ -1,4 +1,4 @@
-/* $Id: signal.h,v 1.3 1998/04/12 06:20:33 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/solaris/signal.h#1 $
  * signal.h: Signal emulation for Solaris
  *
  * Copyright (C) 1997 Jakub Jelinek (jj@sunsite.mff.cuni.cz)

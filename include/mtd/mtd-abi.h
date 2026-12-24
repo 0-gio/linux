@@ -1,5 +1,5 @@
 /*
- * $Id: mtd-abi.h,v 1.13 2005/11/07 11:14:56 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/mtd/mtd-abi.h#1 $
  *
  * Portions of MTD ABI definition which are shared by kernel and user space
  */

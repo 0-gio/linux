@@ -1,4 +1,4 @@
-/* $Id: init.c,v 1.10 1999/09/21 14:35:59 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/prom/init.c#1 $
  * init.c:  Initialize internal variables used by the PROM
  *          library functions.
  *

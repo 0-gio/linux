@@ -1,5 +1,5 @@
 /*
- * $Id: usbkbd.c,v 1.27 2001/12/27 10:37:41 vojtech Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/usb/input/usbkbd.c#1 $
  *
  *  Copyright (c) 1999-2001 Vojtech Pavlik
  *

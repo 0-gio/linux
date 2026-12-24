@@ -29,7 +29,7 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  *
- * $Id: mad_rmpp.h 1921 2005-02-25 22:58:44Z sean.hefty $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/infiniband/core/mad_rmpp.h#1 $
  */
 
 #ifndef __MAD_RMPP_H__

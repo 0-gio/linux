@@ -1,4 +1,4 @@
-/* $Id: elf.h,v 1.22 2000/07/12 01:27:08 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/elf.h#1 $ */
 #ifndef __ASMSPARC_ELF_H
 #define __ASMSPARC_ELF_H
 

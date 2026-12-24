@@ -1,4 +1,4 @@
-/* $Id: string.h,v 1.36 2001/12/21 00:54:31 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/string.h#1 $
  * string.h: External definitions for optimized assembly string
  *           routines for the Linux Kernel.
  *

@@ -1,4 +1,4 @@
-/* $Id: pconf.h,v 1.3 1996/04/25 06:13:25 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/pconf.h#1 $
  * pconf.h: pathconf() and fpathconf() defines for SunOS
  *          system call compatibility.
  *

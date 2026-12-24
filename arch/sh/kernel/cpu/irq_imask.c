@@ -1,4 +1,4 @@
-/* $Id: irq_imask.c,v 1.1.2.1 2002/11/17 10:53:43 mrbrown Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sh/kernel/cpu/irq_imask.c#1 $
  *
  * linux/arch/sh/kernel/irq_imask.c
  *

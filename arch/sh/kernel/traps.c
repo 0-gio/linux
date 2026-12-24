@@ -1,4 +1,4 @@
-/* $Id: traps.c,v 1.17 2004/05/02 01:46:30 sugioka Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sh/kernel/traps.c#1 $
  *
  *  linux/arch/sh/traps.c
  *

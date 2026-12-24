@@ -1,5 +1,5 @@
 /*
-  $Id: fore200e_mkfirm.c,v 1.1 2000/02/21 16:04:32 davem Exp $
+  $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/atm/fore200e_mkfirm.c#1 $
 
   mkfirm.c: generates a C readable file from a binary firmware image
 

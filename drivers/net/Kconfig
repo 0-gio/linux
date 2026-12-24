@@ -427,6 +427,14 @@ config MIPS_JAZZ_SONIC
 	  This is the driver for the onboard card of MIPS Magnum 4000,
 	  Acer PICA, Olivetti M700-10 and a few other identical OEM systems.
 
+config GALILEO_64240_ETH
+	tristate "Galileo GT64240 Ethernet support"
+	depends on NET_ETHERNET && MOMENCO_OCELOT_G
+	select MII
+	help
+	  This is the driver for the ethernet interfaces integrated into
+	  the Galileo (now Marvell) GT64240 chipset.
+
 config MIPS_GT96100ETH
 	bool "MIPS GT96100 Ethernet support"
 	depends on NET_ETHERNET && MIPS_GT96100
@@ -440,10 +448,6 @@ config MIPS_AU1X00_ENET
 	help
 	  If you have an Alchemy Semi AU1X00 based system
 	  say Y.  Otherwise, say N.
-
-config NET_SB1250_MAC
-	tristate "SB1250 Ethernet support"
-	depends on NET_ETHERNET && SIBYTE_SB1xxx_SOC
 
 config SGI_IOC3_ETH
 	bool "SGI IOC3 Ethernet"
@@ -474,6 +478,14 @@ config SGI_IOC3_ETH_HW_TX_CSUM
 	  hardware to offload processing of these checksums from the CPU.  At
 	  the moment only acceleration of IPv4 is supported.  This option
 	  enables offloading for checksums on transmit.  If unsure, say Y.
+
+config MIPS_SIM_NET
+	tristate "MIPS simulator Network device (EXPERIMENTAL)"
+	depends on NETDEVICES && MIPS_SIM && EXPERIMENTAL
+	help
+	  The MIPSNET device is a simple Ethernet network device which is
+	  emulated by the MIPS Simulator.
+	  If you are not using a MIPSsim or are unsure, say N.
 
 config MIPS_SIM_NET
 	tristate "MIPS simulator Network device (EXPERIMENTAL)"
@@ -1974,6 +1986,10 @@ config R8169_NAPI
 
 	  If in doubt, say N.
 
+config NET_SB1250_MAC
+	tristate "SB1250 Ethernet support"
+	depends on SIBYTE_SB1xxx_SOC
+
 config R8169_VLAN
 	bool "VLAN support"
 	depends on R8169 && VLAN_8021Q
@@ -2142,8 +2158,8 @@ config MV643XX_ETH
 	depends on MOMENCO_OCELOT_C || MOMENCO_JAGUAR_ATX || MV64360 || MOMENCO_OCELOT_3 || PPC_MULTIPLATFORM
 	help
 	  This driver supports the gigabit Ethernet on the Marvell MV643XX
-	  chipset which is used in the Momenco Ocelot C and Jaguar ATX and
-	  Pegasos II, amongst other PPC and MIPS boards.
+	  chipset which is used in the Momenco Ocelot C Ocelot, Jaguar ATX
+	  and Pegasos II, amongst other PPC and MIPS boards.
 
 config MV643XX_ETH_0
 	bool "MV-643XX Port 0"
@@ -2166,6 +2182,207 @@ config MV643XX_ETH_2
 	  This enables support for Port 2 of the Marvell MV643XX Gigabit
 	  Ethernet.
 
+config BIG_SUR_FE
+	bool "PMC-Sierra TITAN Fast Ethernet Support"
+	depends on NET_ETHERNET && PMC_BIG_SUR
+	help
+	  This enables support for the the integrated ethernet of
+	  PMC-Sierra's Big Sur SoC.
+
+config TITAN_GE
+	bool "PMC-Sierra TITAN Gigabit Ethernet Support"
+	depends on PMC_YOSEMITE
+	help
+	  This enables support for the the integrated ethernet of
+	  PMC-Sierra's Titan SoC.
+
+config AG7100
+    tristate "Atheros AR7100 GigE"
+    depends on MACH_AR7100
+    help
+        This enables the building of Atheros AR7100 gigE driver module.
+
+choice
+    prompt "port 0 interface"
+    depends on AG7100
+    
+config AG7100_GE0_MII
+    bool "MII mode"
+
+config AG7100_GE0_RMII
+    bool "RMII mode"
+
+config AG7100_GE0_RGMII
+    bool "RGMII mode"
+
+config AG7100_GE0_GMII
+    bool "GMII mode"
+
+endchoice
+
+config  AG7100_GE1_IS_CONNECTED
+    bool "port 1 is connected to a PHY"
+    depends on AG7100
+
+choice
+    prompt "port 1 interface (depends on port0)"
+    depends on AG7100_GE1_IS_CONNECTED && AG7100
+    
+config AG7100_GE1_RMII
+    bool "RMII mode"
+
+config AG7100_GE1_RGMII
+    bool "RGMII mode"
+
+endchoice
+
+config PORT0_AS_SWITCH
+   bool "Configure port 0 interface as Switch"
+   depends on AG7100
+   help 
+	This assumes port 1 is configured as single PHY.
+
+choice  
+    prompt "PHY or switch used"
+    depends on AG7100
+
+config ATHRF1_PHY
+    bool "Atheros F1 GigE Phy"
+
+config ATHRS26_PHY
+    bool "Atheros S26 Phy"
+
+config ATHRS16_PHY
+    bool "Atheros S16 Phy"
+
+config VITESSE_PHY
+    bool "Vitesse GigE Phy 8201"
+
+config VITESSE_8601_PHY
+    bool "Vitesse Gige Phy 8601 on MAC0 and optionally on MAC1"
+	
+config VITESSE_8601_7395_PHY
+    bool "Vitesse Gige Phy 8601 on MAC0 / VSC73XX Switch on MAC1"
+
+config  ICPLUS_PHY
+    bool "IP Icplus Phy"
+
+config REALTEK_PHY
+    bool "Rtl8201"
+
+config ADM6996FC_PHY
+    bool "AdmTek 6996FC"
+endchoice
+
+config AG7240
+    tristate "Atheros AR7240 GigE"
+    depends on MACH_AR7240
+    help
+        This enables the building of Atheros AR7240 gigE driver module.
+choice
+    prompt "port 0 interface"
+    depends on AG7240
+
+config AG7240_GE0_MII
+    bool "MII mode"
+
+endchoice
+
+config  AG7240_QOS
+    bool "Enable MAC 0 QOS "
+    depends on AG7240
+
+config  AG7240_GE1_IS_CONNECTED
+    bool "port 1 is connected to a PHY"
+    depends on AG7240
+
+choice
+    prompt "port 1 interface (depends on port0)"
+    depends on AG7240_GE1_IS_CONNECTED
+    
+config AG7240_GE1_MII
+    bool "MII mode"
+
+endchoice
+
+choice  
+    prompt "PHY or switch used"
+    depends on AG7240
+
+config AR7240_S26_PHY
+    bool "Atheros S26 Phy"
+
+endchoice
+
+config  AG7100_LEN_PER_TX_DS 
+        int "Len per tx descriptor" 
+        default "1536" 
+	depends on (REALTEK_PHY ||  ADM6996FC_PHY || ICPLUS_PHY) && AG7100
+
+config  AG7100_LEN_PER_TX_DS 
+        int "Len per tx descriptor" 
+	default "512" 	
+	depends on !(REALTEK_PHY ||  ADM6996FC_PHY || ICPLUS_PHY) && AG7100
+
+config  AG7100_MAC_LOCATION 
+    hex "Memory location of MAC addresses (in flash)" 
+	default "0xbfff1000" 	
+	help
+	  This is the physical address in memory that contains
+	  the MAC addresses for the board Ethernet interfaces.  They
+	  are stored sequentially in 6 byte groups, for the total number
+	  of interfaces supported on the board.
+	depends on AG7100
+
+config  AG7240_LEN_PER_TX_DS 
+        int "Len per tx descriptor" 
+        default "1536" 
+	depends on (REALTEK_PHY ||  ADM6996FC_PHY || ICPLUS_PHY) && AG7240
+
+config  AG7240_LEN_PER_TX_DS 
+        int "Len per tx descriptor" 
+	default "512" 	
+	depends on !(REALTEK_PHY ||  ADM6996FC_PHY || ICPLUS_PHY) && AG7240
+
+config  AG7240_NUMBER_TX_PKTS
+        int "Number tx pkts"   
+        default "100"
+        depends on AG7240
+
+config  AG7240_NUMBER_RX_PKTS
+        int "Number rx pkts"       
+        default "252"
+        depends on AG7240
+
+config  AG7240_MAC_LOCATION 
+    hex "Memory location of MAC addresses (in flash)" 
+	default "0xbfff0000" 	
+	help
+	  This is the physical address in memory that contains
+	  the MAC addresses for the board Ethernet interfaces.  They
+	  are stored sequentially in 6 byte groups, for the total number
+	  of interfaces supported on the board.
+	depends on AG7240
+
+config  AG7240_USE_TRC
+	bool "Print realtime trace on asserts, this will negatively affect performance"
+	default 0
+	depends on AG7240
+
+config  AG7100_NUMBER_TX_PKTS
+        int "Number tx pkts"   
+        default "100"
+        depends on AG7100
+
+config  AG7100_NUMBER_RX_PKTS
+        int "Number rx pkts"       
+        default "252"
+        depends on AG7100
+
+config  AG7100_USE_TRC
+	bool "Print realtime trace on asserts, this will negatively affect performance"
+	default 0
+	depends on AG7100
 endmenu
 
 #

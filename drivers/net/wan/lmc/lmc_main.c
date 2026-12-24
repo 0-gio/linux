@@ -36,7 +36,7 @@
   *
   */
 
-/* $Id: lmc_main.c,v 1.36 2000/04/11 05:25:25 asj Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/net/wan/lmc/lmc_main.c#1 $ */
 
 #include <linux/kernel.h>
 #include <linux/module.h>

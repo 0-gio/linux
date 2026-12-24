@@ -1,4 +1,4 @@
-/* $Id: mman.h,v 1.9 2000/03/15 02:44:23 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/mman.h#1 $ */
 #ifndef __SPARC_MMAN_H__
 #define __SPARC_MMAN_H__
 

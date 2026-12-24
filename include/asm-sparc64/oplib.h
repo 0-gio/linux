@@ -1,4 +1,4 @@
-/* $Id: oplib.h,v 1.14 2001/12/19 00:29:51 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/oplib.h#1 $
  * oplib.h:  Describes the interface and available routines in the
  *           Linux Prom library.
  *

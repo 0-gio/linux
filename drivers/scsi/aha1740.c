@@ -1,4 +1,4 @@
-/*  $Id$
+/*  $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/scsi/aha1740.c#1 $
  *  1993/03/31
  *  linux/kernel/aha1740.c
  *

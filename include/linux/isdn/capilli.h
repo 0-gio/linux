@@ -1,4 +1,4 @@
-/* $Id: capilli.h,v 1.1.2.2 2004/01/16 21:09:27 keil Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/isdn/capilli.h#1 $
  * 
  * Kernel CAPI 2.0 Driver Interface for Linux
  * 

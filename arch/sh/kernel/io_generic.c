@@ -1,4 +1,4 @@
-/* $Id: io_generic.c,v 1.2 2003/05/04 19:29:53 lethal Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sh/kernel/io_generic.c#1 $
  *
  * linux/arch/sh/kernel/io_generic.c
  *

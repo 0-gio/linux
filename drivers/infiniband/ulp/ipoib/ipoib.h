@@ -31,7 +31,7 @@
  * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  *
- * $Id: ipoib.h 1358 2004-12-17 22:00:11Z roland $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/infiniband/ulp/ipoib/ipoib.h#1 $
  */
 
 #ifndef _IPOIB_H

@@ -2,7 +2,7 @@
  * Xtensa Special Register symbolic names
  */
 
-/* $Id: specreg.h,v 1.2 2003/03/07 19:15:18 joetaylor Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-xtensa/xtensa/config-linux_be/specreg.h#1 $ */
 
 /*
  * Copyright (c) 2003 Tensilica, Inc.  All Rights Reserved.

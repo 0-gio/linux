@@ -1,4 +1,4 @@
-/* $Id: irq.h,v 1.32 2000/08/26 02:42:28 anton Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/irq.h#1 $
  * irq.h: IRQ registers on the Sparc.
  *
  * Copyright (C) 1995 David S. Miller (davem@caip.rutgers.edu)

@@ -1,4 +1,4 @@
-/* $Id: bbc_i2c.h,v 1.2 2001/04/02 09:59:25 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/sbus/char/bbc_i2c.h#1 $ */
 #ifndef _BBC_I2C_H
 #define _BBC_I2C_H
 

@@ -1,4 +1,4 @@
-/*	$Id: aurora.h,v 1.6 2001/06/05 12:23:38 davem Exp $
+/*	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/sbus/char/aurora.h#1 $
  *	linux/drivers/sbus/char/aurora.h -- Aurora multiport driver
  *
  *	Copyright (c) 1999 by Oliver Aldulea (oli@bv.ro)

@@ -1,4 +1,4 @@
-/* $Id: misc.c,v 1.20 2001/09/21 03:17:07 kanoj Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/prom/misc.c#1 $
  * misc.c:  Miscellaneous prom functions that don't belong
  *          anywhere else.
  *

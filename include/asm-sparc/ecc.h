@@ -1,4 +1,4 @@
-/* $Id: ecc.h,v 1.3 1996/04/25 06:12:57 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/ecc.h#1 $
  * ecc.h: Definitions and defines for the external cache/memory
  *        controller on the sun4m.
  *

@@ -44,8 +44,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/fc-10.c,v $
- * $Revision: 1.2 $
- * $Date: 1997/10/05 19:18:04 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains code for the CMS FC-10/FC-20 card.
  */

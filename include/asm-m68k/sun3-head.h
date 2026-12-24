@@ -1,4 +1,4 @@
-/* $Id: head.h,v 1.32 1996/12/04 00:12:48 ecd Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-m68k/sun3-head.h#1 $ */
 #ifndef __SUN3_HEAD_H
 #define __SUN3_HEAD_H
 

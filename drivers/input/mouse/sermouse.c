@@ -1,5 +1,5 @@
 /*
- * $Id: sermouse.c,v 1.17 2002/03/13 10:03:43 vojtech Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/input/mouse/sermouse.c#1 $
  *
  *  Copyright (c) 1999-2001 Vojtech Pavlik
  */

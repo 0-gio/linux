@@ -1,4 +1,4 @@
-/* $Id: sys_sparc.c,v 1.70 2001/04/14 01:12:02 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc/kernel/sys_sparc.c#1 $
  * linux/arch/sparc/kernel/sys_sparc.c
  *
  * This file contains various random system calls that

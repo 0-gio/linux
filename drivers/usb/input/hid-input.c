@@ -1,5 +1,5 @@
 /*
- * $Id: hid-input.c,v 1.2 2002/04/23 00:59:25 rdamazio Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/usb/input/hid-input.c#1 $
  *
  *  Copyright (c) 2000-2001 Vojtech Pavlik
  *

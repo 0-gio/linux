@@ -8,7 +8,7 @@
 
 /* proc info support a la one created by Sizif@Botik.RU for PGC */
 
-/* $Id: procfs.c,v 1.1.8.2 2001/07/15 17:08:42 god Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/fs/reiserfs/procfs.c#1 $ */
 
 #include <linux/config.h>
 #include <linux/module.h>

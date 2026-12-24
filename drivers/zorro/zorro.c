@@ -1,5 +1,5 @@
 /*
- *    $Id: zorro.c,v 1.1.2.1 1998/06/07 23:21:02 geert Exp $
+ *    $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/zorro/zorro.c#1 $
  *
  *    Zorro Bus Services
  *

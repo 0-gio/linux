@@ -3,7 +3,7 @@
 
 #ifndef __ASSEMBLY__
 
-/* $Id$ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-m32r/types.h#1 $ */
 
 /* orig : i386 2.4.18 */
 

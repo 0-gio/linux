@@ -1,4 +1,4 @@
-/* $Id: errno.h,v 1.6 1997/04/15 09:03:38 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/errno.h#1 $ */
 #ifndef _SPARC_ERRNO_H
 #define _SPARC_ERRNO_H
 

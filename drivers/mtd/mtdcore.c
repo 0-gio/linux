@@ -1,5 +1,5 @@
 /*
- * $Id: mtdcore.c,v 1.47 2005/11/07 11:14:20 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/mtdcore.c#1 $
  *
  * Core registration and callback routines for MTD
  * drivers and users.

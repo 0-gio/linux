@@ -1,5 +1,5 @@
 /*
- * $Id: mtd_blkdevs.c,v 1.27 2005/11/07 11:14:20 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/mtd_blkdevs.c#1 $
  *
  * (C) 2003 David Woodhouse <dwmw2@infradead.org>
  *

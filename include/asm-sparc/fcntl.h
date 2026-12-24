@@ -1,4 +1,4 @@
-/* $Id: fcntl.h,v 1.16 2001/09/20 00:35:33 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/fcntl.h#1 $ */
 #ifndef _SPARC_FCNTL_H
 #define _SPARC_FCNTL_H
 

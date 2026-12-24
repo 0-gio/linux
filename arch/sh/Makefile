@@ -1,4 +1,4 @@
-# $Id: Makefile,v 1.35 2004/04/15 03:39:20 sugioka Exp $
+# $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sh/Makefile#1 $
 #
 # This file is subject to the terms and conditions of the GNU General Public
 # License.  See the file "COPYING" in the main directory of this archive

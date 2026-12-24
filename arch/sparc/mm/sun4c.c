@@ -1,4 +1,4 @@
-/* $Id: sun4c.c,v 1.212 2001/12/21 04:56:15 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc/mm/sun4c.c#1 $
  * sun4c.c: Doing in software what should be done in hardware.
  *
  * Copyright (C) 1996 David S. Miller (davem@caip.rutgers.edu)

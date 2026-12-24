@@ -1,4 +1,4 @@
-/* $Id: conv.h,v 1.4 1998/08/15 20:42:51 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/solaris/conv.h#1 $
  * conv.h: Utility macros for Solaris emulation
  *
  * Copyright (C) 1997 Jakub Jelinek (jj@sunsite.mff.cuni.cz)

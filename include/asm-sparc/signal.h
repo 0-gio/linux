@@ -1,4 +1,4 @@
-/* $Id: signal.h,v 1.35 1999/09/06 08:22:04 jj Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/signal.h#1 $ */
 #ifndef _ASMSPARC_SIGNAL_H
 #define _ASMSPARC_SIGNAL_H
 

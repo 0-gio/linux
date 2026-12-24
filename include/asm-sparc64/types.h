@@ -1,4 +1,4 @@
-/* $Id: types.h,v 1.4 2001/10/09 02:24:35 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/types.h#1 $ */
 #ifndef _SPARC64_TYPES_H
 #define _SPARC64_TYPES_H
 

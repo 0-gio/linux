@@ -1,4 +1,4 @@
-/* $Id: stat.h,v 1.7 2000/08/04 05:35:55 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/stat.h#1 $ */
 #ifndef _SPARC64_STAT_H
 #define _SPARC64_STAT_H
 

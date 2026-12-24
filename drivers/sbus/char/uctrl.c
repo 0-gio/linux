@@ -1,4 +1,4 @@
-/* $Id: uctrl.c,v 1.12 2001/10/08 22:19:51 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/sbus/char/uctrl.c#1 $
  * uctrl.c: TS102 Microcontroller interface on Tadpole Sparcbook 3
  *
  * Copyright 1999 Derrick J Brashear (shadow@dementia.org)

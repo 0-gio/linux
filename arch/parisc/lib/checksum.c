@@ -14,7 +14,7 @@
  *		as published by the Free Software Foundation; either version
  *		2 of the License, or (at your option) any later version.
  *
- * $Id: checksum.c,v 1.3 1997/12/01 17:57:34 ralf Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/parisc/lib/checksum.c#1 $
  */
 #include <linux/module.h>
 #include <linux/types.h>

@@ -7,6 +7,9 @@ obj-$(CONFIG_USB_PXA2XX)	+= pxa2xx_udc.o
 obj-$(CONFIG_USB_GOKU)		+= goku_udc.o
 obj-$(CONFIG_USB_OMAP)		+= omap_udc.o
 obj-$(CONFIG_USB_LH7A40X)	+= lh7a40x_udc.o
+obj-$(CONFIG_USB_AR9130)	+= ar9130_udc.o
+#obj-$(CONFIG_USB_AR9130)	+= ar9130_otg.o
+obj-$(CONFIG_USB_AR9130_OTG)	+= ar9130_otg.o
 
 #
 # USB gadget drivers

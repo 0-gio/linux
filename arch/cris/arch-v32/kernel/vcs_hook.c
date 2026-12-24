@@ -1,4 +1,4 @@
-// $Id: vcs_hook.c,v 1.2 2003/08/12 12:01:06 starvik Exp $
+// $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/arch-v32/kernel/vcs_hook.c#1 $
 //
 // Call simulator hook. This is the part running in the
 // simulated program.

@@ -1,4 +1,4 @@
-/* $Id: ipc.c,v 1.5 1999/12/09 00:41:00 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/solaris/ipc.c#1 $
  * ipc.c: Solaris IPC emulation
  *
  * Copyright (C) 1997 Jakub Jelinek (jj@sunsite.mff.cuni.cz)

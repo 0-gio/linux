@@ -1,4 +1,4 @@
-/* $Id: gpio.c,v 1.16 2005/06/19 17:06:49 starvik Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/arch-v32/drivers/gpio.c#1 $
  *
  * ETRAX CRISv32 general port I/O device
  *

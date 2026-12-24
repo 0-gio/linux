@@ -1,4 +1,4 @@
-/* $Id: tree.c,v 1.10 1998/01/10 22:39:00 ecd Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/prom/tree.c#1 $
  * tree.c: Basic device tree traversal/scanning for the Linux
  *         prom library.
  *

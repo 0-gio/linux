@@ -1,4 +1,4 @@
-/* $Id: ptrace.h,v 1.25 1997/03/04 16:27:25 jj Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/ptrace.h#1 $ */
 #ifndef _SPARC_PTRACE_H
 #define _SPARC_PTRACE_H
 

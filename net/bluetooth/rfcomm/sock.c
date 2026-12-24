@@ -24,7 +24,7 @@
 /*
  * RFCOMM sockets.
  *
- * $Id: sock.c,v 1.24 2002/10/03 01:00:34 maxk Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/net/bluetooth/rfcomm/sock.c#1 $
  */
 
 #include <linux/config.h>

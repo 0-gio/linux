@@ -7,7 +7,7 @@
  *
  * See the AMD flash databook for information on how to operate the interface.
  *
- * $Id: jedec.h,v 1.4 2005/11/07 11:14:54 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/mtd/jedec.h#1 $
  */
 
 #ifndef __LINUX_MTD_JEDEC_H__

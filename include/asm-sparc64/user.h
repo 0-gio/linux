@@ -1,4 +1,4 @@
-/* $Id: user.h,v 1.1 1996/12/26 14:22:44 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/user.h#1 $
  * asm-sparc64/user.h: Core file definitions for the Sparc.
  *
  * Keep in sync with reg.h.  Actually, we could get rid of this

@@ -21,8 +21,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/fdc-io.h,v $
- * $Revision: 1.3 $
- * $Date: 1997/10/05 19:18:06 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains the declarations for the low level
  *      functions that communicate with the floppy disk controller,

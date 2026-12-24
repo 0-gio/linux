@@ -1,5 +1,5 @@
 /*
- * $Id: analog.c,v 1.68 2002/01/22 20:18:32 vojtech Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/input/joystick/analog.c#1 $
  *
  *  Copyright (c) 1996-2001 Vojtech Pavlik
  */

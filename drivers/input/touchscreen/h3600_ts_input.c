@@ -1,5 +1,5 @@
 /*
- * $Id: h3600_ts_input.c,v 1.4 2002/01/23 06:39:37 jsimmons Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/input/touchscreen/h3600_ts_input.c#1 $
  *
  *  Copyright (c) 2001 "Crazy" James Simmons jsimmons@transvirtual.com
  *

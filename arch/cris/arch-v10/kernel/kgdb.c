@@ -75,7 +75,7 @@
 *!
 *!---------------------------------------------------------------------------
 *!
-*! $Id: kgdb.c,v 1.6 2005/01/14 10:12:17 starvik Exp $
+*! $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/arch-v10/kernel/kgdb.c#1 $
 *!
 *! (C) Copyright 1999, Axis Communications AB, LUND, SWEDEN
 *!

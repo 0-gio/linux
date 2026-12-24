@@ -1,4 +1,4 @@
-/* $Id: fore200e.h,v 1.4 2000/04/14 10:10:34 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/atm/fore200e.h#1 $ */
 #ifndef _FORE200E_H
 #define _FORE200E_H
 

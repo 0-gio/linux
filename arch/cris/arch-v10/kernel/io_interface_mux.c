@@ -1,6 +1,6 @@
 /* IO interface mux allocator for ETRAX100LX.
  * Copyright 2004, Axis Communications AB
- * $Id: io_interface_mux.c,v 1.2 2004/12/21 12:08:38 starvik Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/arch-v10/kernel/io_interface_mux.c#1 $
  */
 
 

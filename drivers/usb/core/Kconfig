@@ -77,7 +77,7 @@ config USB_SUSPEND
 
 
 config USB_OTG
-	bool
+	bool "USB On The Go"
 	depends on USB && EXPERIMENTAL
 	select USB_SUSPEND
 	default n

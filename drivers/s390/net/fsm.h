@@ -1,4 +1,4 @@
-/* $Id: fsm.h,v 1.1.1.1 2002/03/13 19:33:09 mschwide Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/s390/net/fsm.h#1 $
  */
 #ifndef _FSM_H_
 #define _FSM_H_

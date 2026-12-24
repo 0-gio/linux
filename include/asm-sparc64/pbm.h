@@ -1,4 +1,4 @@
-/* $Id: pbm.h,v 1.27 2001/08/12 13:18:23 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/pbm.h#1 $
  * pbm.h: UltraSparc PCI controller software state.
  *
  * Copyright (C) 1997, 1998, 1999 David S. Miller (davem@redhat.com)

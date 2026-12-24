@@ -1,4 +1,4 @@
-/* $Id: init.c,v 1.19 2004/02/21 04:42:16 kkojima Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sh/mm/init.c#1 $
  *
  *  linux/arch/sh/mm/init.c
  *

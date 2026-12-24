@@ -1,4 +1,4 @@
-# $Id: Makefile,v 1.10 2000/02/23 08:17:46 jj Exp $
+# $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc/boot/Makefile#1 $
 # Makefile for the Sparc boot stuff.
 #
 # Copyright (C) 1995 David S. Miller (davem@caip.rutgers.edu)

@@ -1,4 +1,4 @@
-/* $Id: traps.c,v 1.11 2005/01/24 16:03:19 orjanf Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/kernel/traps.c#1 $
  *
  *  linux/arch/cris/traps.c
  *

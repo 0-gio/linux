@@ -1,4 +1,4 @@
-/* $Id: jffs2_fs_sb.h,v 1.54 2005/09/21 13:37:34 dedekind Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/jffs2_fs_sb.h#1 $ */
 
 #ifndef _JFFS2_FS_SB
 #define _JFFS2_FS_SB

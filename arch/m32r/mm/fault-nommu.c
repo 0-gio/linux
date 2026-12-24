@@ -7,7 +7,7 @@
  *    Copyright (C) 1995  Linus Torvalds
  */
 
-/* $Id: fault-nommu.c,v 1.1 2004/03/30 06:40:59 sakugawa Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/m32r/mm/fault-nommu.c#1 $ */
 
 #include <linux/config.h>
 #include <linux/signal.h>

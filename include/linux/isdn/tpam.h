@@ -1,4 +1,4 @@
-/* $Id: tpam.h,v 1.1.2.1 2001/06/08 08:23:46 kai Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/isdn/tpam.h#1 $
  *
  * Turbo PAM ISDN driver for Linux. (Kernel Driver)
  *

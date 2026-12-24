@@ -1,4 +1,4 @@
-/*    $Id: processor.c,v 1.1 2002/07/20 16:27:06 rhirst Exp $
+/*    $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/parisc/kernel/processor.c#1 $
  *
  *    Initial setup-routines for HP 9000 based hardware.
  *

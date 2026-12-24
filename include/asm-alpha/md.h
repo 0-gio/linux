@@ -1,4 +1,4 @@
-/* $Id: md.h,v 1.1 1997/12/15 15:11:48 jj Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-alpha/md.h#1 $
  * md.h: High speed xor_block operation for RAID4/5 
  *
  */

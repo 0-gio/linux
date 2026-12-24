@@ -1,4 +1,4 @@
-/*    $Id: setup.c,v 1.8 2000/02/02 04:42:38 prumpf Exp $
+/*    $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/parisc/kernel/setup.c#1 $
  *
  *    Initial setup-routines for HP 9000 based hardware.
  *

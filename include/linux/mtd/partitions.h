@@ -5,7 +5,7 @@
  *
  * This code is GPL
  *
- * $Id: partitions.h,v 1.17 2005/11/07 11:14:55 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/mtd/partitions.h#1 $
  */
 
 #ifndef MTD_PARTITIONS_H

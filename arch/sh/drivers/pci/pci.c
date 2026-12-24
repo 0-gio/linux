@@ -1,5 +1,5 @@
 /* arch/sh/kernel/pci.c
- * $Id: pci.c,v 1.1 2003/08/24 19:15:45 lethal Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sh/drivers/pci/pci.c#1 $
  *
  * Copyright (c) 2002 M. R. Brown  <mrbrown@linux-sh.org>
  * 

@@ -1,5 +1,5 @@
 /*
- * $Id: mtdblock_ro.c,v 1.19 2004/11/16 18:28:59 dwmw2 Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/mtdblock_ro.c#1 $
  *
  * (C) 2003 David Woodhouse <dwmw2@infradead.org>
  *

@@ -1,5 +1,5 @@
 /*
- * $Id: l440gx.c,v 1.18 2005/11/07 11:14:27 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/l440gx.c#1 $
  *
  * BIOS Flash chip on Intel 440GX board.
  *

@@ -1,4 +1,4 @@
-/* $Id: rtc.h,v 1.1.1.1 2004/03/25 04:29:22 hitoshiy Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-m32r/rtc.h#1 $ */
 
 #ifndef __RTC_H__
 #define __RTC_H__

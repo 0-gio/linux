@@ -1,7 +1,7 @@
 /* 
  * RNDIS	Definitions for Remote NDIS
  * 
- * Version:	$Id: rndis.h,v 1.15 2004/03/25 21:33:46 robert Exp $
+ * Version:	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/usb/gadget/rndis.h#1 $
  * 
  * Authors:	Benedikt Spranger, Pengutronix
  * 		Robert Schwebel, Pengutronix

@@ -5,7 +5,7 @@
  *	Authors:
  *	Ville Nuorvala		<vnuorval@tcs.hut.fi>	
  *
- *	$Id$
+ *	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/net/ipv6/ip6_tunnel.c#1 $
  *
  *      Based on:
  *      linux/net/ipv6/sit.c

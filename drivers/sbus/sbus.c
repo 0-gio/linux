@@ -1,4 +1,4 @@
-/* $Id: sbus.c,v 1.100 2002/01/24 15:36:24 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/sbus/sbus.c#1 $
  * sbus.c:  SBus support routines.
  *
  * Copyright (C) 1995 David S. Miller (davem@caip.rutgers.edu)

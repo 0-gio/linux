@@ -1,4 +1,4 @@
-/* $Id: cache.h,v 1.9 1999/08/14 03:51:58 anton Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/cache.h#1 $
  * cache.h:  Cache specific code for the Sparc.  These include flushing
  *           and direct tag/data line access.
  *

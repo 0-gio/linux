@@ -1,4 +1,4 @@
-# $Id: Makefile,v 1.8 2000/12/15 00:41:22 davem Exp $
+# $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc/prom/Makefile#1 $
 # Makefile for the Sun Boot PROM interface library under
 # Linux.
 #

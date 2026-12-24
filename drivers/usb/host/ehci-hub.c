@@ -519,6 +519,15 @@ static int ehci_hub_control (
 				goto error;
 			if (hcd->remote_wakeup)
 				temp |= PORT_WAKE_BITS;
+#ifdef	CONFIG_USB_OTG
+			if (hcd->self.otg_port == (wIndex + 1)
+					&& hcd->self.b_hnp_enable)
+			{
+				static void start_hnp(struct ehci_hcd *ehci);
+				start_hnp(ehci);
+			} else
+#endif
+	
 			writel (temp | PORT_SUSPEND,
 				&ehci->regs->port_status [wIndex]);
 			break;

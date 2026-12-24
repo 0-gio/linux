@@ -1,5 +1,5 @@
 /*
- * $Id: gpio.c,v 1.4 2003/05/19 22:24:18 lethal Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sh/cchips/hd6446x/hd64465/gpio.c#1 $
  * by Greg Banks <gbanks@pocketpenguins.com>
  * (c) 2000 PocketPenguins Inc
  *

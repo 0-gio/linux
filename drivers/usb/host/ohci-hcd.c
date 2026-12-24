@@ -885,7 +885,7 @@ MODULE_AUTHOR (DRIVER_AUTHOR);
 MODULE_DESCRIPTION (DRIVER_INFO);
 MODULE_LICENSE ("GPL");
 
-#ifdef CONFIG_PCI
+#if defined(CONFIG_PCI) && !defined(CONFIG_USB_OHCI_AR7240)
 #include "ohci-pci.c"
 #endif
 
@@ -913,8 +913,20 @@ MODULE_LICENSE ("GPL");
 #include "ohci-au1xxx.c"
 #endif
 
+#ifdef CONFIG_PNX8550
+#include "ohci-pnx8550.c"
+#endif
+
 #ifdef CONFIG_USB_OHCI_HCD_PPC_SOC
 #include "ohci-ppc-soc.c"
+#endif
+
+#ifdef CONFIG_USB_OHCI_AR7100
+#include "ohci-ar7100.c"
+#endif
+
+#ifdef CONFIG_USB_OHCI_AR7240
+#include "ohci-ar7240.c"
 #endif
 
 #if !(defined(CONFIG_PCI) \
@@ -925,6 +937,7 @@ MODULE_LICENSE ("GPL");
       || defined (CONFIG_PXA27x) \
       || defined (CONFIG_SOC_AU1X00) \
       || defined (CONFIG_USB_OHCI_HCD_PPC_SOC) \
+      || defined (CONFIG_USB_OHCI_AR7100) \
 	)
 #error "missing bus glue for ohci-hcd"
 #endif

@@ -1,5 +1,5 @@
 /*
- * $Id: ocelot.c,v 1.17 2005/11/07 11:14:27 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/ocelot.c#1 $
  *
  * Flash on Momenco Ocelot
  */

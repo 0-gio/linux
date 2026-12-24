@@ -1,4 +1,4 @@
-/* $Id: bbc.h,v 1.2 2001/03/26 23:47:18 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/bbc.h#1 $
  * bbc.h: Defines for BootBus Controller found on UltraSPARC-III
  *        systems.
  *

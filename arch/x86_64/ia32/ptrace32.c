@@ -8,7 +8,7 @@
  * This allows to access 64bit processes too; but there is no way to see the extended 
  * register contents.
  *
- * $Id: ptrace32.c,v 1.16 2003/03/14 16:06:35 ak Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/x86_64/ia32/ptrace32.c#1 $
  */ 
 
 #include <linux/kernel.h>

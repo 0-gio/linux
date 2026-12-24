@@ -93,7 +93,6 @@ endif
 #
 cflags-y			+= -I $(TOPDIR)/include/asm/gcc
 cflags-y			+= -G 0 -mno-abicalls -fno-pic -pipe
-cflags-y			+= $(call cc-option, -finline-limit=100000)
 LDFLAGS_vmlinux			+= -G 0 -static -n -nostdlib
 MODFLAGS			+= -mlong-calls
 
@@ -106,7 +105,8 @@ MODFLAGS			+= -mlong-calls
 cflags-$(CONFIG_CPU_BIG_ENDIAN)		+= $(shell $(CC) -dumpmachine |grep -q 'mips.*el-.*' && echo -EB)
 cflags-$(CONFIG_CPU_LITTLE_ENDIAN)	+= $(shell $(CC) -dumpmachine |grep -q 'mips.*el-.*' || echo -EL)
 
-cflags-$(CONFIG_SB1XXX_CORELIS)	+= -mno-sched-prolog -fno-omit-frame-pointer
+cflags-$(CONFIG_SB1XXX_CORELIS)	+= $(call cc-option,-mno-sched-prolog) \
+				   -fno-omit-frame-pointer
 
 #
 # Use: $(call set_gccflags,<cpu0>,<isa0>,<cpu1>,<isa1>,<isa2>)
@@ -478,6 +478,7 @@ core-$(CONFIG_PMC_YOSEMITE)	+= arch/mips/pmc-sierra/yosemite/
 cflags-$(CONFIG_PMC_YOSEMITE)	+= -Iinclude/asm-mips/mach-yosemite
 load-$(CONFIG_PMC_YOSEMITE)	+= 0xffffffff80100000
 
+#
 # Qemu simulating MIPS32 4Kc
 #
 core-$(CONFIG_QEMU)		+= arch/mips/qemu/
@@ -564,7 +565,7 @@ core-$(CONFIG_CASIO_E55)	+= arch/mips/vr41xx/casio-e55/
 load-$(CONFIG_CASIO_E55)	+= 0xffffffff80004000
 
 #
-# TANBAC VR4131 multichip module(TB0225) and TANBAC VR4131DIMM(TB0229) (VR4131)
+# TANBAC TB0225 VR4131 Multi-chip module/TB0229 VR4131DIMM (VR4131)
 #
 load-$(CONFIG_TANBAC_TB022X)	+= 0xffffffff80000000
 
@@ -717,6 +718,43 @@ load-$(CONFIG_TOSHIBA_RBTX4927)	+= 0xffffffff80020000
 core-$(CONFIG_TOSHIBA_RBTX4938) += arch/mips/tx4938/toshiba_rbtx4938/
 core-$(CONFIG_TOSHIBA_RBTX4938) += arch/mips/tx4938/common/
 load-$(CONFIG_TOSHIBA_RBTX4938) += 0xffffffff80100000
+#
+
+ifndef CONFIG_AR9100
+ifndef CONFIG_AR7100_LOW
+#
+#Atheros Ar7100
+#
+core-$(CONFIG_MACH_AR7100)		+=	arch/mips/ar7100/
+load-$(CONFIG_MACH_AR7100)		+=	0xffffffff80060000
+cflags-$(CONFIG_MACH_AR7100)	+= -Iinclude/asm-mips/mach-ar7100
+#
+else
+#
+# This is the Low memory load variant.  For AP94 and others
+#
+core-$(CONFIG_MACH_AR7100)		+=	arch/mips/ar7100/
+load-$(CONFIG_MACH_AR7100)		+=	0xffffffff80002000
+cflags-$(CONFIG_MACH_AR7100)	+= -Iinclude/asm-mips/mach-ar7100
+#
+endif
+else
+#
+# This is the AR9100 variant. Still dependant on MACH_AR7100
+#
+core-$(CONFIG_MACH_AR7100)		+=	arch/mips/ar7100/
+load-$(CONFIG_MACH_AR7100)		+=	0xffffffff80002000
+cflags-$(CONFIG_MACH_AR7100)	+= -Iinclude/asm-mips/mach-ar7100
+#
+endif
+
+#Atheros Ar7240
+#
+core-$(CONFIG_MACH_AR7240)		+=	arch/mips/ar7240/
+load-$(CONFIG_MACH_AR7240)		+=	0xffffffff80002000
+#load-$(CONFIG_MACH_AR7240)		+=	0xffffffffa0002000
+cflags-$(CONFIG_MACH_AR7240)	+= -Iinclude/asm-mips/mach-ar7240
+#
 
 cflags-y			+= -Iinclude/asm-mips/mach-generic
 drivers-$(CONFIG_PCI)		+= arch/mips/pci/
@@ -762,7 +800,7 @@ drivers-$(CONFIG_OPROFILE)	+= arch/mips/oprofile/
 
 ifdef CONFIG_LASAT
 rom.bin rom.sw: vmlinux
-	$(Q)$(MAKE) $(build)=arch/mips/lasat/image $@
+	$(call descend,arch/mips/lasat/image,$@)
 endif
 
 #

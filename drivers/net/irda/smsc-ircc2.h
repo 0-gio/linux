@@ -1,5 +1,5 @@
 /*********************************************************************
- * $Id: smsc-ircc2.h,v 1.12.2.1 2002/10/27 10:52:37 dip Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/net/irda/smsc-ircc2.h#1 $
  *
  * Description:   Definitions for the SMC IrCC chipset
  * Status:        Experimental.

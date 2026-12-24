@@ -1,8 +1,8 @@
 /******************************************************************* 
- * ident "$Id: idt77252.h,v 1.2 2001/11/11 08:13:54 ecd Exp $"
+ * ident "$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/atm/idt77252.h#1 $"
  *
- * $Author: ecd $
- * $Date: 2001/11/11 08:13:54 $
+ * $Author: tnguyen $
+ * $Date: 2008/10/29 $
  *
  * Copyright (c) 2000 ATecoM GmbH 
  *

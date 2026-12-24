@@ -495,7 +495,12 @@ qh_urb_transaction (
 	qtd->urb = urb;
 
 	token = QTD_STS_ACTIVE;
+
+	/*Need to make CERR field in hw_token to zero for setup transactions, 
+	 due to limitations of Synopsis core with Linux Drivers. As of now it 
+	 works fine without modification. Need to look when some problem arises!!!*/
 	token |= (EHCI_TUNE_CERR << 10);
+
 	/* for split transactions, SplitXState initialized to zero */
 
 	len = urb->transfer_buffer_length;
@@ -993,6 +998,13 @@ static void end_unlink_async (struct ehci_hcd *ehci, struct pt_regs *regs)
 		ehci->reclaim = NULL;
 		start_unlink_async (ehci, next);
 	}
+#if defined(CONFIG_USB_EHCI_AR7100)
+	/* Fix for Synopsys HC bug: When software uses the Doorbell mechanism
+	** to remove queue heads, the HC still has references to the removed
+	** queue head even after indicating an IAA.
+	 */
+	writel((u32)ehci->async->qh_dma, &ehci->regs->async_next);
+#endif
 }
 
 /* makes sure the async qh will become idle */

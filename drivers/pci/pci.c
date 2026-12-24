@@ -1,5 +1,5 @@
 /*
- *	$Id: pci.c,v 1.91 1999/01/21 13:34:01 davem Exp $
+ *	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/pci/pci.c#1 $
  *
  *	PCI Bus Services, see include/linux/pci.h for further explanation.
  *

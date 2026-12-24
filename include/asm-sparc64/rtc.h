@@ -1,4 +1,4 @@
-/* $Id: rtc.h,v 1.1 1996/12/26 14:22:35 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/rtc.h#1 $
  *
  * rtc.h: Definitions for access to the Mostek real time clock
  *

@@ -17,8 +17,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-setup.c,v $
- * $Revision: 1.7 $
- * $Date: 1997/10/10 09:57:06 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains the code for processing the kernel command
  *      line options for the QIC-40/80/3010/3020 floppy-tape driver

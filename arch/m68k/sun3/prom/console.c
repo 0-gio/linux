@@ -1,4 +1,4 @@
-/* $Id: console.c,v 1.10 1996/12/18 06:46:54 tridge Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/m68k/sun3/prom/console.c#1 $
  * console.c: Routines that deal with sending and receiving IO
  *            to/from the current console device using the PROM.
  *

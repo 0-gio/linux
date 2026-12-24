@@ -7,7 +7,7 @@
  * it under the terms of the GNU General Public License, as published by
  * the Free Software Foundation, version 2.
  * 
- * $Id: emi62.c,v 1.15 2002/04/23 06:13:59 tapio Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/usb/misc/emi62.c#1 $
  */
 #include <linux/kernel.h>
 #include <linux/errno.h>

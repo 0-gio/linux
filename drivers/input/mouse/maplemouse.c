@@ -1,5 +1,5 @@
 /*
- *	$Id: maplemouse.c,v 1.2 2004/03/22 01:18:15 lethal Exp $
+ *	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/input/mouse/maplemouse.c#1 $
  *	SEGA Dreamcast mouse driver
  *	Based on drivers/usb/usbmouse.c
  */

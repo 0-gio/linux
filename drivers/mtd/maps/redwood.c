@@ -1,5 +1,5 @@
 /*
- * $Id: redwood.c,v 1.11 2005/11/07 11:14:28 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/redwood.c#1 $
  *
  * drivers/mtd/maps/redwood.c
  *

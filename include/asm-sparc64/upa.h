@@ -1,4 +1,4 @@
-/* $Id: upa.h,v 1.3 1999/09/21 14:39:47 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/upa.h#1 $ */
 #ifndef _SPARC64_UPA_H
 #define _SPARC64_UPA_H
 

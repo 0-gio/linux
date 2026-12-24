@@ -1,4 +1,4 @@
-/* $Id: isa.h,v 1.1 2001/05/11 04:31:55 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/isa.h#1 $
  * isa.h: Sparc64 layer for PCI to ISA bridge devices.
  *
  * Copyright (C) 2001 David S. Miller (davem@redhat.com)

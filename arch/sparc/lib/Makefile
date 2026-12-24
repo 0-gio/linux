@@ -1,4 +1,4 @@
-# $Id: Makefile,v 1.35 2000/12/15 00:41:18 davem Exp $
+# $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc/lib/Makefile#1 $
 # Makefile for Sparc library files..
 #
 

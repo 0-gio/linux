@@ -20,8 +20,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/zftape/zftape-buffers.h,v $
- * $Revision: 1.2 $
- * $Date: 1997/10/05 19:18:59 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *   memory allocation routines.
  *

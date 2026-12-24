@@ -1,5 +1,5 @@
 /*
- * $Id$
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/linux/ip6_tunnel.h#1 $
  */
 
 #ifndef _IP6_TUNNEL_H

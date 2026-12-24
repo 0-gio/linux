@@ -1,5 +1,5 @@
 /*
- *  $Id: ipconfig.h,v 1.4 2001/04/30 04:51:46 davem Exp $
+ *  $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/net/ipconfig.h#1 $
  *
  *  Copyright (C) 1997 Martin Mares
  *

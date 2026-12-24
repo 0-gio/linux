@@ -104,7 +104,8 @@
 static const char	hcd_name [] = "ehci_hcd";
 
 
-#undef EHCI_VERBOSE_DEBUG
+//#undef EHCI_VERBOSE_DEBUG
+#define EHCI_VERBOSE_DEBUG
 #undef EHCI_URB_TRACE
 
 #ifdef DEBUG
@@ -123,6 +124,7 @@ static const char	hcd_name [] = "ehci_hcd";
 #define EHCI_IO_JIFFIES		(HZ/10)		/* io watchdog > irq_thresh */
 #define EHCI_ASYNC_JIFFIES	(HZ/20)		/* async idle timeout */
 #define EHCI_SHRINK_JIFFIES	(HZ/200)	/* async qh unlink delay */
+
 
 /* Initial IRQ latency:  faster than hw default */
 static int log2_irq_thresh = 0;		// 0 to 6
@@ -202,7 +204,7 @@ static void tdi_reset (struct ehci_hcd *ehci)
 
 	reg_ptr = (u32 __iomem *)(((u8 __iomem *)ehci->regs) + 0x68);
 	tmp = readl (reg_ptr);
-	tmp |= 0x3;
+	tmp |= 0x03; /* embWise added '0x10' need for chipIdea */
 	writel (tmp, reg_ptr);
 }
 
@@ -527,6 +529,10 @@ static int ehci_run (struct usb_hcd *hcd)
 	 * host side drivers though.
 	 */
 	hcc_params = readl(&ehci->caps->hcc_params);
+    printk("hcc_params addr %#x val %#x hcs_params addr %#x val %#x\n", 
+            &ehci->caps->hcc_params, hcc_params, &ehci->caps->hcs_params,
+            readl(&ehci->caps->hcs_params));
+
 	if (HCC_64BIT_ADDR(hcc_params)) {
 		writel(0, &ehci->regs->segment);
 #if 0
@@ -560,7 +566,9 @@ static int ehci_run (struct usb_hcd *hcd)
 		((ehci->sbrn & 0xf0)>>4), (ehci->sbrn & 0x0f),
 		temp >> 8, temp & 0xff, DRIVER_VERSION);
 
+#ifndef CONFIG_USB_OTG
 	writel (INTR_MASK, &ehci->regs->intr_enable); /* Turn On Interrupts */
+#endif
 
 	/* GRR this is run-once init(), being done every time the HC starts.
 	 * So long as they're part of class devices, we can't do it init()
@@ -894,10 +902,12 @@ MODULE_DESCRIPTION (DRIVER_INFO);
 MODULE_AUTHOR (DRIVER_AUTHOR);
 MODULE_LICENSE ("GPL");
 
-#ifdef CONFIG_PCI
+#if defined(CONFIG_USB_EHCI_AR7100)
+#include "ehci-ar7100.c"
+#elif defined(CONFIG_USB_EHCI_AR9130)
+#include "ehci-ar9130.c"
+#elif defined(CONFIG_PCI)
 #include "ehci-pci.c"
-#endif
-
-#if !defined(CONFIG_PCI)
+#else
 #error "missing bus glue for ehci-hcd"
 #endif

@@ -85,7 +85,7 @@ struct gemtek_pci_card {
 	u8  mute;
 };
 
-static const char rcsid[] = "$Id: radio-gemtek-pci.c,v 1.1 2001/07/23 08:08:16 ted Exp ted $";
+static const char rcsid[] = "$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/media/radio/radio-gemtek-pci.c#1 $";
 
 static int nr_radio = -1;
 

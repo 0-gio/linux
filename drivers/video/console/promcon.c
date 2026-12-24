@@ -1,4 +1,4 @@
-/* $Id: promcon.c,v 1.17 2000/07/26 23:02:52 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/video/console/promcon.c#1 $
  * Console driver utilizing PROM sun terminal emulation
  *
  * Copyright (C) 1998  Eddie C. Dost  (ecd@skynet.be)

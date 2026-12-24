@@ -17,8 +17,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/zftape/zftape-write.c,v $
- * $Revision: 1.3 $
- * $Date: 1997/11/06 00:50:29 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains the writing code
  *      for the QIC-117 floppy-tape driver for Linux.

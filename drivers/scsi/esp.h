@@ -1,4 +1,4 @@
-/* $Id: esp.h,v 1.29 2001/12/11 04:55:47 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/scsi/esp.h#1 $
  * esp.h:  Defines and structures for the Sparc ESP (Enhanced SCSI
  *         Processor) driver under Linux.
  *

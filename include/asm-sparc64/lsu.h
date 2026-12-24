@@ -1,4 +1,4 @@
-/* $Id: lsu.h,v 1.2 1997/04/04 00:50:22 davem Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc64/lsu.h#1 $ */
 #ifndef _SPARC64_LSU_H
 #define _SPARC64_LSU_H
 

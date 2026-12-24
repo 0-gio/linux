@@ -20,8 +20,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/compressor/zftape-compress.h,v $
- * $Revision: 1.1 $
- * $Date: 1997/10/05 19:12:32 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  * This file contains macros and definitions for zftape's
  * builtin compression code.

@@ -1,4 +1,4 @@
-/* $Id: pci_common.c,v 1.29 2002/02/01 00:56:03 davem Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sparc64/kernel/pci_common.c#1 $
  * pci_common.c: PCI controller common support.
  *
  * Copyright (C) 1999 David S. Miller (davem@redhat.com)

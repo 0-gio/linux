@@ -1,4 +1,4 @@
-/* $Id: bkm_a8.c,v 1.22.2.4 2004/01/15 14:02:34 keil Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/isdn/hisax/bkm_a8.c#1 $
  *
  * low level stuff for Scitel Quadro (4*S0, passive)
  *
@@ -27,7 +27,7 @@
 
 extern const char *CardType[];
 
-static const char sct_quadro_revision[] = "$Revision: 1.22.2.4 $";
+static const char sct_quadro_revision[] = "$Revision: #1 $";
 
 static const char *sct_quadro_subtypes[] =
 {

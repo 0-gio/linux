@@ -1,4 +1,4 @@
-/* $Id: teles_cs.c,v 1.1.2.2 2004/01/25 15:07:06 keil Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/isdn/hisax/teles_cs.c#1 $ */
 /*======================================================================
 
     A teles S0 PCMCIA client driver

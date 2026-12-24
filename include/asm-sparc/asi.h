@@ -1,4 +1,4 @@
-/* $Id: asi.h,v 1.18 1998/03/09 14:04:46 jj Exp $ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-sparc/asi.h#1 $ */
 #ifndef _SPARC_ASI_H
 #define _SPARC_ASI_H
 

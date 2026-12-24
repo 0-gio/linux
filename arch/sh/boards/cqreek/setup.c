@@ -1,4 +1,4 @@
-/* $Id: setup.c,v 1.5 2003/08/04 01:51:58 lethal Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sh/boards/cqreek/setup.c#1 $
  *
  * arch/sh/kernel/setup_cqreek.c
  *

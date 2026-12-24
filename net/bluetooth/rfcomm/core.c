@@ -24,7 +24,7 @@
 /*
  * Bluetooth RFCOMM core.
  *
- * $Id: core.c,v 1.42 2002/10/01 23:26:25 maxk Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/net/bluetooth/rfcomm/core.c#1 $
  */
 
 #include <linux/config.h>

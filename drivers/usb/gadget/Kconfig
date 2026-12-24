@@ -56,6 +56,27 @@ config USB_GADGET_DEBUG_FILES
 config	USB_GADGET_SELECTED
 	boolean
 
+config USB_OTG
+	boolean "OTG Support"
+	depends on USB_GADGET_AR9130
+	help
+	   The most notable feature of USB OTG is support for a
+	   "Dual-Role" device, which can act as either a device
+	   or a host.  The initial role choice can be changed
+	   later, when two dual-role devices talk to each other.
+
+	   Select this only if your OMAP board has a Mini-AB connector.
+
+
+config USB_AR9130_OTG
+	tristate "USB OTG Support for AR9130"
+	depends on USB_GADGET_AR9130 && USB_OTG
+	default y
+	help
+	  if you say Y here, the OTG functionality of AR9130 will be enabled and
+	  used along with the Host/Gadget Implementation
+
+
 #
 # USB Peripheral Controller Support
 #
@@ -67,6 +88,24 @@ choice
 	   Systems should have only one such upstream link.
 	   Many controller drivers are platform-specific; these
 	   often need board-specific hooks.
+
+config USB_GADGET_AR9130
+	boolean "AR9130"
+	depends on MACH_AR7100 || MACH_AR7240
+	select USB_GADGET_DUALSPEED
+	help
+	   AR9130 is an embedded USB peripheral controller which
+	   supports both full and high speed USB 2.0 data transfers.
+
+	   Say "y" to link the driver statically, or "m" to build a
+	   dynamically linked module called "ar9130_udc" and force all
+	   gadget drivers to also be dynamically linked.
+
+config USB_AR9130
+	tristate
+	depends on USB_GADGET_AR9130
+	default USB_GADGET
+	select USB_GADGET_SELECTED
 
 config USB_GADGET_NET2280
 	boolean "NetChip 2280"
@@ -186,7 +225,6 @@ config USB_OTG
 	   later, when two dual-role devices talk to each other.
 
 	   Select this only if your OMAP board has a Mini-AB connector.
-
 
 config USB_GADGET_DUMMY_HCD
 	boolean "Dummy HCD (DEVELOPMENT)"

@@ -1,7 +1,7 @@
 #ifndef _ASM_M32R_BUGS_H
 #define _ASM_M32R_BUGS_H
 
-/* $Id$ */
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-m32r/bugs.h#1 $ */
 
 /*
  * This is included by init/main.c to check for architecture-dependent bugs.

@@ -1,4 +1,4 @@
-/* $Id: cf-enabler.c,v 1.4 2004/02/22 22:44:36 kkojima Exp $
+/* $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/sh/kernel/cf-enabler.c#1 $
  *
  *  linux/drivers/block/cf-enabler.c
  *

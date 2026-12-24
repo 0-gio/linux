@@ -1,6 +1,6 @@
 /* Wrapper for DMA channel allocator that updates DMA client muxing.
  * Copyright 2004, Axis Communications AB
- * $Id: dma.c,v 1.1 2004/12/13 12:21:51 starvik Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/cris/arch-v10/kernel/dma.c#1 $
  */
 
 #include <linux/kernel.h>

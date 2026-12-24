@@ -1,5 +1,5 @@
 /*
- *	$Id: proc.c,v 1.1.2.1 1998/06/07 23:21:01 geert Exp $
+ *	$Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/zorro/proc.c#1 $
  *
  *	Procfs interface for the Zorro bus.
  *

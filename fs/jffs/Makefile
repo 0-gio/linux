@@ -1,7 +1,7 @@
 #
 # Makefile for the linux Journalling Flash FileSystem (JFFS) routines.
 #
-# $Id: Makefile,v 1.11 2001/09/25 20:59:41 dwmw2 Exp $
+# $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/fs/jffs/Makefile#1 $
 #
 
 obj-$(CONFIG_JFFS_FS) += jffs.o

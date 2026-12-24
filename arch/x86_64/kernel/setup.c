@@ -6,7 +6,7 @@
  *  Nov 2001 Dave Jones <davej@suse.de>
  *  Forked from i386 setup code.
  *
- *  $Id$
+ *  $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/x86_64/kernel/setup.c#1 $
  */
 
 /*

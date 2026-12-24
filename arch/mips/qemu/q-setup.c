@@ -2,6 +2,8 @@
 #include <asm/io.h>
 #include <asm/time.h>
 
+extern void qvga_init(void);
+
 #define QEMU_PORT_BASE 0xb4000000
 
 const char *get_system_type(void)
@@ -21,5 +23,6 @@ static void __init qemu_timer_setup(struct irqaction *irq)
 void __init plat_setup(void)
 {
 	set_io_port_base(QEMU_PORT_BASE);
+	qvga_init();
 	board_timer_setup = qemu_timer_setup;
 }

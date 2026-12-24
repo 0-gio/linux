@@ -1,5 +1,5 @@
 /***********************************
- * $Id: quicc_simple.h,v 1.1 2002/03/02 15:01:10 gerg Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/include/asm-m68knommu/quicc_simple.h#1 $
  ***********************************
  *
  ***************************************

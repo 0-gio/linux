@@ -1,5 +1,5 @@
 /*
- * $Id: walnut.c,v 1.3 2005/11/07 11:14:29 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/walnut.c#1 $
  *
  * Mapping for Walnut flash
  * (used ebony.c as a "framework")

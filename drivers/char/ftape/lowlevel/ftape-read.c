@@ -18,8 +18,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-read.c,v $
- * $Revision: 1.6 $
- * $Date: 1997/10/21 14:39:22 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains the reading code
  *      for the QIC-117 floppy-tape driver for Linux.

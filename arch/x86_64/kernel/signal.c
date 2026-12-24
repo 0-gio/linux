@@ -8,7 +8,7 @@
  *  2000-06-20  Pentium III FXSR, SSE support by Gareth Hughes
  *  2000-2002   x86-64 support by Andi Kleen
  * 
- *  $Id: signal.c,v 1.18 2001/10/17 22:30:37 ak Exp $
+ *  $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/arch/x86_64/kernel/signal.c#1 $
  */
 
 #include <linux/sched.h>

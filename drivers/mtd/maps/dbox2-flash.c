@@ -1,5 +1,5 @@
 /*
- * $Id: dbox2-flash.c,v 1.14 2005/11/07 11:14:26 gleixner Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/drivers/mtd/maps/dbox2-flash.c#1 $
  *
  * D-Box 2 flash driver
  */

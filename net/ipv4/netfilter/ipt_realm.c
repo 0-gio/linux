@@ -1,6 +1,6 @@
 /* IP tables module for matching the routing realm
  *
- * $Id: ipt_realm.c,v 1.3 2004/03/05 13:25:40 laforge Exp $
+ * $Id: //depot/sw/releases/7.3_AP/linux/kernels/mips-linux-2.6.15/net/ipv4/netfilter/ipt_realm.c#1 $
  *
  * (C) 2003 by Sampsa Ranta <sampsa@netsonic.fi>
  *

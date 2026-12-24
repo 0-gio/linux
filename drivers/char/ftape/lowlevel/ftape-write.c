@@ -18,8 +18,8 @@
 
  *
  * $Source: /homes/cvs/ftape-stacked/ftape/lowlevel/ftape-write.c,v $
- * $Revision: 1.3.4.1 $
- * $Date: 1997/11/14 18:07:04 $
+ * $Revision: #1 $
+ * $Date: 2008/10/29 $
  *
  *      This file contains the writing code
  *      for the QIC-117 floppy-tape driver for Linux.
