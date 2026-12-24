@@ -312,10 +312,10 @@ int __cpuinit smtc_clockevent_init(void)
 	 * vector to be initialized.
 	 */
 	irq_hwmask[irq] = (0x100 << cp0_compare_irq);
-	if (cp0_timer_irq_installed)
+	if (cp0_timer_irq_installed[cpu])
 		return 0;
 
-	cp0_timer_irq_installed = 1;
+	cp0_timer_irq_installed[cpu] = 1;
 
 	setup_irq(irq, &c0_compare_irqaction);
 
