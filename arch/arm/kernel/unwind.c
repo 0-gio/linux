@@ -236,7 +236,11 @@ static int unwind_pop_register(struct unwind_ctrl_block *ctrl,
 		if (*vsp >= (unsigned long *)ctrl->sp_high)
 			return -URC_FAILURE;
 
-	ctrl->vrs[reg] = *(*vsp)++;
+	/* Use READ_ONCE_NOCHECK here to avoid this memory access
+	 * from being tracked by KASAN.
+	 */
+	ctrl->vrs[reg] = READ_ONCE_NOCHECK(*(*vsp));
+	(*vsp)++;
 	return URC_OK;
 }
 
@@ -467,8 +471,19 @@ void unwind_backtrace(struct pt_regs *regs, struct task_struct *tsk)
 	if (regs) {
 		arm_get_current_stackframe(regs, &frame);
 		/* PC might be corrupted, use LR in that case. */
-		if (!kernel_text_address(regs->ARM_pc))
+		if (!kernel_text_address(regs->ARM_pc)) {
 			frame.pc = regs->ARM_lr;
+		} else {
+			/*
+			 * PC could be on an assembly function, which we can not unwind
+			 * if it is not annotated with "fnstart", try to use LR in that case.
+			 */
+			if (unwind_frame(&frame) < 0)
+				frame.pc = regs->ARM_lr;
+
+			dump_backtrace_entry(regs->ARM_pc, frame.pc, frame.sp - 4);
+		}
+
 	} else if (tsk == current) {
 		frame.fp = (unsigned long)__builtin_frame_address(0);
 		frame.sp = current_stack_pointer;
