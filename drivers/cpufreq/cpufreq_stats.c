@@ -13,6 +13,9 @@
 #include <linux/cpufreq.h>
 #include <linux/module.h>
 #include <linux/slab.h>
+#include <avm/power/power.h>
+#include <linux/timer.h>
+#include <linux/jiffies.h>
 
 static DEFINE_SPINLOCK(cpufreq_stats_lock);
 
@@ -24,19 +27,57 @@ struct cpufreq_stats {
 	unsigned int last_index;
 	u64 *time_in_state;
 	unsigned int *freq_table;
+	int *temp_max;
+	int *temp_min;
+	u32 *temp_count;
+	s64 *temp_sum;
+	struct timer_list poll_timer;
 #ifdef CONFIG_CPU_FREQ_STAT_DETAILS
 	unsigned int *trans_table;
 #endif
 };
 
+static inline void cpufreq_stats_update_temp(struct cpufreq_stats *stats,
+					     int temp)
+{
+	unsigned int i = stats->last_index;
+
+	if (stats->temp_count[i] == 0) {
+		stats->temp_max[i] = temp;
+		stats->temp_min[i] = temp;
+		stats->temp_count[i] = 1;
+		stats->temp_sum[i] = temp;
+	} else {
+		if (stats->temp_max[i] < temp)
+			stats->temp_max[i] = temp;
+
+		if (stats->temp_min[i] > temp)
+			stats->temp_min[i] = temp;
+
+		if (stats->temp_count[i] < UINT_MAX) {
+			stats->temp_count[i]++;
+			stats->temp_sum[i] += temp;
+		}
+	}
+}
+
 static int cpufreq_stats_update(struct cpufreq_stats *stats)
 {
 	unsigned long long cur_time = get_jiffies_64();
+	int temp, err;
 
-	spin_lock(&cpufreq_stats_lock);
+	err = TemperatureSensorGetCurrentTemp(0, 0, &temp);
+
+	spin_lock_bh(&cpufreq_stats_lock);
+
 	stats->time_in_state[stats->last_index] += cur_time - stats->last_time;
 	stats->last_time = cur_time;
-	spin_unlock(&cpufreq_stats_lock);
+
+	if (!err)
+		cpufreq_stats_update_temp(stats, temp);
+
+	spin_unlock_bh(&cpufreq_stats_lock);
+
 	return 0;
 }
 
@@ -55,12 +96,73 @@ static ssize_t show_time_in_state(struct cpufreq_policy *policy, char *buf)
 		return 0;
 
 	cpufreq_stats_update(stats);
+
+	len += snprintf(buf, PAGE_SIZE,
+			"{Frequency TimeInFrequencyState TemperatureMin(1/10 °) TemperatureSum(1/10 °) TemperatureMeasurements TemperatureMax(1/10 °)}[%d]:\n",
+			stats->state_num);
+
+	if (len >= PAGE_SIZE)
+		return -EOVERFLOW;
+
 	for (i = 0; i < stats->state_num; i++) {
-		len += sprintf(buf + len, "%u %llu\n", stats->freq_table[i],
-			(unsigned long long)
-			jiffies_64_to_clock_t(stats->time_in_state[i]));
+
+		if (stats->temp_count[i] == 0) {
+			len += snprintf(buf + len, PAGE_SIZE - len,
+					"%u %llu none none none none ",
+					stats->freq_table[i],
+					(unsigned long long)
+					jiffies_64_to_clock_t(stats->time_in_state[i]));
+
+		} else if (stats->temp_count[i] == UINT_MAX) {
+			len += snprintf(buf + len, PAGE_SIZE - len,
+					"%u %llu %d overflow overflow %d ",
+					stats->freq_table[i],
+					(unsigned long long)
+					jiffies_64_to_clock_t(stats->time_in_state[i]),
+					stats->temp_min[i], stats->temp_max[i]);
+		} else {
+			len += snprintf(buf + len, PAGE_SIZE - len,
+					"%u %llu %d %lld %u %d ",
+					stats->freq_table[i],
+					(unsigned long long)
+					jiffies_64_to_clock_t(stats->time_in_state[i]),
+					stats->temp_min[i], stats->temp_sum[i],
+					stats->temp_count[i], stats->temp_max[i]);
+		}
+
+		if (len >= PAGE_SIZE)
+			return -EOVERFLOW;
 	}
+
+	len += snprintf(buf + len, PAGE_SIZE - len, "\n");
+
+	if (len >= PAGE_SIZE)
+		return -EOVERFLOW;
+
 	return len;
+}
+
+ssize_t store_time_in_state(struct cpufreq_policy *policy, const char *buf, size_t count)
+{
+	struct cpufreq_stats *stats = policy->stats;
+	int i;
+
+	if (!sysfs_streq(buf, "reset"))
+		return -EINVAL;
+
+	spin_lock_bh(&cpufreq_stats_lock);
+
+	for (i = 0; i < stats->state_num; i++) {
+		stats->time_in_state[i] = 0;
+		stats->temp_max[i] = 0;
+		stats->temp_min[i] = 0;
+		stats->temp_count[i] = 0;
+		stats->temp_sum[i] = 0;
+	}
+
+	spin_unlock_bh(&cpufreq_stats_lock);
+
+	return count;
 }
 
 #ifdef CONFIG_CPU_FREQ_STAT_DETAILS
@@ -111,7 +213,7 @@ cpufreq_freq_attr_ro(trans_table);
 #endif
 
 cpufreq_freq_attr_ro(total_trans);
-cpufreq_freq_attr_ro(time_in_state);
+cpufreq_freq_attr_rw(time_in_state);
 
 static struct attribute *default_attrs[] = {
 	&total_trans.attr,
@@ -135,6 +237,15 @@ static int freq_table_get_index(struct cpufreq_stats *stats, unsigned int freq)
 	return -1;
 }
 
+static void cpufreq_stats_poll(unsigned long data)
+{
+	struct cpufreq_policy *policy = (struct cpufreq_policy *)data;
+
+	cpufreq_stats_update(policy->stats);
+
+	mod_timer(&policy->stats->poll_timer, jiffies + msecs_to_jiffies(1000));
+}
+
 void cpufreq_stats_free_table(struct cpufreq_policy *policy)
 {
 	struct cpufreq_stats *stats = policy->stats;
@@ -144,6 +255,8 @@ void cpufreq_stats_free_table(struct cpufreq_policy *policy)
 		return;
 
 	pr_debug("%s: Free stats table\n", __func__);
+
+	del_timer(&policy->stats->poll_timer);
 
 	sysfs_remove_group(&policy->kobj, &stats_attr_group);
 	kfree(stats->time_in_state);
@@ -177,6 +290,11 @@ void cpufreq_stats_create_table(struct cpufreq_policy *policy)
 
 	alloc_size = count * sizeof(int) + count * sizeof(u64);
 
+	alloc_size += count * sizeof(int);
+	alloc_size += count * sizeof(int);
+	alloc_size += count * sizeof(u32);
+	alloc_size += count * sizeof(u64);
+
 #ifdef CONFIG_CPU_FREQ_STAT_DETAILS
 	alloc_size += count * count * sizeof(int);
 #endif
@@ -188,8 +306,13 @@ void cpufreq_stats_create_table(struct cpufreq_policy *policy)
 
 	stats->freq_table = (unsigned int *)(stats->time_in_state + count);
 
+	stats->temp_max = (int *)(stats->freq_table + count);
+	stats->temp_min = (int *)(stats->temp_max + count);
+	stats->temp_count = (u32 *)(stats->temp_min + count);
+	stats->temp_sum = (s64 *)(stats->temp_count + count);
+
 #ifdef CONFIG_CPU_FREQ_STAT_DETAILS
-	stats->trans_table = stats->freq_table + count;
+	stats->trans_table = (unsigned int *)(stats->temp_sum + count);
 #endif
 
 	stats->max_state = count;
@@ -203,12 +326,20 @@ void cpufreq_stats_create_table(struct cpufreq_policy *policy)
 	stats->last_time = get_jiffies_64();
 	stats->last_index = freq_table_get_index(stats, policy->cur);
 
+	init_timer(&stats->poll_timer);
+	setup_timer(&stats->poll_timer, cpufreq_stats_poll, (unsigned long)policy);
+
 	policy->stats = stats;
 	ret = sysfs_create_group(&policy->kobj, &stats_attr_group);
-	if (!ret)
-		return;
+	if (ret)
+		goto fail;
 
+	mod_timer(&stats->poll_timer, jiffies + msecs_to_jiffies(1000));
+
+	return;
+fail:
 	/* We failed, release resources */
+	del_timer(&stats->poll_timer);
 	policy->stats = NULL;
 	kfree(stats->time_in_state);
 free_stat:

@@ -46,6 +46,10 @@
 #include <linux/kernel.h>
 #include <linux/pm_runtime.h>
 
+#ifdef CONFIG_AVM_PA
+#include <avm/pa/avm_pa.h>
+#endif
+
 #define DRIVER_VERSION		"22-Aug-2005"
 
 
@@ -1615,6 +1619,36 @@ static struct device_type wwan_type = {
 	.name	= "wwan",
 };
 
+#ifdef CONFIG_AVM_PA
+static void usbnet_pa_transmit(void *arg, struct sk_buff *skb)
+{
+	int rc;
+
+	skb->dev = arg;
+	rc = dev_queue_xmit(skb);
+	if ((rc & NETDEV_TX_MASK) != NETDEV_TX_OK) {
+		net_warn_ratelimited("[%s] for dev (%s) failed (%d)",
+				     __func__,
+				     skb->dev->name,
+				     rc);
+	}
+}
+
+static void setup_avm_pa_eth_dev(struct net_device *dev)
+{
+	struct avm_pa_pid_cfg cfg = {0};
+
+	strncpy(cfg.name, dev->name, sizeof(cfg.name));
+	cfg.tx_func = &usbnet_pa_transmit;
+	cfg.tx_arg = dev;
+	cfg.default_mtu = 1500;
+	cfg.framing = avm_pa_framing_dev;
+
+	if (avm_pa_dev_pid_register(&dev->avm_pa.devinfo, &cfg))
+		pr_err("[%s] for dev %s failed", __func__, dev->name);
+}
+#endif
+
 int
 usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 {
@@ -1698,6 +1732,8 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		if (status < 0)
 			goto out1;
 
+/*--- 20160222 AVM/VGJ - CHANGESET: AVM-TWEAK: we always want usb0, not eth4  ---*/
+#if 0
 		// heuristic:  "usb%d" for links we know are two-host,
 		// else "eth%d" when there's reasonable doubt.  userspace
 		// can rename the link if it knows better.
@@ -1705,12 +1741,18 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		    ((dev->driver_info->flags & FLAG_POINTTOPOINT) == 0 ||
 		     (net->dev_addr [0] & 0x02) == 0))
 			strcpy (net->name, "eth%d");
+#endif
+
 		/* WLAN devices should always be named "wlan%d" */
 		if ((dev->driver_info->flags & FLAG_WLAN) != 0)
 			strcpy(net->name, "wlan%d");
+
+/*--- 20160926 AVM/WKR - CHANGESET: AVM-TWEAK: use usb0 for cdc_ncm  ---*/
+#if 0
 		/* WWAN devices should always be named "wwan%d" */
 		if ((dev->driver_info->flags & FLAG_WWAN) != 0)
 			strcpy(net->name, "wwan%d");
+#endif
 
 		/* devices that cannot do ARP */
 		if ((dev->driver_info->flags & FLAG_NOARP) != 0)
@@ -1779,6 +1821,10 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 
 	if (dev->driver_info->flags & FLAG_LINK_INTR)
 		usbnet_link_change(dev, 0, 0);
+
+#ifdef CONFIG_AVM_PA
+	setup_avm_pa_eth_dev(dev->net);
+#endif
 
 	return 0;
 

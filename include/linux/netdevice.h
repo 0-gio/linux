@@ -54,6 +54,10 @@
 #include <uapi/linux/pkt_cls.h>
 #include <linux/hashtable.h>
 
+#ifdef CONFIG_AVM_PA
+#include <avm/pa/avm_pa.h>
+#endif
+
 struct netpoll_info;
 struct device;
 struct phy_device;
@@ -1752,6 +1756,8 @@ struct net_device {
 	struct netdev_hw_addr_list	mc;
 	struct netdev_hw_addr_list	dev_addrs;
 
+	unsigned char local_addr_mask[MAX_ADDR_LEN];
+
 #ifdef CONFIG_SYSFS
 	struct kset		*queues_kset;
 #endif
@@ -1874,6 +1880,14 @@ struct net_device {
 		struct pcpu_dstats __percpu		*dstats;
 		struct pcpu_vstats __percpu		*vstats;
 	};
+
+#ifdef CONFIG_AVM_PA
+	union {
+		struct avm_pa_dev_info	devinfo;
+		u8			buf[32];
+	} avm_pa;
+#define AVM_PA_DEVINFO(dev)	(&(dev)->avm_pa.devinfo)
+#endif
 
 	struct garp_port __rcu	*garp_port;
 	struct mrp_port __rcu	*mrp_port;
@@ -2233,6 +2247,15 @@ struct packet_type {
 	bool			(*id_match)(struct packet_type *ptype,
 					    struct sock *sk);
 	void			*af_packet_priv;
+
+#ifdef CONFIG_AVM_PA
+	union {
+		struct avm_pa_dev_info	devinfo;
+		u8			buf[32];
+	} avm_pa;
+#define AVM_PA_PTYPE_DEVINFO(ptype)	(&(ptype)->avm_pa.devinfo)
+#endif
+
 	struct list_head	list;
 };
 
