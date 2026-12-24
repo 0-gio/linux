@@ -23,6 +23,9 @@
 #include <net/switchdev.h>
 #include <trace/events/bridge.h>
 #include "br_private.h"
+#include "ecnt_br.h"
+
+#include <avm/pa/avm_pa.h>
 
 static const struct rhashtable_params br_fdb_rht_params = {
 	.head_offset = offsetof(struct net_bridge_fdb_entry, rhnode),
@@ -45,6 +48,8 @@ int __init br_fdb_init(void)
 					 SLAB_HWCACHE_ALIGN, NULL);
 	if (!br_fdb_cache)
 		return -ENOMEM;
+
+	ecnt_br_fdb_init_inline_hook();
 
 	return 0;
 }
@@ -102,9 +107,9 @@ static struct net_bridge_fdb_entry *fdb_find_rcu(struct rhashtable *tbl,
 }
 
 /* requires bridge hash_lock */
-static struct net_bridge_fdb_entry *br_fdb_find(struct net_bridge *br,
-						const unsigned char *addr,
-						__u16 vid)
+struct net_bridge_fdb_entry *br_fdb_find(struct net_bridge *br,
+					 const unsigned char *addr,
+					 __u16 vid)
 {
 	struct net_bridge_fdb_entry *fdb;
 
@@ -116,6 +121,7 @@ static struct net_bridge_fdb_entry *br_fdb_find(struct net_bridge *br,
 
 	return fdb;
 }
+EXPORT_SYMBOL(br_fdb_find);
 
 struct net_device *br_fdb_find_port(const struct net_device *br_dev,
 				    const unsigned char *addr,
@@ -201,14 +207,28 @@ static void fdb_delete(struct net_bridge *br, struct net_bridge_fdb_entry *f,
 	if (test_bit(BR_FDB_STATIC, &f->flags))
 		fdb_del_hw_addr(br, f->key.addr.addr);
 
+	struct net_data_s net_data;
+	net_data.br_fdb_data.fdb = f;
+	net_data.br_fdb_data.addr = f->key.addr.addr;
+	net_data.source = NULL;
+	net_data.pskb = NULL;
+	ECNT_BR_FDB_HOOK(ECNT_BR_FDB_DELETE, &net_data);
+
 	hlist_del_init_rcu(&f->fdb_node);
 	rhashtable_remove_fast(&br->fdb_hash_tbl, &f->rhnode,
 			       br_fdb_rht_params);
+	if (test_and_clear_bit(BR_FDB_DYNAMIC_LEARNED, &f->flags))
+		atomic_dec(&br->fdb_n_learned);
 	fdb_notify(br, f, RTM_DELNEIGH, swdev_notify);
 	call_rcu(&f->rcu, fdb_rcu_free);
 }
 
-/* Delete a local entry if no other port had the same address. */
+/* Delete a local entry if no other port had the same address.
+ *
+ * This function should only be called on entries with BR_FDB_LOCAL set,
+ * so even with BR_FDB_ADDED_BY_USER cleared we never need to increase
+ * the accounting for dynamically learned entries again.
+ */
 static void fdb_delete_local(struct net_bridge *br,
 			     const struct net_bridge_port *p,
 			     struct net_bridge_fdb_entry *f)
@@ -413,7 +433,27 @@ void br_fdb_delete_by_port(struct net_bridge *br,
 			fdb_delete(br, f, true);
 	}
 	spin_unlock_bh(&br->hash_lock);
+
+	ecnt_dp_br_fdb_delete_by_port_inline_hook(p); /* ecnt_dp_hook */
 }
+
+struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
+					  const unsigned char *addr,
+					  __u16 vid)
+{
+	struct net_bridge_fdb_entry *f = NULL;
+
+	spin_lock_bh(&br->hash_lock);
+	f = br_fdb_find(br, addr, vid);
+	spin_unlock_bh(&br->hash_lock);
+
+	if (f && has_expired(br, f))
+		return NULL;
+
+	return f;
+}
+
+EXPORT_SYMBOL(__br_fdb_get);
 
 #if IS_ENABLED(CONFIG_ATM_LANE)
 /* Interface used by ATM LANE hook to test
@@ -492,9 +532,19 @@ static struct net_bridge_fdb_entry *fdb_create(struct net_bridge *br,
 					       const unsigned char *addr,
 					       __u16 vid,
 					       unsigned char is_local,
-					       unsigned char is_static)
+					       unsigned char is_static,
+					       unsigned char added_by_user)
 {
+	u32 max_learned = READ_ONCE(br->fdb_max_learned);
+	bool learned = !is_local && !added_by_user;
 	struct net_bridge_fdb_entry *fdb;
+
+	if (likely(learned)) {
+		int n_learned = atomic_read(&br->fdb_n_learned);
+
+		if (unlikely(max_learned && n_learned >= max_learned))
+			return NULL;
+	}
 
 	fdb = kmem_cache_alloc(br_fdb_cache, GFP_ATOMIC);
 	if (fdb) {
@@ -506,8 +556,14 @@ static struct net_bridge_fdb_entry *fdb_create(struct net_bridge *br,
 			set_bit(BR_FDB_LOCAL, &fdb->flags);
 		if (is_static)
 			set_bit(BR_FDB_STATIC, &fdb->flags);
+		if (added_by_user)
+			set_bit(BR_FDB_ADDED_BY_USER, &fdb->flags);
+		if (learned)
+			set_bit(BR_FDB_DYNAMIC_LEARNED, &fdb->flags);
 		fdb->offloaded = 0;
 		fdb->updated = fdb->used = jiffies;
+		if (likely(learned))
+			atomic_inc(&br->fdb_n_learned);
 		if (rhashtable_lookup_insert_fast(&br->fdb_hash_tbl,
 						  &fdb->rhnode,
 						  br_fdb_rht_params)) {
@@ -540,7 +596,7 @@ static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
 		fdb_delete(br, fdb, true);
 	}
 
-	fdb = fdb_create(br, source, addr, vid, 1, 1);
+	fdb = fdb_create(br, source, addr, vid, 1, 1, 0);
 	if (!fdb)
 		return -ENOMEM;
 
@@ -567,6 +623,8 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 	struct net_bridge_fdb_entry *fdb;
 	bool fdb_modified = false;
 
+	struct net_data_s net_data;
+
 	/* some users want to always flood. */
 	if (hold_time(br) == 0)
 		return;
@@ -584,6 +642,13 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 				br_warn(br, "received packet on %s with own address as source address (addr:%pM, vlan:%u)\n",
 					source->dev->name, addr, vid);
 		} else {
+			/* fastpath: update of existing entry */
+			net_data.br_fdb_data.fdb = fdb;
+			net_data.br_fdb_data.addr = addr;
+			net_data.source = source;
+			net_data.pskb = NULL;
+			ECNT_BR_FDB_HOOK(ECNT_BR_FDB_UPDATE, &net_data);
+
 			unsigned long now = jiffies;
 
 			/* fastpath: update of existing entry */
@@ -597,8 +662,12 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 			}
 			if (now != fdb->updated)
 				fdb->updated = now;
-			if (unlikely(added_by_user))
+			if (unlikely(added_by_user)) {
 				set_bit(BR_FDB_ADDED_BY_USER, &fdb->flags);
+				if (test_and_clear_bit(BR_FDB_DYNAMIC_LEARNED,
+						       &fdb->flags))
+					atomic_dec(&br->fdb_n_learned);
+			}
 			if (unlikely(fdb_modified)) {
 				trace_br_fdb_update(br, source, addr, vid, added_by_user);
 				fdb_notify(br, fdb, RTM_NEWNEIGH, true);
@@ -606,10 +675,15 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		}
 	} else {
 		spin_lock(&br->hash_lock);
-		fdb = fdb_create(br, source, addr, vid, 0, 0);
+		fdb = fdb_create(br, source, addr, vid, 0, 0, added_by_user);
 		if (fdb) {
-			if (unlikely(added_by_user))
-				set_bit(BR_FDB_ADDED_BY_USER, &fdb->flags);
+			if (!unlikely(added_by_user)) {
+				net_data.br_fdb_data.fdb = fdb;
+				net_data.br_fdb_data.addr = addr;
+				net_data.source = NULL;
+				net_data.pskb = NULL;
+				ECNT_BR_FDB_HOOK(ECNT_BR_FDB_CREATE, &net_data);
+			}
 			trace_br_fdb_update(br, source, addr, vid,
 					    added_by_user);
 			fdb_notify(br, fdb, RTM_NEWNEIGH, true);
@@ -705,6 +779,9 @@ static void fdb_notify(struct net_bridge *br,
 
 	if (swdev_notify)
 		br_switchdev_fdb_notify(fdb, type);
+
+	/* fdb changed port or was deleted, must cancel any existing bypass. */
+	avm_pa_flush_sessions_for_mac(fdb->key.addr.addr);
 
 	skb = nlmsg_new(fdb_nlmsg_size(), GFP_ATOMIC);
 	if (skb == NULL)
@@ -831,7 +908,7 @@ static int fdb_add_entry(struct net_bridge *br, struct net_bridge_port *source,
 		if (!(flags & NLM_F_CREATE))
 			return -ENOENT;
 
-		fdb = fdb_create(br, source, addr, vid, 0, 0);
+		fdb = fdb_create(br, source, addr, vid, 0, 0, 1);
 		if (!fdb)
 			return -ENOMEM;
 
@@ -844,6 +921,10 @@ static int fdb_add_entry(struct net_bridge *br, struct net_bridge_port *source,
 			fdb->dst = source;
 			modified = true;
 		}
+
+		set_bit(BR_FDB_ADDED_BY_USER, &fdb->flags);
+		if (test_and_clear_bit(BR_FDB_DYNAMIC_LEARNED, &fdb->flags))
+			atomic_dec(&br->fdb_n_learned);
 	}
 
 	if (fdb_to_nud(br, fdb) != state) {
@@ -868,8 +949,6 @@ static int fdb_add_entry(struct net_bridge *br, struct net_bridge_port *source,
 		change_bit(BR_FDB_STICKY, &fdb->flags);
 		modified = true;
 	}
-
-	set_bit(BR_FDB_ADDED_BY_USER, &fdb->flags);
 
 	fdb->used = jiffies;
 	if (modified) {
@@ -976,6 +1055,19 @@ int br_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
 
 out:
 	return err;
+}
+
+static int fdb_delete_by_addr(struct net_bridge *br, const u8 *addr,
+			      u16 vid)
+{
+	struct net_bridge_fdb_entry *fdb;
+
+	fdb = br_fdb_find(br, addr, vid);
+	if (!fdb)
+		return -ENOENT;
+
+	fdb_delete(br, fdb, true);
+	return 0;
 }
 
 static int fdb_delete_by_addr_and_port(struct net_bridge *br,
@@ -1121,13 +1213,11 @@ int br_fdb_external_learn_add(struct net_bridge *br, struct net_bridge_port *p,
 
 	fdb = br_fdb_find(br, addr, vid);
 	if (!fdb) {
-		fdb = fdb_create(br, p, addr, vid, 0, 0);
+		fdb = fdb_create(br, p, addr, vid, 0, 0, swdev_notify);
 		if (!fdb) {
 			err = -ENOMEM;
 			goto err_unlock;
 		}
-		if (swdev_notify)
-			set_bit(BR_FDB_ADDED_BY_USER, &fdb->flags);
 		set_bit(BR_FDB_ADDED_BY_EXT_LEARN, &fdb->flags);
 		fdb_notify(br, fdb, RTM_NEWNEIGH, swdev_notify);
 	} else {
@@ -1145,8 +1235,11 @@ int br_fdb_external_learn_add(struct net_bridge *br, struct net_bridge_port *p,
 			modified = true;
 		}
 
-		if (swdev_notify)
+		if (swdev_notify) {
 			set_bit(BR_FDB_ADDED_BY_USER, &fdb->flags);
+			if (test_and_clear_bit(BR_FDB_DYNAMIC_LEARNED, &fdb->flags))
+				atomic_dec(&br->fdb_n_learned);
+		}
 
 		if (modified)
 			fdb_notify(br, fdb, RTM_NEWNEIGH, swdev_notify);

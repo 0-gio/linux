@@ -25,6 +25,11 @@
 #include <linux/filter.h>
 #include <linux/ftrace.h>
 #include <linux/compiler.h>
+#include <linux/mm.h>
+#include <linux/vmalloc.h>
+#include <linux/sched/task_stack.h>
+#include <avm/sammel/debug.h>
+#include <avm/sammel/page-trace.h>
 
 /*
  * These will be re-linked against their real values
@@ -431,6 +436,211 @@ int sprint_backtrace(char *buffer, unsigned long address)
 {
 	return __sprint_symbol(buffer, address, -1, 1);
 }
+
+static void snprint_kaddr(char *buffer, size_t size, unsigned long addr)
+{
+	char sym[KSYM_SYMBOL_LEN];
+	int ret;
+
+	/*
+	 * If kallsyms_lookup() returns no name, __sprint_symbol() prints
+	 * only the address into sym. However, we only want to use the printed
+	 * string, if it contains more than just the address.
+	 *
+	 * Instead of partially reimplementing __sprint_symbol(), check if the
+	 * number of written characters is equal to only the address printed.
+	 * To make sure the comparison is valid, explicitly use
+	 * __sprint_symbol() instead of sprint_symbol().
+	 */
+	ret = __sprint_symbol(sym, addr, 0, 1);
+	if (ret < 0 || ret == snprintf(NULL, 0, "0x%lx", addr))
+		return;
+
+#ifdef CONFIG_AVM_MODULE_MEM
+/*
+ * Include this error to not miss this part if this AVM extension is enabled.
+ * See the GRX implementation on how to use get_modulealloc_area().
+ */
+#error "resolving avm module mem addresses missing"
+#endif
+
+	/* allow truncating of sym */
+	strscpy(buffer, sym, size);
+}
+
+static void snprint_vm_flags(char *buffer, size_t size, unsigned long vm_flags)
+{
+	static const char * const names[] = { "ioremap", "vmalloc", "vmap",
+					      "user", "kasan" };
+	const unsigned long flags[] = { VM_IOREMAP, VM_ALLOC, VM_MAP,
+					VM_USERMAP, VM_KASAN };
+	char *next = buffer;
+	size_t i;
+
+	/*
+	 * This flag shouldn't be used with other flags so check for equality
+	 * instead of bitwise-and.
+	 */
+	if (vm_flags == VM_INVALID) {
+		snprintf(next, size, "no-flags");
+		return;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(flags); i++) {
+		if (vm_flags & flags[i]) {
+			int ret;
+
+			ret = snprintf(next, size, "%s,", names[i]);
+			if (ret < 0 || (size_t)ret >= size)
+				return;
+
+			next += ret;
+			size -= ret;
+		}
+	}
+
+	if (next == buffer)
+		snprintf(next, size, "vm-flags=0x%lx", vm_flags);
+	else
+		/* remove trailing "," of last vm flag */
+		next[-1] = 0;
+}
+
+static void snprint_vmap(char *buffer, size_t size, unsigned long addr)
+{
+	unsigned long start, area_size, caller, vm_flags;
+	char flags_str[64];
+
+	if (get_vmap_area(addr, &start, &area_size, &caller, &vm_flags))
+		return;
+
+	snprint_vm_flags(flags_str, sizeof(flags_str), vm_flags);
+
+	snprintf(buffer, size,
+		 "[%s: size:%lu start:0x%p+0x%lx allocated-by:%pS]",
+		 flags_str,
+		 area_size, (void *)start, addr - start,
+		 (void *)caller);
+}
+
+static int snprint_taskstack_area(char *buffer, size_t size, unsigned long addr)
+{
+	char comm[TASK_COMM_LEN + 10];
+	unsigned long start;
+
+	start = get_taskstack_area(addr, comm, sizeof(comm),
+				   !!object_is_on_stack((void *)addr));
+	if (!start)
+		return 0;
+
+	return snprintf(buffer, size, "[%s: 0x%p+0x%lx]",
+			comm, (void *)start, addr - start);
+}
+
+static int snprint_page(char *buffer, size_t size, unsigned long addr)
+{
+	char sym[KSYM_SYMBOL_LEN];
+	unsigned long flags;
+	struct page *page;
+	struct zone *zone;
+	int ret = 0;
+
+	if (!virt_addr_valid(addr))
+		return 0;
+
+	page = virt_to_head_page((void *)addr);
+	zone = page_zone(page);
+	if (!spin_trylock_irqsave(&zone->lock, flags))
+		return 0;
+
+	if (PageSlab(page)) {
+		unsigned long start, caller, area_size;
+		struct kmem_cache *s;
+		bool allocated;
+
+		if (get_kmem_cache_area(addr, &s, &start, &area_size))
+			goto exit;
+
+		sym[0] = 0;
+		if (!kmem_cache_addr_caller(s, addr, &caller, &allocated))
+			snprintf(sym, sizeof(sym), "%s-by:%pS",
+				 allocated ? "allocated" : "freed",
+				 (void *)caller);
+
+		ret = snprintf(buffer, size,
+			       "[slab: type:%s size:%lu start:0x%p+0x%lx %s]",
+			       kmem_cache_name(s), area_size, (void *)start,
+			       addr - start, sym);
+	} else if (PageReserved(page)) {
+		ret = snprintf(buffer, size, "[page: type:reserved]");
+	} else if (page_ref_count(page)) {
+		char order_buffer[32];
+		unsigned int order;
+		unsigned long pc;
+
+		pc = avm_get_page_current_pc(page);
+
+		sym[0] = 0;
+		if (pc)
+			snprintf(sym, sizeof(sym), "-by:%pS", (void *)pc);
+
+		order = compound_order(page);
+
+		order_buffer[0] = 0;
+		if (order)
+			snprintf(order_buffer, sizeof(order_buffer),
+				 "-O%u[%lu]",
+				 order,
+				 page_to_pfn(virt_to_page(addr)) -
+				 page_to_pfn(page));
+
+		ret = snprintf(buffer, size, "[page%s: type:allocated%s]",
+			       order_buffer, sym);
+	}
+
+exit:
+	spin_unlock_irqrestore(&zone->lock, flags);
+	return ret;
+}
+
+char *snprint_memory_classifier(char *buffer, size_t size, unsigned long addr,
+				bool with_prefix)
+{
+	char *next = buffer;
+
+	if (!size)
+		return buffer;
+
+	buffer[0] = 0;
+	if (with_prefix) {
+		int ret;
+
+		ret = snprintf(buffer, size, "0x%lx ", addr);
+		if (ret < 0 || (size_t)ret >= size)
+			return buffer;
+
+		next += ret;
+		size -= ret;
+	}
+
+	if (is_kernel(addr) || is_module_text_address(addr)) {
+		snprint_kaddr(next, size, addr);
+		return buffer;
+	}
+
+	if (is_vmalloc_addr((void *)addr)) {
+		snprint_vmap(next, size, addr);
+		return buffer;
+	}
+
+	if (snprint_taskstack_area(next, size, addr))
+		return buffer;
+
+	snprint_page(next, size, addr);
+
+	return buffer;
+}
+EXPORT_SYMBOL(snprint_memory_classifier);
 
 /* To avoid using get_symbol_offset for every symbol, we carry prefix along. */
 struct kallsym_iter {
