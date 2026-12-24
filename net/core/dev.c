@@ -1229,6 +1229,8 @@ int dev_queue_xmit(struct sk_buff *skb)
 	struct Qdisc *q;
 	int rc = -ENOMEM;
 
+    skb_trace(skb, 18);
+
 	if (skb_shinfo(skb)->frag_list &&
 	    !(dev->features & NETIF_F_FRAGLIST) &&
 	    __skb_linearize(skb, GFP_ATOMIC))
@@ -1375,6 +1377,8 @@ int netif_rx(struct sk_buff *skb)
 	struct softnet_data *queue;
 	unsigned long flags;
 
+	skb_trace(skb, 10);
+
 	/* if netpoll wants it, pretend we never saw it */
 	if (netpoll_rx(skb))
 		return NET_RX_DROP;
@@ -1505,10 +1509,12 @@ static __inline__ int handle_bridge(struct sk_buff **pskb,
 		return 0;
 
 	if (*pt_prev) {
+		skb_trace(*pskb, 11);
 		*ret = deliver_skb(*pskb, *pt_prev);
 		*pt_prev = NULL;
 	} 
 	
+    skb_trace(*pskb, 12);
 	return br_handle_frame_hook(port, pskb);
 }
 #else
@@ -1589,8 +1595,10 @@ int netif_receive_skb(struct sk_buff *skb)
 
 	list_for_each_entry_rcu(ptype, &ptype_all, list) {
 		if (!ptype->dev || ptype->dev == skb->dev) {
-			if (pt_prev) 
+			if (pt_prev) {
+	            skb_trace(skb, 11);
 				ret = deliver_skb(skb, pt_prev);
+			}
 			pt_prev = ptype;
 		}
 	}
@@ -1623,13 +1631,16 @@ ncls:
 	list_for_each_entry_rcu(ptype, &ptype_base[ntohs(type)&15], list) {
 		if (ptype->type == type &&
 		    (!ptype->dev || ptype->dev == skb->dev)) {
-			if (pt_prev) 
+			if (pt_prev) {
+	            skb_trace(skb, 13);
 				ret = deliver_skb(skb, pt_prev);
+			}
 			pt_prev = ptype;
 		}
 	}
 
 	if (pt_prev) {
+		skb_trace(skb, 14);
 		ret = pt_prev->func(skb, skb->dev, pt_prev);
 	} else {
 		kfree_skb(skb);

@@ -41,6 +41,7 @@
 #include <asm/sections.h>
 #include <asm/setup.h>
 #include <asm/system.h>
+#include <asm/mips-boards/prom.h>
 
 struct cpuinfo_mips cpu_data[NR_CPUS];
 
@@ -95,6 +96,8 @@ void __init add_memory_region(phys_t start, phys_t size, long type)
 	int x = boot_mem_map.nr_map;
 	struct boot_mem_map_entry *prev = boot_mem_map.map + x - 1;
 
+    /*--- prom_printf("[add_memory_region] start=0x%x size=0x%x type=%u\n", start, size, type); ---*/
+    /*--- printk("[add_memory_region] start=0x%x size=0x%x type=%u\n", start, size, type); ---*/
 	/*
 	 * Try to merge with previous entry if any.  This is far less than
 	 * perfect but is sufficient for most real world cases.
@@ -113,6 +116,8 @@ void __init add_memory_region(phys_t start, phys_t size, long type)
 	boot_mem_map.map[x].size = size;
 	boot_mem_map.map[x].type = type;
 	boot_mem_map.nr_map++;
+
+    /*--- prom_printf("[add_memory_region] done (nr_map=%u\n", boot_mem_map.nr_map); ---*/
 }
 
 static void __init print_memory_map(void)
@@ -122,21 +127,26 @@ static void __init print_memory_map(void)
 
 	for (i = 0; i < boot_mem_map.nr_map; i++) {
 		printk(" memory: %0*Lx @ %0*Lx ",
+		/*--- prom_printf(" memory: %0*Lx @ %0*Lx ", ---*/
 		       field, (unsigned long long) boot_mem_map.map[i].size,
 		       field, (unsigned long long) boot_mem_map.map[i].addr);
 
 		switch (boot_mem_map.map[i].type) {
 		case BOOT_MEM_RAM:
 			printk("(usable)\n");
+			/*--- prom_printf("(usable)\n"); ---*/
 			break;
 		case BOOT_MEM_ROM_DATA:
 			printk("(ROM data)\n");
+			/*--- prom_printf("(ROM data)\n"); ---*/
 			break;
 		case BOOT_MEM_RESERVED:
 			printk("(reserved)\n");
+			/*--- prom_printf("(reserved)\n"); ---*/
 			break;
 		default:
 			printk("type %lu\n", boot_mem_map.map[i].type);
+			/*--- prom_printf("type %lu\n", boot_mem_map.map[i].type); ---*/
 			break;
 		}
 	}
@@ -149,6 +159,7 @@ static inline void parse_cmdline_early(void)
 	int len = 0;
 	int usermem = 0;
 
+	/*--- prom_printf("Determined physical RAM map:\n"); ---*/
 	printk("Determined physical RAM map:\n");
 	print_memory_map();
 
@@ -267,7 +278,7 @@ static inline void bootmem_init(void)
 {
 	unsigned long start_pfn;
 	unsigned long reserved_end = (unsigned long)&_end;
-#ifndef CONFIG_SGI_IP27
+#ifndef CONFIG_SGI_IP27 
 	unsigned long first_usable_pfn;
 	unsigned long bootmap_size;
 	int i;
@@ -344,6 +355,8 @@ static inline void bootmem_init(void)
 #endif
 	}
 
+    /*--- printk("[bootmem_init]: max_low_pfn 0x%x  first_usable_pfn 0x%x\n", max_low_pfn, first_usable_pfn); ---*/
+
 #ifdef CONFIG_HIGHMEM
 	/*
 	 * Crude, we really should make a better attempt at detecting
@@ -414,6 +427,7 @@ static inline void bootmem_init(void)
 		free_bootmem(PFN_PHYS(curr_pfn), PFN_PHYS(size));
 	}
 
+    /*--- printk("[bootmem_init] bootmap_size=0x%x\n", bootmap_size); ---*/
 	/* Reserve the bootmap memory.  */
 	reserve_bootmem(PFN_PHYS(first_usable_pfn), bootmap_size);
 #endif /* CONFIG_SGI_IP27 */
@@ -521,6 +535,7 @@ __setup("earlyinit_debug", earlyinit_debug_setup);
 
 extern initcall_t __earlyinitcall_start, __earlyinitcall_end;
 
+#include <linux/kallsyms.h>
 static void __init do_earlyinitcalls(void)
 {
 	initcall_t *call, *start, *end;
@@ -532,6 +547,9 @@ static void __init do_earlyinitcalls(void)
 		if (earlyinit_debug)
 			printk("calling earlyinitcall 0x%p\n", *call);
 
+
+        /*--- prom_printf("[do_earlyinitcalls]: call 0x%x", *call); ---*/
+	    /*--- print_symbol("%s\n", (unsigned int)*call); ---*/
 		(*call)();
 	}
 }
@@ -554,11 +572,13 @@ void __init setup_arch(char **cmdline_p)
 	do_earlyinitcalls();
 
 	strlcpy(command_line, arcs_cmdline, sizeof(command_line));
+
 	strlcpy(saved_command_line, command_line, COMMAND_LINE_SIZE);
 
 	*cmdline_p = command_line;
 
 	parse_cmdline_early();
+
 	bootmem_init();
 	sparse_init();
 	paging_init();

@@ -870,11 +870,34 @@ static int storage_probe(struct usb_interface *intf,
 {
 	struct Scsi_Host *host;
 	struct us_data *us;
+	struct usb_device *udev;
 	const int id_index = id - storage_usb_ids; 
-	int result;
+	int i, result;
+	unsigned short vendor, device;
 
-	US_DEBUGP("USB Mass Storage device detected\n");
+	/* Filter out AVM mass storage devices... (copied from 2.4) =OS= 20060904 */
+	static struct { unsigned short vendorId, deviceId; } black_list[] = {
 
+		{ 0x057c, 0x62FF },
+		{ 0x0000, 0x0000 }	/* Terminating entry */
+	} ;
+
+	udev = interface_to_usbdev(intf);
+	vendor = (unsigned short) udev->descriptor.idVendor;
+	device = (unsigned short) udev->descriptor.idProduct;
+	for (i = 0; black_list[i].vendorId != 0; i++) {
+		if (    (black_list[i].vendorId == vendor)
+		&&      (black_list[i].deviceId == device)
+		) {
+			printk (
+				KERN_INFO "USB Mass Storage device (%04x:%04x) ignored!\n",
+				vendor, device
+			);
+			return -ENODEV;
+		}
+	}
+	printk (KERN_INFO "USB Mass Storage device (%04x:%04x) detected...\n", vendor, device);
+			
 	/*
 	 * Ask the SCSI layer to allocate a host structure, with extra
 	 * space at the end for our private us_data structure.

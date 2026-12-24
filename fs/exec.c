@@ -1072,7 +1072,7 @@ int search_binary_handler(struct linux_binprm *bprm,struct pt_regs *regs)
 		bprm->file = file;
 		bprm->loader = loader;
 		retval = prepare_binprm(bprm);
-		if (retval<0)
+		if (retval<0) 
 			return retval;
 		/* should call search_binary_handler recursively here,
 		   but it does not matter */
@@ -1156,7 +1156,7 @@ int do_execve(char * filename,
 
 	file = open_exec(filename);
 	retval = PTR_ERR(file);
-	if (IS_ERR(file))
+	if (IS_ERR(file)) 
 		goto out_kfree;
 
 	sched_exec();
@@ -1168,40 +1168,40 @@ int do_execve(char * filename,
 	bprm->interp = filename;
 	bprm->mm = mm_alloc();
 	retval = -ENOMEM;
-	if (!bprm->mm)
+	if (!bprm->mm) 
 		goto out_file;
 
 	retval = init_new_context(current, bprm->mm);
-	if (retval < 0)
+	if (retval < 0) 
 		goto out_mm;
 
 	bprm->argc = count(argv, bprm->p / sizeof(void *));
-	if ((retval = bprm->argc) < 0)
+	if ((retval = bprm->argc) < 0) 
 		goto out_mm;
 
 	bprm->envc = count(envp, bprm->p / sizeof(void *));
-	if ((retval = bprm->envc) < 0)
+	if ((retval = bprm->envc) < 0) 
 		goto out_mm;
 
 	retval = security_bprm_alloc(bprm);
-	if (retval)
+	if (retval) 
 		goto out;
 
 	retval = prepare_binprm(bprm);
-	if (retval < 0)
+	if (retval < 0) 
 		goto out;
 
 	retval = copy_strings_kernel(1, &bprm->filename, bprm);
-	if (retval < 0)
+	if (retval < 0) 
 		goto out;
 
 	bprm->exec = bprm->p;
 	retval = copy_strings(bprm->envc, envp, bprm);
-	if (retval < 0)
+	if (retval < 0) 
 		goto out;
 
 	retval = copy_strings(bprm->argc, argv, bprm);
-	if (retval < 0)
+	if (retval < 0) 
 		goto out;
 
 	retval = search_binary_handler(bprm,regs);

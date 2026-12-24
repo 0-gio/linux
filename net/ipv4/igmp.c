@@ -270,6 +270,8 @@ igmp_scount(struct ip_mc_list *pmc, int type, int gdeleted, int sdeleted)
 	return scount;
 }
 
+int sysctl_igmp_tos = 0xc0;
+
 static struct sk_buff *igmpv3_newpack(struct net_device *dev, int size)
 {
 	struct sk_buff *skb;
@@ -306,7 +308,7 @@ static struct sk_buff *igmpv3_newpack(struct net_device *dev, int size)
 
 	pip->version  = 4;
 	pip->ihl      = (sizeof(struct iphdr)+4)>>2;
-	pip->tos      = 0xc0;
+	pip->tos      = sysctl_igmp_tos & 0xff;
 	pip->frag_off = htons(IP_DF);
 	pip->ttl      = 1;
 	pip->daddr    = rt->rt_dst;
@@ -652,7 +654,7 @@ static int igmp_send_report(struct in_device *in_dev, struct ip_mc_list *pmc,
 
 	iph->version  = 4;
 	iph->ihl      = (sizeof(struct iphdr)+4)>>2;
-	iph->tos      = 0xc0;
+	iph->tos      = sysctl_igmp_tos & 0xff;
 	iph->frag_off = htons(IP_DF);
 	iph->ttl      = 1;
 	iph->daddr    = dst;

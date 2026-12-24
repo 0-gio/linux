@@ -369,6 +369,15 @@ US_DO_ALL_FLAGS
 
 		*(pos++) = '\n';
 	}
+	
+	/*
+	 * Help the hotplug machinery to work properly... =OS= 20051201
+	 */
+	if (us->pusb_dev != NULL) {
+		SPRINTF("         Path: %03d/%03d\n", us->pusb_dev->bus->busnum, us->pusb_dev->devnum);
+	} else {
+		SPRINTF("         Path: -\n");
+	}
 
 	/*
 	 * Calculate start of next buffer, and return value.
